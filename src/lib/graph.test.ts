@@ -13,7 +13,7 @@ import {
 } from "./graph";
 import { applyChain, type FilterStep } from "./filter";
 import { DEFAULT_STYLE, type GraphDoc, type GraphStyle } from "../types";
-import { NEUTRAL } from "../theme";
+import { DEFAULT_COLORS, NEUTRAL } from "../theme";
 import { maxOf } from "./numbers";
 
 /**
@@ -197,6 +197,80 @@ test("colors and sizes in a column reach the marks as written", () => {
   expect(first.radius).toBe(8);
   expect(rest.every((n) => n.color === "#4682b4")).toBe(true);
   expect(rest.every((n) => n.radius === CELL_RADIUS.max)).toBe(true);
+});
+
+test("a missing number is neither zero nor the least there is", () => {
+  const numbers = (...values: (number | null)[]): GraphDoc => ({
+    name: "gaps",
+    edges: {
+      name: "Edges",
+      columns: [
+        { name: "From", type: "text" },
+        { name: "To", type: "text" },
+        { name: "Weight", type: "number" },
+      ],
+      rows: values.map((v, i) => ({ From: `n${i}`, To: `n${(i + 1) % values.length}`, Weight: v })),
+    },
+    nodes: {
+      name: "Nodes",
+      columns: [
+        { name: "Id", type: "text" },
+        { name: "Score", type: "number" },
+      ],
+      rows: values.map((v, i) => ({ Id: `n${i}`, Score: v })),
+    },
+    nodeIdColumn: "Id",
+    mapping: { source: "From", target: "To", attrs: [] },
+    nodesDeclared: true,
+  });
+  const drawn = (...values: (number | null)[]) => {
+    const source = numbers(...values);
+    const graph = applyStyle(buildBaseGraph(source), source, {
+      ...DEFAULT_STYLE,
+      nodeColor: "column:Score",
+      nodeSize: "column:Score",
+      edgeWidth: "column:Weight",
+    });
+    const width = weightScale(graph.links);
+    return {
+      ranking: graph.ranking,
+      colors: graph.nodes.map((n) => markColor(n, graph.ranking, new Map(), DEFAULT_COLORS)),
+      sizes: graph.nodes.map((n) => n.radius),
+      widths: graph.links.map(width),
+    };
+  };
+  const plain = { size: 8, width: 1.4 };
+  const { sequential } = DEFAULT_COLORS;
+
+  const gap = drawn(50, 60, 70, null);
+  // The scale runs over the values there are, and the last node is off it.
+  expect(gap.ranking).toEqual({ min: 50, max: 70 });
+  expect(gap.colors[0]).toBe(sequential[0]);
+  expect(gap.colors[2]).toBe(sequential.at(-1));
+  expect(gap.colors[3]).toBe(NEUTRAL);
+  expect(gap.sizes[3]).toBe(plain.size);
+  expect(gap.widths[3]).toBe(plain.width);
+  expect(gap.sizes.slice(0, 3)).toEqual(drawn(50, 60, 70).sizes);
+  expect(gap.widths.slice(0, 3)).toEqual(drawn(50, 60, 70).widths);
+
+  // Below zero is less than zero, which is not the same as missing.
+  const signed = drawn(-10, 0, 10, null);
+  expect(signed.ranking).toEqual({ min: -10, max: 10 });
+  expect(signed.sizes[0]).toBeLessThan(signed.sizes[1]);
+  expect(signed.sizes[1]).toBeLessThan(signed.sizes[2]);
+  expect(signed.sizes[3]).toBe(plain.size);
+  const below = drawn(-3, -2, -1);
+  expect(below.sizes[0]).toBeLessThan(below.sizes[2]);
+
+  // The same width all round says nothing about the one that has none.
+  expect(drawn(4, 4, null).widths).toEqual([2, 2, plain.width]);
+
+  // Nothing at all to go by.
+  const empty = drawn(null, null, null);
+  expect(empty.ranking).toBeNull();
+  expect(empty.colors).toEqual([NEUTRAL, NEUTRAL, NEUTRAL]);
+  expect(empty.sizes).toEqual([plain.size, plain.size, plain.size]);
+  expect(empty.widths).toEqual([plain.width, plain.width, plain.width]);
 });
 
 test("edge colors and widths in a column reach the links as written", () => {

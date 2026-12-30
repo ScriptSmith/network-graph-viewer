@@ -14,7 +14,7 @@ import { incidenceOf } from "./graphIndex";
 import { findColumn, hasColumn } from "./doc";
 import { imageSource } from "./images";
 import { asNumber } from "./parse";
-import { extentOf, maxOf } from "./numbers";
+import { extentOf } from "./numbers";
 import { centralityValues, type CentralityKind } from "./metrics";
 import { NEUTRAL, nodeColor, parseColor, sequentialColor, type Palette } from "../theme";
 
@@ -214,7 +214,11 @@ export function applyStyle(base: BaseGraph, doc: GraphDoc, style: GraphStyle): G
     const values = colorCentrality
       ? getCentrality(colorCentrality)
       : numericAttr(base, doc, colorCol as string);
-    for (const node of nodes) node.value = values.get(node.id) ?? 0;
+    // A node the column says nothing about has no place on the ramp.
+    for (const node of nodes) {
+      node.value = values.get(node.id) ?? null;
+      if (node.value === null) node.color = NEUTRAL;
+    }
   }
   // Labels resolve against the node table alone: a display name is the node's
   // own, not something to project off whichever edge row got there first.
@@ -233,18 +237,18 @@ export function applyStyle(base: BaseGraph, doc: GraphDoc, style: GraphStyle): G
   // Node radius: sqrt scale of the chosen metric into [4.5, 22]. Pictures need
   // room to be recognized, so a graph carrying them starts larger and spans
   // further; the sizing still says the same thing, just at a readable scale.
-  const sized = imageCol !== null ? { floor: 8, span: 20, uniform: 13 } : null;
+  const { floor, span, uniform } =
+    imageCol !== null ? { floor: 8, span: 20, uniform: 13 } : { floor: 4.5, span: 17, uniform: 8 };
   if (sizeFromCells) {
     // Radii in pixels, so a node keeps the size it was given whatever the rest
     // of the graph does. A cell with no number in it takes the plain size.
     const cells = cellNumberAttr(base, doc, sizeCol as string);
-    const fallback = sized?.uniform ?? 8;
     for (const node of nodes) {
       const v = cells.get(node.id);
-      node.radius = v === undefined ? fallback : clamp(v, CELL_RADIUS);
+      node.radius = v === undefined ? uniform : clamp(v, CELL_RADIUS);
     }
   } else if (style.nodeSize === "metric:uniform") {
-    for (const node of nodes) node.radius = sized?.uniform ?? 8;
+    for (const node of nodes) node.radius = uniform;
   } else {
     const sizeCentrality = CENTRALITY_TOKENS[style.nodeSize];
     const sizeValues =
@@ -253,21 +257,24 @@ export function applyStyle(base: BaseGraph, doc: GraphDoc, style: GraphStyle): G
         : sizeCentrality && sizeCentrality !== "degree"
           ? getCentrality(sizeCentrality)
           : null;
-    const sizeMetric = (n: GraphNode): number => {
+    const sizeMetric = (n: GraphNode): number | null => {
       if (style.nodeSize === "metric:in") return n.inDegree;
       if (style.nodeSize === "metric:out") return n.outDegree;
-      if (sizeValues) return Math.max(0, sizeValues.get(n.id) ?? 0);
+      if (sizeValues) return sizeValues.get(n.id) ?? null;
       return n.degree;
     };
     // Measured once and kept: the metric can be a centrality lookup, and asking
     // for it again inside the loop would be a second pass over every node.
     const metrics = nodes.map(sizeMetric);
-    const maxMetric = maxOf(metrics, 1e-9);
-    const floor = sized?.floor ?? 4.5;
-    const span = sized?.span ?? 17;
+    const extent = extentOf(metrics.filter((v): v is number => v !== null));
+    // Sizes are read against zero, so twice the value looks like more of it,
+    // until there are values below zero to make room for.
+    const least = Math.min(0, extent?.min ?? 0);
+    const range = Math.max((extent?.max ?? 0) - least, 1e-9);
     const sizeCurve = curveFn(style.nodeSizeCurve ?? "sqrt");
     nodes.forEach((node, i) => {
-      node.radius = floor + span * sizeCurve(metrics[i] / maxMetric);
+      const v = metrics[i];
+      node.radius = v === null ? uniform : floor + span * sizeCurve((v - least) / range);
     });
   }
 
@@ -331,7 +338,9 @@ export function applyStyle(base: BaseGraph, doc: GraphDoc, style: GraphStyle): G
   // The chosen curve travels with the range, so everyone asking `markColor`
   // reads the ramp the same way. Left off entirely when unset, which is the
   // linear read the ramp has always had.
-  const extent = ranking ? extentOf(nodes.map((n) => n.value ?? 0)) : null;
+  const extent = ranking
+    ? extentOf(nodes.map((n) => n.value).filter((v): v is number => v !== null))
+    : null;
   const rankRange: Graph["ranking"] =
     extent === null
       ? null
@@ -463,15 +472,17 @@ export function weightScale(
   asPixels = false,
   curve: StyleCurve = "sqrt",
 ): (l: GraphLink) => number {
-  if (asPixels) return (l) => (l.weight === null ? 1.4 : clamp(l.weight, CELL_WIDTH));
+  // What an edge measures when no column has anything to say about it.
+  const plain = 1.4;
+  if (asPixels) return (l) => (l.weight === null ? plain : clamp(l.weight, CELL_WIDTH));
   const weights = links.map((l) => l.weight).filter((w): w is number => w !== null);
   const extent = extentOf(weights);
-  if (extent === null) return () => 1.4;
+  if (extent === null) return () => plain;
   const { min, max } = extent;
-  if (min === max) return () => 2;
   const shape = curveFn(curve);
   return (l) => {
-    if (l.weight === null) return 1;
+    if (l.weight === null) return plain;
+    if (min === max) return 2;
     const t = shape((l.weight - min) / (max - min));
     return 1 + t * 5;
   };

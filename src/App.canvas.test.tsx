@@ -16,6 +16,7 @@ import { duplicateColumn } from "./lib/bulk";
 import { addRow, deleteRows, setCell } from "./lib/edit";
 import { exportAs, parseText, readUrlSource, decodePayload, type ExportFormat } from "./lib/io";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
+import { NEUTRAL } from "./theme";
 import type { GraphNode } from "./types";
 
 const panels = vi.hoisted(() => ({ sidebar: null as unknown, table: null as unknown }));
@@ -437,4 +438,24 @@ test("selecting leaves the view as it is, whether or not that opens the panel", 
   await click(markOf("fay"));
   expect(onStage("fay").x).toBeCloseTo(300);
   expect(onStage("fay").k).toBeCloseTo(k);
+});
+
+test("a node with no value is drawn neutral, and the legend says what that means", async () => {
+  await open(csv());
+  const workspace = JSON.parse(await saved("workspace").text());
+  workspace.doc.nodes.columns.push({ name: "Score", type: "number" });
+  for (const row of workspace.doc.nodes.rows) row.Score = row.Id === "cat" ? null : 50;
+  workspace.doc.nodes.rows[0].Score = 70;
+  workspace.style.nodeColor = "column:Score";
+  await open(new File([JSON.stringify(workspace)], "scores.ngv.json"));
+
+  const legend = () => host.querySelector(".legend")?.textContent;
+  expect(legend()).toContain("Score 50 to 70");
+  expect(legend()).toContain("No value");
+  expect(markOf("cat").getAttribute("fill")).toBe(NEUTRAL);
+  expect(markOf("ben").getAttribute("fill")).not.toBe(NEUTRAL);
+
+  const row = workspace.doc.nodes.rows.findIndex((r: { Id: string }) => r.Id === "cat");
+  await go(() => table().onEditCell("nodes", row, "Score", 60));
+  expect(legend()).not.toContain("No value");
 });

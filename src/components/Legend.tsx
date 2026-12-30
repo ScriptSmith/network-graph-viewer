@@ -75,7 +75,11 @@ export function Legend({
   const slots = palette.categorical.length;
 
   const nodeEntries = useMemo<Entry[]>(() => {
-    if (graph.ranking || graph.groups.length === 0) return [];
+    if (graph.ranking) {
+      const unranked = graph.nodes.some((n) => n.value === null && n.color === NEUTRAL);
+      return unranked ? [{ name: "No value", color: NEUTRAL, value: null }] : [];
+    }
+    if (graph.groups.length === 0) return [];
     const entries: Entry[] = graph.groups.slice(0, slots).map((g) => ({
       name: g,
       color: colors.get(g) ?? NEUTRAL,

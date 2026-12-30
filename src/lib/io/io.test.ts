@@ -532,6 +532,68 @@ test("CSV quotes anything that would otherwise break a row", () => {
   expect(csv).toBe('a,b\n"say ""hi""","x,y"\n"line\nbreak",');
 });
 
+test("CSV quotes a carriage return, which ends a row as well as a newline does", () => {
+  const csv = toCsv(["a", "b"], [{ a: "one\rtwo", b: "x" }]);
+  expect(csv).toBe('a,b\n"one\rtwo",x');
+});
+
+/** Characters XML 1.0 has no way to write, even escaped, beside some that it does. */
+test("XML exports leave out the characters no XML file may hold", () => {
+  const awkward: GraphDoc = {
+    name: "bell\u0007",
+    nodes: {
+      name: "Nodes",
+      columns: [
+        { name: "Id", type: "text" },
+        { name: "no\u0000te", type: "text" },
+      ],
+      rows: [
+        { Id: "a\u000b" },
+        { Id: "b", "no\u0000te": "tab\tnew\nline \u001f\ud800\ufffe\u{1f600} é" },
+      ],
+    },
+    edges: {
+      name: "Edges",
+      columns: [
+        { name: "Source", type: "text" },
+        { name: "Target", type: "text" },
+      ],
+      rows: [{ Source: "a\u000b", Target: "b" }],
+    },
+    nodeIdColumn: "Id",
+    mapping: { source: "Source", target: "Target", attrs: [] },
+    nodesDeclared: true,
+  };
+  const graph = styled(awkward);
+  const texts = [
+    parseGexf(writeGexf({ doc: awkward, graph, style: DEFAULT_STYLE, colors: new Map() }), "x"),
+    parseGraphml(writeGraphml(awkward), "x"),
+  ];
+  for (const { doc: back } of texts) {
+    expect(back.nodes.rows).toEqual([
+      { Id: "a", note: null },
+      { Id: "b", note: "tab\tnew\nline \u{1f600} é" },
+    ]);
+    expect(back.edges.rows).toEqual([{ Source: "a", Target: "b" }]);
+  }
+});
+
+test("GEXF writes the edge weight once, however often it is saved", () => {
+  let current = doc;
+  for (let trip = 0; trip < 3; trip++) {
+    const text = writeGexf({
+      doc: current,
+      graph: styled(current),
+      style: { ...DEFAULT_STYLE, edgeWidth: "column:Meetings per month" },
+      colors: new Map(),
+    });
+    // Gephi reads the weight from the attribute it knows.
+    expect(text).toMatch(/<edge [^>]*weight="\d+"/);
+    current = parseGexf(text, "trip").doc;
+    expect(current.edges.columns.slice(2)).toEqual(doc.edges.columns.slice(2));
+  }
+});
+
 /**
  * A cell can have arrived from a spreadsheet somebody else wrote or from a
  * shared link anyone can write, and this file is going straight back into a

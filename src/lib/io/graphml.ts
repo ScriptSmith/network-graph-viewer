@@ -69,14 +69,18 @@ function readKeys(root: Element, scope: "node" | "edge", taken: Set<string>): Ma
   return keys;
 }
 
-/** Read an element's data into its row, as the strings the file holds. */
-function readData(element: Element, keys: Map<string, KeyDef>, row: Row): void {
+/**
+ * Read an element's data into its row, as the strings the file holds. Space
+ * around a value is most likely the file's indentation, except where we wrote it.
+ */
+function readData(element: Element, keys: Map<string, KeyDef>, row: Row, ours: boolean): void {
   for (const key of keys.values()) {
     if (key.default !== null) setCell(row, key.column.name, key.default);
   }
   for (const data of childrenNamed(element, "data")) {
     const key = keys.get(data.getAttribute("key") ?? "");
-    if (key) setCell(row, key.column.name, data.textContent?.trim() ?? "");
+    const text = data.textContent ?? "";
+    if (key) setCell(row, key.column.name, ours ? text : text.trim());
   }
 }
 
@@ -91,6 +95,7 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   const root = xml.documentElement;
   const graph = xml.querySelector("graph");
   if (!graph) throw new Error("That GraphML file has no <graph> element.");
+  const ours = childrenNamed(root, "desc")[0]?.textContent?.trim() === WRITTEN_BY;
 
   const nodeTaken = new Set<string>([DEFAULT_NODE_ID_COLUMN]);
   const edgeTaken = new Set<string>(["Source", "Target"]);
@@ -101,13 +106,12 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   const rawIds = elements.map((n) => (n.getAttribute("id") ?? "").trim());
   const nodeRows = elements.map((element) => {
     const row: Row = {};
-    readData(element, nodeKeys, row);
+    readData(element, nodeKeys, row, ours);
     return row;
   });
 
   // Use the label key as the node id when it is complete and unambiguous. In a
   // file of our own the ids already are what the nodes are called.
-  const ours = childrenNamed(root, "desc")[0]?.textContent?.trim() === WRITTEN_BY;
   const labelKey = ours
     ? undefined
     : LABEL_KEYS.map((wanted) =>
@@ -137,7 +141,7 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
     const target = nameOf.get((element.getAttribute("target") ?? "").trim());
     if (source === undefined || target === undefined) continue;
     const row: Row = { Source: source, Target: target };
-    readData(element, edgeKeys, row);
+    readData(element, edgeKeys, row, ours);
     edgeRows.push(row);
   }
 

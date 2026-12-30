@@ -142,7 +142,7 @@ function csvCell(value: unknown): string {
   // text. `-2+3` is a formula, and is not a number, so it still gets caught.
   const numeric = text.trim() !== "" && isFinite(Number(text));
   const safe = !numeric && FORMULA_LEAD.test(text) ? `'${text}` : text;
-  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 export function toCsv(columns: string[], rows: Record<string, unknown>[]): string {

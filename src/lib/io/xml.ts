@@ -233,6 +233,18 @@ export function uniqueName(taken: Set<string>, wanted: string): string {
   }
 }
 
+/**
+ * Everything outside what XML 1.0 allows: most control characters, the two
+ * noncharacters at the end of the first plane, and half of a surrogate pair.
+ * There is no escape for these, so one in a cell makes a file nothing can open.
+ */
+const NOT_XML = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
+
 export function serialize(doc: Document): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(doc)}`;
+  const body = new XMLSerializer()
+    .serializeToString(doc)
+    .replace(NOT_XML, "")
+    // Written bare, which the serializer does in text, it is read as a newline.
+    .replace(/\r/g, "&#xD;");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${body}`;
 }

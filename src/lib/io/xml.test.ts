@@ -6,10 +6,11 @@
  * says nothing about whether they open whole.
  */
 import { describe, expect, test } from "vitest";
-import type { Row } from "../../types";
-import { buildBaseGraph } from "../graph";
-import { parseGexf } from "./gexf";
-import { parseGraphml } from "./graphml";
+import { DEFAULT_STYLE, type Row } from "../../types";
+import { applyStyle, buildBaseGraph } from "../graph";
+import { parseGexf, writeGexf } from "./gexf";
+import { parseGraphml, writeGraphml } from "./graphml";
+import { CREATOR } from "./xml";
 
 const gexf = (body: string, attributes = "") =>
   parseGexf(
@@ -64,6 +65,24 @@ describe("a label that becomes the node id", () => {
       { Id: "Bob", "Original id": "n1", title: "Engineer" },
     ]);
     expect(pairs(doc.edges.rows)).toEqual([["Ann", "Bob"]]);
+  });
+
+  test("adds the id once, however often the file is saved, and by whichever program", () => {
+    const { doc } = gexf(`
+      <nodes><node id="ENSG0001" label="TP53"/><node id="ENSG0002" label="MDM2"/></nodes>
+      <edges><edge id="0" source="ENSG0001" target="ENSG0002"/></edges>`);
+    const graph = applyStyle(buildBaseGraph(doc), doc, DEFAULT_STYLE);
+    const ours = [
+      writeGexf({ doc, graph, style: DEFAULT_STYLE, colors: new Map() }),
+      writeGraphml(doc),
+    ];
+    // Another program keeps the graph and signs the file itself.
+    const theirs = ours.map((text) => text.replaceAll(CREATOR, "Gephi 0.10.1"));
+    for (const [i, text] of [...ours, ...theirs].entries()) {
+      const back = i % 2 === 0 ? parseGexf(text, "x") : parseGraphml(text, "x");
+      expect(back.doc.nodes).toEqual(doc.nodes);
+      expect(back.doc.edges).toEqual(doc.edges);
+    }
   });
 
   // Ids are trimmed when the graph is built, so these two would be one node.

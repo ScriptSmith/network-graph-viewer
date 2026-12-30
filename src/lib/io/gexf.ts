@@ -223,7 +223,8 @@ export function parseGexf(text: string, name: string): ImportedGraph {
     const target = nameOf.get((element.getAttribute("target") ?? "").trim());
     if (source === undefined || target === undefined) continue;
     const row: Row = { Source: source, Target: target };
-    edgeExtras.put(row, "Weight", numberOrText(element.getAttribute("weight")));
+    // In a file of our own the weight is a copy of a column that is also there.
+    if (!ours) edgeExtras.put(row, "Weight", numberOrText(element.getAttribute("weight")));
     edgeExtras.put(row, "Label", element.getAttribute("label"));
     edgeExtras.put(row, "Kind", element.getAttribute("kind"));
     const lifetime = lifetimeOf(element);
@@ -417,6 +418,8 @@ export function writeGexf({
     element.setAttribute("id", `e${i}`);
     element.setAttribute("source", source);
     element.setAttribute("target", target);
+    // Beside the column itself, because this is the one Gephi draws and lays
+    // out by. The reader knows our own files and doesn't take it for another.
     if (widthColumn !== null) {
       const weight = row[widthColumn];
       if (typeof weight === "number") element.setAttribute("weight", String(weight));

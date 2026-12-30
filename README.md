@@ -212,7 +212,7 @@ uv run pytest --nbmake examples/demo.ipynb
 - [SheetJS](https://sheetjs.com/) for Excel and CSV parsing
 - [hyparquet](https://github.com/hyparam/hyparquet) for Parquet, with [hyparquet-compressors](https://github.com/hyparam/hyparquet-compressors) for snappy, gzip, zstd and the rest
 - [DuckDB-Wasm](https://duckdb.org/docs/stable/clients/wasm/overview) for files too large to open whole. Its Parquet extension ships with the site, in `src/lib/source/extension/`, and is good only for the DuckDB version it was built for
-- [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) for the interface, both under the SIL Open Font License, in `src/fonts/`
+- [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) for the interface, both under the SIL Open Font License, in `src/fonts/`. Their license texts and DuckDB's are in `public/licenses/`, so they go out with the site
 - [anywidget](https://anywidget.dev/) for the Jupyter widget
 - [TanStack Table](https://tanstack.com/table) and [TanStack Virtual](https://tanstack.com/virtual) for the data grid
 - [quickjs-emscripten](https://github.com/justjake/quickjs-emscripten) for the script sandbox

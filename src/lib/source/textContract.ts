@@ -87,6 +87,10 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
   ["a column with nothing in it", "source,target,w\na,b,\nb,c,\n"],
   ["a byte order mark", "\ufeffsource,target\né,b\nb,é\n"],
   ["UTF-16", utf16("\ufeffsource,target\né,b\nb,é\n", true)],
+  [
+    "columns called what every object has",
+    "driver,constructor,toString,valueOf,toJSON,length\nham,merc,a,1,x,4\nver,bull,b,2,y,5\n",
+  ],
   ["UTF-16, the other way round", utf16("\ufeffsource,target\né,b\nb,é\n", false)],
   // The curly quotes and the euro are what set Excel's encoding apart from Latin-1.
   ["a CSV out of Excel", latin("source,target\nZo\xeb,\x93b\x94\n\x93b\x94,\x80\n")],

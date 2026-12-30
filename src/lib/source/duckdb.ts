@@ -590,15 +590,20 @@ function cellOf(value: unknown): CellValue {
  * Arrow's own row objects are proxies over the columnar buffers, and reading
  * one field goes through a getter per access. Copied out once here into plain
  * rows, which is what the whole app is built on.
+ *
+ * Read by the column's place rather than its name, since a row object has names
+ * of its own and hides a column called `constructor` behind one.
  */
-function rowsOf(result: { toArray(): unknown[] }): Row[] {
+function rowsOf(result: Awaited<ReturnType<AsyncDuckDBConnection["query"]>>): Row[] {
   const out: Row[] = [];
-  for (const record of result.toArray()) {
-    const row: Row = {};
-    for (const [key, value] of Object.entries(record as Record<string, unknown>)) {
-      row[key] = cellOf(value);
+  const names = result.schema.fields.map((field) => String(field.name));
+  for (const batch of result.batches) {
+    const columns = names.map((_, i) => batch.getChildAt(i));
+    for (let r = 0; r < batch.numRows; r++) {
+      const row: Row = {};
+      for (let i = 0; i < names.length; i++) row[names[i]] = cellOf(columns[i]?.get(r));
+      out.push(row);
     }
-    out.push(row);
   }
   return out;
 }

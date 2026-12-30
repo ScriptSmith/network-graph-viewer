@@ -529,6 +529,15 @@ test("a second large file has its card in front of the first one's", async () =>
   expect(card()).toMatchObject({ mode: "live", name: link });
 });
 
+test("a saved graph names the selection its rows came from", async () => {
+  await openSource();
+  const loaded = card().selection;
+  await go(() => card().onSelectionChange({ ...loaded, seeds: ["dan"], depth: 3 }));
+  expect((sidebar().exportInput() as WorkspaceInput).source?.selection).toBe(loaded);
+  await reopen(saved());
+  expect((sidebar().exportInput() as WorkspaceInput).source?.selection).toEqual(loaded);
+});
+
 test("more rows from a source leave the hover details that were picked", async () => {
   await openSource();
   await go(() => sidebar().onMappingChange({ attrs: ["Since"], nodeAttrs: [] }));

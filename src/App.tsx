@@ -2415,10 +2415,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       // Where this working set came from, when it came out of a source. The
       // rows travel too, so a shared link opens for anyone; this is what lets
       // whoever has the file go back for more of it.
+      // The recipe is the one these rows came by, which the card may have been
+      // changed from since.
       // A detached recipe still travels: the graph was carved from the source
       // whether or not its engine is currently attached.
       ...(src.live !== null
-        ? { source: { ref: src.live.ref, selection: src.live.selection } }
+        ? {
+            source: { ref: src.live.ref, selection: sourceSelection ?? src.live.selection },
+          }
         : src.detached !== null
           ? { source: src.detached }
           : {}),
@@ -2427,6 +2431,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     doc,
     src.live,
     src.detached,
+    sourceSelection,
     graph,
     style,
     palette,

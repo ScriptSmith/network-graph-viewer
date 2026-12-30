@@ -66,7 +66,11 @@ vi.mock("#duckdb", async () => {
     await engine.ready;
     return source.materialize(selection);
   };
-  return { duckdbSource: () => ({ ...source, materialize }) };
+  const schema: typeof source.schema = async () => {
+    await engine.ready;
+    return source.schema();
+  };
+  return { duckdbSource: () => ({ ...source, schema, materialize }) };
 });
 
 const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
@@ -501,6 +505,19 @@ test("a selection with nothing in it leaves the rows and what they came from", a
   expect(card().selection.seeds).toEqual(["ana"]);
   await redo();
   expect(card().selection).toBe(loaded);
+});
+
+test("a link is not said to be read in parts, since it is downloaded whole", async () => {
+  const card = () => host.querySelector(".empty-card")!.textContent;
+  expect(card()).toContain("open a CSV, Parquet or JSON file from a link");
+  expect(card()).not.toContain("however large");
+  let ready = () => {};
+  engine.ready = new Promise((done) => (ready = done));
+  await go(() => void sidebar().onOpenUrl("https://example.org/far.csv"));
+  expect(card()).toContain("A file from a link is downloaded first");
+  expect(card()).not.toContain("byte range");
+  await go(ready);
+  await until(() => card()!.includes("far.csv"));
 });
 
 describe("a link to JSON", () => {

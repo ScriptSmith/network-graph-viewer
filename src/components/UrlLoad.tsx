@@ -9,9 +9,8 @@ interface UrlLoadProps {
 }
 
 /**
- * A remote file by URL, opened through the query engine rather than fetched
- * whole: parquet and delimited text over http(s), read by ranged requests, so
- * a file of a hundred gigabytes costs its footer and the rows asked for.
+ * A file by its link: parquet and delimited text for the query engine, JSON for
+ * the app's own reader. Either way all of it is downloaded.
  * Whether the read works at all is the far server's call: it has to allow
  * cross-origin requests, and the error says so when it does not.
  */
@@ -29,7 +28,7 @@ export function UrlLoad({ onOpen, from = "", action = "Open", busy = false }: Ur
         onKeyDown={(e) => {
           if (e.key === "Enter" && url.trim() && !busy) onOpen(url.trim());
         }}
-        aria-label="URL of a remote CSV or parquet file"
+        aria-label="Link to a file"
       />
       <button
         type="button"

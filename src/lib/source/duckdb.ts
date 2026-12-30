@@ -101,10 +101,9 @@ async function start(): Promise<Engine> {
 }
 
 /**
- * A remote file, read over HTTP by byte range. The default bundle carries
- * httpfs, so a parquet footer costs one ranged request the way a local one
- * costs one slice; whether the server allows a cross-origin read is the
- * server's decision, and `remoteError` is what says so when it does not.
+ * A remote file, which the engine downloads whole and keeps in memory. Whether
+ * a cross-origin read is allowed is the server's decision, and `remoteError` is
+ * what says so when it is not.
  */
 export interface RemoteSource {
   url: string;
@@ -150,8 +149,8 @@ export function duckdbSource(
           await run(started, Sql.loadExtension(PARQUET_READER()));
         }
         // A dropped file is read by byte range through the browser's own
-        // reader, a URL by ranged HTTP requests: nothing copies the whole
-        // thing into the wasm heap either way.
+        // reader, so nothing copies the whole thing into the wasm heap. One
+        // behind a link does end up there.
         const duckdb = await import("@duckdb/duckdb-wasm");
         if (input instanceof File) {
           await started.db.registerFileHandle(

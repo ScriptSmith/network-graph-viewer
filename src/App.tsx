@@ -3004,10 +3004,10 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                   </div>
                 ) : src.opening ? (
                   <div className="empty-card">
-                    <h2 className="empty-title">Opening a large file</h2>
+                    <h2 className="empty-title">Opening the file</h2>
                     <p className="empty-tag">
-                      Starting the query engine; the file stays where it is and is read by byte
-                      range.
+                      Starting the query engine, which reads the file here in your browser. A file
+                      from a link is downloaded first.
                     </p>
                   </div>
                 ) : (
@@ -3092,7 +3092,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                     <p className="example-caption">Or load a GitHub gist:</p>
                     <GistLoad onLoad={(reference) => void handleGist(reference)} />
                     <p className="example-caption">
-                      Or open a remote CSV or parquet file, however large:
+                      Or open a CSV, Parquet or JSON file from a link:
                     </p>
                     <UrlLoad onOpen={(url) => void handleOpenUrl(url)} />
                   </div>

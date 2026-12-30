@@ -88,7 +88,7 @@ interface SidebarProps {
   onExportData: (format: ExportFormat) => void;
   onExportHtml: () => void;
   onGist: (reference: string) => void;
-  /** Open a remote CSV or parquet URL as a source, through the engine. */
+  /** Open a link: CSV and Parquet as a source, JSON as a document. */
   onOpenUrl: (url: string) => void;
   onGistSaved: (id: string) => void;
   gistId: string | null;
@@ -326,7 +326,7 @@ export function Sidebar({
                       <GistLoad onLoad={onGist} />
                     </div>
                     <div className="field">
-                      <span className="field-label">From a URL, as a source</span>
+                      <span className="field-label">From a link</span>
                       <UrlLoad onOpen={onOpenUrl} />
                     </div>
                   </div>
@@ -350,7 +350,7 @@ export function Sidebar({
                   <GistLoad onLoad={onGist} />
                 </div>
                 <div className="field">
-                  <span className="field-label">Or open a remote file by URL</span>
+                  <span className="field-label">Or open a file from a link</span>
                   <UrlLoad onOpen={onOpenUrl} />
                 </div>
               </>

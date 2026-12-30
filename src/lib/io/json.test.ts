@@ -318,6 +318,54 @@ test("Cytoscape elements can be one list, with or without the file around it", (
   }
 });
 
+test("Cytoscape elements can be two lists with no file around them", () => {
+  const { doc, positions, style } = parseJson(
+    JSON.stringify({
+      nodes: [
+        { data: { id: "a", name: "Ann" }, position: { x: 1, y: 2 } },
+        { data: { id: "b", name: "Bob" } },
+      ],
+      edges: [{ data: { id: "ab", source: "a", target: "b", weight: 2 } }],
+    }),
+    "elements.json",
+  );
+  expect(doc.nodes.rows).toEqual([
+    { id: "a", name: "Ann" },
+    { id: "b", name: "Bob" },
+  ]);
+  expect(doc.edges.rows).toEqual([{ source: "a", target: "b", id: "ab", weight: 2 }]);
+  expect(positions).toEqual(new Map([["a", { x: 1, y: 2 }]]));
+  expect(style).toEqual({ nodeLabel: "column:name" });
+});
+
+test("a node-link file with a data object on everything is still node-link", () => {
+  // React Flow keeps the ids and the ends beside `data`.
+  const { doc } = parseJson(
+    JSON.stringify({
+      nodes: [
+        { id: "1", position: { x: 0, y: 0 }, data: { label: "Ann" } },
+        { id: "2", position: { x: 9, y: 9 }, data: { label: "Bob" } },
+      ],
+      edges: [{ id: "e", source: "1", target: "2", data: { label: "met" } }],
+    }),
+    "flow.json",
+  );
+  expect(doc.nodes.rows.map((r) => [r.id, r.data])).toEqual([
+    ["1", '{"label":"Ann"}'],
+    ["2", '{"label":"Bob"}'],
+  ]);
+  expect(doc.edges.rows).toEqual([{ source: "1", target: "2", id: "e", data: '{"label":"met"}' }]);
+
+  // Whatever the ids are called.
+  const keyed = parseJson(
+    `{"nodes":[{"key":"a","data":{}},{"key":"b","data":{}}],
+      "edges":[{"from":"a","to":"b","data":{"n":1}}]}`,
+    "keyed.json",
+  );
+  expect(keyed.doc.nodes.rows.map((r) => r.key)).toEqual(["a", "b"]);
+  expect(keyed.doc.edges.rows.map((r) => [r.from, r.to])).toEqual([["a", "b"]]);
+});
+
 test("Cytoscape elements with no edges among them are still a network", () => {
   const { doc } = parseJson('{"elements":[{"data":{"id":"a"}},{"data":{"id":"b"}}]}', "x.json");
   expect(doc.nodes.rows).toEqual([{ id: "a" }, { id: "b" }]);

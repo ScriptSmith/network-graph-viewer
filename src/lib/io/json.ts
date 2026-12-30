@@ -363,20 +363,24 @@ interface CytoscapeElement {
 const isElement = (v: unknown): v is CytoscapeElement & Record<string, unknown> =>
   isRecord(v) && isRecord(v.data);
 
+const hasEnds = ({ data }: CytoscapeElement) =>
+  data.source !== undefined && data.target !== undefined;
+
 /**
  * Cytoscape's JSON, from the desktop program (`.cyjs`) and from Cytoscape.js.
  * An element's columns are under `data`, with the position and what is selected
- * beside it. The elements are in two lists or in one, and the one may be the
- * whole file, so without a name to go by it takes an edge to be sure of it.
+ * beside it. The elements are in two lists or in one, and either may be the
+ * whole file. One list with no name to go by takes an edge to be sure of it.
+ * Two are laid out as node-link is, so there the ids and the ends have to be in
+ * the `data`: React Flow has one too, with those beside it.
  */
 function cytoscapeOf(value: unknown): Cytoscape | null {
-  const elements = isRecord(value) ? value.elements : value;
+  const bare = isRecord(value) && Array.isArray(value.nodes) && Array.isArray(value.edges);
+  const elements = isRecord(value) && !bare ? value.elements : value;
   let nodes: unknown[] = [];
   let edges: unknown[] = [];
   if (Array.isArray(elements)) {
-    const isEdge = (e: unknown) =>
-      isElement(e) &&
-      (e.group === "edges" || (e.data.source !== undefined && e.data.target !== undefined));
+    const isEdge = (e: unknown) => isElement(e) && (e.group === "edges" || hasEnds(e));
     nodes = elements.filter((e) => !isEdge(e));
     edges = elements.filter(isEdge);
     if (edges.length === 0 && !isRecord(value)) return null;
@@ -386,6 +390,7 @@ function cytoscapeOf(value: unknown): Cytoscape | null {
   }
   if (nodes.length + edges.length === 0) return null;
   if (!nodes.every(isElement) || !edges.every(isElement)) return null;
+  if (bare && !(nodes.every((n) => n.id === undefined) && edges.every(hasEnds))) return null;
   return {
     graph: {
       nodes: nodes.map((n) => n.data),
@@ -431,10 +436,10 @@ function fromCytoscape(source: Cytoscape, name: string): ImportedGraph {
  */
 export function parseJson(text: string, name: string): ImportedGraph & { dataset?: Dataset } {
   const value = readJson(text, name);
-  const link = nodeLinkOf(value);
-  if (link !== null) return fromNodeLink(link, name);
   const cytoscape = cytoscapeOf(value);
   if (cytoscape !== null) return fromCytoscape(cytoscape, name);
+  const link = nodeLinkOf(value);
+  if (link !== null) return fromNodeLink(link, name);
 
   const dataset = toDataset(value, name);
   return { doc: buildDoc(name, dataset.tables[0]), dataset };

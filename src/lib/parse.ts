@@ -14,6 +14,7 @@ import { parseColor } from "../theme";
 import { imageSource, isRemoteSource } from "./images";
 import { isIdName, readColumn } from "./infer";
 import { PARQUET_EXTENSIONS, parseParquet } from "./parquet";
+import { layoutWithoutQuotes, quoteScanner } from "./quotes";
 
 export const SHEET_EXTENSIONS = [".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls", ".ods"];
 
@@ -239,6 +240,9 @@ function delimiterOf(text: string): string {
   return DELIMITERS[counts.indexOf(Math.max(...counts))];
 }
 
+/** Text as one quoted cell, whatever is in it. */
+const inQuotes = (text: string): string => `"${text.replaceAll('"', '""')}"`;
+
 /** Any character that separates cells, apart from a space. */
 const SEPARATOR = /[,\t;|]/;
 
@@ -260,7 +264,10 @@ function spacesToTabs(text: string): string | null {
     if (words === null) continue;
     if (lines.length === 0) width = words.length;
     if (words.length !== width) return null;
-    lines.push(words.join("\t"));
+    // A quote that nothing closes is part of its word, which SheetJS is told by
+    // putting the word in quotes.
+    const cells = words.map((word) => (/^"(?![^"]*"$)/.test(word) ? inQuotes(word) : word));
+    lines.push(cells.join("\t"));
   }
   return width > 1 && lines.length > 1 ? lines.join("\n") : null;
 }
@@ -381,6 +388,9 @@ function couldBeName(value: CellValue): boolean {
   return !/\d/.test(text) || /\p{L}/u.test(text.replace(DATE_WORDS, ""));
 }
 
+/** A character as it is written between the brackets of a regular expression. */
+const inClass = (character: string): string => character.replace(/[\]\\^-]/, "\\$&");
+
 /**
  * Text without the spaces some files have between a quoted cell and the
  * separators around it. SheetJS takes a quote for one only at the very start of
@@ -389,7 +399,7 @@ function couldBeName(value: CellValue): boolean {
  * is never closed, which would take the rest of the text into its cell.
  */
 function quotesOutermost(text: string, delimiter: string): string {
-  const ends = `${delimiter.replace(/[\]\\^-]/, "\\$&")}\r\n`;
+  const ends = `${inClass(delimiter)}\r\n`;
   if (!new RegExp(`(?:^|[${ends}]) +"|" +(?:[${ends}]|$)`).test(text)) return text;
   const quoted = `"[^"]*(?:""[^"]*)*"`;
   const cells = new RegExp(`(^|[${ends}])(?: *(${quoted}) *(?=[${ends}]|$))?`, "g");
@@ -492,12 +502,56 @@ export async function textLayout(opening: string): Promise<TextLayout> {
 }
 
 /**
+ * Text with every cell in quotes that begins with one it does not end with, so
+ * that they are read as part of it.
+ */
+function quotesAsText(text: string, delimiter: string): string {
+  const ends = `${inClass(delimiter)}\\r\\n`;
+  // Between tabs, a quoted cell with a tab in it is two cells after all.
+  const inside = `[^"\\r\\n${delimiter === "\t" ? delimiter : ""}]*`;
+  const whole = ` *"${inside}(?:""${inside})*" *(?=[${ends}]|$)`;
+  const cells = new RegExp(`(?<=^|[${ends}])(?:(${whole})| *"[^${ends}]*)`, "g");
+  return text.replace(cells, (cell, closed?: string) => closed ?? inQuotes(cell));
+}
+
+/** How a file would be laid out if its quotes were part of its cells. */
+export async function layoutAsText(opening: string): Promise<TextLayout> {
+  // A quote left open hides what comes after it, which can be every separator.
+  const { delimiter } = await textLayout(opening.replaceAll('"', ""));
+  return textLayout(quotesAsText(opening, delimiter));
+}
+
+/** As much of a text as shows how it is laid out. */
+const OPENING = 1 << 16;
+
+/** Text whose quotes all hold a cell together, once the others are part of theirs. */
+async function withQuotesSettled(text: string, name: string): Promise<string> {
+  if (!text.includes('"')) return text;
+  const end = text.length > OPENING ? text.lastIndexOf("\n", OPENING) + 1 : 0;
+  const opening = text.slice(0, end || undefined);
+  const layout = await textLayout(opening);
+  if (layout.spaced) return text;
+  const plain = await layoutWithoutQuotes(
+    name,
+    layout,
+    () => layoutAsText(opening),
+    (rows) => {
+      const scanner = quoteScanner(rows);
+      scanner.push(text);
+      return scanner.end();
+    },
+  );
+  return plain === null ? text : quotesAsText(text, plain.delimiter);
+}
+
+/**
  * Parse text pasted from a spreadsheet into the same Dataset shape as an
  * uploaded file. Excel and Google Sheets put copied cells on the clipboard
  * as tab-separated text, and a CSV or a plain edge list reads the same way.
  */
 export async function parsePastedText(text: string, name = "Pasted data"): Promise<Dataset> {
-  const { cells: grid, names, hasHeader, delimiter } = await readGrid(text);
+  const settled = await withQuotesSettled(text, name);
+  const { cells: grid, names, hasHeader, delimiter } = await readGrid(settled);
   const rows: Row[] = [];
   for (const cells of hasHeader ? grid.slice(1) : grid) {
     if (cells.every((v) => v === null || v === "")) continue;

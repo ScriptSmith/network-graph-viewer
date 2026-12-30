@@ -358,6 +358,107 @@ describe("plain edge lists", () => {
   );
 });
 
+describe("a quote that opens a cell and is never closed", () => {
+  const cells = async (text: string, name?: string) => (await open(text, name)).rows;
+  /** 300 rows, but for the ones that are given. */
+  const list = (given: Record<number, string>) =>
+    ["from,to,size", ...Array.from({ length: 300 }, (_, i) => given[i] ?? `a${i},b${i},x`)].join(
+      "\n",
+    );
+
+  test("is part of its cell in a file with no cells in quotes", async () => {
+    const read = await cells(list({ 100: 'a,b,"5 inch pipe' }));
+    expect(read).toHaveLength(300);
+    expect(read[100]).toEqual(["a", "b", '"5 inch pipe']);
+    // The next quote of any kind used to be taken for the one that closes it.
+    for (const next of ['c,d,6"', 'c,d,5" pipe', 'c,d,"6 inch pipe', 'c,d,the "best" pipe']) {
+      const both = await cells(list({ 100: 'a,b,"5 inch pipe', 200: next }));
+      expect(both).toHaveLength(300);
+      expect(both[200]).toEqual(next.split(","));
+    }
+    const sizes = [
+      ['"5 inch', '"6 inch'],
+      ['"5 inch', '6" x'],
+    ];
+    expect(await cells(["from,to", ...sizes, "a,b"].join("\n"))).toEqual([...sizes, ["a", "b"]]);
+    // Rows need not be as long as the header, nor the header be without quotes.
+    const { doc, rows } = await open('"from, or by","to","w\na,"b\nc,d,1\n');
+    const names = (of: typeof doc) => of.edges.columns.map((column) => column.name);
+    expect(names(doc)).toEqual(["from, or by", "to", '"w']);
+    expect(names((await open('"from,to\na,b\nc,d\n')).doc)).toEqual(['"from', "to"]);
+    expect(rows).toEqual([
+      ["a", '"b', null],
+      ["c", "d", 1],
+    ]);
+  });
+
+  test.each([
+    ["before it", { 7: '"Smith, John",b,x' }],
+    ["after it", { 200: '"Smith, John",b,x' }],
+    ["after it, over two lines", { 200: 'c,d,"x\ny"' }],
+  ])("is pointed out by its line when there is a cell in quotes %s", async (_where, quoted) => {
+    const text = list({ 100: 'a,b,"5 inch pipe', ...quoted });
+    const said = 'Line 102 of "edges.csv" opens a quote that is never closed.';
+    await expect(open(text)).rejects.toThrow(said);
+    await expect(open(text.replaceAll("\n", "\r\n"))).rejects.toThrow(said);
+    await expect(open(`# from\n# somewhere\n${text}`)).rejects.toThrow("Line 104 of");
+  });
+
+  test("survives a paste, and so does an inch mark anywhere else", async () => {
+    const paste = (rows: string[][]) =>
+      cells(rows.map((row) => row.join("\t")).join("\r\n"), "Pasted data");
+    const rows = [
+      ["ann", '5" pipe'],
+      ['"5 inch pipe', "bob"],
+      ['"5 inch pipe', '"6 inch pipe'],
+      // Closed, it would seem, if a tab could be part of a cell.
+      ["bob", '6"'],
+      ['"', '""quoted"" twice'],
+      ['"5 inch', '6"'],
+      ["cat", "ann"],
+    ];
+    expect(await paste([["from", "to"], ...rows])).toEqual(rows);
+    for (const row of rows) expect(await paste([["from", "to"], row, row])).toEqual([row, row]);
+    // With no header, the first quote can hide every tab there is.
+    const bare = [['"5 inch pipe', 1], ...rows.slice(1)];
+    expect(await paste(bare.map((row) => row.map(String)))).toEqual(
+      bare.map(([size, to]) => [size, String(to)]),
+    );
+  });
+
+  test("is told from the quotes round a copied cell with a line break in it", async () => {
+    const copied = 'from\tto\r\nann\t"bob\nsmith"\r\n"5"" pipe\n\n6"" pipe"\tcat\r\n';
+    const rows = [
+      ["ann", "bob\nsmith"],
+      ['5" pipe\n\n6" pipe', "cat"],
+    ];
+    expect(await cells(copied, "Pasted data")).toEqual(rows);
+    expect(await cells('from,to\n"Smith, Ann\nLee",bob\n')).toEqual([["Smith, Ann\nLee", "bob"]]);
+    // Addresses, which have a comma on the last line, and here and there more.
+    expect(
+      await cells('id,to\n1,"12 Main St\nSpringfield, IL"\n2,"3 High St\n\nUnit 4, X"'),
+    ).toEqual([
+      [1, "12 Main St\nSpringfield, IL"],
+      [2, "3 High St\n\nUnit 4, X"],
+    ]);
+    // What people write in quotes: the last three are one inside, and the end.
+    const speech = 'who,said\nann,"""Yes,"""\nbob,"He said ""no,""\n""but,"""\ncat,"\n"\n';
+    expect(await cells(speech)).toEqual([
+      ["ann", '"Yes,"'],
+      ["bob", 'He said "no,"\n"but,"'],
+      ["cat", "\n"],
+    ]);
+  });
+
+  test("is part of its word in a list separated by spaces", async () => {
+    expect(await cells('a "5\nb "c d"\n"e f\n')).toEqual([
+      ["a", '"5'],
+      ["b", "c d"],
+      ['"e', "f"],
+    ]);
+  });
+});
+
 describe("spaces around a quoted cell", () => {
   const read = async (text: string) =>
     (await parseFile(new File([text], "x.csv"))).tables[0].rows.map((row) => Object.values(row));

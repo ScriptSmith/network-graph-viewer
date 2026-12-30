@@ -111,14 +111,18 @@ export function forceAtlas2(
   let linkWeights = new Float64Array(0);
 
   const weighLinks = (): void => {
-    linkWeights = new Float64Array(links.length);
+    linkWeights = new Float64Array(links.length).fill(1);
+    if (!weightColumn) return;
+    let lightest = Infinity;
     for (let i = 0; i < links.length; i++) {
-      let weight = 1;
-      if (weightColumn) {
-        // A picture rather than a measure: a link whose rows carry no usable
-        // number is still drawn, so it pulls like any other.
-        weight = Math.max(0, mergedWeight(links[i].rows, weightColumn, "mean") ?? 1);
-      }
+      linkWeights[i] = mergedWeight(links[i].rows, weightColumn, "mean");
+      if (linkWeights[i] < lightest) lightest = linkWeights[i];
+    }
+    // A picture rather than a measure: a link with no usable weight is still
+    // drawn, so it gets one, and the lightest there is claims the least for it.
+    const missing = lightest === Infinity ? 1 : lightest;
+    for (let i = 0; i < links.length; i++) {
+      const weight = isNaN(linkWeights[i]) ? missing : linkWeights[i];
       linkWeights[i] = weight ** params.edgeWeightInfluence;
     }
   };

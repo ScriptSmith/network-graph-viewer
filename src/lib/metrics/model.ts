@@ -66,9 +66,8 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
     if (s === undefined || t === undefined) continue;
     source[kept] = s;
     target[kept] = t;
-    const merged =
+    weight[kept] =
       column === null ? 1 : mergedWeight(link.rows, column, weights?.weightMerge ?? "mean");
-    weight[kept] = merged !== null && isFinite(merged) && merged >= 0 ? merged : NaN;
     kept++;
   }
 
@@ -80,8 +79,11 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
   };
 }
 
-/** The one number a column gives for several rows, or null if none holds one. */
-export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): number | null {
+/**
+ * The one weight a column gives for several rows. NaN when that is no usable
+ * weight: no row holds a number, or they come to a negative or infinite one.
+ */
+export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): number {
   let sum = 0;
   let max = -Infinity;
   let seen = 0;
@@ -92,9 +94,9 @@ export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): n
     if (v > max) max = v;
     seen++;
   }
-  if (seen === 0) return null;
-  if (merge === "sum") return sum;
-  return merge === "max" ? max : sum / seen;
+  if (seen === 0) return NaN;
+  const merged = merge === "sum" ? sum : merge === "max" ? max : sum / seen;
+  return isFinite(merged) && merged >= 0 ? merged : NaN;
 }
 
 /**

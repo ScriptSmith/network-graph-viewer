@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { forceSimulation } from "d3-force";
-import type { BaseGraph, GraphLink, GraphNode } from "../../types";
+import type { BaseGraph, CellValue, GraphLink, GraphNode } from "../../types";
 import { circlePackLayout } from "./circlepack";
 import { forceAtlas2 } from "./forceatlas2";
 import { labelNoverlap, noverlap, noverlapPass } from "./noverlap";
@@ -158,6 +158,43 @@ test("ForceAtlas2 stays finite on a hub-heavy graph", () => {
   let move = 0;
   for (const n of nodes) move = Math.max(move, Math.hypot(n.vx ?? 0, n.vy ?? 0));
   expect(move).toBeLessThan(extent / 100);
+});
+
+/** Where ForceAtlas2 puts a ring of nodes whose edges hold these weights. */
+function ringOf(...weights: CellValue[][]): [number, number][] {
+  const nodes = weights.map((_, i) => {
+    const n = node(`n${i}`);
+    n.degree = 2;
+    return n;
+  });
+  const links: GraphLink[] = weights.map((cells, i) => ({
+    source: nodes[i],
+    target: nodes[(i + 1) % nodes.length],
+    rows: cells.map((Amount) => ({ Amount })),
+    weight: null,
+    colorValue: null,
+    color: null,
+    width: null,
+    curve: false,
+  }));
+  const sim = forceSimulation<GraphNode, GraphLink>(nodes).velocityDecay(0.45).stop();
+  const params = forceAtlas2Params(defaultParams("forceatlas2"));
+  sim.force("fa2", forceAtlas2(links, params, "Amount"));
+  sim.tick(100);
+  return nodes.map((n) => [n.x ?? 0, n.y ?? 0]);
+}
+
+test("a ForceAtlas2 edge with no usable weight pulls like the lightest one", () => {
+  const lightest = ringOf([0.9], [0.2], [0.2], [0.5]);
+  expect(ringOf([0.9], [0.2], [null], [0.5])).toEqual(lightest);
+  expect(ringOf([0.9], [0.2], [-3], [0.5])).toEqual(lightest);
+  expect(ringOf([0.9], [0.2], ["n/a"], [0.5])).toEqual(lightest);
+  expect(ringOf([0.9], [0.2], [1], [0.5])).not.toEqual(lightest);
+
+  // With nothing to go by, every edge pulls the same.
+  expect(ringOf([null], [-1], [""], [null])).toEqual(ringOf([1], [1], [1], [1]));
+  // Repeated rows average, whatever the measures do with them.
+  expect(ringOf([0.2, 0.6], [0.9], [0.3], [null, 0.5])).toEqual(ringOf([0.4], [0.9], [0.3], [0.5]));
 });
 
 test("noverlap leaves an already-clear layout alone", () => {

@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { extractGistId, fetchGist, gistFileText, saveGist } from "./gist";
+import { extractGistId, fetchGist, gistFileText, saveGist, type Gist } from "./gist";
+import { chooseGistFile } from "./index";
 
 const ID = "aa11bb22cc33dd44ee55ff66aa77bb88";
 const RAW = `https://gist.githubusercontent.com/someone/${ID}/raw/abc/edges.csv`;
@@ -123,4 +124,76 @@ test("a user whose name is a number is not taken for a gist", () => {
   // On the main site a name and a number is a repository.
   expect(extractGistId("https://github.com/someone/2048")).toBeNull();
   expect(extractGistId("https://github.com/1000")).toBeNull();
+});
+
+/** A gist whose files are given as GitHub sends them: `whole` is what raw_url has. */
+function gistOf(files: { name: string; sent: string; whole?: string | null }[]): Gist {
+  return {
+    id: ID,
+    description: "",
+    htmlUrl: "",
+    files: files.map(({ name, sent, whole }) => ({
+      name,
+      content: sent,
+      rawUrl: whole === undefined ? undefined : `https://raw/${name}`,
+    })),
+  };
+}
+
+function raws(gist: Gist, whole: Record<string, string>): Call[] {
+  return github(({ url }) => {
+    const file = gist.files.find((f) => f.rawUrl === url);
+    const text = file && whole[file.name];
+    return text === undefined ? new Response("no", { status: 500 }) : new Response(text);
+  });
+}
+
+const GRAPHML = '<?xml version="1.0"?>\n<graphml><graph edgedefault="directed"/></graphml>';
+const long = `a,b\n${"1,2\n".repeat(1000)}`;
+
+test("a file GitHub sent without its text is read before it is passed over", async () => {
+  // GitHub sends about a megabyte for a whole gist, and what comes after that
+  // arrives empty and marked truncated, however short it is.
+  const gist = gistOf([
+    { name: "a-data.csv", sent: long, whole: null },
+    { name: "b-more.csv", sent: "", whole: null },
+    { name: "network.xml", sent: "", whole: null },
+    { name: "zebra.xml", sent: "", whole: null },
+  ]);
+  const calls = raws(gist, { "a-data.csv": long, "network.xml": GRAPHML, "zebra.xml": GRAPHML });
+  expect(await chooseGistFile(gist, null)).toEqual({ name: "network.xml", text: GRAPHML });
+  // Asked for once, and for nothing the choice did not turn on.
+  expect(calls.map((c) => c.url)).toEqual(["https://raw/network.xml"]);
+});
+
+test("a file cut off before its first tag is read before it is passed over", async () => {
+  const gist = gistOf([
+    { name: "a-data.csv", sent: "a,b\n1,2" },
+    { name: "network.xml", sent: GRAPHML.slice(0, 25), whole: null },
+  ]);
+  raws(gist, { "network.xml": GRAPHML });
+  expect(await chooseGistFile(gist, null)).toEqual({ name: "network.xml", text: GRAPHML });
+});
+
+test("a file that cannot be read does not keep the others from opening", async () => {
+  const gist = gistOf([
+    { name: "a-data.csv", sent: "a,b\n1,2" },
+    { name: "broken.xml", sent: "", whole: null },
+    { name: "network.xml", sent: "", whole: null },
+  ]);
+  raws(gist, { "network.xml": GRAPHML });
+  expect((await chooseGistFile(gist, null)).name).toBe("network.xml");
+  raws(gist, {});
+  expect(await chooseGistFile(gist, null)).toEqual({ name: "a-data.csv", text: "a,b\n1,2" });
+});
+
+test("a file named by the link is the only one read, and one nobody has is no name", async () => {
+  const gist = gistOf([
+    { name: "a.xml", sent: "", whole: null },
+    { name: "b.csv", sent: "", whole: null },
+  ]);
+  const calls = raws(gist, { "a.xml": GRAPHML, "b.csv": "a,b\n1,2" });
+  expect(await chooseGistFile(gist, "b-csv")).toEqual({ name: "b.csv", text: "a,b\n1,2" });
+  expect(calls.map((c) => c.url)).toEqual(["https://raw/b.csv"]);
+  expect((await chooseGistFile(gist, "c-csv")).name).toBe("a.xml");
 });

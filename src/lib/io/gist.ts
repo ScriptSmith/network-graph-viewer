@@ -13,9 +13,9 @@ const TOKEN_KEY = "ngv.gist.token";
 
 export interface GistFile {
   name: string;
-  /** Only the start of a long file; `gistFileText` has the whole of it. */
+  /** The start of a long file, and none of one after it; `gistFileText` has it all. */
   content: string;
-  /** Where the rest of a long file is. */
+  /** Where the whole of it is, when `content` is not. */
   rawUrl?: string;
 }
 
@@ -156,10 +156,10 @@ export async function fetchGist(id: string, token = readToken()): Promise<Gist> 
 }
 
 /**
- * The whole text of a file. The API sends the first megabyte and says where the
- * rest is, which is another host, so the token stays out of the request. Asked
- * for one file at a time, because the raw host does not serve every size and a
- * file nobody is opening should not fail the one they are.
+ * The whole text of a file. The API sends about a megabyte for a gist and says
+ * where the rest is, which is another host, so the token stays out of the
+ * request. Asked for one file at a time, because the raw host does not serve
+ * every size and a file nobody is opening should not fail the one they are.
  */
 export async function gistFileText(file: GistFile): Promise<string> {
   if (file.rawUrl === undefined) return file.content;

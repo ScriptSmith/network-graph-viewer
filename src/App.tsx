@@ -31,17 +31,15 @@ import type { EdgeSelection } from "./lib/source";
 import { useSource } from "./useSource";
 import { DetachedSourceCard, SourceCard } from "./components/SourceCard";
 import {
+  chooseGistFile,
   decodePayload,
-  detectFormat,
   downloadText,
   exportAs,
   exportHtml,
   extractGistFileHint,
   extractGistId,
   fetchGist,
-  gistFileText,
   gistLink,
-  matchesFileHint,
   parseText,
   parseWorkspace,
   readUrlSource,
@@ -1509,13 +1507,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       setError(null);
       try {
         const gist = await fetchGist(id);
-        const hint = extractGistFileHint(reference);
-        const hinted = hint ? gist.files.find((f) => matchesFileHint(f.name, hint)) : undefined;
-        const file =
-          hinted ??
-          gist.files.find((f) => detectFormat(f.name, f.content) !== "delimited") ??
-          gist.files[0];
-        const imported = await parseText(await gistFileText(file), file.name);
+        const file = await chooseGistFile(gist, extractGistFileHint(reference));
+        const imported = await parseText(file.text, file.name);
         if (imported.dataset) adoptDataset(imported.dataset);
         else adoptImported(imported);
         if (gist.tokenRefused) {

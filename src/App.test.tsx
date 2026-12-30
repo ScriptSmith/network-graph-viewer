@@ -80,13 +80,13 @@ function hostPage() {
   };
 }
 
-/** GitHub's answer for a gist holding one small edge list. */
-function gistResponse(file: Record<string, unknown> = {}): Response {
+/** GitHub's answer for a gist, holding one small edge list unless told otherwise. */
+function gistResponse(file: Record<string, unknown> = {}, files?: object): Response {
   return Response.json({
     id: GIST,
     description: "",
     html_url: `https://gist.github.com/someone/${GIST}`,
-    files: {
+    files: files ?? {
       "edges.csv": { filename: "edges.csv", content: "Source,Target\nana,ben\n", ...file },
     },
   });
@@ -225,4 +225,25 @@ test("a message that is not a command is left alone", async () => {
   await openAt("/?kiosk=display");
   await host.post({ type: "error", message: "an echo" }, { type: "format-disk" }, { ngv: 2 });
   expect(host.errors()).toEqual([]);
+});
+
+test("a graph past the first megabyte of a gist is still the file that opens", async () => {
+  const graphml =
+    '<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><graph edgedefault="directed">' +
+    '<node id="cleo"/><node id="dev"/><edge source="cleo" target="dev"/></graph></graphml>';
+  const files = {
+    "a-data.csv": { filename: "a-data.csv", content: "Source,Target\nana,ben\n" },
+    "network.xml": {
+      filename: "network.xml",
+      content: "",
+      truncated: true,
+      raw_url: "https://raw/network.xml",
+    },
+  };
+  vi.stubGlobal("fetch", async (url: string) =>
+    url === "https://raw/network.xml" ? new Response(graphml) : gistResponse({}, files),
+  );
+  const el = await openAt(`/?gist=${GIST}`);
+  await vi.waitFor(() => expect(el.textContent).toMatch(/cleo|ana/));
+  expect(el.textContent).toContain("cleo");
 });

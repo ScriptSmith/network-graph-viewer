@@ -1,6 +1,14 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { VisibilityState } from "@tanstack/react-table";
-import type { CellValue, ColumnFilter, ColumnType, GraphDoc, GraphSelection, Row } from "../types";
+import type {
+  CellValue,
+  Column,
+  ColumnFilter,
+  ColumnType,
+  GraphDoc,
+  GraphSelection,
+  Row,
+} from "../types";
 import { deleteRows, type EditTarget } from "../lib/edit";
 import { addColumn, reorderColumns, structuralColumns } from "../lib/bulk";
 import { cellToId } from "../lib/cells";
@@ -65,6 +73,18 @@ const AGGREGATIONS: { id: Aggregation; name: string }[] = [
   { id: "max", name: "Maximum" },
 ];
 
+/**
+ * The column renamed between two states of a table, if that is all that
+ * happened to its columns: one other object, in the same place.
+ */
+function renameBetween(before: Column[], after: Column[]): { from: string; to: string } | null {
+  if (before === after || before.length !== after.length) return null;
+  const at = before.findIndex((c, i) => c !== after[i]);
+  if (at === -1 || before.some((c, i) => i !== at && c !== after[i])) return null;
+  const [from, to] = [before[at].name, after[at].name];
+  return from === to ? null : { from, to };
+}
+
 export function TableDrawer({
   doc,
   target,
@@ -95,6 +115,23 @@ export function TableDrawer({
     nodes: {},
     edges: {},
   });
+  // A rename changes what this panel's own controls point at, whether it was
+  // made here or an undo took one back.
+  const [columns, setColumns] = useState({ nodes: doc.nodes.columns, edges: doc.edges.columns });
+  if (columns.nodes !== doc.nodes.columns || columns.edges !== doc.edges.columns) {
+    setColumns({ nodes: doc.nodes.columns, edges: doc.edges.columns });
+    for (const id of ["nodes", "edges"] as const) {
+      const renamed = renameBetween(columns[id], doc[id].columns);
+      if (renamed === null) continue;
+      const { from, to } = renamed;
+      if (id === target && groupBy === from) setGroupBy(to);
+      if (from in visibility[id]) {
+        const next = { ...visibility[id], [to]: visibility[id][from] };
+        delete next[from];
+        setVisibility({ ...visibility, [id]: next });
+      }
+    }
+  }
   // The bar's three menus. They are laid out against the viewport rather than
   // against their buttons, because the bar wraps: at a narrow width the last
   // button can end up at the left edge, where a menu hung off its right would
@@ -288,21 +325,10 @@ export function TableDrawer({
   };
 
   /**
-   * A rename or a delete changes what the panel's own controls are pointing at,
-   * as well as what the shell's do. The shell repairs the style and the filter
-   * chain; the grouping and the hidden columns are this panel's to repair.
+   * A delete too changes what the panel's own controls are pointing at, as well
+   * as what the shell's do. The shell repairs the style and the filter chain;
+   * the grouping and the hidden columns are this panel's to repair.
    */
-  const renameColumn = (from: string, to: string) => {
-    onRenameColumn(target, from, to);
-    setGroupBy((current) => (current === from ? to : current));
-    setVisibility((v) => {
-      if (!(from in v[target])) return v;
-      const next = { ...v[target], [to]: v[target][from] };
-      delete next[from];
-      return { ...v, [target]: next };
-    });
-  };
-
   const deleteColumn = (name: string) => {
     onDeleteColumn(target, name);
     setGroupBy((current) => (current === name ? "" : current));
@@ -639,7 +665,7 @@ export function TableDrawer({
         structuralColumns={structural}
         nodeIdColumn={target === "nodes" ? doc.nodeIdColumn : null}
         onBulkEdit={onBulkEdit}
-        onRenameColumn={renameColumn}
+        onRenameColumn={(from, to) => onRenameColumn(target, from, to)}
         onDeleteColumn={deleteColumn}
       />
     </section>

@@ -79,9 +79,9 @@ export function extractGistFileHint(input: string): string | null {
   return hash.slice(5);
 }
 
-/** Does a hinted fragment name this file? GitHub slugifies dots to dashes. */
+/** Does a hinted fragment name this file? GitHub turns all but letters, digits and `_` to dashes. */
 export function matchesFileHint(fileName: string, hint: string): boolean {
-  return fileName.toLowerCase().replace(/[^a-z0-9]+/g, "-") === hint.toLowerCase();
+  return fileName.toLowerCase().replace(/[^a-z0-9_]+/g, "-") === hint.toLowerCase();
 }
 
 function authHeaders(token: string | null): HeadersInit {

@@ -526,6 +526,8 @@ test("a file fragment picks a file out of a multi-file gist", () => {
   expect(extractGistFileHint("https://gist.github.com/a/b")).toBeNull();
   expect(matchesFileHint("my data.csv", "my-data-csv")).toBe(true);
   expect(matchesFileHint("other.csv", "my-data-csv")).toBe(false);
+  // GitHub leaves an underscore as it is.
+  expect(matchesFileHint("edge_list.csv", "edge_list-csv")).toBe(true);
 });
 
 test("CSV quotes anything that would otherwise break a row", () => {

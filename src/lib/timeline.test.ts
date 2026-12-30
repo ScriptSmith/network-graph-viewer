@@ -49,3 +49,37 @@ test("structural columns never become a timeline", () => {
   const doc = docWith([], [{}]);
   expect(timeColumns(doc)).toEqual([]);
 });
+
+test("text that is only numbers is not offered, whatever the numbers are", () => {
+  // Ids and codes, more often than not, and numbers have a column type of
+  // their own for the years among them.
+  const doc = docWith(
+    [
+      { name: "Original id", type: "text" },
+      { name: "Year", type: "text" },
+      { name: "When", type: "text" },
+    ],
+    [
+      { "Original id": "0", Year: "2001", When: "2001-05-01" },
+      { "Original id": "12345678901234567890", Year: "2005", When: "2005" },
+    ],
+  );
+  expect(timeColumns(doc)).toEqual([{ table: "edges", column: "When", dates: true }]);
+});
+
+test("text treated as time is labelled with dates only when it holds some", () => {
+  const doc = docWith(
+    [
+      { name: "Year", type: "text", role: "time" },
+      { name: "When", type: "text", role: "time" },
+    ],
+    [
+      { Year: "2001", When: "2001-05-01" },
+      { Year: "2005", When: "2005-05-01" },
+    ],
+  );
+  expect(timeColumns(doc)).toEqual([
+    { table: "edges", column: "Year", dates: false },
+    { table: "edges", column: "When", dates: true },
+  ]);
+});

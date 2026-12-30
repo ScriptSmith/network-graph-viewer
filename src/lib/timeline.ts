@@ -1,5 +1,5 @@
-import type { GraphDoc, Row } from "../types";
-import { asTime } from "./parse";
+import type { CellValue, GraphDoc, Row } from "../types";
+import { asNumber, asTime } from "./parse";
 
 /**
  * What the timeline strip can run along: number columns as they are, and
@@ -16,6 +16,11 @@ export interface TimeColumnOption {
 
 const SAMPLE = 50;
 
+/** A date written out. "2001" is a number, and as often an id as a year. */
+function isDate(v: CellValue): boolean {
+  return asNumber(v) === null && asTime(v) !== null;
+}
+
 function textReadsAsDates(rows: Row[], column: string): boolean {
   let seen = 0;
   let parsed = 0;
@@ -24,7 +29,7 @@ function textReadsAsDates(rows: Row[], column: string): boolean {
     if (v === null || v === undefined || v === "") continue;
     if (typeof v !== "string") return false;
     seen++;
-    if (asTime(v) !== null) parsed++;
+    if (isDate(v)) parsed++;
     if (seen >= SAMPLE) break;
   }
   return seen > 0 && parsed * 2 >= seen;
@@ -65,7 +70,8 @@ export function timeColumns(doc: GraphDoc): TimeColumnOption[] {
       // work: "Treat as time" in the column menu overrides the census.
       if (column.role !== undefined) {
         if (column.role === "time") {
-          out.push({ table, column: column.name, dates: column.type === "text" });
+          const dates = t.rows.some((row) => isDate(row[column.name]));
+          out.push({ table, column: column.name, dates });
         }
         continue;
       }

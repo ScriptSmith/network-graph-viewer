@@ -83,7 +83,7 @@ export function louvain(
   return {
     communities: ordered.communities,
     communityCount: ordered.count,
-    modularity: modularity(base, ordered.communities, resolution),
+    modularity: modularity(graph, ordered.communities, resolution),
   };
 }
 
@@ -309,9 +309,9 @@ function aggregate(level: Level, mapping: Int32Array, count: number): Level {
   return { n: count, neighbors, weights, selfLoop, k, m2 };
 }
 
-/** Modularity of a partition, evaluated on the original graph. */
-function modularity(level: Level, community: Int32Array, resolution: number): number {
-  const { n, neighbors, weights, selfLoop, k, m2 } = level;
+/** Modularity of any partition, one community index per node. */
+export function modularity(graph: MetricGraph, community: Int32Array, resolution: number): number {
+  const { n, neighbors, weights, selfLoop, k, m2 } = toLevel(graph);
   if (m2 === 0) return 0;
 
   const internal = new Map<number, number>();

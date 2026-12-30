@@ -1,0 +1,97 @@
+/**
+ * Every measure held to networkx, on small graphs of different shapes.
+ *
+ * The answers are written by `python/tests/fixtures/metrics.py` and committed,
+ * so nothing here needs Python. They are compared through `runMetrics`, which
+ * is what fills the columns a reader sees.
+ */
+import { describe, expect, test } from "vitest";
+import text from "../../../python/tests/fixtures/metrics.json?raw";
+import { DEFAULT_RESOLUTION, louvain, modularity } from "./community";
+import { edgeKey } from "../cells";
+import { METRIC_IDS, runMetrics } from "./index";
+import type { MetricGraph } from "./model";
+import { networkMetrics } from "./structure";
+
+interface Reference {
+  name: string;
+  nodes: number;
+  source: number[];
+  target: number[];
+  weight: number[];
+  expected: Record<string, number | number[]>;
+}
+
+const REFERENCES = JSON.parse(text) as Reference[];
+
+/** Column a run writes, against the fixture's name for the same measure. */
+const NODE_COLUMNS = {
+  "In-degree": "inDegree",
+  "Out-degree": "outDegree",
+  PageRank: "pagerank",
+  Betweenness: "betweenness",
+  Closeness: "closeness",
+  "Harmonic closeness": "harmonic",
+  Coreness: "coreness",
+  Triangles: "triangles",
+  "Component size": "componentSize",
+};
+const EDGE_COLUMNS = { Embeddedness: "embeddedness" };
+const WHOLE_GRAPH = ["density", "diameter", "avgPathLength", "clustering"] as const;
+
+function graphOf(reference: Reference): MetricGraph {
+  return {
+    ids: Array.from({ length: reference.nodes }, (_, i) => `n${i}`),
+    source: Int32Array.from(reference.source),
+    target: Int32Array.from(reference.target),
+    weight: Float64Array.from(reference.weight),
+  };
+}
+
+/** The two answers side by side, for the first place they part by more than 1e-6. */
+function firstGap(ours: number[], theirs: number[]): string | null {
+  if (ours.length !== theirs.length) return `${ours.length} values against ${theirs.length}`;
+  const at = ours.findIndex((v, i) => !(Math.abs(v - theirs[i]) < 1e-6));
+  return at === -1 ? null : `at ${at}: ${ours[at]} against ${theirs[at]}`;
+}
+
+for (const reference of REFERENCES) {
+  describe(`networkx agrees on the ${reference.name} graph:`, () => {
+    const graph = graphOf(reference);
+    const { expected } = reference;
+    const { nodeColumns, edgeColumns } = runMetrics(graph, METRIC_IDS);
+
+    for (const [name, key] of Object.entries(NODE_COLUMNS)) {
+      test(name, () => {
+        const values = nodeColumns.find((c) => c.name === name)?.values;
+        const ours = graph.ids.map((id) => values?.[id] as number);
+        expect(firstGap(ours, expected[key] as number[])).toBeNull();
+      });
+    }
+
+    for (const [name, key] of Object.entries(EDGE_COLUMNS)) {
+      test(name, () => {
+        const values = edgeColumns.find((c) => c.name === name)?.values;
+        const ours = reference.source.map(
+          (s, e) => values?.[edgeKey(graph.ids[s], graph.ids[reference.target[e]])] as number,
+        );
+        expect(firstGap(ours, expected[key] as number[])).toBeNull();
+      });
+    }
+
+    test("the whole-graph figures", () => {
+      const ours = networkMetrics(graph);
+      for (const key of WHOLE_GRAPH) expect(ours[key]).toBeCloseTo(expected[key] as number, 6);
+    });
+
+    test("modularity, of a fixed grouping and of the one Louvain finds", () => {
+      const score = (grouping: Int32Array) => modularity(graph, grouping, DEFAULT_RESOLUTION);
+      const reference = expected.modularity as number;
+      expect(score(Int32Array.from(expected.grouping as number[]))).toBeCloseTo(reference, 6);
+
+      const found = louvain(graph);
+      expect(found.modularity).toBeCloseTo(score(found.communities), 10);
+      expect(found.modularity).toBeGreaterThan(reference - 0.02);
+    });
+  });
+}

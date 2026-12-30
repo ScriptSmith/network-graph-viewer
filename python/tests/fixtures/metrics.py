@@ -1,0 +1,213 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["networkx==3.7", "numpy==2.6.0", "scipy==1.18.1"]
+# ///
+"""Writes metrics.json: small graphs, and what networkx says about each one.
+
+    uv run tests/fixtures/metrics.py
+
+Run from python/. The header above gives the script an environment of its own,
+because networkx needs scipy for PageRank and HITS and the package does not
+depend on it. The versions are pinned and every graph is seeded, so running it
+again gives the same file.
+
+`src/lib/metrics/networkx.test.ts` holds the app's measures to these answers.
+Louvain's grouping is left out, since two correct runs can group differently;
+both sides score one fixed grouping instead.
+"""
+
+import itertools
+import json
+import pathlib
+import random
+import textwrap
+
+import networkx as nx
+import numpy as np
+
+OUT = pathlib.Path(__file__).with_name("metrics.json")
+WIDTH = 100
+Edge = tuple[int, int, float]
+
+
+def star() -> list[Edge]:
+    return [(spoke, 0, 1.0) for spoke in range(1, 8)]
+
+
+def path(n: int) -> list[Edge]:
+    return [(i, i + 1, 1.0) for i in range(n - 1)]
+
+
+def clique(nodes: range) -> list[Edge]:
+    return [(a, b, 1.0) for a, b in itertools.combinations(nodes, 2)]
+
+
+def tree(n: int, seed: int) -> list[Edge]:
+    rng = random.Random(seed)
+    return [(rng.randrange(i), i, float(rng.randint(1, 9))) for i in range(1, n)]
+
+
+def two_mode(left: int, right: int, seed: int) -> list[Edge]:
+    rng = random.Random(seed)
+    pairs = itertools.product(range(left), range(left, left + right))
+    return [(a, b, float(rng.randint(1, 9))) for a, b in pairs if rng.random() < 0.3]
+
+
+def scattered(n: int, chance: float, seed: int) -> list[Edge]:
+    """Every ordered pair has the same chance, so some are joined both ways."""
+    rng = random.Random(seed)
+    pairs = itertools.permutations(range(n), 2)
+    return [(a, b, round(rng.uniform(0.1, 5), 2)) for a, b in pairs if rng.random() < chance]
+
+
+# Two cliques of nearly the same strength joined by a chain: the two leading
+# eigenvalues are close, which is what makes an iterative eigenvector slow.
+JOINED_CLIQUES = [
+    *clique(range(8)),
+    *clique(range(8, 16)),
+    (0, 16, 1.0),
+    (16, 17, 1.0),
+    (17, 8, 1.0),
+    (3, 18, 1.0),
+]
+# A clique, a triangle with a tail, a pair, and a node with no edges.
+ISLANDS = [
+    *clique(range(5)),
+    *clique(range(5, 8)),
+    (7, 8, 1.0),
+    (9, 10, 1.0),
+]
+
+GRAPHS: list[tuple[str, int, list[Edge]]] = [
+    ("star", 8, star()),
+    ("path", 60, path(60)),
+    ("weighted tree", 24, tree(24, seed=1)),
+    ("two-mode", 20, two_mode(8, 12, seed=2)),
+    ("islands", 12, ISLANDS),
+    ("joined cliques", 19, JOINED_CLIQUES),
+    ("weighted sparse", 30, scattered(30, 0.07, seed=3)),
+    ("weighted dense", 18, scattered(18, 0.35, seed=4)),
+]
+
+
+def undirected(directed: nx.DiGraph) -> nx.Graph:
+    """A pair joined in both directions weighs what the two edges weigh together."""
+    merged = nx.Graph()
+    merged.add_nodes_from(directed)
+    for a, b, weight in directed.edges(data="weight"):
+        total = merged.get_edge_data(a, b, {"weight": 0})["weight"] + weight
+        merged.add_edge(a, b, weight=total)
+    return merged
+
+
+def leading(graph: nx.Graph) -> tuple[float, np.ndarray]:
+    values, vectors = np.linalg.eigh(nx.to_numpy_array(graph, weight=None))
+    return float(values[-1]), np.abs(vectors[:, -1])
+
+
+def eigenvector(graph: nx.Graph) -> list[float]:
+    """Scaled so the largest score is 1, and 0 off the component that leads.
+
+    networkx refuses a graph in several parts, so its strongest part is asked
+    about alone. Its solver starts from a random vector and ends on slightly
+    different digits each time, so it checks the answer and numpy gives it.
+    """
+    parts = [graph.subgraph(part) for part in nx.connected_components(graph)]
+    part = max(parts, key=lambda p: leading(p)[0])
+    vector = leading(part)[1]
+    reference = nx.eigenvector_centrality_numpy(part)
+    np.testing.assert_allclose(vector, [abs(reference[v]) for v in part], atol=1e-7)
+    scores = dict(zip(part, vector / vector.max(), strict=True))
+    return [float(scores.get(v, 0)) for v in graph]
+
+
+def hits(graph: nx.DiGraph) -> tuple[list[float], list[float]] | None:
+    """Each scaled so the largest is 1, or None where several answers tie."""
+    singular = np.linalg.svd(nx.to_numpy_array(graph), compute_uv=False)
+    if singular[1] > singular[0] * (1 - 1e-6):
+        return None
+    hubs, authorities = nx.hits(graph, max_iter=10_000, tol=1e-13)
+    return tuple([score[v] / max(score.values()) for v in graph] for score in (hubs, authorities))
+
+
+def by_node(scores: dict[int, float], graph: nx.Graph) -> list[float]:
+    return [scores[v] for v in graph]
+
+
+def expected(directed: nx.DiGraph) -> dict:
+    graph = undirected(directed)
+    n = len(graph)
+    distances = [
+        d
+        for _, reached in nx.all_pairs_shortest_path_length(graph)
+        for d in reached.values()
+        if d > 0
+    ]
+    local = nx.clustering(graph)
+    clustered = [local[v] for v in graph if graph.degree(v) > 1]
+    part_of = {v: part for part in nx.connected_components(graph) for v in part}
+    ranked = hits(directed)
+    groups = nx.community.greedy_modularity_communities(graph, weight="weight")
+    grouping = {v: i for i, group in enumerate(groups) for v in group}
+
+    return {
+        "density": nx.density(directed),
+        "diameter": max(distances),
+        "avgPathLength": sum(distances) / len(distances),
+        "clustering": sum(clustered) / len(clustered),
+        "degree": by_node(dict(directed.degree), graph),
+        "inDegree": by_node(dict(directed.in_degree), graph),
+        "outDegree": by_node(dict(directed.out_degree), graph),
+        "pagerank": by_node(nx.pagerank(directed, tol=1e-15, max_iter=10_000), graph),
+        "hub": ranked and ranked[0],
+        "authority": ranked and ranked[1],
+        "betweenness": by_node(nx.betweenness_centrality(graph), graph),
+        "closeness": by_node(nx.closeness_centrality(graph), graph),
+        "harmonic": [score / (n - 1) for score in by_node(nx.harmonic_centrality(graph), graph)],
+        "eigenvector": eigenvector(graph),
+        "coreness": by_node(nx.core_number(graph), graph),
+        "triangles": by_node(nx.triangles(graph), graph),
+        "componentSize": [len(part_of[v]) for v in graph],
+        "embeddedness": [len(nx.common_neighbors(graph, a, b)) for a, b in directed.edges],
+        "grouping": by_node(grouping, graph),
+        "modularity": nx.community.modularity(graph, groups),
+    }
+
+
+def build(name: str, n: int, edges: list[Edge]) -> dict:
+    directed = nx.DiGraph()
+    directed.add_nodes_from(range(n))
+    directed.add_weighted_edges_from(edges)
+    # networkx lists edges by source node, and the answers per edge follow that.
+    source, target, weight = zip(*directed.edges(data="weight"), strict=True)
+    return {
+        "name": name,
+        "nodes": n,
+        "source": source,
+        "target": target,
+        "weight": weight,
+        "expected": expected(directed),
+    }
+
+
+def render(value: object, indent: int = 0) -> str:
+    """JSON the way `pnpm format` lays it out, so the file passes its check."""
+    pad = " " * (indent + 2)
+    if isinstance(value, dict):
+        lines = [f'{pad}"{key}": {render(item, indent + 2)}' for key, item in value.items()]
+        return "{\n" + ",\n".join(lines) + "\n" + " " * indent + "}"
+    if isinstance(value, list | tuple):
+        items = [render(item, indent + 2) for item in value]
+        if isinstance(value[0], dict):
+            return "[\n" + ",\n".join(pad + item for item in items) + "\n" + " " * indent + "]"
+        row = ", ".join(items)
+        wrapped = textwrap.wrap(row, WIDTH, initial_indent=pad, subsequent_indent=pad)
+        return "[\n" + "\n".join(wrapped) + "\n" + " " * indent + "]"
+    if isinstance(value, float):
+        rounded = round(value, 9)
+        return json.dumps(int(rounded) if rounded.is_integer() else rounded)
+    return json.dumps(value)
+
+
+if __name__ == "__main__":
+    OUT.write_text(render([build(*graph) for graph in GRAPHS]) + "\n")

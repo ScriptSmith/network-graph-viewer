@@ -31,13 +31,10 @@ export {
   type CentralityKind,
   type Settling,
 } from "./centrality";
-export { DEFAULT_RESOLUTION } from "./community";
 export { networkMetrics, type NetworkMetrics } from "./structure";
 export {
   isWeightMerge,
   SAMPLE_LIMIT,
-  shortestPath,
-  shortestPathInfo,
   shortestRoutes,
   toMetricGraph,
   WEIGHT_MERGES,

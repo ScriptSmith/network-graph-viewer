@@ -2,7 +2,6 @@ import { expect, test } from "vitest";
 import { selection } from "./contract";
 import {
   approxNodeCount,
-  binCounts,
   conditionSql,
   countFromTop,
   countNodesFromTop,
@@ -252,11 +251,4 @@ test("node counts are approximate on purpose, over both endpoint columns", () =>
   expect(count.sql).toContain("approx_count_distinct");
   expect(count.sql).toContain(idOf("src"));
   expect(count.sql).toContain(idOf("dst"));
-});
-
-test("bins bucket over a range already found, pinning the top", () => {
-  const bins = binCounts("Edges", "w", 0, 10, 5);
-  expect(bins.params).toEqual([0, 2, 4]);
-  expect(bins.sql).toContain("least(");
-  expect(bins.sql).toContain("GROUP BY 1 ORDER BY 1");
 });

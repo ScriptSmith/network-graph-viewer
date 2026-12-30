@@ -6,8 +6,8 @@ import {
   addColumn,
   deleteColumn,
   fillColumn,
-  mergeNodes,
   renameColumn,
+  renameValues,
   replaceInColumn,
   retypeColumn,
   setColumnRole,
@@ -61,6 +61,10 @@ function docOf(
     mapping: { source: "Source", target: "Target", attrs: ["Weight"] },
   });
 }
+
+/** Several nodes merged into one: a rename onto one id, as the column menu does it. */
+const mergeNodes = (doc: GraphDoc, ids: string[], into: string): GraphDoc =>
+  renameValues(doc, "nodes", doc.nodeIdColumn, new Map(ids.map((id) => [id, into])), null);
 
 const baseDoc = () =>
   docOf(

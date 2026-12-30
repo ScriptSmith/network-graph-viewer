@@ -24,7 +24,6 @@ export const PROJECTION_TABLE = "Projection";
 export const SHARED_COUNT = "Shared count";
 
 export interface ProjectionReport {
-  keep: ProjectionSide;
   /** Kept-side nodes that made it into the projected document. */
   nodes: number;
   /** Distinct projected links. */
@@ -140,7 +139,6 @@ export function projectBipartite(
   return {
     doc: projected,
     report: {
-      keep,
       nodes: nodeRows.length,
       edges: edgeRows.length,
       counterparts: { used, total: neighbours.size },

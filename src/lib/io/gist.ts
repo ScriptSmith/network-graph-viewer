@@ -21,7 +21,6 @@ export interface GistFile {
 
 export interface Gist {
   id: string;
-  description: string;
   files: GistFile[];
   htmlUrl: string;
   /** GitHub would not have the saved token, and the gist was read without it. */
@@ -116,7 +115,6 @@ async function failure(response: Response, action: string): Promise<Error> {
 
 interface RawGist {
   id: string;
-  description: string | null;
   html_url: string;
   files: Record<
     string,
@@ -150,7 +148,6 @@ export async function fetchGist(id: string, token = readToken()): Promise<Gist> 
   if (files.length === 0) throw new Error("That gist has no files.");
   return {
     id: raw.id,
-    description: raw.description ?? "",
     files,
     htmlUrl: raw.html_url,
     tokenRefused,
@@ -200,7 +197,6 @@ export async function saveGist(options: SaveGistOptions): Promise<Gist> {
   const raw = (await response.json()) as RawGist;
   return {
     id: raw.id,
-    description: raw.description ?? "",
     files: Object.values(raw.files)
       .filter((f): f is NonNullable<typeof f> => f !== null)
       .map((f) => ({ name: f.filename, content: f.content })),

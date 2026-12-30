@@ -9,8 +9,6 @@ import { parseCell } from "../cells";
  * use) are DOT's and JSON's too.
  */
 
-export const SVG_NS = "http://www.w3.org/2000/svg";
-
 /**
  * What our own files say wrote them. In one of those the ids are the ids the
  * document had, so the reader has nothing to work out from the labels.

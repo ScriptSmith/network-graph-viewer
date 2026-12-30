@@ -194,16 +194,6 @@ export function renameValues(
   });
 }
 
-/** Merge nodes into one, rewiring every edge that named any of them. */
-export function mergeNodes(doc: GraphDoc, ids: string[], into: string): GraphDoc {
-  const renames = new Map<string, string>();
-  for (const id of ids) {
-    if (id !== into) renames.set(id, into);
-  }
-  if (renames.size === 0) return doc;
-  return renameValues(doc, "nodes", doc.nodeIdColumn, renames, null);
-}
-
 /**
  * Write one value across a column. "Only blanks" is the common case by a long
  * way: filling holes left by an import is not the same act as overwriting data

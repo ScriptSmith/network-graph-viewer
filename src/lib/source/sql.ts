@@ -184,43 +184,6 @@ export function distinctValues(view: string, column: string, limit: number): Que
   };
 }
 
-export function columnRange(view: string, column: string): Query {
-  const value = amountOf(ident(column));
-  return {
-    sql: `SELECT min(${value}) AS lo, max(${value}) AS hi FROM ${ident(view)}`,
-    params: [],
-  };
-}
-
-/** How many cells read as numbers, the way `numericValues` counts, and how many are whole. */
-export function countNumeric(view: string, column: string): Query {
-  const value = amountOf(ident(column));
-  return {
-    sql:
-      `SELECT count(*) AS n, count(*) FILTER ((${value}) = floor(${value})) AS whole ` +
-      `FROM ${ident(view)} WHERE (${value}) IS NOT NULL`,
-    params: [],
-  };
-}
-
-/** Bucket counts over a known range, which `columnRange` has already found. */
-export function binCounts(
-  view: string,
-  column: string,
-  min: number,
-  max: number,
-  count: number,
-): Query {
-  const value = amountOf(ident(column));
-  // The top of the range would land one past the last bucket, so it is pinned.
-  return {
-    sql:
-      `SELECT least(CAST(floor(((${value}) - ?) / ?) AS INTEGER), ?) AS bin, count(*) AS n ` +
-      `FROM ${ident(view)} WHERE (${value}) IS NOT NULL GROUP BY 1 ORDER BY 1`,
-    params: [min, (max - min) / count, count - 1],
-  };
-}
-
 /** Both endpoint columns as one column of ids. */
 export function nodesQuery(ends: Endpoints): string {
   return (
@@ -361,11 +324,6 @@ export function createReached(): Query {
     sql: `CREATE OR REPLACE TEMP TABLE ${ident(REACHED)} (id VARCHAR, depth INTEGER)`,
     params: [],
   };
-}
-
-export function seedReached(seeds: string[]): Query {
-  const holes = seeds.map(() => "(?, 0)").join(", ");
-  return { sql: `INSERT INTO ${ident(REACHED)} VALUES ${holes}`, params: [...seeds] };
 }
 
 /** Seeds are only nodes if the source names them; the rest are reported missing. */

@@ -132,8 +132,6 @@ export interface Undirected {
   sets: Set<number>[];
   /** Sum of incident edge weights per node. */
   strength: Float64Array;
-  /** Total undirected edge weight, the `m` in the modularity formula. */
-  totalWeight: number;
 }
 
 /**
@@ -188,29 +186,23 @@ function buildUndirected(graph: MetricGraph): Undirected {
   const weights: number[][] = [];
   const sets: Set<number>[] = [];
   const strength = new Float64Array(n);
-  let totalWeight = 0;
 
   for (let v = 0; v < n; v++) {
     const entries = [...merged[v].entries()];
     neighbors.push(entries.map(([w]) => w));
     weights.push(entries.map(([, w]) => w));
     sets.push(new Set(neighbors[v]));
-    for (const w of weights[v]) {
-      strength[v] += w;
-      totalWeight += w;
-    }
+    for (const w of weights[v]) strength[v] += w;
   }
 
-  return { n, neighbors, weights, sets, strength, totalWeight: totalWeight / 2 };
+  return { n, neighbors, weights, sets, strength };
 }
 
 /** Directed view, used by the measures where edge direction is the point. */
 export interface Directed {
   n: number;
   out: number[][];
-  in: number[][];
   outWeight: number[][];
-  inWeight: number[][];
   /** Sum of outgoing weights per node. */
   outStrength: Float64Array;
 }
@@ -226,9 +218,7 @@ export function directed(graph: MetricGraph): Directed {
 function buildDirected(graph: MetricGraph): Directed {
   const n = graph.ids.length;
   const out: number[][] = Array.from({ length: n }, () => []);
-  const inn: number[][] = Array.from({ length: n }, () => []);
   const outWeight: number[][] = Array.from({ length: n }, () => []);
-  const inWeight: number[][] = Array.from({ length: n }, () => []);
   const outStrength = new Float64Array(n);
 
   for (let e = 0; e < graph.source.length; e++) {
@@ -238,12 +228,10 @@ function buildDirected(graph: MetricGraph): Directed {
     const w = graph.weight[e];
     out[s].push(t);
     outWeight[s].push(w);
-    inn[t].push(s);
-    inWeight[t].push(w);
     outStrength[s] += w;
   }
 
-  return { n, out, in: inn, outWeight, inWeight, outStrength };
+  return { n, out, outWeight, outStrength };
 }
 
 /** Breadth-first distances from one source over an undirected neighbour list. */
@@ -351,22 +339,6 @@ export function shortestRoutes(
   walk(target);
 
   return { routes, count: sigma[target] };
-}
-
-/** One route plus the count: the shape the tests pin. */
-export function shortestPathInfo(
-  graph: MetricGraph,
-  from: string,
-  to: string,
-  options: { directed?: boolean } = {},
-): { path: string[]; count: number } | null {
-  const info = shortestRoutes(graph, from, to, { ...options, limit: 1 });
-  return info === null ? null : { path: info.routes[0], count: info.count };
-}
-
-/** Just the route, undirected: the shape most callers and tests want. */
-export function shortestPath(graph: MetricGraph, from: string, to: string): string[] | null {
-  return shortestPathInfo(graph, from, to)?.path ?? null;
 }
 
 /** Path measures sample their sources above this many nodes. */

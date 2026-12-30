@@ -8,8 +8,6 @@ import {
   directed,
   indexOfId,
   sampleSources,
-  shortestPath,
-  shortestPathInfo,
   shortestRoutes,
   undirected,
   type MetricGraph,
@@ -370,7 +368,7 @@ test.each([
   expect(runMetrics(chain(10_000), [measure]).summary.unsettled).toEqual(columns);
 });
 
-test("shortestPath walks hops, ignores direction, and reports the dead ends", () => {
+test("shortestRoutes walks hops, ignores direction, and reports the dead ends", () => {
   const graph = graphOf([
     ["A", "B"],
     ["B", "C"],
@@ -380,25 +378,25 @@ test("shortestPath walks hops, ignores direction, and reports the dead ends", ()
     ["X", "Y"],
   ]);
   // The two-hop route through E beats the three-hop one through B and C.
-  expect(shortestPath(graph, "A", "D")).toEqual(["A", "E", "D"]);
+  expect(shortestRoutes(graph, "A", "D")?.routes).toEqual([["A", "E", "D"]]);
 
   // Direction does not gate the walk: every edge above points one way.
-  expect(shortestPath(graph, "D", "A")).toEqual(["D", "E", "A"]);
+  expect(shortestRoutes(graph, "D", "A")?.routes).toEqual([["D", "E", "A"]]);
 
   // A node reaches itself in zero hops, a stranger not at all.
-  expect(shortestPath(graph, "A", "A")).toEqual(["A"]);
-  expect(shortestPath(graph, "A", "X")).toBeNull();
-  expect(shortestPath(graph, "A", "nobody")).toBeNull();
+  expect(shortestRoutes(graph, "A", "A")?.routes).toEqual([["A"]]);
+  expect(shortestRoutes(graph, "A", "X")).toBeNull();
+  expect(shortestRoutes(graph, "A", "nobody")).toBeNull();
 });
 
-test("shortestPath is unmoved by parallel edges", () => {
+test("shortestRoutes is unmoved by parallel edges", () => {
   const graph = graphOf([
     ["A", "B"],
     ["A", "B"],
     ["B", "A"],
     ["B", "C"],
   ]);
-  expect(shortestPath(graph, "A", "C")).toEqual(["A", "B", "C"]);
+  expect(shortestRoutes(graph, "A", "C")?.routes).toEqual([["A", "B", "C"]]);
 });
 
 test("hopsColumn writes distances and leaves the unreachable blank", () => {
@@ -470,7 +468,7 @@ test("a permuted visit order still finds the same clean split", () => {
   expect(key(shuffled)).toEqual(key(plain));
 });
 
-test("shortestPathInfo counts the equally short routes", () => {
+test("shortestRoutes counts the equally short routes", () => {
   // Two two-hop routes from A to D, via B or via C.
   const g = graphOf([
     ["A", "B"],
@@ -478,11 +476,11 @@ test("shortestPathInfo counts the equally short routes", () => {
     ["B", "D"],
     ["C", "D"],
   ]);
-  const info = shortestPathInfo(g, "A", "D");
-  expect(info?.path).toHaveLength(3);
+  const info = shortestRoutes(g, "A", "D");
+  expect(info?.routes[0]).toHaveLength(3);
   expect(info?.count).toBe(2);
   // A single chain is the only route this short.
-  expect(shortestPathInfo(g, "A", "B")?.count).toBe(1);
+  expect(shortestRoutes(g, "A", "B")?.count).toBe(1);
 });
 
 test("a directed walk follows the arrows and can fail where undirected succeeds", () => {
@@ -492,9 +490,9 @@ test("a directed walk follows the arrows and can fail where undirected succeeds"
     ["C", "D"],
   ]);
   // Undirected, A reaches D in three hops through B and C.
-  expect(shortestPathInfo(g, "A", "D")?.path).toEqual(["A", "B", "C", "D"]);
+  expect(shortestRoutes(g, "A", "D")?.routes).toEqual([["A", "B", "C", "D"]]);
   // Along the arrows, B has no way out, so there is no route at all.
-  expect(shortestPathInfo(g, "A", "D", { directed: true })).toBeNull();
+  expect(shortestRoutes(g, "A", "D", { directed: true })).toBeNull();
 
   const ring = graphOf([
     ["A", "B"],
@@ -502,8 +500,8 @@ test("a directed walk follows the arrows and can fail where undirected succeeds"
     ["C", "A"],
   ]);
   // The arrows force the long way round.
-  expect(shortestPathInfo(ring, "A", "C", { directed: true })?.path).toEqual(["A", "B", "C"]);
-  expect(shortestPathInfo(ring, "A", "C")?.path).toEqual(["A", "C"]);
+  expect(shortestRoutes(ring, "A", "C", { directed: true })?.routes).toEqual([["A", "B", "C"]]);
+  expect(shortestRoutes(ring, "A", "C")?.routes).toEqual([["A", "C"]]);
 });
 
 test("shortestRoutes lists the alternatives, capped and deterministic", () => {

@@ -34,18 +34,11 @@ function fakeSource(options: { rows?: Record<string, string>[] } = {}): Fake {
   let disposed = false;
   const rows = options.rows ?? [{ src: "a", dst: "b" }];
   const source: DataSource = {
-    kind: "native",
     async schema() {
       return SCHEMA;
     },
     async distinct() {
       return [];
-    },
-    async range() {
-      return null;
-    },
-    async bins() {
-      return null;
     },
     async nodeCount() {
       return { value: 2, approximate: false };

@@ -886,11 +886,3 @@ export function compileCondition(filter: ColumnFilter): (row: Row, column: strin
     return true;
   };
 }
-
-/**
- * Whether one row satisfies a column condition. For a single row; anything
- * walking a table should compile the condition once with `compileCondition`.
- */
-export function passes(row: Row, column: string, filter: ColumnFilter): boolean {
-  return compileCondition(filter)(row, column);
-}

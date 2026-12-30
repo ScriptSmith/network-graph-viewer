@@ -28,7 +28,6 @@ const refused = () => Response.json({ message: "Bad credentials" }, { status: 40
 const gist = (file: Record<string, unknown> = {}) =>
   Response.json({
     id: ID,
-    description: null,
     html_url: `https://gist.github.com/someone/${ID}`,
     files: { "edges.csv": { filename: "edges.csv", content: "a,b\n1,2", raw_url: RAW, ...file } },
   });
@@ -136,7 +135,6 @@ test("a user whose name is a number is not taken for a gist", () => {
 function gistOf(files: { name: string; sent: string; whole?: string | null }[]): Gist {
   return {
     id: ID,
-    description: "",
     htmlUrl: "",
     files: files.map(({ name, sent, whole }) => ({
       name,

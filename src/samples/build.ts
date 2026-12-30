@@ -33,10 +33,9 @@ export interface SampleNetwork {
   /** Node columns worth showing on hover, when the full set would be noise. */
   nodeAttrs?: string[];
   nodeCount: number;
-  edgeCount: number;
 }
 
-export type SampleDefinition = Omit<SampleNetwork, "nodeCount" | "edgeCount">;
+export type SampleDefinition = Omit<SampleNetwork, "nodeCount">;
 
 /**
  * Finish a definition by counting it. The counts are shown on the picker, so
@@ -57,5 +56,5 @@ export function sample(def: SampleDefinition): SampleNetwork {
     }
     nodeCount = ids.size;
   }
-  return { ...def, nodeCount, edgeCount: edges.rows.length };
+  return { ...def, nodeCount };
 }

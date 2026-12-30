@@ -7,20 +7,12 @@ import type { MaterializeResult, SourceRef } from "./types";
 
 export { nativeSource } from "./native";
 export type {
-  ColumnPredicate,
   DataSource,
-  DistinctValue,
   EdgeSelection,
-  Endpoints,
-  HopCount,
   MaterializeResult,
   NeighborhoodCounts,
-  NodeCount,
-  NodeHit,
-  SourceKind,
   SourceRef,
   SourceSchema,
-  SourceTable,
 } from "./types";
 
 export { WORKING_SET_LIMIT } from "./limits";

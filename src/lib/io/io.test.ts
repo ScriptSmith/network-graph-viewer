@@ -316,6 +316,10 @@ test("a workspace round trip restores the whole session", () => {
   expect(workspace.pinned).toEqual(["a"]);
   expect(summarize(workspace.doc)).toEqual(summarize(doc));
   expect(positions?.size).toBe(graph.nodes.length);
+
+  // Old files have room for scripts, which nothing ever used.
+  const old = JSON.stringify({ ...JSON.parse(text), scripts: { Halve: "return 0.5" } });
+  expect(parseWorkspace(old, "fallback name")).toEqual(parseWorkspace(text, "fallback name"));
 });
 
 test("the geographic layout and its columns survive the workspace round trip", () => {

@@ -95,13 +95,6 @@ export function runContract(name: string, make: () => Promise<DataSource>): void
     });
   });
 
-  test(`${name}: a numeric column reports its range, a text column reports none`, async () => {
-    await withSource(async (source) => {
-      expect(await source.range("Edges", "w")).toEqual({ min: 1, max: 6 });
-      expect(await source.range("Edges", "line")).toBeNull();
-    });
-  });
-
   test(`${name}: node counts cover both endpoint columns`, async () => {
     await withSource(async (source) => {
       const count = await source.nodeCount(ENDS);

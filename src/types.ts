@@ -218,8 +218,6 @@ export type ColumnFilter =
   | { kind: "values"; excluded: string[] }
   | { kind: "range"; min: number | null; max: number | null };
 
-export type Filters = Record<string, ColumnFilter>;
-
 export interface GraphNode extends SimulationNodeDatum {
   id: string;
   /** What the node is called on screen: a label column's cell, or the id. */

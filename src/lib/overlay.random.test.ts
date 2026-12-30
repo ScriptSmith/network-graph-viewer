@@ -19,8 +19,8 @@ import {
   deleteColumn,
   duplicateColumn,
   fillColumn,
-  mergeNodes,
   renameColumn,
+  renameValues,
   replaceInColumn,
   retypeColumn,
   setColumnRole,
@@ -147,6 +147,10 @@ function alsoOn(
     nodesDeclared: after.nodesDeclared,
   };
 }
+
+/** Several nodes merged into one: a rename onto one id, as the column menu does it. */
+const mergeNodes = (doc: GraphDoc, ids: string[], into: string): GraphDoc =>
+  renameValues(doc, "nodes", doc.nodeIdColumn, new Map(ids.map((id) => [id, into])), null);
 
 /** One edit, any of the ones the data table can make. */
 function randomEdit(doc: GraphDoc, random: Random): GraphDoc {

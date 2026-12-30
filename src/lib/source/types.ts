@@ -1,6 +1,5 @@
 import type { CellValue, Column, ColumnFilter } from "../../types";
 import type { EgoWhere } from "../filter";
-import type { Bins } from "../histogram";
 import type { ImportedGraph } from "../io/types";
 
 /**
@@ -23,12 +22,9 @@ import type { ImportedGraph } from "../io/types";
  * end of a comms channel.
  */
 export interface DataSource {
-  readonly kind: SourceKind;
   /** Table names, their columns and their exact row counts. Metadata only. */
   schema(): Promise<SourceSchema>;
   distinct(table: string, column: string, limit: number): Promise<DistinctValue[]>;
-  range(table: string, column: string): Promise<{ min: number; max: number } | null>;
-  bins(table: string, column: string, count: number): Promise<Bins | null>;
   /**
    * How many distinct nodes the endpoint columns name.
    *
@@ -59,8 +55,6 @@ export interface DataSource {
   dispose(): void;
 }
 
-export type SourceKind = "native" | "duckdb";
-
 export interface SourceTable {
   name: string;
   columns: Column[];
@@ -86,8 +80,6 @@ export interface NodeCount {
 
 export interface NodeHit {
   id: string;
-  /** A display name when the source has one to offer, else null. */
-  label: string | null;
 }
 
 /** Where the nodes live: one table, and the two columns naming its endpoints. */
@@ -162,11 +154,7 @@ export interface MaterializeResult extends ImportedGraph {
    * all that is known is that there are more.
    */
   truncated?: { read: number; total: number | null };
-  hops?: HopCount[];
 }
 
 /** A source that was opened from somewhere, for the workspace to name again. */
 export type SourceRef = { kind: "file"; name: string; size: number } | { kind: "url"; url: string };
-
-/** Re-exported so a backend can name what it runs without reaching past the module. */
-export type { Query, SqlParam } from "./sql";

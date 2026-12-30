@@ -2292,66 +2292,6 @@ body.resizing-y {
 
 /* ---- Filters ---- */
 
-.filter-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.filter-col {
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 0;
-}
-
-.filter-col summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  font-size: 13px;
-  color: var(--ink);
-  cursor: pointer;
-  list-style: none;
-}
-
-.filter-col summary::-webkit-details-marker {
-  display: none;
-}
-
-.filter-col summary::before {
-  content: "▸";
-  color: var(--ink-3);
-  font-size: 10px;
-  margin-right: 2px;
-}
-
-.filter-col[open] summary::before {
-  content: "▾";
-}
-
-.filter-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.filter-state {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--ink-3);
-}
-
-.filter-state.active {
-  color: var(--accent);
-}
-
-.filter-col > :not(summary) {
-  margin: 0 10px 9px;
-}
-
 .filter-links {
   display: flex;
   gap: 10px;

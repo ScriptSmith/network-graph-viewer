@@ -39,7 +39,6 @@ import type { ImportedGraph, Position } from "./types";
  */
 
 export const NGV_VERSION = 1;
-export const NGV_EXTENSION = ".ngv.json";
 
 export interface Workspace {
   format: "network-graph-viewer";
@@ -60,7 +59,6 @@ export interface Workspace {
   positions: Record<string, Position>;
   /** Nodes held where they were put, layout after layout. */
   pinned?: string[];
-  scripts?: Record<string, string>;
   /**
    * The compute runs the user made, as instructions: "update data" re-runs
    * them against the new file rather than trusting the snapshotted values.
@@ -99,7 +97,6 @@ export interface WorkspaceInput {
   showIsolated: boolean;
   preventOverlap: boolean;
   pinned?: string[];
-  scripts?: Record<string, string>;
   computed?: ComputedRecipe[];
   edits?: EditsOverlay;
   source?: SavedSource;
@@ -158,7 +155,6 @@ export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOpt
     preventOverlap: input.preventOverlap,
     positions: writtenPositions(input.doc, input.positions, options.positionSteps),
     ...(input.pinned && input.pinned.length > 0 ? { pinned: input.pinned } : {}),
-    scripts: input.scripts,
     ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
     ...(input.edits && !overlayIsEmpty(input.edits)
       ? { edits: overlayToJson(input.edits, input.doc) }
@@ -577,9 +573,6 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
       ...(Array.isArray(workspace.pinned)
         ? { pinned: workspace.pinned.filter((p): p is string => typeof p === "string") }
         : {}),
-      scripts: isRecord(workspace.scripts)
-        ? (workspace.scripts as Record<string, string>)
-        : undefined,
       ...(computed !== undefined ? { computed } : {}),
       ...(source !== undefined ? { source } : {}),
       ...(edits === null ? {} : { edits }),

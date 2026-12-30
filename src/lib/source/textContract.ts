@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { cellToId } from "../cells";
-import { guessMapping, parseFile } from "../parse";
+import { asNumber, guessMapping, parseFile } from "../parse";
 import { nativeSource } from "./native";
 import type { DataSource, EdgeSelection } from "./types";
 
@@ -168,10 +168,11 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
         const answer = await source.distinct(tables[0].name, column, 30_000);
         expect([column, byKey(answer)]).toEqual([column, byKey(values)]);
         if (type !== "number") continue;
-        const range = await source.range(tables[0].name, column);
-        expect([column, range]).toEqual([column, await reference.range(table.name, column)]);
-        const bins = await source.bins(tables[0].name, column, 24);
-        expect([column, bins]).toEqual([column, await reference.bins(table.name, column, 24)]);
+        const most = asNumber(table.rows[table.rows.length >> 1][column]);
+        const predicates = [{ column, op: { kind: "range" as const, min: null, max: most } }];
+        const kept = await source.materialize(over({ predicates }));
+        const expected = await reference.materialize(asked({ predicates }));
+        expect([column, kept.doc.edges.rows]).toEqual([column, expected.doc.edges.rows]);
       }
 
       // The last row is where a file differs from what its opening promised.

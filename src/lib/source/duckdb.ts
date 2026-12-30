@@ -5,7 +5,6 @@ import parquetReader from "./extension/parquet.duckdb_extension.wasm?url";
 import type { CellValue, Column, Row, Table } from "../../types";
 import { cellToId, compoundKey } from "../cells";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
-import type { Bins } from "../histogram";
 import { isIdName, settleColumn, type ColumnReading } from "../infer";
 import { toCell } from "../parquet";
 import { guessMapping, inferColumnRole, layoutAsText, textLayout, type TextLayout } from "../parse";
@@ -453,7 +452,7 @@ export function duckdbSource(
     return rows;
   };
 
-  const answers: Omit<DataSource, "kind" | "searchMode" | "dispose"> = {
+  const answers: Omit<DataSource, "searchMode" | "dispose"> = {
     async schema(): Promise<SourceSchema> {
       schema ??= await readSchema(await open());
       return schema;
@@ -462,39 +461,6 @@ export function duckdbSource(
     async distinct(_table, column, limit): Promise<DistinctValue[]> {
       const rows = await ask(Sql.distinctValues(view, column, limit));
       return rows.map((row) => ({ value: row.value ?? null, count: numberOf(row.n) }));
-    },
-
-    async range(_table, column) {
-      const rows = await ask(Sql.columnRange(view, column));
-      const lo = rows[0]?.lo;
-      const hi = rows[0]?.hi;
-      if (typeof lo !== "number" || typeof hi !== "number") return null;
-      return { min: lo, max: hi };
-    },
-
-    async bins(table, column, most): Promise<Bins | null> {
-      const extent = await this.range(table, column);
-      if (extent === null) return null;
-      const { min, max } = extent;
-      // Numeric cells only, the way `computeBins` over `numericValues` counts:
-      // a null or a stray word is not in any bucket.
-      const [row] = await ask(Sql.countNumeric(view, column));
-      const n = numberOf(row.n);
-      if (min === max) return { counts: [n], min, max, step: 1 };
-
-      // As many buckets as `computeBins` makes, and the step it would choose:
-      // whole numbers never get more than there are values to fill.
-      const integers = numberOf(row.whole) === n;
-      const span = max - min;
-      const count = integers ? Math.min(most, span + 1) : most;
-      const rows = await ask(Sql.binCounts(view, column, min, max, count));
-      const counts = new Array<number>(count).fill(0);
-      for (const row of rows) {
-        const at = numberOf(row.bin);
-        if (at >= 0 && at < count) counts[at] = numberOf(row.n);
-      }
-      const step = integers && span >= 1 ? Math.max(1, Math.round(span / 100)) : span / 100;
-      return { counts, min, max, step };
     },
 
     async nodeCount(ends): Promise<NodeCount> {
@@ -512,7 +478,7 @@ export function duckdbSource(
           ? Sql.searchScan(ends, query, limit)
           : Sql.searchDirectory(name, query, limit),
       );
-      return rows.map((row) => ({ id: String(row.id ?? ""), label: null }));
+      return rows.map((row) => ({ id: String(row.id ?? "") }));
     },
 
     async lookupIds(ends, ids): Promise<string[]> {
@@ -565,7 +531,6 @@ export function duckdbSource(
       const described = await this.schema();
       const columns = described.tables[0]?.columns ?? [];
 
-      let hops: HopCount[] = [];
       let edgeRows: Row[];
       let nodeIds: string[];
       let total: number | null;
@@ -582,7 +547,7 @@ export function duckdbSource(
         }
         nodeIds = [...seen];
       } else {
-        hops = await walk(bounded);
+        await walk(bounded);
         total = numberOf(await scalar(Sql.countRowsSelected(bounded), "n"));
         if (total > bounded.edgeLimit) total = null;
         edgeRows = await rowsBy(Sql.selectRows(bounded, bounded.edgeLimit));
@@ -604,7 +569,6 @@ export function duckdbSource(
       });
       return {
         doc,
-        hops,
         truncated:
           total === null || total > edgeRows.length ? { read: edgeRows.length, total } : undefined,
       };
@@ -629,11 +593,8 @@ export function duckdbSource(
   };
 
   return {
-    kind: "duckdb",
     schema: () => inTurn(() => answers.schema()),
     distinct: (...asked) => inTurn(() => answers.distinct(...asked)),
-    range: (...asked) => inTurn(() => answers.range(...asked)),
-    bins: (...asked) => inTurn(() => answers.bins(...asked)),
     nodeCount: (ends) => inTurn(() => answers.nodeCount(ends)),
     searchNodes: (...asked) => inTurn(() => answers.searchNodes(...asked)),
     lookupIds: (...asked) => inTurn(() => answers.lookupIds(...asked)),

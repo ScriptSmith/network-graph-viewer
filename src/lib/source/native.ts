@@ -3,8 +3,7 @@ import { cellKey, cellToId, compoundKey } from "../cells";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
 import { compileCondition, compileWhere } from "../filter";
 import { docIncidence } from "../graphIndex";
-import { computeBins, numericValues } from "../histogram";
-import { columnRange, distinctValues } from "../graph";
+import { distinctValues } from "../graph";
 import type {
   DataSource,
   DistinctValue,
@@ -213,8 +212,6 @@ export function nativeSource(dataset: Dataset): DataSource {
   };
 
   return {
-    kind: "native",
-
     async schema(): Promise<SourceSchema> {
       return {
         tables: dataset.tables.map((t) => ({
@@ -229,14 +226,6 @@ export function nativeSource(dataset: Dataset): DataSource {
       return distinctValues(rowsOf(table), column)
         .slice(0, limit)
         .map((v) => ({ value: v.key, count: v.count }));
-    },
-
-    async range(table, column) {
-      return columnRange(rowsOf(table), column);
-    },
-
-    async bins(table, column, count) {
-      return computeBins(numericValues(rowsOf(table), column), count);
     },
 
     async nodeCount(ends): Promise<NodeCount> {
@@ -257,10 +246,10 @@ export function nativeSource(dataset: Dataset): DataSource {
       for (const id of ids) {
         const low = id.toLowerCase();
         if (low.startsWith(q)) {
-          starts.push({ id, label: null });
+          starts.push({ id });
           if (starts.length >= limit) break;
         } else if (contains.length < limit && low.includes(q)) {
-          contains.push({ id, label: null });
+          contains.push({ id });
         }
       }
       return [...starts, ...contains].slice(0, limit);
@@ -314,7 +303,6 @@ export function nativeSource(dataset: Dataset): DataSource {
       });
       return {
         doc,
-        hops: kept.hops,
         truncated:
           kept.total === null || kept.total > kept.rows.length
             ? { read: kept.rows.length, total: kept.total }

@@ -29,7 +29,7 @@ export function numericValues(rows: Row[], column: string): number[] {
   return out;
 }
 
-export function computeBins(values: ArrayLike<number>, binCount = BIN_COUNT): Bins | null {
+export function computeBins(values: ArrayLike<number>): Bins | null {
   const extent = extentOf(values);
   if (extent === null) return null;
   const { min, max } = extent;
@@ -45,7 +45,7 @@ export function computeBins(values: ArrayLike<number>, binCount = BIN_COUNT): Bi
 
   const span = max - min;
   // Integer data never gets more bins than it has distinct values to fill.
-  const count = integers ? Math.min(binCount, span + 1) : binCount;
+  const count = integers ? Math.min(BIN_COUNT, span + 1) : BIN_COUNT;
   const width = span / count;
   const counts = new Array<number>(count).fill(0);
   for (let i = 0; i < values.length; i++) {

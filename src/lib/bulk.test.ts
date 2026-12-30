@@ -10,7 +10,6 @@ import {
   deleteColumn,
   duplicateColumn,
   fillColumn,
-  mergeNodes,
   renameColumn,
   renameValues,
   reorderColumns,
@@ -194,12 +193,6 @@ test("renaming one of two rows that share an id leaves the edges with the other"
   const next = renameValues(start, "nodes", "Id", new Map([["Priya", "Pri"]]), picked);
   expect(ids(next).slice(0, 3)).toEqual(["Priya", "Pri", "Alex"]);
   expect(next.edges.rows).toEqual(start.edges.rows);
-});
-
-test("merging nodes is the same act by another name", () => {
-  const merged = mergeNodes(doc(), ["Alex", "A. Rivera"], "Alex");
-  expect(ids(merged)).toEqual(["Alex", "Priya", "Grace"]);
-  expect(merged.edges.rows[2].Source).toBe("Alex");
 });
 
 test("editing an endpoint column introduces the node it now names", () => {

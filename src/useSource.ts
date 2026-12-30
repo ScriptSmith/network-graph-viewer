@@ -1,5 +1,11 @@
 import { useCallback, useRef, useState } from "react";
-import { probeFile, sourceRefOf, sourceRefMatches, WORKING_SET_LIMIT } from "./lib/source";
+import {
+  plainUrl,
+  probeFile,
+  sourceRefOf,
+  sourceRefMatches,
+  WORKING_SET_LIMIT,
+} from "./lib/source";
 import type {
   DataSource,
   EdgeSelection,
@@ -88,8 +94,11 @@ export interface SourceApi {
   restore: (saved: SavedSource | null) => void;
   /** Re-attach a detached file recipe by offering the file again. */
   reattach: (file: File) => Promise<void>;
-  /** Re-attach a detached URL recipe by reopening the URL. */
-  reattachUrl: () => Promise<void>;
+  /**
+   * Re-attach a detached URL recipe. The link is asked for again because only
+   * the part before its query was saved.
+   */
+  reattachUrl: (url: string) => Promise<void>;
   /** Back out of the pending source. */
   cancel: () => void;
   /** Let everything go; called from every document-arrival path. */
@@ -112,13 +121,6 @@ export function checkSourceUrl(url: string): string | null {
   }
   return null;
 }
-
-/**
- * Leads the message rather than trailing it: the engine's own error is a wall
- * of SQL, and a hint parked after it is a hint nobody reads.
- */
-const CORS_HINT =
-  "Could not read that URL. If the file exists, its server may not allow cross-origin reads (CORS), which the browser reports only as a failed fetch.";
 
 export function useSource(options: { engineFor?: EngineFactory } = {}): SourceApi {
   const engineFor = options.engineFor ?? defaultEngine;
@@ -245,21 +247,16 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
       const gen = generation.current;
       setOpening(true);
       try {
-        const parsed = new URL(url);
-        const next = await openSource({ url: parsed.toString() }, parsed.toString(), {
+        const plain = plainUrl(url);
+        const next = await openSource({ url: new URL(url).toString() }, plain, {
           kind: "url",
-          url: parsed.toString(),
+          url: plain,
         });
         if (generation.current !== gen) {
           next.source.dispose();
           return;
         }
         putPending(next);
-      } catch (e) {
-        if (e instanceof Error && checkSourceUrl(url) === null) {
-          throw new Error(`${CORS_HINT} (${e.message})`);
-        }
-        throw e;
       } finally {
         if (generation.current === gen) setOpening(false);
       }
@@ -374,12 +371,7 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
           throw e;
         }
       } catch (e) {
-        const message = e instanceof Error ? e.message : "The engine could not open that.";
-        setLiveError(
-          saved.ref.kind === "url" && checkSourceUrl(saved.ref.url) === null
-            ? `${CORS_HINT} (${message})`
-            : message,
-        );
+        setLiveError(e instanceof Error ? e.message : "The engine could not open that.");
       } finally {
         setLiveBusy(false);
       }
@@ -388,25 +380,33 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
   );
 
   const reattach = useCallback(
-    async (file: File) => {
+    async (offered: File | { url: string }) => {
       const saved = detachedRef.current;
       if (saved === null) return;
-      if (!sourceRefMatches(saved.ref, file)) {
+      if (!sourceRefMatches(saved.ref, offered)) {
         const expected =
-          saved.ref.kind === "file" ? `"${saved.ref.name}" (${saved.ref.size} bytes)` : "a URL";
+          saved.ref.kind === "file"
+            ? `"${saved.ref.name}" (${saved.ref.size} bytes)`
+            : saved.ref.url;
         setLiveError(`That is not the saved source. This workspace came out of ${expected}.`);
         return;
       }
-      await attach(saved, file);
+      await attach(saved, offered);
     },
     [attach],
   );
 
-  const reattachUrl = useCallback(async () => {
-    const saved = detachedRef.current;
-    if (saved === null || saved.ref.kind !== "url") return;
-    await attach(saved, { url: saved.ref.url });
-  }, [attach]);
+  const reattachUrl = useCallback(
+    async (url: string) => {
+      const reason = checkSourceUrl(url);
+      if (reason !== null) {
+        setLiveError(reason);
+        return;
+      }
+      await reattach({ url: new URL(url).toString() });
+    },
+    [reattach],
+  );
 
   return {
     pending,

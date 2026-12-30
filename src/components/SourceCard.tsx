@@ -4,6 +4,7 @@ import type { SavedSource } from "../lib/io";
 import { compoundKey } from "../lib/cells";
 import { formatNumber } from "../lib/format";
 import { splitSeedList, whereWalks } from "../lib/filter";
+import { UrlLoad } from "./UrlLoad";
 
 interface SourceCardProps {
   /**
@@ -491,7 +492,7 @@ export function DetachedSourceCard({
   busy: boolean;
   error: string | null;
   onReattach: (file: File) => void;
-  onReattachUrl: () => void;
+  onReattachUrl: (url: string) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const { ref, selection } = saved;
@@ -516,35 +517,43 @@ export function DetachedSourceCard({
         This workspace was carved out of a larger source: {recipe}. Reconnect it to widen the
         selection or expand from its nodes.
       </p>
+      {ref.kind === "url" && (
+        <p className="note">
+          Anything after a ? in the link was left out when it was saved, so paste the whole link if
+          it had one.
+        </p>
+      )}
       {error !== null && <p className="warn">{error}</p>}
-      <div className="source-actions">
-        {ref.kind === "file" ? (
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              hidden
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) onReattach(file);
-                e.target.value = "";
-              }}
-            />
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy}
-              onClick={() => fileInput.current?.click()}
-            >
-              {busy ? "Reconnecting…" : "Offer the file again"}
-            </button>
-          </>
-        ) : (
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={onReattachUrl}>
-            {busy ? "Reconnecting…" : "Reconnect to the URL"}
+      {ref.kind === "file" ? (
+        <div className="source-actions">
+          <input
+            ref={fileInput}
+            type="file"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onReattach(file);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => fileInput.current?.click()}
+          >
+            {busy ? "Reconnecting…" : "Offer the file again"}
           </button>
-        )}
-      </div>
+        </div>
+      ) : (
+        <UrlLoad
+          key={ref.url}
+          from={ref.url}
+          action={busy ? "Reconnecting…" : "Reconnect"}
+          busy={busy}
+          onOpen={onReattachUrl}
+        />
+      )}
     </section>
   );
 }

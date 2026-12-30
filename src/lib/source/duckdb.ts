@@ -8,6 +8,7 @@ import type { Bins } from "../histogram";
 import { toCell } from "../parquet";
 import { columnType } from "./cellSql";
 import { WORKING_SET_LIMIT } from "./limits";
+import { remoteError } from "./remote";
 import * as Sql from "./sql";
 import type {
   DataSource,
@@ -77,7 +78,7 @@ export function urlFileName(url: string): string {
  * A remote file, read over HTTP by byte range. The default bundle carries
  * httpfs, so a parquet footer costs one ranged request the way a local one
  * costs one slice; whether the server allows a cross-origin read is the
- * server's decision, and the error when it does not says so.
+ * server's decision, and `remoteError` is what says so when it does not.
  */
 export interface RemoteSource {
   url: string;
@@ -402,7 +403,9 @@ export function duckdbSource(
    */
   let last: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(question: () => Promise<T>): Promise<T> => {
-    const answer = last.then(question);
+    const answer = last.then(question).catch(async (e: unknown) => {
+      throw input instanceof File || disposed ? e : await remoteError(input.url, e);
+    });
     last = answer.catch(() => {});
     return answer;
   };

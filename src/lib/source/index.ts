@@ -2,6 +2,7 @@ import { parquetMetadataAsync } from "hyparquet";
 import { formatNumber } from "../format";
 import { PARQUET_EXTENSIONS } from "../parquet";
 import { WORKING_SET_LIMIT } from "./limits";
+import { plainUrl } from "./remote";
 import type { MaterializeResult, SourceRef } from "./types";
 
 export { nativeSource } from "./native";
@@ -23,6 +24,7 @@ export type {
 } from "./types";
 
 export { WORKING_SET_LIMIT } from "./limits";
+export { plainUrl } from "./remote";
 
 /**
  * How much of a delimited file to read to find out how long its rows are.
@@ -118,7 +120,8 @@ export function sourceRefOf(file: File): SourceRef {
   return { kind: "file", name: file.name, size: file.size };
 }
 
-/** Whether a saved reference matches a file the reader has just offered. */
-export function sourceRefMatches(ref: SourceRef, file: File): boolean {
-  return ref.kind === "file" && ref.name === file.name && ref.size === file.size;
+/** Whether a saved reference matches a file or a link the reader has just offered. */
+export function sourceRefMatches(ref: SourceRef, offered: File | { url: string }): boolean {
+  if (ref.kind === "url") return !(offered instanceof File) && plainUrl(offered.url) === ref.url;
+  return offered instanceof File && ref.name === offered.name && ref.size === offered.size;
 }

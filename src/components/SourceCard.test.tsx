@@ -4,12 +4,12 @@
  * The card in front of a large file: what it asks of the source and when, and
  * that an answer is only shown for the question on screen.
  */
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { nativeSource, type DataSource, type EdgeSelection } from "../lib/source";
 import { FIXTURE_DATASET, selection } from "../lib/source/contract";
-import { SourceCard } from "./SourceCard";
+import { DetachedSourceCard, SourceCard } from "./SourceCard";
 
 /** A source whose counts wait to be let go, one at a time. */
 function heldSource(): { source: DataSource; letGo: () => Promise<void> } {
@@ -80,4 +80,36 @@ test("a count is dropped when the selection it was of has changed", async () => 
   await letGo();
   expect(el.textContent).not.toContain("7 nodes");
   unmount();
+});
+
+test("a saved link is asked for again, starting from the part that was kept", () => {
+  const onReattachUrl = vi.fn();
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const root = createRoot(el);
+  act(() =>
+    root.render(
+      <DetachedSourceCard
+        saved={{
+          ref: { kind: "url", url: "https://example.com/edges.parquet" },
+          selection: selection(),
+        }}
+        busy={false}
+        error={null}
+        onReattach={() => {}}
+        onReattachUrl={onReattachUrl}
+      />,
+    ),
+  );
+  const input = el.querySelector("input")!;
+  expect(input.value).toBe("https://example.com/edges.parquet");
+  const whole = "https://example.com/edges.parquet?sig=1";
+  act(() => {
+    // The value has to go in the way typing puts it there, or React misses it.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, whole);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => el.querySelector("button")!.click());
+  expect(onReattachUrl).toHaveBeenCalledWith(whole);
+  act(() => root.unmount());
 });

@@ -26,6 +26,7 @@ import {
   type OverlayJson,
 } from "../overlay";
 import { WORKING_SET_LIMIT } from "../source/limits";
+import { plainUrl } from "../source/remote";
 import type { ColumnPredicate, EdgeSelection, SourceRef } from "../source/types";
 import type { ImportedGraph, Position } from "./types";
 
@@ -347,7 +348,8 @@ export function validSource(value: unknown): SavedSource | undefined {
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
     if (parsed.username !== "" || parsed.password !== "") return undefined;
-    checked = { kind: "url", url: parsed.toString() };
+    // Earlier releases saved a signed link whole, key and all.
+    checked = { kind: "url", url: plainUrl(ref.url) };
   } else {
     return undefined;
   }

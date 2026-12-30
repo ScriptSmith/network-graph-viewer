@@ -847,6 +847,11 @@ test("a saved source is validated the way every other workspace field is", () =>
     kind: "url",
     url: "https://example.com/g.parquet",
   });
+  // A signed link is a credential too, and older releases saved them whole.
+  expect(url("https://example.com/g.parquet?X-Amz-Signature=abc&x=1#part")?.ref).toEqual({
+    kind: "url",
+    url: "https://example.com/g.parquet",
+  });
   expect(url("javascript:alert(1)")).toBeUndefined();
   expect(url("file:///etc/passwd")).toBeUndefined();
   expect(url("https://user:secret@example.com/g.parquet")).toBeUndefined();

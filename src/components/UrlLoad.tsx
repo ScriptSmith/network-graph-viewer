@@ -2,6 +2,10 @@ import { useState } from "react";
 
 interface UrlLoadProps {
   onOpen: (url: string) => void;
+  /** What the field starts with. */
+  from?: string;
+  action?: string;
+  busy?: boolean;
 }
 
 /**
@@ -11,8 +15,8 @@ interface UrlLoadProps {
  * Whether the read works at all is the far server's call: it has to allow
  * cross-origin requests, and the error says so when it does not.
  */
-export function UrlLoad({ onOpen }: UrlLoadProps) {
-  const [url, setUrl] = useState("");
+export function UrlLoad({ onOpen, from = "", action = "Open", busy = false }: UrlLoadProps) {
+  const [url, setUrl] = useState(from);
 
   return (
     <div className="gist-load">
@@ -23,17 +27,17 @@ export function UrlLoad({ onOpen }: UrlLoadProps) {
         placeholder="https://…/edges.parquet"
         onChange={(e) => setUrl(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && url.trim()) onOpen(url.trim());
+          if (e.key === "Enter" && url.trim() && !busy) onOpen(url.trim());
         }}
         aria-label="URL of a remote CSV or parquet file"
       />
       <button
         type="button"
         className="btn"
-        disabled={url.trim() === ""}
+        disabled={busy || url.trim() === ""}
         onClick={() => onOpen(url.trim())}
       >
-        Open
+        {action}
       </button>
     </div>
   );

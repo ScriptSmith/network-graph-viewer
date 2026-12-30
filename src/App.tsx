@@ -957,7 +957,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         busy={src.liveBusy}
         error={src.liveError}
         onReattach={(file) => void reattachSource(file)}
-        onReattachUrl={() => void reattachSourceUrl()}
+        onReattachUrl={(url) => void reattachSourceUrl(url)}
       />
     ) : src.pending !== null && doc !== null ? (
       <SourceCard

@@ -304,14 +304,60 @@ test("a detached recipe reattaches only to its own file", async () => {
   act(() => root.unmount());
 });
 
-test("openUrl refuses credentials and bad schemes, and names CORS on failure", async () => {
+test("a signed link reaches the engine and nothing else", async () => {
+  const signed = "https://example.com/data/edges.parquet?sig=s3cret#s3cret";
+  const plain = "https://example.com/data/edges.parquet";
+  const asked: unknown[] = [];
+  const { api, root } = mount(async (input) => {
+    asked.push(input);
+    return fakeSource().source;
+  });
+  await act(async () => {
+    await api().openUrl(signed);
+  });
+  expect(asked).toEqual([{ url: signed }]);
+  expect(JSON.stringify([api().pending!.name, api().pending!.ref])).not.toContain("s3cret");
+  await act(async () => {
+    await api().load();
+  });
+  expect(api().live?.ref).toEqual({ kind: "url", url: plain });
+
+  // Reopened, the recipe has only the plain address, so the link is asked for.
+  const saved = { ref: api().live!.ref, selection: api().live!.selection };
+  act(() => {
+    api().release();
+    api().restore(saved);
+  });
+  await act(async () => {
+    await api().reattachUrl("https://example.com/data/other.parquet?sig=s3cret");
+  });
+  expect(api().live).toBeNull();
+  expect(api().liveError).toContain(plain);
+  expect(api().liveError).not.toContain("s3cret");
+  await act(async () => {
+    await api().reattachUrl("https://user:pw@example.com/data/edges.parquet");
+  });
+  expect(api().liveError).toMatch(/credential/i);
+
+  await act(async () => {
+    await api().reattachUrl("https://example.com/data/edges.parquet?sig=another");
+  });
+  expect(asked.at(-1)).toEqual({ url: "https://example.com/data/edges.parquet?sig=another" });
+  expect(api().live?.ref).toEqual({ kind: "url", url: plain });
+  expect(api().detached).toBeNull();
+  act(() => root.unmount());
+});
+
+test("openUrl refuses credentials and bad schemes, and passes on what the engine says", async () => {
   const { api, root } = mount(async () => {
-    throw new Error("Failed to fetch");
+    throw new Error("There is no file at that link");
   });
   await expect(api().openUrl("ftp://example.com/x.csv")).rejects.toThrow(/http/);
   await expect(api().openUrl("https://user:pw@example.com/x.csv")).rejects.toThrow(/credential/i);
   await act(async () => {
-    await expect(api().openUrl("https://example.com/edges.parquet")).rejects.toThrow(/CORS/);
+    await expect(api().openUrl("https://example.com/edges.parquet")).rejects.toThrow(
+      "There is no file at that link",
+    );
   });
   expect(api().pending).toBeNull();
   act(() => root.unmount());

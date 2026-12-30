@@ -327,9 +327,14 @@ function textCell(value: CellValue): CellValue {
   return formula ? formula[1].replaceAll('""', '"') : value.replace(GUARD, "");
 }
 
-/** The words a date or a time can have in it. */
-const DATE_WORDS =
-  /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|[ap]m|utc|gmt)\b|(?<=\d)[tz](?=\d|$)/gi;
+/** The words a date or a time can have in it, whole. */
+const DATE_WORD =
+  "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|" +
+  "sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|mon(?:day)?|tue(?:s(?:day)?)?|" +
+  "wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|" +
+  "[ap]m|utc?|gmt|[ecmp][sd]t)(?![a-z])";
+
+const DATE_WORDS = new RegExp(`(?<![a-z])${DATE_WORD}|(?<=\\d)[tz](?=\\d|$)`, "gi");
 
 /**
  * Whether a cell in the first row could be a column's name, rather than a
@@ -542,10 +547,31 @@ export function asNumber(v: CellValue): number | null {
 const ZONE =
   /(?<![a-z(])(?:z|ut|utc|gmt|[ecmp][sd]t)(?![a-z])|:\d\d(?:\.\d+)?\s*(?:[ap]m)?\s*[+-]\d/i;
 const ISO_DATE = /^\d{4}(?:-\d\d){1,2}$/;
-const ISO_TIME = /^(\d{4}(?:-\d\d){1,2})[T ](\d\d:\d\d(?::\d\d(?:\.\d+)?)?)$/i;
+const ISO_TIME = /^\d{4}(?:-\d\d){1,2}[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/;
 
 /** Whether a date says which zone it is in. A bare ISO one means UTC. */
 export const statesZone = (text: string): boolean => ISO_DATE.test(text) || ZONE.test(text);
+
+/** Only what a date is made of, and perhaps a zone spelled out in brackets. */
+const DATE_PARTS = new RegExp(
+  `^(?:[\\d\\s.,:/+-]|${DATE_WORD}|[tz](?![a-z]))+(?:\\([^)]*\\))?$`,
+  "i",
+);
+/** A month by its name, given that every word belongs in a date. */
+const MONTH = /jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec/i;
+/** A day or a month in figures. Dots need the year in full, or 1.2.3 is one. */
+const NUMERIC_DATE =
+  /(?<![\d./-])(?:\d{4}([-/.])\d{1,2}\1\d{1,2}|\d{4}(?:-\d\d|\/\d{1,2})|\d{1,2}([-/])\d{1,2}\2(?:\d\d){1,2}|\d{1,2}\.\d{1,2}\.\d{4})(?![\d./-])/;
+
+/**
+ * Whether text has the shape of a date. The platform's parser is no judge of
+ * that: it reads almost any word with a number after it as one, "node 1" and
+ * "Boeing 747" included.
+ */
+function looksLikeDate(text: string): boolean {
+  if (!/\d/.test(text) || !DATE_PARTS.test(text)) return false;
+  return NUMERIC_DATE.test(text) || MONTH.test(text);
+}
 
 /**
  * A cell as a point on a time axis: a number as itself (a year, an epoch, a
@@ -558,14 +584,18 @@ export const statesZone = (text: string): boolean => ISO_DATE.test(text) || ZONE
  * the label would then be the day before the one in the cell.
  */
 export function asTime(v: CellValue): number | null {
-  const n = asNumber(v);
-  if (n !== null) return n;
-  if (typeof v !== "string") return null;
+  if (typeof v !== "string") return asNumber(v);
   const text = v.trim();
-  // Digits are required: Date.parse is enthusiastic about bare month names.
-  if (!/\d/.test(text)) return null;
-  const iso = ISO_TIME.exec(text);
-  const t = Date.parse(iso ? `${iso[1]}T${iso[2]}Z` : statesZone(text) ? text : `${text} UTC`);
+  // The common forms first: this runs on every row while a brush is dragged.
+  let stated = text;
+  if (ISO_TIME.test(text)) stated = `${text.replace(" ", "T")}Z`;
+  else if (!ISO_DATE.test(text)) {
+    const n = asNumber(text);
+    if (n !== null) return n;
+    if (!looksLikeDate(text)) return null;
+    if (!statesZone(text)) stated = `${text} UTC`;
+  }
+  const t = Date.parse(stated);
   return isNaN(t) ? null : t;
 }
 

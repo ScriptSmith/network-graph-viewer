@@ -174,6 +174,7 @@ describe("delimited text", () => {
     ["numbers", "1\t2\n2\t3"],
     ["padded ids", "001\t002\n002\t003"],
     ["dates", "ann\tbob\t15-Jan-24\nbob\tcat\t16-Jan-24"],
+    ["dates in full", "ann\tbob\tMon Jan 15 2024\nbob\tcat\tTue Jan 16 2024"],
     ["timestamps", "ann\tbob\t2024-01-15T09:30:00Z\nbob\tcat\t2024-01-16T09:30:00Z"],
     ["amounts", "ann\tbob\t$5\nbob\tcat\t$6"],
     ["truth values", "ann\tbob\tTRUE\nbob\tcat\tTRUE"],
@@ -521,6 +522,44 @@ test.each(["UTC", "Australia/Brisbane", "America/New_York", "Asia/Kolkata"])(
     }
   },
 );
+
+test.each([
+  ["words with a number", ["node 1", "n-1", "item-12", "user 2024", "P-0042", "Boeing 747"]],
+  ["words that open like a month", ["Marchetti 12", "Mayor 5", "Decade 1920"]],
+  ["part of a date", ["Sat 1", "10 am", "GMT 5", "May"]],
+  ["scores, fractions and versions", ["2-1", "3/4", "1.2.3", "10.11.12", "1-2-3", "1234-5"]],
+  ["telephone numbers", ["0412-34-5678", "12-34-5678-9"]],
+])("%s are not dates", (_, cells) => {
+  expect(cells.filter((cell) => asTime(cell) !== null)).toEqual([]);
+});
+
+test("dates are read in the ways people write them", () => {
+  const day = [
+    "2024-01-15",
+    "2024/1/15",
+    "2024.01.15",
+    "1/15/2024",
+    "1/15/24",
+    "01-15-2024",
+    "1.15.2024",
+    "15 Jan 2024",
+    "15-Jan-24",
+    "15JAN2024",
+    "Jan. 15, 2024",
+    "January 15 2024",
+    "Mon, 15 Jan 2024",
+    "Monday 1/15/2024",
+    "Mon Jan 15 00:00:00 +0000 2024",
+    "Mon Jan 15 2024 00:00:00 GMT+0000 (Coordinated Universal Time)",
+    "12:00 AM 1/15/2024",
+    "2024-01-15T00:00:00.000Z",
+    "2024-01-15 00:00:00+00",
+  ];
+  expect(day.filter((cell) => asTime(cell) !== Date.UTC(2024, 0, 15))).toEqual([]);
+  const month = ["2024-01", "2024/1", "Jan 2024", "2024 January"];
+  expect(month.filter((cell) => asTime(cell) !== Date.UTC(2024, 0, 1))).toEqual([]);
+  expect(asTime("Jan 15")).not.toBeNull();
+});
 
 /** Sheets of cells as the bytes of a workbook. */
 async function workbook(

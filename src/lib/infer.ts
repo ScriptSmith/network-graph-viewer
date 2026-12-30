@@ -43,18 +43,18 @@ import type { CellValue, ColumnType } from "../types";
  * commas, and python/tests/fixtures/column_types.json holds the two together.
  */
 
-const BOOLEAN = /^(true|false|yes|no)$/i;
+export const BOOLEAN = /^(true|false|yes|no)$/i;
 
 /** Digits that a number would not give back: see the third rule. */
-const CODE = /^[-+]?0\d|^\+\d{7,}$|^[-+]?\d+e\d+$|^[-+]?0[xob]/i;
+export const CODE = /^[-+]?0\d|^\+\d{7,}$|^[-+]?\d+e\d+$|^[-+]?0[xob]/i;
 
 const DIGITS = /^[-+]?\d+$/;
 
 /** The two things a comma inside a number can be, which 1,234 is both of. */
-const DECIMAL_COMMA = /^[-+]?\d+,\d+$/;
+export const DECIMAL_COMMA = /^[-+]?\d+,\d+$/;
 /** 1.234, 1.234.567 and 1.234,56, whose dots group if a comma is the decimal mark. */
-const DOT_GROUPED = /^[-+]?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/;
-const GROUPED = /^[-+]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/;
+export const DOT_GROUPED = /^[-+]?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/;
+export const GROUPED = /^[-+]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/;
 
 /** A dollar sign or a percent sign, which copied cells carry with them. */
 const UNIT = /^([-+]?)\$(?=[\d.])|(?<=\d) ?%$/g;
@@ -81,10 +81,44 @@ export interface ColumnContext {
   delimiter?: string;
 }
 
+/**
+ * What a column's values come to, which is all the rule needs to know about
+ * them. Held apart from the rule so that a file too large to read into rows can
+ * be counted by the query engine (see csvSql.ts) and settled here all the same.
+ */
+export interface ColumnTally {
+  /** The values that are not blank, which the counts below are of. */
+  filled: number;
+  booleans: number;
+  numbers: number;
+  /** The numbers written the way the number itself would be. */
+  exact: number;
+  /** 0,8 and 1,234, and 1.234,56 with them. */
+  decimalCommas: number;
+  /** 1,234 and 1,234.50. */
+  groupedCommas: number;
+  /** 1.234.567, which is a number only if the dots group. */
+  longDots: number;
+  code: boolean;
+  /** What the column proves a comma in it to be. */
+  decimal: boolean;
+  grouping: boolean;
+  /** And a dot, where 1.234 on its own leaves that open. */
+  dotsGroup: boolean;
+  dotsUnclear: boolean;
+}
+
+/** What the marks inside a number column's numbers are, where they are not plain. */
+export interface NumberMarks {
+  comma?: "groups" | "decimal";
+  dotsGroup?: boolean;
+}
+
 export interface ColumnReading {
   type: ColumnType;
   /** One of the column's values as a cell of that type. */
   read: (value: CellValue) => CellValue;
+  marks?: NumberMarks;
 }
 
 const asIs = <T>(value: T): T => value;
@@ -110,13 +144,23 @@ const readNumber =
     return digits !== text && text.endsWith("%") ? number / 100 : number;
   };
 
+/** Text without the unit that copied cells carry, which only delimited text has. */
+const bareText = (text: string, delimiter: string | undefined): string =>
+  delimiter === undefined ? text : text.replace(UNIT, "$1");
+
 /** Decide what a column holds, and how to read a cell of it. The rule is above. */
 export function readColumn(
   values: readonly CellValue[],
-  { id = false, delimiter }: ColumnContext = {},
+  context: ColumnContext = {},
 ): ColumnReading {
-  const bare = (text: string): string =>
-    delimiter === undefined ? text : text.replace(UNIT, "$1");
+  return settleColumn(tallyColumn(values, context), context);
+}
+
+function tallyColumn(
+  values: readonly CellValue[],
+  { id = false, delimiter }: ColumnContext,
+): ColumnTally {
+  const bare = (text: string): string => bareText(text, delimiter);
 
   let filled = 0;
   let booleans = 0;
@@ -125,10 +169,8 @@ export function readColumn(
   let code = false;
   let decimalCommas = 0;
   let groupedCommas = 0;
-  // What the column proves a comma in it to be.
   let decimal = false;
   let grouping = delimiter === ",";
-  // And a dot, where 1.234 on its own leaves that open.
   let dotsGroup = false;
   let dotsUnclear = false;
   let longDots = 0;
@@ -184,6 +226,29 @@ export function readColumn(
     if (isGrouped && !isDecimal) grouping = true;
     if (isDecimal && !isGrouped) decimal = true;
   }
+  return {
+    filled,
+    booleans,
+    numbers,
+    exact,
+    decimalCommas,
+    groupedCommas,
+    longDots,
+    code,
+    decimal,
+    grouping,
+    dotsGroup,
+    dotsUnclear,
+  };
+}
+
+/** The rule itself, over what a column's values came to. */
+export function settleColumn(
+  tally: ColumnTally,
+  { id = false, delimiter }: ColumnContext = {},
+): ColumnReading {
+  const { filled, booleans, numbers, exact, code, decimalCommas, groupedCommas, longDots } = tally;
+  const { decimal, grouping, dotsGroup, dotsUnclear } = tally;
 
   if (filled === 0) return TEXT;
   if (booleans === filled) return { type: "bool", read: readBoolean };
@@ -191,20 +256,28 @@ export function readColumn(
   if (code) return TEXT;
 
   const areMost = (count: number): boolean => count / filled >= NUMERIC_SHARE;
-  const numbersBy = (plain: (digits: string) => string): ColumnReading => ({
+  const numbersBy = (
+    plain: (digits: string) => string,
+    marks: NumberMarks = {},
+  ): ColumnReading => ({
     type: "number",
-    read: readNumber((text) => plain(bare(text))),
+    read: readNumber((text) => plain(bareText(text, delimiter))),
+    marks,
   });
   if (delimiter !== undefined && decimal !== grouping) {
     if (grouping && groupedCommas > 0 && areMost(numbers + groupedCommas)) {
-      return numbersBy((digits) => (GROUPED.test(digits) ? digits.replaceAll(",", "") : digits));
+      return numbersBy((digits) => (GROUPED.test(digits) ? digits.replaceAll(",", "") : digits), {
+        comma: "groups",
+      });
     }
     const readable = numbers + decimalCommas + (dotsGroup ? longDots : 0);
     if (decimal && (dotsGroup || !dotsUnclear) && areMost(readable)) {
-      return numbersBy((digits) =>
-        DECIMAL_COMMA.test(digits) || (dotsGroup && DOT_GROUPED.test(digits))
-          ? digits.replaceAll(".", "").replace(",", ".")
-          : digits,
+      return numbersBy(
+        (digits) =>
+          DECIMAL_COMMA.test(digits) || (dotsGroup && DOT_GROUPED.test(digits))
+            ? digits.replaceAll(".", "").replace(",", ".")
+            : digits,
+        { comma: "decimal", dotsGroup },
       );
     }
   }

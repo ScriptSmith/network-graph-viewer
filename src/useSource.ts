@@ -14,6 +14,7 @@ import type {
   SourceSchema,
 } from "./lib/source";
 import type { SavedSource } from "./lib/io";
+import { guessMapping } from "./lib/parse";
 
 /**
  * The one owner of a source engine's lifetime.
@@ -193,6 +194,7 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
         if (!table || table.columns.length < 2) {
           throw new Error(`"${name}" needs at least two columns to be an edge list.`);
         }
+        const ends = guessMapping({ ...table, rows: [] });
         return {
           name,
           ref,
@@ -200,8 +202,8 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
           schema,
           selection: {
             table: table.name,
-            source: table.columns[0].name,
-            target: table.columns[1].name,
+            source: ends.source,
+            target: ends.target,
             seeds: [],
             depth: 1,
             direction: "any",

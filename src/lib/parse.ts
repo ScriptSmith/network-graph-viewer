@@ -70,27 +70,46 @@ const TEXT_SAMPLE = 4096;
  * A file's bytes as text, or null when they are not text at all. UTF-8 is
  * assumed until the bytes say otherwise, since nothing in the file states it.
  */
-function decodeText(bytes: Uint8Array): string | null {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+export function decodeText(bytes: Uint8Array): string | null {
+  const marked = markedEncoding(bytes);
+  if (marked !== null) return new TextDecoder(marked).decode(bytes);
   if (bytes.subarray(0, TEXT_SAMPLE).includes(0)) return null;
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    // Either another encoding or damage, such as a last character cut in half.
-    // Text in another encoding hardly ever makes a valid character of more than
-    // one byte, so more of those than of failures means damage.
     const text = new TextDecoder().decode(bytes);
-    let read = 0;
-    let failed = 0;
+    const encoding = guessEncoding([text]);
+    return encoding === "utf-8" ? text : new TextDecoder(encoding).decode(bytes);
+  }
+}
+
+/** The encoding a file states in its first two bytes, which only UTF-16 has to. */
+export function markedEncoding(bytes: Uint8Array): string | null {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  return null;
+}
+
+/**
+ * What encoding text is in that did not read as UTF-8, going by how it came out
+ * when it was read as that anyway.
+ *
+ * It is either another encoding or damage, such as a last character cut in
+ * half. Text in another encoding hardly ever makes a valid character of more
+ * than one byte, so more of those than of failures means damage.
+ */
+export function guessEncoding(texts: Iterable<string>): string {
+  let read = 0;
+  let failed = 0;
+  for (const text of texts) {
     for (let i = 0; i < text.length; i++) {
       const code = text.charCodeAt(i);
       if (code === 0xfffd) failed++;
       else if (code > 0x7f) read++;
     }
-    // What Excel writes a CSV as on a Western European machine.
-    return read > failed ? text : new TextDecoder("windows-1252").decode(bytes);
   }
+  // What Excel writes a CSV as on a Western European machine.
+  return read > failed ? "utf-8" : "windows-1252";
 }
 
 /** A file read as text, in whichever encoding it was saved. */
@@ -249,9 +268,16 @@ function spacesToTabs(text: string): string | null {
 /** The remarks a published network opens with: `#` at SNAP, `%` at KONECT. */
 const COMMENTS = /^(?:[ \t]*(?:[#%][^\r\n]*)?(?:\r\n|\r|\n))+/;
 
+interface Uncommented {
+  body: string;
+  /** Whether the last remark turned out to name the columns. */
+  named: boolean;
+  /** Where in the text its rows begin, or its header if it has one of its own. */
+  start: number;
+}
+
 /**
- * Text without the remarks it opens with, and whether the last of them turned
- * out to name the columns.
+ * Text without the remarks it opens with.
  *
  * `# of calls,from,to` opens with the same mark, and so does a list of
  * hashtags. So a line with as many cells as the data has columns is never
@@ -259,11 +285,15 @@ const COMMENTS = /^(?:[ \t]*(?:[#%][^\r\n]*)?(?:\r\n|\r|\n))+/;
  * chance becomes a header or a row, which can be seen and taken out, where a
  * header or a row that was dropped cannot.
  */
-function withoutComments(text: string): { body: string; named: boolean } {
+function withoutComments(text: string): Uncommented {
   const opening = COMMENTS.exec(text)?.[0] ?? "";
-  const comments = opening.split(/[\r\n]+/).filter((line) => line.trim() !== "");
+  const remarks = [...opening.matchAll(/[^\r\n]+/g)].filter(([line]) => line.trim() !== "");
+  const comments = remarks.map(([line]) => line);
   const rest = text.slice(opening.length);
-  if (comments.length === 0 || /^\s*([#%]|$)/.test(rest)) return { body: text, named: false };
+  const start = opening.length;
+  if (comments.length === 0 || /^\s*([#%]|$)/.test(rest)) {
+    return { body: text, named: false, start: 0 };
+  }
 
   const delimiter = SEPARATOR.test(rest) ? delimiterOf(rest) : null;
   const cellsIn = (line: string): string[] => {
@@ -278,7 +308,7 @@ function withoutComments(text: string): { body: string; named: boolean } {
     data.every((name) => name === "" || couldBeName(name)) &&
     data.some((name) => SOURCE_HINTS.test(name)) &&
     data.some((name) => TARGET_HINTS.test(name));
-  if (hasHeader || data.length < 2) return { body: rest, named: false };
+  if (hasHeader || data.length < 2) return { body: rest, named: false, start };
 
   // Between spaces every remark is a row of cells, so there a mark has to be
   // part of the first word before its line can be data.
@@ -305,9 +335,10 @@ function withoutComments(text: string): { body: string; named: boolean } {
           !names.some((name) => name.startsWith("#")) &&
           (names[0] === source || names[0] === target) &&
           (isTag(last) || (namesAnEnd(names[0]) && !/\s/.test(names[0])));
-    if (marksHeader) return { body: `${bare}\n${rest}`, named: true };
+    if (marksHeader) return { body: `${bare}\n${rest}`, named: true, start };
   }
-  return { body: [...rows, rest].join("\n"), named: false };
+  const body = [...rows, rest].join("\n");
+  return { body, named: false, start: rows.length === 0 ? start : remarks[kept].index };
 }
 
 /**
@@ -321,7 +352,7 @@ const GUARD = /^'(?=[=+\-@\t\r])/;
 const TEXT_FORMULA = /^="([\s\S]*)"$/;
 
 /** What a spreadsheet saves in place of a value it could not work out. */
-const SHEET_ERROR = /^#(NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTING_DATA)$/;
+export const SHEET_ERROR = /^#(NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTING_DATA)$/;
 
 function textCell(value: CellValue): CellValue {
   if (typeof value !== "string") return value;
@@ -350,19 +381,29 @@ function couldBeName(value: CellValue): boolean {
   return !/\d/.test(text) || /\p{L}/u.test(text.replace(DATE_WORDS, ""));
 }
 
+/** The cells of a delimited text, and what its first row turned out to be. */
+interface Grid {
+  cells: CellValue[][];
+  names: string[];
+  hasHeader: boolean;
+  delimiter: string;
+  /** Separated by runs of spaces, which `delimiter` stands in for. */
+  spaced: boolean;
+  uncommented: Uncommented;
+}
+
 /**
- * Parse text pasted from a spreadsheet into the same Dataset shape as an
- * uploaded file. Excel and Google Sheets put copied cells on the clipboard
- * as tab-separated text, and a CSV or a plain edge list reads the same way.
+ * Split delimited text into cells, and find or make up its columns' names.
  *
  * SheetJS splits the cells and is told to leave them as they are. Left to
  * itself it turns each one into a number or a date as it meets it, before
  * anything knows which columns are ids, and the original text is gone.
  */
-export async function parsePastedText(text: string, name = "Pasted data"): Promise<Dataset> {
+async function readGrid(text: string): Promise<Grid> {
   const { read, utils } = await import("xlsx");
-  const { body: uncommented, named } = withoutComments(text);
-  const lines = uncommented.replace(/[\r\n]+$/, "");
+  const uncommented = withoutComments(text);
+  const { named } = uncommented;
+  const lines = uncommented.body.replace(/[\r\n]+$/, "");
   const spaced = spacesToTabs(lines);
   const body = spaced ?? lines;
   const delimiter = delimiterOf(body);
@@ -394,7 +435,50 @@ export async function parsePastedText(text: string, name = "Pasted data"): Promi
     const header = hasHeader ? String(first[i] ?? "").trim() : "";
     return header === "" ? `Column ${utils.encode_col(i)}` : header;
   });
+  return { cells: grid, names, hasHeader, delimiter, spaced: spaced !== null, uncommented };
+}
 
+/** How a file of delimited text is laid out, for a reader other than this one. */
+export interface TextLayout {
+  names: string[];
+  delimiter: string;
+  /** Separated by runs of spaces rather than by `delimiter`. */
+  spaced: boolean;
+  /** Lines before the first row: remarks, the header, and what Excel puts first. */
+  skip: number;
+}
+
+/** The first record of delimited text, whose cells can hold line breaks. */
+const FIRST_RECORD = /^(?:"[^"]*"|[^"\r\n])*(?:\r\n|\r|\n|$)/;
+
+/**
+ * How a file is laid out, going by the lines it opens with. This is what
+ * `parsePastedText` would make of the whole file, for one too large to hold.
+ */
+export async function textLayout(opening: string): Promise<TextLayout> {
+  const { names, hasHeader, delimiter, spaced, uncommented } = await readGrid(opening);
+  const { start, named } = uncommented;
+  let first = opening.slice(start);
+  let skipped = opening.slice(0, start);
+  const pass = (pattern: RegExp) => {
+    const passed = pattern.exec(first)?.[0] ?? "";
+    // A line break inside a cell does not end a line.
+    skipped += passed.replace(/"[^"]*"/g, "");
+    first = first.slice(passed.length);
+  };
+  pass(/^sep=.(?:\r\n|\r|\n)/);
+  if (spaced) pass(/^(?:[ \t]*(?:\r\n|\r|\n))+/);
+  if (hasHeader && !named) pass(FIRST_RECORD);
+  return { names, delimiter, spaced, skip: skipped.match(/\r\n|\r|\n/g)?.length ?? 0 };
+}
+
+/**
+ * Parse text pasted from a spreadsheet into the same Dataset shape as an
+ * uploaded file. Excel and Google Sheets put copied cells on the clipboard
+ * as tab-separated text, and a CSV or a plain edge list reads the same way.
+ */
+export async function parsePastedText(text: string, name = "Pasted data"): Promise<Dataset> {
+  const { cells: grid, names, hasHeader, delimiter } = await readGrid(text);
   const rows: Row[] = [];
   for (const cells of hasHeader ? grid.slice(1) : grid) {
     if (cells.every((v) => v === null || v === "")) continue;
@@ -405,7 +489,7 @@ export async function parsePastedText(text: string, name = "Pasted data"): Promi
     rows.push(row);
   }
 
-  if (width < 2 || rows.length === 0) {
+  if (names.length < 2 || rows.length === 0) {
     throw new Error("Pasted cells need at least two columns (source and target) and one data row.");
   }
   return { fileName: name, tables: [typedTable("Pasted", rows, names, delimiter)] };

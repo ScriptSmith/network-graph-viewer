@@ -9,8 +9,9 @@ import {
   countRowsSelected,
   createView,
   expandHop,
+  idOf,
+  isParquet,
   knownIds,
-  readerFor,
   searchScan,
   selectRows,
   walkableSql,
@@ -34,18 +35,17 @@ test("identifiers survive whatever a file called its columns", () => {
   expect(ident("a b")).toBe('"a b"');
 });
 
-test("a file's reader is chosen by its extension, and its name is bound", () => {
-  expect(readerFor("x.parquet")).toBe("read_parquet");
-  expect(readerFor("X.PQ")).toBe("read_parquet");
-  expect(readerFor("x.csv")).toBe("read_csv_auto");
-  expect(readerFor("x.tsv")).toBe("read_csv_auto");
+test("a file's reader is chosen by its extension, and its name is quoted", () => {
+  expect(isParquet("x.parquet")).toBe(true);
+  expect(isParquet("X.PQ")).toBe(true);
+  expect(isParquet("x.csv")).toBe(false);
 
   // DDL is the one statement the engine refuses to prepare, so the file name
   // is inlined here and escaped rather than bound.
   const view = createView("Edges", "graph.parquet");
   expect(view.sql).toContain("read_parquet('graph.parquet')");
   expect(view.params).toEqual([]);
-  expect(createView("Edges", "it's.csv").sql).toContain("read_csv_auto('it''s.csv')");
+  expect(createView("Edges", "it's.pq").sql).toContain("read_parquet('it''s.pq')");
 
   // Given the file's columns it holds their values as cells, under the same names.
   const typed = createView("Edges", "graph.parquet", [
@@ -146,8 +146,8 @@ test("a hop binds its parameters in the order the placeholders are written", () 
 
 test("the induced subgraph asks membership of both ends", () => {
   const rows = selectRows(selection({ seeds: ["a"], depth: 1 }), 500);
-  expect(rows.sql).toContain('CAST("src" AS VARCHAR) IN (SELECT id FROM');
-  expect(rows.sql).toContain('CAST("dst" AS VARCHAR) IN (SELECT id FROM');
+  expect(rows.sql).toContain(`${idOf("src")} IN (SELECT id FROM`);
+  expect(rows.sql).toContain(`${idOf("dst")} IN (SELECT id FROM`);
   expect(rows.sql.trimEnd().endsWith("LIMIT ?")).toBe(true);
   expect(rows.params.at(-1)).toBe(500);
 });
@@ -221,8 +221,8 @@ test("reading from the top counts under the same constraint it reads with", () =
 test("node counts are approximate on purpose, over both endpoint columns", () => {
   const count = approxNodeCount(ENDS);
   expect(count.sql).toContain("approx_count_distinct");
-  expect(count.sql).toContain('CAST("src" AS VARCHAR)');
-  expect(count.sql).toContain('CAST("dst" AS VARCHAR)');
+  expect(count.sql).toContain(idOf("src"));
+  expect(count.sql).toContain(idOf("dst"));
 });
 
 test("bins bucket over a range already found, pinning the top", () => {

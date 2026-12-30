@@ -74,10 +74,14 @@ export function parseType(text: string): SqlType {
 }
 
 /** What `String.prototype.trim` takes off, which is more than the engine's own does. */
-const SPACES = literal(
+export const SPACES = literal(
   "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" +
     "\u2028\u2029\u202f\u205f\u3000\ufeff",
 );
+
+/** The same characters inside a pattern's brackets, where `\s` is only some of them. */
+export const SPACE =
+  "\\s\\x0b\\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}";
 
 /**
  * A DOUBLE the way JavaScript writes it. The digits are the same, but the
@@ -218,14 +222,42 @@ export function keyOf(column: string): string {
   return (
     `CASE WHEN typeof(${column}) = 'DOUBLE' ` +
     `THEN ${numberText(`TRY_CAST(${column} AS DOUBLE)`)} ` +
-    `ELSE nullif(trim(CAST(${column} AS VARCHAR), ${SPACES}), '') END`
+    `ELSE ${trimmed(`CAST(${column} AS VARCHAR)`)} END`
   );
 }
+
+/** The spaces in ASCII, all of which sort before `!`. */
+const PLAIN_SPACES = ["' '", "'\t'", "'\n'", "'\v'", "'\f'", "'\r'"];
+
+/**
+ * Text without spaces around it, null when nothing is left.
+ *
+ * A walk asks this of every id in the file at every step, and nearly none has
+ * anything to trim. So that is made sure of first, by comparisons where the
+ * text is ASCII, since a pattern takes as long as reading the file does.
+ */
+const trimmed = (text: string): string =>
+  `CASE WHEN ${text} >= '!' AND strlen(${text}) = length(${text}) ` +
+  `${PLAIN_SPACES.map((space) => `AND NOT ends_with(${text}, ${space})`).join(" ")} THEN ${text} ` +
+  `WHEN NOT regexp_matches(${text}, '^$|^[${SPACE}]|[${SPACE}]$') THEN ${text} ` +
+  `ELSE nullif(trim(${text}, ${SPACES}), '') END`;
+
+/**
+ * Text as the number JavaScript reads it as, null for the rest. The engine also
+ * takes `nan`, `inf` and `1_000` for numbers.
+ */
+export const decimalOf = (text: string): string =>
+  `CASE WHEN regexp_full_match(${text}, '[-+.0-9eE]+') ` +
+  `AND isfinite(TRY_CAST(${text} AS DOUBLE)) THEN TRY_CAST(${text} AS DOUBLE) END`;
 
 /** A cell as an amount, null when it is not one: `asNumber` in parse.ts, in SQL. */
 export function amountOf(column: string): string {
   const number = `TRY_CAST(${column} AS DOUBLE)`;
-  return `CASE WHEN typeof(${column}) <> 'BOOLEAN' AND isfinite(${number}) THEN ${number} END`;
+  return (
+    `CASE typeof(${column}) WHEN 'BOOLEAN' THEN NULL ` +
+    `WHEN 'VARCHAR' THEN ${decimalOf(trimmed(`CAST(${column} AS VARCHAR)`))} ` +
+    `ELSE CASE WHEN isfinite(${number}) THEN ${number} END END`
+  );
 }
 
 /** The type a column of the view has in the app. */

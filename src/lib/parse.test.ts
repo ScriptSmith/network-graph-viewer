@@ -9,7 +9,7 @@ import type { CellValue, Row } from "../types";
 import { buildDoc } from "./doc";
 import { buildBaseGraph } from "./graph";
 import { parseText, toCsv } from "./io";
-import { asTime, inferColumns, parseFile, readText } from "./parse";
+import { asTime, inferColumns, parseFile, readText, textLayout } from "./parse";
 import { formatTime, timeColumns, timeValues } from "./timeline";
 
 const rows: Row[] = [
@@ -356,6 +356,37 @@ describe("plain edge lists", () => {
       await expect(open(text, "Pasted data")).rejects.toThrow(/at least two columns/);
     },
   );
+});
+
+describe("how a text is laid out", () => {
+  test.each([
+    ["source,target\na,b\n", 1],
+    ["1,2\n2,3\n", 0],
+    ["# web\r\n# from\tto\r\n1\t2\r\n", 2],
+    ["% sym\n\n1 2\n3 4\n", 2],
+    ["\n\nfrom to\n1 2\n3 4\n", 3],
+    ["sep=;\nsource;target\na;b\n", 2],
+    // The break inside the name is not the end of the line.
+    ['"the\nsource",target\na,b\n', 1],
+    // A remark that is a row stays one, blank lines before it and all.
+    ["# tags\r\n\r\n#1,#2\r\n#2,#3\r\n4,#1\r\n", 2],
+  ])("%j has its first row after %i lines", async (text, skip) => {
+    expect((await textLayout(text)).skip).toBe(skip);
+  });
+
+  test("the names, and what is between the cells", async () => {
+    expect(await textLayout("# from to\n1 2\n")).toEqual({
+      names: ["from", "to"],
+      delimiter: "\t",
+      spaced: true,
+      skip: 1,
+    });
+    expect(await textLayout("1|2|3\n4|5\n")).toMatchObject({
+      names: ["Column A", "Column B", "Column C"],
+      delimiter: "|",
+      spaced: false,
+    });
+  });
 });
 
 describe("files whose extension says nothing", () => {

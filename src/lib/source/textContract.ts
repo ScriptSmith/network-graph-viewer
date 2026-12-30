@@ -1,0 +1,161 @@
+import { expect, test } from "vitest";
+import { cellToId } from "../cells";
+import { guessMapping, parseFile } from "../parse";
+import { nativeSource } from "./native";
+import type { DataSource, EdgeSelection } from "./types";
+
+/**
+ * The other half of the contract: delimited text means the same above the row
+ * limit as below it.
+ *
+ * Text states neither its types nor its layout, so both are worked out, and a
+ * source that worked them out by rules of its own would open the same file as
+ * another graph. The answer here is always what `parseFile` makes of the whole
+ * file: the columns, the cells, and the ids that the walk goes by.
+ */
+
+const lines = (count: number, line: (i: number) => string): string =>
+  Array.from({ length: count }, (_, i) => `${line(i)}\n`).join("");
+
+const utf16 = (text: string, littleEndian: boolean): ArrayBuffer => {
+  const view = new DataView(new ArrayBuffer(text.length * 2));
+  for (let i = 0; i < text.length; i++) view.setUint16(i * 2, text.charCodeAt(i), littleEndian);
+  return view.buffer;
+};
+
+/** Text of nothing past U+00FF, one byte to a character. */
+const latin = (text: string): Uint8Array<ArrayBuffer> =>
+  Uint8Array.from(text, (c) => c.charCodeAt(0));
+
+const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer>][] = [
+  [
+    "an id that is a word, after thousands that are numbers",
+    `source,target,w\n${lines(25_000, (i) => `${i},${i + 1},${i % 7}`)}u-1,3,NA\n`,
+  ],
+  [
+    "ids too long for a number, one digit apart",
+    "source,target\n12345678901234567890,12345678901234567891\n12345678901234567891,12345678901234567892\n",
+  ],
+  ["ids that would be equal as numbers", "source,target\n1.10,1.1\n1.1,007\n7,1e5\n100000,+7\n"],
+  ["pandas ids, floats at one end", "source,target,w\n1,2.0,1.0\n2,3.0,2.5\n3,,\n,1.0,\n"],
+  ["pandas ids, floats at both ends", "source,target\n1.0,2.0\n2.0,3.0\n"],
+  ["ids with spaces around them", 'source,target,note\nann, bob, hi \n bob,ann,"  "\nann ,,\n'],
+  ["an index column with no name", ",person,friend\n0,ann,bob\n1,bob,cat\n"],
+  ["ends that are not the first columns", "date,src,dst\n2024-01-05,a,b\n2024-02-05,b,c\n"],
+  [
+    "amounts, with strays and units among them",
+    'source,target,w,cost,share,big\na,b,0.80,$5,10%,"1,234.50"\nb,c,0.8,-$1.25,5 %,"2,000,000"\n' +
+      'c,d,NA,$3,7.5%,12\nd,e,1e-7,$0.10,100%,"1,234"\ne,f,00.5,$5,1%,7\nf,a,.5,+3,0%,1e21\n',
+  ],
+  [
+    "codes, and hexadecimal",
+    "source,target,zip,hex,phone,exp\na,b,00123,0x1F,+61400111222,1e5\nb,c,94110,17,+61400111223,2e5\n",
+  ],
+  ["decimal commas", "source;target;w;x;y\na;b;0,8;1.234,56;1,234\nb;c;12,5;1.234;2,345\n"],
+  ["grouping dots", "source;target;w\na;b;1.234.567\nb;c;1.234,5\nc;a;2.000\n"],
+  ["a comma that contradicts itself", "source;target;w\na;b;0,8\nb;c;1,234,567\nc;d;4\n"],
+  [
+    "truth values, some of them words",
+    "source,target,t,p,y,m\na,b,TRUE,True,Yes,true\nb,c,FALSE,False,no,maybe\nc,a,,true,YES,\n",
+  ],
+  [
+    "cells a spreadsheet marked",
+    'source,target,w,note\n="007",\'=a,#N/A,\'plain\n\'@b,="007",3,#REF!\n\'=a,\'@b,4,"=""x"""\n',
+  ],
+  ["dates", "source,target,on\na,b,2024-02-29\nb,c,29 Feb 2024 10:00\nc,a,\n"],
+  ["tabs", "source\ttarget\tname\na\tb\tSmith, John\nb\tc\tLee; Ann\n"],
+  ["bars", "source|target\na|b\nb|c\n"],
+  ["the separator stated", "sep=;\nsource;target\na,1;b\nb;a,1\n"],
+  [
+    "a SNAP list",
+    "# Directed graph: web.txt\r\n# Nodes: 4 Edges: 3\r\n# FromNodeId\tToNodeId\r\n0\t1\r\n0\t2\r\n3\t0\r\n",
+  ],
+  ["a KONECT list", "% sym unweighted\n% 3 4 4\n1 2 \n1  3\n 2 3\n4 1\n"],
+  ["words between spaces", 'from to "the kind"\nann "bob lee" x\n"bob lee" cat y\n'],
+  ["a list of hashtags", "#cats,#dogs\n#dogs,#birds\nplain,#cats\n"],
+  ["no header", "1,2,0.5\n2,3,0.25\n"],
+  ["rows of other lengths, and blank ones", "source,target,w\na,b\n\nb,c,1,extra\n,,\nc,a,2\n"],
+  ["quoted cells", '"source","target","the\nnote"\n"a, b","c ""d""","x\ny"\n"c ""d""",e,5" pipe\n'],
+  ["old Mac line endings", "source,target\ra,b\rb,c\r"],
+  ["colours and links", "source,target,c\na,b,#ff0000\nb,c,steelblue\n"],
+  ["a column with nothing in it", "source,target,w\na,b,\nb,c,\n"],
+  ["a byte order mark", "\ufeffsource,target\né,b\nb,é\n"],
+  ["UTF-16", utf16("\ufeffsource,target\né,b\nb,é\n", true)],
+  ["UTF-16, the other way round", utf16("\ufeffsource,target\né,b\nb,é\n", false)],
+  // The curly quotes and the euro are what set Excel's encoding apart from Latin-1.
+  ["a CSV out of Excel", latin("source,target\nZo\xeb,\x93b\x94\n\x93b\x94,\x80\n")],
+  [
+    "a CSV out of Excel, plain at first",
+    latin(`source,target\n${lines(20_000, (i) => `a${i},a${i + 1}`)}Zo\xeb,a1\n`),
+  ],
+  [
+    "a byte damaged in UTF-8",
+    new Uint8Array([
+      ...new TextEncoder().encode("source,target\né,ö\nö,ü\na"),
+      0xff,
+      ...new TextEncoder().encode(",é\n"),
+    ]),
+  ],
+];
+
+/** Run the suite. `make` returns a fresh source over the file it is given. */
+export function runTextContract(name: string, make: (file: File) => Promise<DataSource>): void {
+  test.each(FILES)(`${name}: %s`, async (_what, bytes) => {
+    const file = new File([bytes], "edges.csv");
+    const whole = await parseFile(file);
+    const [table] = whole.tables;
+    const reference = nativeSource(whole);
+    const source = await make(file);
+    try {
+      const { tables } = await source.schema();
+      expect(tables[0].columns).toEqual(table.columns);
+      expect(tables[0].rowCount).toBe(table.rows.length);
+
+      const { source: from, target: to } = guessMapping(table);
+      const over = (more: Partial<EdgeSelection> = {}): EdgeSelection => ({
+        table: tables[0].name,
+        source: from,
+        target: to,
+        seeds: [],
+        depth: 1,
+        direction: "any",
+        edgeLimit: 100_000,
+        ...more,
+      });
+      const asked = (more: Partial<EdgeSelection> = {}) => ({ ...over(more), table: table.name });
+      const ids = (rows: { [column: string]: unknown }[]) => rows.map((r) => r.Id).sort();
+
+      const top = await source.materialize(over());
+      expect(top.doc.edges.rows).toEqual(table.rows);
+      expect(ids(top.doc.nodes.rows)).toEqual(
+        ids((await reference.materialize(asked())).doc.nodes.rows),
+      );
+
+      for (const { name: column, type } of table.columns) {
+        const values = await reference.distinct(table.name, column, 30_000);
+        const byKey = (list: typeof values) => new Map(list.map((v) => [v.value, v.count]));
+        const answer = await source.distinct(tables[0].name, column, 30_000);
+        expect([column, byKey(answer)]).toEqual([column, byKey(values)]);
+        if (type !== "number") continue;
+        const range = await source.range(tables[0].name, column);
+        expect([column, range]).toEqual([column, await reference.range(table.name, column)]);
+      }
+
+      // The last row is where a file differs from what its opening promised.
+      const last = table.rows.findLast((row) => cellToId(row[from]) !== null)!;
+      const seed = cellToId(last[from])!;
+      expect(await source.lookupIds(over(), [seed, `${seed}?`])).toEqual([seed]);
+      expect((await source.searchNodes(over(), seed, 50)).map((hit) => hit.id)).toContain(seed);
+      for (const { name: column } of table.columns) {
+        const where = { column, values: [String(last[column] ?? "").trim()] };
+        const more = { seeds: [seed], depth: 2, walkedOnly: true, where };
+        const near = await source.materialize(over(more));
+        const expected = await reference.materialize(asked(more));
+        expect([column, near.doc.edges.rows]).toEqual([column, expected.doc.edges.rows]);
+        expect(ids(near.doc.nodes.rows)).toEqual(ids(expected.doc.nodes.rows));
+      }
+    } finally {
+      source.dispose();
+    }
+  });
+}

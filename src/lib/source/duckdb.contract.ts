@@ -17,6 +17,7 @@ import { expect, test } from "vitest";
 import { toCsv } from "../io";
 import { parseParquet } from "../parquet";
 import { FIXTURE, runContract, selection } from "./contract";
+import { runTextContract } from "./textContract";
 import { duckdbSource } from "./duckdb";
 import type { EngineScript } from "./nodeWorker";
 
@@ -62,6 +63,7 @@ const csv = toCsv(
 );
 
 runContract("duckdb", async () => duckdbSource(new File([csv], `${FIXTURE.name}.csv`)));
+runTextContract("duckdb", async (file) => duckdbSource(file));
 
 type Typed = Omit<SchemaElement, "name" | "repetition_type">;
 
@@ -140,5 +142,21 @@ test("a parquet file reads the same as it does when it opens whole", async () =>
     );
     expect([column, edges]).toEqual([column, 1]);
   }
+  source.dispose();
+});
+
+test("names the engine cannot tell apart are told apart for it", async () => {
+  const text = "A,a,Kind,kind,kind_1\na,b,1,x,y\nb,c,2,y,z\n";
+  const source = duckdbSource(new File([text], "case.csv"));
+  const { tables } = await source.schema();
+  const names = tables[0].columns.map((column) => column.name);
+  expect(names).toEqual(["A", "a_1", "Kind", "kind_2", "kind_1"]);
+  const { doc } = await source.materialize(
+    selection({ table: "case", source: "A", target: "a_1", seeds: ["a"], depth: 2 }),
+  );
+  expect(doc.edges.rows).toEqual([
+    { A: "a", a_1: "b", Kind: 1, kind_2: "x", kind_1: "y" },
+    { A: "b", a_1: "c", Kind: 2, kind_2: "y", kind_1: "z" },
+  ]);
   source.dispose();
 });

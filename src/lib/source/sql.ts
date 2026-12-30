@@ -1,5 +1,6 @@
 import type { ColumnFilter } from "../../types";
 import type { EgoWhere } from "../filter";
+import { PARQUET_EXTENSIONS } from "../parquet";
 import { amountOf, cellSql, keyOf, parseType } from "./cellSql";
 import { ident, literal } from "./quote";
 import type { ColumnPredicate, EdgeSelection, Endpoints } from "./types";
@@ -31,19 +32,17 @@ export interface Query {
 }
 
 /**
- * An endpoint column read as text. Ids are compared as strings everywhere in
- * the app, and a file is free to store them as integers; casting once here is
- * what stops `1` and `'1'` being two different nodes.
+ * An endpoint column read as ids: `cellToId` in cells.ts, in SQL. A file is
+ * free to store them as numbers or with spaces around them, and the walk has to
+ * go by what the app will call them, or a node it is asked for is not found.
  */
 export function idOf(column: string): string {
-  return `CAST(${ident(column)} AS VARCHAR)`;
+  return keyOf(ident(column));
 }
 
-/** The reader for a file, by extension. */
-export function readerFor(fileName: string): string {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith(".parquet") || lower.endsWith(".pq")) return "read_parquet";
-  return "read_csv_auto";
+/** Whether a file is parquet, by extension. Anything else is taken for delimited text. */
+export function isParquet(fileName: string): boolean {
+  return PARQUET_EXTENSIONS.some((extension) => fileName.toLowerCase().endsWith(extension));
 }
 
 /**
@@ -67,9 +66,9 @@ export interface FileColumn {
 }
 
 /**
- * A file registered with the engine, presented as a named view. Every other
- * statement then names the view, so nothing else has to know whether the
- * source was parquet, CSV or a URL.
+ * A parquet file registered with the engine, presented as a named view, as
+ * `createTextView` in csvSql.ts does for text. Every other statement then names
+ * the view, so nothing else has to know which it was, or whether it was a URL.
  *
  * Created twice: once to find out what columns the file has, then again with
  * those, so that the view holds the app's cells rather than the file's values.
@@ -85,7 +84,7 @@ export function createView(view: string, fileName: string, columns?: FileColumn[
   return {
     sql:
       `CREATE OR REPLACE VIEW ${ident(view)} AS ` +
-      `SELECT ${cells?.join(", ") ?? "*"} FROM ${readerFor(fileName)}(${literal(fileName)})`,
+      `SELECT ${cells?.join(", ") ?? "*"} FROM read_parquet(${literal(fileName)})`,
     params: [],
   };
 }
@@ -103,6 +102,10 @@ export function nullColumns(fileName: string, limit: number): Query {
 
 export function describeTable(view: string): Query {
   return { sql: `DESCRIBE SELECT * FROM ${ident(view)}`, params: [] };
+}
+
+export function firstRows(view: string, limit: number): Query {
+  return { sql: `SELECT * FROM ${ident(view)} LIMIT ?`, params: [limit] };
 }
 
 export function countRows(view: string): Query {

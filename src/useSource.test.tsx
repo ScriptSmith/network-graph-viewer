@@ -228,6 +228,24 @@ test("loading a second source disposes the live engine it replaces", async () =>
   act(() => root.unmount());
 });
 
+test("the ends are guessed from the column names, as they are for a small file", async () => {
+  const ends = async (...names: string[]) => {
+    const fake = fakeSource();
+    const columns = names.map((name) => ({ name, type: "text" as const }));
+    fake.source.schema = async () => ({ tables: [{ name: "Edges", columns, rowCount: 3 }] });
+    const { api, root } = mount(async () => fake.source);
+    await act(async () => {
+      await api().open(hugeCsv());
+    });
+    const { source, target } = api().pending!.selection;
+    act(() => root.unmount());
+    return [source, target];
+  };
+  expect(await ends("date", "src", "dst")).toEqual(["src", "dst"]);
+  expect(await ends("Column A", "person", "friend")).toEqual(["person", "friend"]);
+  expect(await ends("a", "b", "c")).toEqual(["a", "b"]);
+});
+
 test("reload updates the live selection and keeps the engine on failure", async () => {
   const fake = fakeSource();
   fake.source.materialize = async (selection) => {

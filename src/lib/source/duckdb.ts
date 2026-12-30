@@ -3,14 +3,18 @@ import ehWasm from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
 import ehWorker from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
 import parquetReader from "./extension/parquet.duckdb_extension.wasm?url";
 import type { CellValue, Column, Row, Table } from "../../types";
-import { compoundKey } from "../cells";
+import { cellToId, compoundKey } from "../cells";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
 import type { Bins } from "../histogram";
+import { isIdName, settleColumn, type ColumnReading } from "../infer";
 import { toCell } from "../parquet";
+import { guessMapping, inferColumnRole, textLayout, type TextLayout } from "../parse";
 import { columnType } from "./cellSql";
+import * as Csv from "./csvSql";
 import { WORKING_SET_LIMIT } from "./limits";
 import { remoteError } from "./remote";
 import * as Sql from "./sql";
+import { asUtf8, encodingOf, openingOf } from "./textFile";
 import type {
   DataSource,
   DistinctValue,
@@ -32,9 +36,11 @@ import type { Query } from "./sql";
  * a session that never opens a large file never fetches the eight megabytes of
  * wasm, and the widget and standalone bundles never carry it at all.
  *
- * Two decisions shape everything here. Opening costs metadata and nothing
- * else: no scans, no aggregates, no directory, because a card that takes a
- * minute to appear has already lost to the thing it replaced. And there is no
+ * Two decisions shape everything here. Opening a parquet file costs metadata
+ * and nothing else: no scans, no aggregates, no directory, because a card that
+ * takes a minute to appear has already lost to the thing it replaced. Text
+ * states neither its types nor how many rows it has, so it costs one pass, or
+ * two where cells have to be tidied first. And there is no
  * spilling to disk in a wasm32 heap, so every statement carries a ceiling and
  * the budget is checked by counting before anything is fetched. A selection
  * that will not fit is reported, never attempted.
@@ -50,11 +56,23 @@ const BUNDLE = { mainModule: ehWasm, mainWorker: ehWorker };
  */
 const PARQUET_READER = () => new URL(parquetReader, location.href).href;
 
+/** What a text file in another encoding is called once it has been put into UTF-8. */
+const RECODED = "ngv_text.csv";
+
 /** Past this many distinct nodes, searching scans instead of using a directory. */
 export const DIRECTORY_LIMIT = 5_000_000;
 
+/** How many rows say what a column's values are for: as many as `inferColumnRole` looks at. */
+const ROLE_ROWS = 200;
+
 /** More columns of nothing than this in one file, and the rest read as numbers. */
 const MAX_NULL_COLUMNS = 10_000;
+
+/** What came out of opening delimited text. */
+interface OpenedText {
+  columns: (Csv.WrittenColumn & { reading: ColumnReading })[];
+  rowCount: number;
+}
 
 interface Engine {
   db: AsyncDuckDB;
@@ -102,6 +120,9 @@ export function duckdbSource(
   let engine: Engine | null = null;
   let opening: Promise<Engine> | null = null;
   let disposed = false;
+  let schema: SourceSchema | null = null;
+  /** Set for delimited text, whose types and row count come out of opening it. */
+  let delimited: OpenedText | null = null;
   /** The node directory and the columns it is of; no name when it would not fit. */
   let directory: { ends: string; name: string | null } | null = null;
 
@@ -120,7 +141,7 @@ export function duckdbSource(
       try {
         const started = await start();
         for (const setting of Sql.OWN_EXTENSIONS) await run(started, setting);
-        if (Sql.readerFor(fileName) === "read_parquet") {
+        if (Sql.isParquet(fileName)) {
           await run(started, Sql.loadExtension(PARQUET_READER()));
         }
         // A dropped file is read by byte range through the browser's own
@@ -142,14 +163,16 @@ export function duckdbSource(
             false,
           );
         }
-        await run(started, Sql.createView(view, fileName));
-        const columns = await describe(started);
-        if (Sql.readerFor(fileName) === "read_parquet") {
+        if (Sql.isParquet(fileName)) {
+          await run(started, Sql.createView(view, fileName));
+          const columns = await describe(started);
           const nulls = await run(started, Sql.nullColumns(fileName, MAX_NULL_COLUMNS));
           const empty = new Set(nulls.map((row) => row.name));
           for (const column of columns) if (empty.has(column.name)) column.type = "NULL";
+          await run(started, Sql.createView(view, fileName, columns));
+        } else {
+          delimited = await openText(started);
         }
-        await run(started, Sql.createView(view, fileName, columns));
         // Disposal can arrive while the start was in flight; an engine with no
         // owner left must take itself down rather than hold a worker forever.
         if (disposed) {
@@ -166,6 +189,91 @@ export function duckdbSource(
       }
     })();
     return opening;
+  };
+
+  /** The text file's own bytes, from the start. */
+  const bytes = async (): Promise<ReadableStream<Uint8Array<ArrayBuffer>>> => {
+    const response = input instanceof File ? new Response(input) : await fetch(input.url);
+    if (!response.ok || response.body === null) throw new Error("The link could not be read.");
+    // The engine unzips a file that is named like one, and so does this.
+    return fileName.toLowerCase().endsWith(".gz")
+      ? response.body.pipeThrough(new DecompressionStream("gzip"))
+      : response.body;
+  };
+
+  /**
+   * Work out how a text file is laid out and what its columns hold, and make
+   * the view of it. Counting takes a pass over the whole file, which knowing
+   * how many rows there are takes as well.
+   */
+  const openText = async (target: Engine) => {
+    const attempt = async (name: string, text: string) => {
+      const layout = await textLayout(text);
+      if (layout.names.length < 2) {
+        throw new Error(`"${fileName}" needs at least two columns to be an edge list.`);
+      }
+      return typeText(target, name, layout);
+    };
+    const recoded = async (encoding: string) => {
+      const file = new File([await asUtf8(await bytes(), encoding)], "text");
+      const duckdb = await import("@duckdb/duckdb-wasm");
+      const protocol = duckdb.DuckDBDataProtocol.BROWSER_FILEREADER;
+      await target.db.registerFileHandle(RECODED, file, protocol, true);
+      return attempt(RECODED, (await openingOf(file.stream()))?.text ?? "");
+    };
+    const opening = await openingOf(await bytes());
+    if (opening === null) throw new Error(`"${fileName}" does not hold text.`);
+    if (opening.encoding !== null) return recoded(opening.encoding);
+    try {
+      return await attempt(fileName, opening.text);
+    } catch (e) {
+      // Nothing but reading it all shows that a file is not in UTF-8.
+      if (!(e instanceof Error) || !/not utf-8 encoded|invalid unicode/i.test(e.message)) throw e;
+      return recoded(await encodingOf(await bytes()));
+    }
+  };
+
+  const typeText = async (target: Engine, name: string, layout: TextLayout) => {
+    const { delimiter } = layout;
+    const names = Csv.distinctNames(layout.names);
+    const { source, target: to } = guessMapping({
+      name: "",
+      columns: names.map((column) => ({ name: column, type: "text" })),
+      rows: [],
+    });
+    const columns: Csv.TextColumn[] = names.map((column) => ({
+      name: column,
+      id: isIdName(column) || column === source || column === to,
+      untidy: false,
+      dropFloat: false,
+    }));
+    const table = { fileName: name, layout, columns, hasBlankRows: false };
+    let rowCount = 0;
+    const count = async () => {
+      const [row] = await run(target, Csv.countKinds(table));
+      const blank = numberOf(row.blank);
+      rowCount = numberOf(row.n) - blank;
+      table.hasBlankRows = blank > 0;
+      return columns.map((_, i) => Csv.readCounts(row[`c${i}`]));
+    };
+
+    let kinds = await count();
+    for (const [i, column] of columns.entries()) column.untidy = Csv.isUntidy(kinds[i]);
+    if (columns.some((column) => column.untidy)) kinds = await count();
+
+    // pandas writes the ids at one end as 2.0: see `matchFloatEnds` in parse.ts.
+    const ends = [source, to].map((end) => names.indexOf(end));
+    for (const [whole, float] of [ends, ends.toReversed()]) {
+      if (!Csv.wholeIds(kinds[whole]).whole || !Csv.wholeIds(kinds[float]).float) continue;
+      columns[float].dropFloat = true;
+      kinds = await count();
+    }
+
+    const tallies = kinds.map((counts) => Csv.tallyOf(counts, delimiter));
+    const readings = columns.map(({ id }, i) => settleColumn(tallies[i], { id, delimiter }));
+    await run(target, Csv.createTextView(view, table, readings, tallies));
+    const written = Csv.writtenColumns(columns, readings);
+    return { columns: written.map((column, i) => ({ ...column, reading: readings[i] })), rowCount };
   };
 
   const run = async (target: Engine, query: Query): Promise<Row[]> => {
@@ -244,14 +352,33 @@ export function duckdbSource(
     return hops;
   };
 
+  const readSchema = async (target: Engine): Promise<SourceSchema> => {
+    const columns: Column[] =
+      delimited?.columns.map(({ name, reading }) => ({ name, type: reading.type })) ??
+      (await describe(target)).map(({ name, type }) => ({ name, type: columnType(type) }));
+    const rowCount = delimited?.rowCount ?? numberOf(await scalar(Sql.countRows(view), "n"));
+    const rows = await rowsBy(Sql.firstRows(view, ROLE_ROWS));
+    for (const column of columns) {
+      const role = inferColumnRole(rows, column.name, column.type);
+      if (role !== undefined) column.role = role;
+    }
+    return { tables: [{ name: view, columns, rowCount }] };
+  };
+
+  /** Whole rows of the file, with the cells the app would have read in them. */
+  const rowsBy = async (query: Query): Promise<Row[]> => {
+    if (delimited === null) return ask(query);
+    const rows = await ask(Csv.asWritten(query, delimited.columns));
+    for (const { name, reading } of delimited.columns) {
+      if (reading.type !== "text") for (const row of rows) row[name] = reading.read(row[name]);
+    }
+    return rows;
+  };
+
   const answers: Omit<DataSource, "kind" | "searchMode" | "dispose"> = {
     async schema(): Promise<SourceSchema> {
-      const columns: Column[] = (await describe(await open())).map(({ name, type }) => ({
-        name,
-        type: columnType(type),
-      }));
-      const rowCount = numberOf(await scalar(Sql.countRows(view), "n"));
-      return { tables: [{ name: view, columns, rowCount }] };
+      schema ??= await readSchema(await open());
+      return schema;
     },
 
     async distinct(_table, column, limit): Promise<DistinctValue[]> {
@@ -369,20 +496,20 @@ export function duckdbSource(
 
       if (bounded.seeds.length === 0) {
         total = numberOf(await scalar(Sql.countFromTop(bounded), "n"));
-        edgeRows = await ask(Sql.selectFromTop(bounded, bounded.edgeLimit));
+        edgeRows = await rowsBy(Sql.selectFromTop(bounded, bounded.edgeLimit));
         const seen = new Set<string>();
         for (const row of edgeRows) {
-          const s = row[bounded.source];
-          const t = row[bounded.target];
-          if (s !== null && s !== undefined) seen.add(String(s));
-          if (t !== null && t !== undefined) seen.add(String(t));
+          for (const end of [bounded.source, bounded.target]) {
+            const id = cellToId(row[end]);
+            if (id !== null) seen.add(id);
+          }
         }
         nodeIds = [...seen];
       } else {
         hops = await walk(bounded);
         total = numberOf(await scalar(Sql.countRowsSelected(bounded), "n"));
         if (total > bounded.edgeLimit) total = null;
-        edgeRows = await ask(Sql.selectRows(bounded, bounded.edgeLimit));
+        edgeRows = await rowsBy(Sql.selectRows(bounded, bounded.edgeLimit));
         const reached = await ask(
           Sql.selectReachedIds(bounded.seeds.length + bounded.edgeLimit + 1),
         );

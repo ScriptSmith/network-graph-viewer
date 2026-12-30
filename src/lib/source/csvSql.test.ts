@@ -20,6 +20,7 @@ const table: TextTable = {
   fileName: "it's.csv",
   layout: { names, delimiter: "'", spaced: false, skip: 3 },
   columns: names.map((name, i) => ({ name, id: i < 2, untidy: false, dropFloat: false })),
+  quoted: true,
   hasBlankRows: false,
 };
 

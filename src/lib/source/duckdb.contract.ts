@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { Worker as Thread } from "node:worker_threads";
 import type { SchemaElement } from "hyparquet";
 import { parquetWriteBuffer } from "hyparquet-writer";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { toCsv } from "../io";
 import { parseParquet } from "../parquet";
 import { FIXTURE, runContract, selection } from "./contract";
@@ -188,3 +188,61 @@ test.each(["ngv_reached", "ngv_nodes", "ngv_top", "ngv_text"])(
     source.dispose();
   },
 );
+
+describe("a quote that is never closed", () => {
+  const rows = (count: number, broken: Record<number, string>) =>
+    Array.from({ length: count }, (_, i) => broken[i + 1] ?? `a${i},b${i},${i % 9} inch`);
+  const file = (lines: string[]) => new File([["from,to,size", ...lines, ""].join("\n")], "q.csv");
+  const top = selection({ table: "q", source: "from", target: "to" });
+
+  test.each([
+    ["with more after it than fits in a line", 101],
+    // Nothing fails here, but every row after it would be in one cell.
+    ["near the end", 229_990],
+  ])("is part of its cell in a file without quoted cells, %s", async (_what, at) => {
+    const source = duckdbSource(file(rows(230_101, { [at]: 'a,b,"5 inch pipe' })));
+    expect((await source.schema()).tables[0]).toMatchObject({
+      rowCount: 230_101,
+      columns: [{ name: "from" }, { name: "to" }, { name: "size", type: "text" }],
+    });
+    expect(await source.distinct("q", "size", 3_000)).toContainEqual({
+      value: '"5 inch pipe',
+      count: 1,
+    });
+    source.dispose();
+  });
+
+  test.each([
+    ["with more after it than fits in a line", 230_101],
+    ["near the end", 300],
+  ])("is pointed out by its line where other cells need theirs, %s", async (_what, count) => {
+    const broken = { 7: '"Smith, John",b,3', 101: 'a,b,"5 inch pipe' };
+    const source = duckdbSource(file(rows(count, broken)));
+    const error: Error = await source.schema().then(
+      () => new Error("It opened."),
+      (e: Error) => e,
+    );
+    expect(error.message).toBe('Line 102 of "q.csv" opens a quote that is never closed.');
+    source.dispose();
+  });
+
+  test("is not seen in a last cell that holds a line break", async () => {
+    const source = duckdbSource(file(["a,b,5 inch", 'b,c,"6""\ninch"', ""]));
+    expect((await source.materialize(top)).doc.edges.rows).toEqual([
+      { from: "a", to: "b", size: "5 inch" },
+      { from: "b", to: "c", size: '6"\ninch' },
+    ]);
+    source.dispose();
+  });
+});
+
+test("a line that cannot be read is named, and not repeated", async () => {
+  const long = `b,${"secret ".repeat(400_000)}`;
+  const source = duckdbSource(new File([`src,dst\na,b\n${long}\n`], "long.csv"));
+  const error: Error = await source.schema().then(
+    () => new Error("It opened."),
+    (e: Error) => e,
+  );
+  expect(error.message).toBe('Line 3 of "long.csv" could not be read.');
+  source.dispose();
+});

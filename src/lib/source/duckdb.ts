@@ -75,6 +75,8 @@ const MAX_NULL_COLUMNS = 10_000;
 interface OpenedText {
   columns: (Csv.WrittenColumn & { reading: ColumnReading })[];
   rowCount: number;
+  /** Whether it ends in a cell with a line break in it. */
+  broken: boolean;
 }
 
 interface Engine {
@@ -133,6 +135,8 @@ export function duckdbSource(
   let delimited: OpenedText | null = null;
   /** The node directory and the columns it is of; no name when it would not fit. */
   let directory: { ends: string; name: string | null } | null = null;
+
+  const unreadable = (line: string) => `Line ${line} of "${fileName}" could not be read.`;
 
   const teardown = (started: Engine) => {
     void started.connection
@@ -219,7 +223,23 @@ export function duckdbSource(
       if (layout.names.length < 2) {
         throw new Error(`"${fileName}" needs at least two columns to be an edge list.`);
       }
-      return typeText(target, name, layout);
+      let opened: OpenedText | null = null;
+      let failure: unknown = null;
+      try {
+        opened = await typeText(target, name, layout);
+        if (!opened.broken) return opened;
+      } catch (e) {
+        // A cell gets this long when the quote that opens it is never closed.
+        if (!(e instanceof Error) || !/maximum line size/i.test(e.message)) throw e;
+        failure = e;
+      }
+      const unquoted = await textLayout(text.replaceAll('"', ""));
+      const [quotes] = await run(target, Csv.readQuotes(name, unquoted));
+      if (opened !== null && (quotes.closed === true || quotes.open === null)) return opened;
+      if (quotes.open === null) throw failure;
+      if (quotes.needed === 0) return typeText(target, name, unquoted, false);
+      const line = lineOf(failure) ?? quotes.open;
+      throw new Error(`Line ${line} of "${fileName}" opens a quote that is never closed.`);
     };
     const recoded = async (encoding: string) => {
       const file = new File([await asUtf8(await bytes(), encoding)], "text");
@@ -240,7 +260,12 @@ export function duckdbSource(
     }
   };
 
-  const typeText = async (target: Engine, name: string, layout: TextLayout) => {
+  const typeText = async (
+    target: Engine,
+    name: string,
+    layout: TextLayout,
+    quoted = true,
+  ): Promise<OpenedText> => {
     const { delimiter } = layout;
     const names = Csv.distinctNames(layout.names);
     const { source, target: to } = guessMapping({
@@ -254,14 +279,16 @@ export function duckdbSource(
       untidy: false,
       dropFloat: false,
     }));
-    const table = { fileName: name, layout, columns, hasBlankRows: false };
+    const table = { fileName: name, layout, columns, quoted, hasBlankRows: false };
     let rowCount = 0;
+    let broken = false;
     const count = async () => {
       const [row] = await run(target, Csv.countKinds(table));
       const blank = numberOf(row.blank);
       rowCount = numberOf(row.n) - blank;
       // Once left out they are not there to be counted again.
       table.hasBlankRows ||= blank > 0;
+      broken = quoted && row.broken === true;
       return columns.map((_, i) => Csv.readCounts(row[`c${i}`]));
     };
 
@@ -281,7 +308,11 @@ export function duckdbSource(
     const readings = columns.map(({ id }, i) => settleColumn(tallies[i], { id, delimiter }));
     await run(target, Csv.createTextView(view, table, readings, tallies));
     const written = Csv.writtenColumns(columns, readings);
-    return { columns: written.map((column, i) => ({ ...column, reading: readings[i] })), rowCount };
+    return {
+      columns: written.map((column, i) => ({ ...column, reading: readings[i] })),
+      rowCount,
+      broken,
+    };
   };
 
   const run = async (target: Engine, query: Query): Promise<Row[]> => {
@@ -549,7 +580,10 @@ export function duckdbSource(
   let last: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(question: () => Promise<T>): Promise<T> => {
     const answer = last.then(question).catch(async (e: unknown) => {
-      throw input instanceof File || disposed ? e : await remoteError(input.url, e);
+      const line = lineOf(e);
+      // The engine's own words go on to repeat the line, and what comes after it.
+      const error = line === undefined ? e : new Error(unreadable(line));
+      throw input instanceof File || disposed ? error : await remoteError(input.url, error);
     });
     last = answer.catch(() => {});
     return answer;
@@ -583,6 +617,11 @@ export function duckdbSource(
       if (started !== null) teardown(started);
     },
   };
+}
+
+/** The line of the file that the engine could not read, if that is what failed. */
+function lineOf(error: unknown): string | undefined {
+  return error instanceof Error ? /CSV Error on Line: (\d+)/.exec(error.message)?.[1] : undefined;
 }
 
 /**

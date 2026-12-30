@@ -168,6 +168,8 @@ export interface TextTable {
   fileName: string;
   layout: TextLayout;
   columns: TextColumn[];
+  /** Whether a quote holds a cell together, or is part of what it says. */
+  quoted: boolean;
   /** Whether any of its rows have nothing in them, which are not rows. */
   hasBlankRows: boolean;
 }
@@ -176,23 +178,34 @@ const cellName = (i: number): string => `c${i}`;
 const textName = (i: number): string => `t${i}`;
 
 /**
- * The rows of the file, a text to each cell. Everything here that is not our
- * own is the file's name and what separates its cells, and both are quoted.
+ * The file split into cells. Everything here that is not our own is the file's
+ * name and what separates its cells, and both are quoted.
  */
-function cellRows({ fileName, layout }: TextTable): string {
-  const { names, delimiter, spaced, skip } = layout;
-  const read = (cells: string[], options: string) =>
+function readText(
+  fileName: string,
+  cells: string[],
+  { delimiter, quoted, skip }: { delimiter: string; quoted: boolean; skip: number },
+): string {
+  const quote = quoted ? `'"'` : "''";
+  return (
     `read_csv(${literal(fileName)}, auto_detect = false, header = false, skip = ${skip}, ` +
-    `strict_mode = false, parallel = false, ${options}, ` +
-    `columns = {${cells.map((cell) => `'${cell}': 'VARCHAR'`).join(", ")}})`;
+    `strict_mode = false, parallel = false, delim = ${literal(delimiter)}, ` +
+    `quote = ${quote}, escape = ${quote}, null_padding = true, ` +
+    `columns = {${cells.map((cell) => `'${cell}': 'VARCHAR'`).join(", ")}})`
+  );
+}
+
+/** Its lines, each whole, since nothing in one is the separator asked for. */
+const linesOf = (fileName: string, skip: number): string =>
+  readText(fileName, ["line"], { delimiter: "\x1f", quoted: false, skip });
+
+/** The rows of the file, a text to each cell. */
+function cellRows({ fileName, layout, quoted }: TextTable): string {
+  const { names, delimiter, spaced, skip } = layout;
   const cells = names.map((_, i) => cellName(i));
-  if (!spaced) {
-    const options = `delim = ${literal(delimiter)}, quote = '"', escape = '"', null_padding = true`;
-    return `SELECT * FROM ${read(cells, options)}`;
-  }
-  // A whole line as one cell, since nothing in it is the separator asked for.
-  const lines = read(["line"], `delim = '\x1f', quote = '', escape = ''`);
-  const words = `SELECT regexp_extract_all(line, '"[^"]*"|\\S+') AS words FROM ${lines}`;
+  if (!spaced) return `SELECT * FROM ${readText(fileName, cells, { delimiter, quoted, skip })}`;
+  const words =
+    `SELECT regexp_extract_all(line, '"[^"]*"|\\S+') AS words ` + `FROM ${linesOf(fileName, skip)}`;
   const word = (i: number) =>
     `CASE WHEN words[${i + 1}][1] = '"' THEN trim(words[${i + 1}], '"') ELSE words[${i + 1}] END`;
   const split = cells.map((cell, i) => `${word(i)} AS ${cell}`).join(", ");
@@ -229,11 +242,40 @@ export function countKinds(table: TextTable): Query {
     return `CAST(${(id ? idKindOf : kindOf)(text, untidy)} AS UTINYINT) AS k${i}`;
   });
   const counts = columns.map((_, i) => `CAST(histogram(k${i}) AS VARCHAR) AS ${cellName(i)}`);
+  // The last cell there is, which a quote left open has the rest of the file in.
+  const end = `coalesce(${columns
+    .map((_, i) => cellName(i))
+    .toReversed()
+    .join(", ")})`;
   return {
     sql:
-      `SELECT count(*) AS n, count(*) FILTER (blank) AS blank, ${counts.join(", ")} FROM ` +
-      `(SELECT ${isBlankRow(columns.length)} AS blank, ${kinds.join(", ")} ` +
+      `SELECT count(*) AS n, count(*) FILTER (blank) AS blank, last(broken) AS broken, ` +
+      `${counts.join(", ")} FROM ` +
+      `(SELECT ${isBlankRow(columns.length)} AS blank, ` +
+      `(contains(${end}, '\n') OR contains(${end}, '\r')) AS broken, ${kinds.join(", ")} ` +
       `FROM (${textRows(table)}))`,
+    params: [],
+  };
+}
+
+/**
+ * What the lines of a file say about its quotes, once one of them seems to be
+ * left open: where, whether the file ends in a closed one after all, and
+ * whether it could do without. It could when no cell is in quotes, and every
+ * line has as many cells as the next with the quotes taken for what they say.
+ */
+export function readQuotes(fileName: string, { names, delimiter, skip }: TextLayout): Query {
+  const separator = `\\x{${delimiter.codePointAt(0)!.toString(16)}}`;
+  const width = `strlen(line) - strlen(replace(line, ${literal(delimiter)}, '')) + 1`;
+  const cell = (rest: string) => literal(`(^|${separator}) *"([^"]|"")*${rest}`);
+  return {
+    sql:
+      `SELECT max(n) FILTER (regexp_matches(line, ${cell("$")})) AS open, ` +
+      `last(ends_with(rtrim(line), '"')) AS closed, ` +
+      `count(*) FILTER (regexp_matches(line, ${cell(`" *(${separator}|$)`)}) ` +
+      `OR ${width} <> ${names.length}) AS needed ` +
+      `FROM (SELECT line, ${skip} + row_number() OVER () AS n FROM ${linesOf(fileName, skip)}) ` +
+      `WHERE line <> ''`,
     params: [],
   };
 }

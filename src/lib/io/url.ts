@@ -71,10 +71,13 @@ export function dataLink(payload: string, href?: string): string {
   return url.toString();
 }
 
-/** The same for a gist, whose link is short whatever the graph weighs. */
-export function gistLink(id: string, href?: string): string {
+/**
+ * The same for a gist, whose link is short whatever the graph weighs. The
+ * reference is an id, or `<id>#file-<name>` for one file of it.
+ */
+export function gistLink(reference: string, href?: string): string {
   const url = new URL(withoutUrlSource(href));
-  url.searchParams.set(GIST_KEY, id);
+  url.searchParams.set(GIST_KEY, reference);
   return url.toString();
 }
 

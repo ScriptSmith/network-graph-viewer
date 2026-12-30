@@ -39,12 +39,14 @@ function isGistId(text: string | undefined): text is string {
 
 /**
  * Pull a gist id out of whatever the user pasted: the gist page, a raw file
- * URL, an API URL, or the bare id.
+ * URL, an API URL, or the bare id. Any of them may end in the `#file-…` that
+ * `extractGistFileHint` reads.
  */
 export function extractGistId(input: string): string | null {
   const trimmed = input.trim();
   if (trimmed === "") return null;
-  if (isGistId(trimmed)) return trimmed;
+  const [bare] = trimmed.split("#");
+  if (isGistId(bare)) return bare;
 
   let url: URL;
   try {

@@ -41,6 +41,7 @@ import {
   extractGistId,
   fetchGist,
   gistLink,
+  matchesFileHint,
   parseText,
   parseWorkspace,
   readUrlSource,
@@ -1513,7 +1514,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       setError(null);
       try {
         const gist = await fetchGist(id);
-        const file = await chooseGistFile(gist, extractGistFileHint(reference));
+        const hint = extractGistFileHint(reference);
+        const file = await chooseGistFile(gist, hint);
         const imported = await parseText(file.text, file.name);
         if (imported.dataset) adoptDataset(imported.dataset);
         else adoptImported(imported);
@@ -1522,10 +1524,12 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
             "GitHub refused the saved token, so this gist was opened without it. Saving to a gist will need a new one.",
           );
         }
-        // Whatever was pasted, the address bar ends up holding the plain id, so
-        // the page's own URL is the link worth sharing.
+        // Whatever was pasted, the address bar ends up holding the plain id, and
+        // the file if one was named, so the page's own URL is the link worth
+        // sharing.
         setGistId(id);
-        rewriteUrl(gistLink(id));
+        const named = hint !== null && matchesFileHint(file.name, hint);
+        rewriteUrl(gistLink(named ? `${id}#file-${hint}` : id));
       } catch (e) {
         reportUnopened(e instanceof Error ? e.message : "Could not load that gist.");
       }

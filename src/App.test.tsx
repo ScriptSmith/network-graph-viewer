@@ -102,6 +102,30 @@ test("a kiosk opened from a gist is still a kiosk when it is reloaded", async ()
   expect(readKiosk()?.level).toBe("display");
 });
 
+test("a gist opened at one of its files opens at that file when it is reloaded", async () => {
+  const files = {
+    "a.csv": { filename: "a.csv", content: "Source,Target\nana,ben\n" },
+    "b.csv": { filename: "b.csv", content: "Source,Target\ncleo,dev\n" },
+  };
+  vi.stubGlobal("fetch", async () => gistResponse({}, files));
+  const link = encodeURIComponent(`https://gist.github.com/x/${GIST}#file-b-csv`);
+  let el = await openAt(`/?kiosk=touch&gist=${link}`);
+  await vi.waitFor(() => expect(el.textContent).toMatch(/ana|cleo/));
+  expect(el.textContent).toContain("cleo");
+  await vi.waitFor(() => expect(window.location.search).not.toContain("github.com"));
+
+  await act(async () => mounted?.unmount());
+  el = await openAt(window.location.href);
+  await vi.waitFor(() => expect(el.textContent).toMatch(/ana|cleo/));
+  expect(el.textContent).toContain("cleo");
+  expect(readKiosk()?.level).toBe("touch");
+
+  // A name none of the files has chose nothing, so it is not kept.
+  await act(async () => mounted?.unmount());
+  await openAt(`/?gist=${encodeURIComponent(`${GIST}#file-c-csv`)}`);
+  await vi.waitFor(() => expect(window.location.search).toBe(`?gist=${GIST}`));
+});
+
 test("a gist opens past a token GitHub refuses, and the reader hears about the token", async () => {
   sessionStorage.setItem("ngv.gist.token", "expired");
   try {

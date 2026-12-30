@@ -98,6 +98,12 @@ test("a file GitHub sent whole is not asked for again", async () => {
   expect(calls).toHaveLength(1);
 });
 
+test("a bare id may have a file of the gist behind it", () => {
+  expect(extractGistId(`${ID}#file-edges-csv`)).toBe(ID);
+  expect(extractGistId("4062045#file-readme-md")).toBe("4062045");
+  expect(extractGistId("#file-edges-csv")).toBeNull();
+});
+
 test("gists from before hashed ids are known by a number", () => {
   const old = "4062045";
   expect(extractGistId(old)).toBe(old);

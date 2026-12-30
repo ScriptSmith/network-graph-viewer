@@ -74,6 +74,13 @@ test("a new link replaces whatever graph the address held, wherever it was", () 
   expect(dataLink("zabc", crowded)).toBe(`${HOME}#data=zabc`);
 });
 
+test("a gist link can name one of the files, and reads back whole", () => {
+  const link = gistLink("deadbeef#file-edges-csv", `${HOME}?kiosk=display`);
+  // Escaped, or the browser would take the file for the page's own fragment.
+  expect(link).toBe(`${HOME}?kiosk=display&gist=deadbeef%23file-edges-csv`);
+  expect(readUrlSource(link)).toEqual({ kind: "gist", reference: "deadbeef#file-edges-csv" });
+});
+
 test("a new link keeps the rest of the address, or a reload would lose the kiosk", () => {
   expect(gistLink("deadbeef", `${HOME}?kiosk=display&gist=old&theme=dark`)).toBe(
     `${HOME}?kiosk=display&theme=dark&gist=deadbeef`,

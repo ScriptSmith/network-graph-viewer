@@ -246,3 +246,50 @@ test("a line that cannot be read is named, and not repeated", async () => {
   expect(error.message).toBe('Line 3 of "long.csv" could not be read.');
   source.dispose();
 });
+
+test("decimals too wide for the engine are left out, and said to be", async () => {
+  const cents = [1.1, -2.25, null];
+  const wide = (name: string, precision: number, type_length?: number): SchemaElement => ({
+    name,
+    type: type_length === undefined ? "BYTE_ARRAY" : "FIXED_LEN_BYTE_ARRAY",
+    type_length,
+    converted_type: "DECIMAL",
+    precision,
+    scale: 2,
+    repetition_type: "OPTIONAL",
+  });
+  const text = { type: "BYTE_ARRAY", converted_type: "UTF8", repetition_type: "REQUIRED" } as const;
+  const buffer = parquetWriteBuffer({
+    columnData: [
+      { name: "src", data: ["a", "b", "c"] },
+      { name: "d50", data: cents },
+      { name: "dst", data: ["b", "c", "a"] },
+      { name: "d57", data: cents },
+      { name: "in", data: cents.map((d50) => ({ d50 })) },
+      { name: "loose", data: cents },
+    ],
+    schema: [
+      { name: "root", num_children: 6 },
+      { ...text, name: "src" },
+      wide("d50", 50, 21),
+      { ...text, name: "dst" },
+      wide("d57", 57, 24),
+      { name: "in", num_children: 1, repetition_type: "OPTIONAL" },
+      wide("d50", 50, 21),
+      wide("loose", 50),
+    ],
+  });
+  const source = duckdbSource(new File([buffer], "wide.parquet"));
+  const { tables, notes } = await source.schema();
+  expect(tables[0].columns.map((column) => column.name)).toEqual(["src", "dst", "d57"]);
+  const leftOut = (name: string) =>
+    `"${name}" holds decimals too long to read from a file this large, so it was left out.`;
+  expect(notes).toEqual(["d50", "in", "loose"].map(leftOut));
+  const { doc } = await source.materialize(selection({ table: "wide" }));
+  expect(doc.edges.rows).toEqual([
+    { src: "a", dst: "b", d57: 1.1 },
+    { src: "b", dst: "c", d57: -2.25 },
+    { src: "c", dst: "a", d57: null },
+  ]);
+  source.dispose();
+});

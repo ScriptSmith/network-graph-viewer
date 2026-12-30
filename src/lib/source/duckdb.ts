@@ -68,8 +68,8 @@ export const DIRECTORY_LIMIT = 5_000_000;
 /** How many rows say what a column's values are for: as many as `inferColumnRole` looks at. */
 const ROLE_ROWS = 200;
 
-/** More columns of nothing than this in one file, and the rest read as numbers. */
-const MAX_NULL_COLUMNS = 10_000;
+/** How much of what a parquet file declares is looked at, every part of a column counted. */
+const MAX_DECLARED = 100_000;
 
 /** What came out of opening delimited text. */
 interface OpenedText {
@@ -131,6 +131,8 @@ export function duckdbSource(
   let opening: Promise<Engine> | null = null;
   let disposed = false;
   let schema: SourceSchema | null = null;
+  /** The columns of a parquet file that the engine would read wrong. */
+  let leftOut: Sql.FileColumn[] = [];
   /** Set for delimited text, whose types and row count come out of opening it. */
   let delimited: OpenedText | null = null;
   /** The node directory and the columns it is of; no name when it would not fit. */
@@ -179,10 +181,17 @@ export function duckdbSource(
         if (Sql.isParquet(fileName)) {
           await run(started, Sql.createView(view, fileName));
           const columns = await describe(started);
-          const nulls = await run(started, Sql.nullColumns(fileName, MAX_NULL_COLUMNS));
-          const empty = new Set(nulls.map((row) => row.name));
-          for (const column of columns) if (empty.has(column.name)) column.type = "NULL";
-          await run(started, Sql.createView(view, fileName, columns));
+          const declared = partsByColumn(
+            await run(started, Sql.declaredTypes(fileName, MAX_DECLARED)),
+          );
+          const readable = columns.filter((column, i) => {
+            const parts = declared[i] ?? [];
+            // Described as an integer, though there is nothing in it.
+            if (parts[0]?.logical_type === "NullType()") column.type = "NULL";
+            return !parts.some(isTooWide);
+          });
+          leftOut = columns.filter((column) => !readable.includes(column));
+          await run(started, Sql.createView(view, fileName, readable));
         } else {
           delimited = await openText(started);
         }
@@ -401,7 +410,11 @@ export function duckdbSource(
       const role = inferColumnRole(rows, column.name, column.type);
       if (role !== undefined) column.role = role;
     }
-    return { tables: [{ name: view, columns, rowCount }] };
+    const notes = leftOut.map(
+      ({ name }) =>
+        `"${name}" holds decimals too long to read from a file this large, so it was left out.`,
+    );
+    return { tables: [{ name: view, columns, rowCount }], ...(notes.length > 0 && { notes }) };
   };
 
   /** Whole rows of the file, with the cells the app would have read in them. */
@@ -618,6 +631,31 @@ export function duckdbSource(
     },
   };
 }
+
+/** What a parquet file declares of each of its columns: the column, then any parts it has. */
+function partsByColumn(declared: Row[]): Row[][] {
+  const columns: Row[][] = [];
+  // How many parts are still to come of the column in hand. The first of them
+  // all is the table, which has the columns for its parts.
+  let left = 0;
+  for (const part of declared.slice(1)) {
+    if (left === 0) {
+      columns.push([]);
+      left = 1;
+    }
+    columns.at(-1)!.push(part);
+    left += Number(part.num_children ?? 0) - 1;
+  }
+  return columns;
+}
+
+/**
+ * Whether these are decimals of more digits than the engine has a type for. It
+ * reads them eight bytes at a time as fractions, and gets the last ones wrong
+ * unless there are eight of those as well.
+ */
+const isTooWide = ({ precision, type_length }: Row): boolean =>
+  Number(precision) > 38 && (type_length === null || Number(type_length) % 8 !== 0);
 
 /** The line of the file that the engine could not read, if that is what failed. */
 function lineOf(error: unknown): string | undefined {

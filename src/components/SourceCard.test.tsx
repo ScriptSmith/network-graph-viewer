@@ -29,7 +29,7 @@ function heldSource(): { source: DataSource; letGo: () => Promise<void> } {
 }
 
 async function mounted(source: DataSource) {
-  const { tables } = await source.schema();
+  const schema = await source.schema();
   let chosen = selection({ seeds: ["a"], depth: 1 });
   let setChosen: (next: EdgeSelection) => void = () => {};
   function Card() {
@@ -39,7 +39,7 @@ async function mounted(source: DataSource) {
         mode="open"
         name="edges.csv"
         source={source}
-        schema={{ tables }}
+        schema={schema}
         selection={chosen}
         onSelectionChange={setChosen}
         onLoad={() => {}}
@@ -97,6 +97,14 @@ test("a count is dropped when the selection it was of has changed", async () => 
   await choose(0, "line");
   await letGo();
   expect(el.textContent).not.toContain("7 nodes");
+  unmount();
+});
+
+test("what could not be read from the file is said on its card", async () => {
+  const native = nativeSource(FIXTURE_DATASET);
+  const schema = { ...(await native.schema()), notes: ['"w" was left out.'] };
+  const { el, unmount } = await mounted({ ...native, schema: async () => schema });
+  expect(el.querySelector(".warn")?.textContent).toBe('"w" was left out.');
   unmount();
 });
 

@@ -90,13 +90,12 @@ export function createView(view: string, fileName: string, columns?: FileColumn[
   };
 }
 
-/**
- * The columns a parquet file declares as holding nothing at all, which the
- * engine describes as integers.
- */
-export function nullColumns(fileName: string, limit: number): Query {
+/** What a parquet file declares, a column with parts to it followed by those parts. */
+export function declaredTypes(fileName: string, limit: number): Query {
   return {
-    sql: "SELECT name FROM parquet_schema(?) WHERE logical_type = 'NullType()' LIMIT ?",
+    sql:
+      "SELECT type_length, num_children, precision, logical_type " +
+      "FROM parquet_schema(?) LIMIT ?",
     params: [fileName, limit],
   };
 }

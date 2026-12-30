@@ -286,6 +286,11 @@ export function SourceCard({
           ? "Too large to open whole. Choose what to bring in; the rest stays in the file."
           : "The graph is a piece of this file. Widen the selection to go back for more."}
       </p>
+      {schema.notes?.map((note) => (
+        <p key={note} className="warn">
+          {note}
+        </p>
+      ))}
 
       {mode === "open" && (
         <div className="source-row">

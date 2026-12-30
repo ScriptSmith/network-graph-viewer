@@ -69,6 +69,8 @@ export interface SourceTable {
 
 export interface SourceSchema {
   tables: SourceTable[];
+  /** What the reader has to know about how the file was opened, a sentence each. */
+  notes?: string[];
 }
 
 export interface DistinctValue {

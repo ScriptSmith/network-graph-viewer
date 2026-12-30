@@ -322,19 +322,72 @@ def _table_from_records(records: Iterable[Mapping[str, Any]], name: str) -> dict
     return {"name": name, "columns": columns, "rows": rows}
 
 
+def _with_attributes(
+    records: Sequence[tuple[dict[str, Any], Mapping[Any, Any]]],
+) -> list[dict[str, Any]]:
+    """Spread the attributes of a node or an edge out beside what identifies it.
+
+    The columns that hold the graph together win. An attribute with the same
+    name as one is kept under a name of its own, the same on every row.
+    """
+    fixed = dict.fromkeys(name for record, _ in records for name in record)
+    attributes = {str(key) for _, attrs in records for key in attrs}
+    taken = attributes | fixed.keys()
+    renamed = {}
+    for name in fixed:
+        if name in attributes:
+            renamed[name] = _free_name(name, taken)
+            taken.add(renamed[name])
+    return [
+        {**record, **{renamed.get(str(key), str(key)): value for key, value in attrs.items()}}
+        for record, attrs in records
+    ]
+
+
+def _keys_were_chosen(edges: Iterable[tuple[Cell, Cell, Cell]]) -> bool:
+    """Whether the keys of parallel edges say anything.
+
+    Left to itself networkx counts the edges between two nodes 0, 1, 2, which
+    is how it tells them apart and nothing about them.
+    """
+    by_pair: dict[tuple[Cell, Cell], set[Cell]] = {}
+    for u, v, key in edges:
+        by_pair.setdefault((u, v), set()).add(key)
+    return any(keys != set(range(len(keys))) for keys in by_pair.values())
+
+
 def _table_from_pairs(
     pairs: Iterable[Sequence[Any]], name: str, source: str, target: str
 ) -> dict[str, Any]:
-    records = []
-    for pair in pairs:
+    """Edges written as tuples, in any of the forms networkx writes them in.
+
+    Those are ``(u, v)``, ``(u, v, weight)``, ``(u, v, attributes)`` and
+    ``(u, v, key, attributes)``.
+    """
+    ends: list[dict[str, Any]] = []
+    attributes: list[Mapping[Any, Any]] = []
+    keys: dict[int, Cell] = {}
+    for i, pair in enumerate(pairs):
         values = list(pair)
+        attrs = values.pop() if values and isinstance(values[-1], Mapping) else None
         if len(values) < 2:
             raise ValueError("An edge needs a source and a target.")
-        record: dict[str, Any] = {source: values[0], target: values[1]}
-        if len(values) > 2:
-            record["weight"] = values[2]
-        records.append(record)
-    return _table_from_records(records, name)
+        if attrs is None:
+            attrs = {"weight": values[2]} if len(values) > 2 else {}
+        elif len(values) > 2:
+            keys[i] = to_cell(values[2])
+        ends.append({source: to_cell(values[0]), target: to_cell(values[1])})
+        attributes.append(attrs)
+    if _keys_were_chosen((ends[i][source], ends[i][target], key) for i, key in keys.items()):
+        for i, key in keys.items():
+            ends[i]["key"] = key
+    return _table_from_records(_with_attributes(list(zip(ends, attributes, strict=True))), name)
+
+
+def _has_no_edges(edges: Any) -> bool:
+    if _is_dataframe(edges):
+        return len(edges) == 0 and len(edges.columns) == 0
+    return len(edges) == 0
 
 
 def to_table(data: Any, name: str, *, source: str = "source", target: str = "target") -> dict:
@@ -491,63 +544,65 @@ def _guess_node_id(columns: Sequence[Mapping[str, str]]) -> str:
     return columns[0]["name"] if columns else DEFAULT_NODE_ID_COLUMN
 
 
-def _with_attributes(
-    records: Sequence[tuple[dict[str, Any], Mapping[Any, Any]]],
-) -> list[dict[str, Any]]:
-    """Spread the attributes of a node or an edge out beside what identifies it.
-
-    The columns that hold the graph together win. An attribute with the same
-    name as one is kept under a name of its own, the same on every row.
-    """
-    fixed = dict.fromkeys(name for record, _ in records for name in record)
-    attributes = {str(key) for _, attrs in records for key in attrs}
-    taken = attributes | fixed.keys()
-    renamed = {}
-    for name in fixed:
-        if name in attributes:
-            renamed[name] = _free_name(name, taken)
-            taken.add(renamed[name])
-    return [
-        {**record, **{renamed.get(str(key), str(key)): value for key, value in attrs.items()}}
-        for record, attrs in records
+def _from_networkx(graph: Any) -> tuple[list[tuple[Any, ...]], list[dict[str, Any]]]:
+    """A networkx graph as edge tuples and node records, attributes and all."""
+    keys = {"keys": True} if graph.is_multigraph() else {}
+    edges = [
+        (_cell_to_id(to_cell(u)), _cell_to_id(to_cell(v)), *rest)
+        for u, v, *rest in graph.edges(data=True, **keys)
     ]
-
-
-def _keys_were_chosen(keys: Iterable[tuple[Any, Any, Any]]) -> bool:
-    """Whether a multigraph's edge keys say anything.
-
-    Left to itself networkx counts the edges between two nodes 0, 1, 2, which
-    is how it tells them apart and nothing about them.
-    """
-    by_pair: dict[tuple[Any, Any], set[Any]] = {}
-    for u, v, key in keys:
-        by_pair.setdefault((u, v), set()).add(key)
-    return any(found != set(range(len(found))) for found in by_pair.values())
-
-
-def _from_networkx(graph: Any) -> tuple[Any, Any, str, str]:
-    """A networkx graph as edge records and node records, attributes and all."""
-    keyed = graph.is_multigraph() and _keys_were_chosen(graph.edges(keys=True))
-    edges = _with_attributes(
-        [
-            (
-                {
-                    "source": _cell_to_id(to_cell(u)),
-                    "target": _cell_to_id(to_cell(v)),
-                    **({"key": key[0]} if keyed else {}),
-                },
-                data,
-            )
-            for u, v, *key, data in graph.edges(data=True, **({"keys": True} if keyed else {}))
-        ]
-    )
     nodes = _with_attributes(
         [
             ({DEFAULT_NODE_ID_COLUMN: _cell_to_id(to_cell(n))}, data)
             for n, data in graph.nodes(data=True)
         ]
     )
-    return edges, nodes, "source", "target"
+    return edges, nodes
+
+
+# How far apart the app's own layouts leave two neighbours, near enough. Points
+# from a layout drawn to a unit square would otherwise all share one node's space.
+_NODE_ROOM = 80
+
+
+def _read_positions(positions: Mapping[Any, Any]) -> dict[str, dict[str, float]]:
+    """Where each node sits, by id, in the app's coordinates.
+
+    An ``{"x": ..., "y": ...}`` mapping is what the app itself writes and goes
+    back as it is. A pair is what networkx and matplotlib use, where y counts
+    upwards and the size of the drawing is nobody's concern, so pairs are turned
+    the app's way up and spread out until the nodes have room.
+    """
+    placed: dict[str, dict[str, float]] = {}
+    pairs: list[str] = []
+    for node, point in positions.items():
+        id_ = _cell_to_id(to_cell(node))
+        if id_ is None:
+            continue
+        try:
+            if isinstance(point, Mapping):
+                x, y = float(point["x"]), float(point["y"])
+            else:
+                x, y = (float(value) for value in point)
+                y = -y
+                pairs.append(id_)
+        except (KeyError, TypeError, ValueError):
+            x = y = math.nan
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError(
+                f"The position of {node!r} must be an (x, y) pair or a mapping with "
+                f"'x' and 'y', both finite numbers; got {point!r}."
+            )
+        placed[id_] = {"x": x, "y": y}
+
+    points = [placed[id_] for id_ in pairs]
+    if points:
+        size = max(max(p[a] for p in points) - min(p[a] for p in points) for a in ("x", "y"))
+        scale = max(1.0, _NODE_ROOM * math.sqrt(len(points)) / size) if size > 0 else 1.0
+        for point in points:
+            point["x"] *= scale
+            point["y"] *= scale
+    return placed
 
 
 def _style_token(value: str | None, *, default: str) -> str:
@@ -631,14 +686,16 @@ def build_workspace(
     spacing: float = 1.0,
     layout: str = "force",
     show_isolated: bool | None = None,
-    positions: Mapping[str, Mapping[str, float]] | None = None,
-    pinned: Sequence[str] | None = None,
+    positions: Mapping[Any, Mapping[str, float] | Sequence[float]] | None = None,
+    pinned: Sequence[Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble a workspace the viewer can open.
 
     ``edges`` may be a DataFrame, a sequence of mappings, a sequence of
     ``(source, target)`` pairs, or a networkx graph, in which case the node
-    attributes come along with it.
+    attributes come along with it. A pair can go on to a weight, a mapping of
+    attributes, or a key and a mapping, as ``graph.edges`` writes them. There
+    may be no edges at all, as long as there are nodes.
 
     ``source`` and ``target`` name the columns holding the ends of each edge.
     Left out, they are found by name the way the app finds them, or are the
@@ -650,6 +707,12 @@ def build_workspace(
     itself needs (``source``, ``target``, ``key`` or ``Id``) is numbered, as in
     ``source 2``. The keys of a multigraph become the ``key`` column unless they
     are the ones networkx counts out by itself.
+
+    ``positions`` places nodes by id. An ``(x, y)`` pair is read the way
+    networkx and matplotlib draw it, with y upwards, and a layout too small for
+    its nodes, such as ``nx.spring_layout`` gives, is enlarged as a whole. An
+    ``{"x": x, "y": y}`` mapping is the app's own form, with y downwards, and is
+    used exactly as it is.
 
     ``arrows`` draws arrowheads. By default an undirected networkx graph has
     none and everything else has them.
@@ -666,11 +729,17 @@ def build_workspace(
             raise TypeError("A networkx graph already carries its nodes; pass one or the other.")
         if arrows is None:
             arrows = edges.is_directed()
-        edges, nodes, guessed_source, guessed_target = _from_networkx(edges)
-        source = source or guessed_source
-        target = target or guessed_target
+        edges, nodes = _from_networkx(edges)
+        source, target = source or "source", target or "target"
 
-    edge_table = to_table(edges, "Edges", source=source or "source", target=target or "target")
+    if not _is_dataframe(edges):
+        edges = list(edges)
+    if nodes is not None and _has_no_edges(edges):
+        ends = (source or "source", target or "target")
+        columns = [{"name": end, "type": "text"} for end in ends]
+        edge_table: dict[str, Any] = {"name": "Edges", "columns": columns, "rows": []}
+    else:
+        edge_table = to_table(edges, "Edges", source=source or "source", target=target or "target")
     edge_columns = [c["name"] for c in edge_table["columns"]]
     if len(edge_columns) < 2:
         raise ValueError("An edge list needs at least two columns: a source and a target.")
@@ -766,7 +835,7 @@ def build_workspace(
         "layoutParams": {},
         "showIsolated": declared if show_isolated is None else show_isolated,
         "preventOverlap": False,
-        "positions": {str(k): dict(v) for k, v in (positions or {}).items()},
+        "positions": _read_positions({} if positions is None else positions),
         # Written the way the app writes it: only when something is pinned.
-        **({} if not pinned else {"pinned": [str(p) for p in pinned]}),
+        **({} if not pinned else {"pinned": [_cell_to_id(to_cell(p)) for p in pinned]}),
     }

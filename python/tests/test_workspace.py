@@ -300,6 +300,114 @@ def test_arrows_follow_the_direction_of_the_graph_unless_asked_for():
     assert arrows([("a", "b")]) is True
 
 
+def test_a_graph_with_nodes_and_no_edges_draws_its_nodes():
+    graph = nx.Graph()
+    graph.add_node("ana", dept="design")
+    graph.add_node("ben")
+
+    workspace = build_workspace(graph)
+    doc = workspace["doc"]
+    assert doc["edges"]["rows"] == []
+    assert doc["mapping"] == {"source": "source", "target": "target", "attrs": []}
+    assert [row["Id"] for row in doc["nodes"]["rows"]] == ["ana", "ben"]
+    assert workspace["showIsolated"] is True
+
+    people = pd.DataFrame({"name": ["ana"], "dept": ["design"]})
+    for edges in ([], iter(()), pd.DataFrame()):
+        doc = build_workspace(edges, source="from", target="to", nodes=people)["doc"]
+        assert doc["mapping"] == {"source": "from", "target": "to", "attrs": []}
+        assert doc["nodes"]["rows"] == [{"name": "ana", "dept": "design"}]
+
+    for nothing in (nx.Graph(), []):
+        with pytest.raises(ValueError, match="no rows to draw"):
+            build_workspace(nothing)
+
+
+def test_the_dict_on_the_end_of_an_edge_tuple_is_its_attributes():
+    graph = nx.Graph()
+    graph.add_edge("a", "b", weight=2, source="pubmed")
+    graph.add_edge("b", "c", kind="x")
+
+    for edges in (graph.edges(data=True), list(graph.edges(data=True))):
+        doc = build_workspace(edges)["doc"]
+        assert doc["edges"]["rows"] == [
+            {"source": "a", "target": "b", "weight": 2, "source 2": "pubmed", "kind": None},
+            {"source": "b", "target": "c", "weight": None, "source 2": None, "kind": "x"},
+        ]
+
+    # A number is still the weight, whatever its neighbours carry.
+    rows = build_workspace([("a", "b", 3), ("b", "c", {"weight": 4}), ("c", "a")])["doc"]
+    assert [row["weight"] for row in rows["edges"]["rows"]] == [3, 4, None]
+
+    with pytest.raises(ValueError, match="needs a source and a target"):
+        build_workspace([("a", {"weight": 4})])
+
+
+def test_an_edge_tuple_can_carry_a_key_ahead_of_its_attributes():
+    graph = nx.MultiGraph()
+    graph.add_edge("a", "b", key="road", km=3)
+    graph.add_edge("a", "b", key="rail", km=2)
+    doc = build_workspace(graph.edges(keys=True, data=True))["doc"]
+    assert doc["edges"]["rows"] == [
+        {"source": "a", "target": "b", "key": "road", "km": 3},
+        {"source": "a", "target": "b", "key": "rail", "km": 2},
+    ]
+
+    graph = nx.MultiGraph([("a", "b"), ("a", "b")])
+    doc = build_workspace(graph.edges(keys=True, data=True))["doc"]
+    assert doc["edges"]["rows"] == [{"source": "a", "target": "b"}] * 2
+
+
+def test_positions_can_be_pairs_and_point_up_the_way_plots_do():
+    import numpy as np
+
+    pairs = {0: np.array([-500.0, 0.0]), np.int64(1): (500, 300), 2.0: [0, -300]}
+    positions = build_workspace([(0, 1), (1, 2)], positions=pairs)["positions"]
+    # The app counts y downwards, so the node at the top of the plot has the
+    # smallest one. The keys are ids, written the way the app writes them.
+    assert positions == {
+        "0": {"x": -500, "y": 0},
+        "1": {"x": 500, "y": -300},
+        "2": {"x": 0, "y": 300},
+    }
+    assert json.loads(json.dumps(positions)) == positions
+
+
+def test_positions_the_app_wrote_go_back_as_they_were():
+    saved = {"ana": {"x": 1, "y": 2.5}, "ben": {"x": -1, "y": 0}}
+    workspace = build_workspace(EDGES, source="from", target="to", positions=saved)
+    assert workspace["positions"] == saved
+
+
+def test_a_layout_drawn_to_a_unit_square_is_given_room():
+    graph = nx.path_graph(9)
+    laid_out = nx.circular_layout(graph)
+    positions = build_workspace(graph, positions=laid_out)["positions"]
+
+    across = [p["x"] for p in positions.values()]
+    assert max(across) - min(across) > 200
+    # Enlarged, and nothing else: every node keeps its direction from the middle.
+    grown = positions["0"]["x"] / laid_out[0][0]
+    for node, (x, y) in laid_out.items():
+        assert positions[str(node)]["x"] == pytest.approx(x * grown)
+        assert positions[str(node)]["y"] == pytest.approx(-y * grown)
+
+    # One point has no size to go by.
+    assert build_workspace(graph, positions={0: (0.5, 0.5)})["positions"] == {
+        "0": {"x": 0.5, "y": -0.5}
+    }
+
+
+@pytest.mark.parametrize("point", [(1, 2, 3), (1,), 5, "ab", (float("nan"), 0), {"x": 1}])
+def test_a_position_that_is_not_a_point_is_refused_by_name(point):
+    with pytest.raises(ValueError, match="position of 'ana'"):
+        build_workspace(EDGES, source="from", target="to", positions={"ana": point})
+
+
+def test_pinned_nodes_are_named_the_way_the_app_names_them():
+    assert build_workspace([(1, 2)], pinned=[1.0, 2])["pinned"] == ["1", "2"]
+
+
 def test_style_names_a_column_or_takes_a_token_whole():
     workspace = build_workspace(EDGES, source="from", target="to", color="team")
     assert workspace["style"]["nodeColor"] == "column:team"

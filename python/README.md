@@ -60,6 +60,9 @@ import networkx as nx
 ngv.show(nx.karate_club_graph(), color="club")
 ```
 
+The edges of one can go in by themselves as well: `G.edges(data=True)` is a list
+of `(source, target, attributes)` tuples, and those are read as they stand.
+
 An attribute with the same name as a column the graph needs (`source`, `target`,
 `key` or `Id`) becomes `source 2` and so on, since the ends of an edge have to
 stay its ends. The keys of a multigraph are the `key` column if you chose them.
@@ -76,6 +79,21 @@ Without `node_id`, a `nodes` frame indexed by its ids is read that way, whether
 or not the index has a name. If one of its columns matches more of the edges
 than the index does, or the index is only row numbers, the id is a column: the
 first one with a name like `id` or `name`, or else the first one holding text.
+
+### Placing the nodes
+
+`positions` takes a layout you already have, by node, as networkx returns one:
+
+```python
+G = nx.karate_club_graph()
+ngv.show(G, positions=nx.spring_layout(G))
+```
+
+A pair is read with y upwards, so the graph is the same way up as in a networkx
+or matplotlib plot. A layout too small for its nodes is enlarged as a whole,
+which leaves its shape alone. To place nodes in the app's own coordinates, where
+y counts downwards, give each one as `{"x": 120, "y": -40}`. That is also how a
+saved workspace holds them.
 
 ### What the cell shows
 

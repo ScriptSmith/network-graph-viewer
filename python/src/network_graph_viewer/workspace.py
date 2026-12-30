@@ -240,16 +240,34 @@ def _free_name(base: str, taken: Container[str]) -> str:
     return f"{base} {n}"
 
 
-def _add_column(table: dict[str, Any], name: str, values: Any, at: int) -> None:
+class FrameTable(dict[str, Any]):
+    """A table that remembers what the frame it was read from had besides.
+
+    A workspace has no place for a dtype or an index. They stay here, on the
+    Python side of the dictionary, so that ``w.edges`` can give them back.
+    """
+
+    def __init__(self, table: dict[str, Any], own: Sequence[str], dtypes: dict[str, Any]) -> None:
+        super().__init__(table)
+        #: The frame's own columns, apart from any its index went into.
+        self.own = own
+        #: The dtype of every column, those of the index included.
+        self.dtypes = dtypes
+        #: The columns the index went into, by level.
+        self.index: list[str] = []
+
+
+def _add_column(table: FrameTable, name: str, values: Any, at: int) -> None:
     cells = [to_cell(value) for value in values]
     for row, cell in zip(table["rows"], cells, strict=True):
         row[name] = cell
     kind = _dtype_type(values.dtype) or _object_column_type(cells)
     table["columns"].insert(at, {"name": name, "type": kind})
+    table.dtypes[name] = values.dtype
 
 
-def _add_index(table: dict[str, Any], index: Any) -> list[str]:
-    """Bring a frame's index into its table, and name the columns that hold it.
+def _add_index(table: FrameTable, index: Any) -> None:
+    """Bring a frame's index into its table as columns.
 
     An index somebody named, or built out of several levels, is data that
     happens to be stored to one side. One with neither is row numbers, or what
@@ -259,30 +277,27 @@ def _add_index(table: dict[str, Any], index: Any) -> list[str]:
     shares its name with a column.
     """
     if index.nlevels == 1 and index.name is None:
-        return []
+        return
     # Where no name says which columns are the ends it is the first two, so the
     # order matters. The levels of a grouped frame are its ends. One index on
     # its own is a key or a date far more often, unless the frame is short of
     # an end without it.
-    own = len(table["columns"])
+    own = len(table.own)
     first = 0 if index.nlevels > 1 or own < 2 else own
-    names: list[str] = []
     for level, label in enumerate(index.names):
         values = index.get_level_values(level)
         name = f"level_{level}" if label is None else str(label)
         taken = {column["name"] for column in table["columns"]}
         if name in taken and [to_cell(v) for v in values] == [r[name] for r in table["rows"]]:
-            names.append(name)  # Already a column, as ``set_index(drop=False)`` leaves it.
+            table.index.append(name)  # Already a column, as ``set_index(drop=False)`` leaves it.
             continue
         name = _free_name(name, taken)
         _add_column(table, name, values, first)
-        names.append(name)
+        table.index.append(name)
         first += 1
-    return names
 
 
-def _read_dataframe(frame: Any, name: str) -> tuple[dict[str, Any], list[str]]:
-    """A frame as a table, and the names of the columns its index went into."""
+def _table_from_dataframe(frame: Any, name: str) -> FrameTable:
     names = [str(c) for c in frame.columns]
     rows: list[Row] = [
         {str(key): to_cell(value) for key, value in record.items()}
@@ -295,8 +310,13 @@ def _read_dataframe(frame: Any, name: str) -> tuple[dict[str, Any], list[str]]:
         cells = [row.get(display) for row in rows]
         kind = _dtype_type(frame.dtypes[original]) or _object_column_type(cells)
         columns.append({"name": display, "type": kind})
-    table = {"name": name, "columns": columns, "rows": rows}
-    return table, _add_index(table, frame.index)
+    table = FrameTable(
+        {"name": name, "columns": columns, "rows": rows},
+        own=names,
+        dtypes=dict(zip(names, frame.dtypes, strict=True)),
+    )
+    _add_index(table, frame.index)
+    return table
 
 
 def _table_from_records(records: Iterable[Mapping[str, Any]], name: str) -> dict[str, Any]:
@@ -393,7 +413,7 @@ def _has_no_edges(edges: Any) -> bool:
 def to_table(data: Any, name: str, *, source: str = "source", target: str = "target") -> dict:
     """Any of the shapes an edge list arrives in, as one table."""
     if _is_dataframe(data):
-        return _apply_roles(_read_dataframe(data, name)[0])
+        return _apply_roles(_table_from_dataframe(data, name))
     items = list(data)
     if not items:
         raise ValueError("There are no rows to draw.")
@@ -519,17 +539,16 @@ def _read_nodes(nodes: Any, node_id: str | None, endpoints: Set[str]) -> tuple[d
     if not _is_dataframe(nodes):
         table = to_table(nodes, "Nodes")
         return table, node_id or _guess_node_id(table["columns"])
-    table, levels = _read_dataframe(nodes, "Nodes")
+    table = _table_from_dataframe(nodes, "Nodes")
     candidates = table["columns"]
     if node_id is None and nodes.index.nlevels == 1 and len(nodes) > 0:
-        own = [str(c) for c in nodes.columns]
-        if _index_holds_ids(nodes.index, own, table["rows"], endpoints):
-            if not levels:
-                levels = [_free_name(DEFAULT_NODE_ID_COLUMN, own)]
-                _add_column(table, levels[0], nodes.index, 0)
-            node_id = levels[0]
+        if _index_holds_ids(nodes.index, table.own, table["rows"], endpoints):
+            if not table.index:
+                table.index = [_free_name(DEFAULT_NODE_ID_COLUMN, table.own)]
+                _add_column(table, table.index[0], nodes.index, 0)
+            node_id = table.index[0]
         else:
-            candidates = [c for c in candidates if c["name"] not in levels]
+            candidates = [c for c in candidates if c["name"] not in table.index]
     return _apply_roles(table), node_id or _guess_node_id(candidates)
 
 

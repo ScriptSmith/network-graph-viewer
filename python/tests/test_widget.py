@@ -47,6 +47,135 @@ def test_the_tables_come_back_as_frames_once_the_browser_reports_them():
     assert list(widget.nodes["Id"]) == ["ana", "ben", "cleo"]
 
 
+def as_reported(widget, edit=lambda doc: None):
+    """The widget once the browser has sent its document back, edits and all."""
+    doc = json.loads(widget.workspace)["doc"]
+    edit(doc)
+    widget.doc = json.loads(json.dumps(doc))
+    return widget
+
+
+def test_ids_come_back_as_text_wherever_they_are():
+    people = pd.DataFrame({"id": [1, 2], "dept": ["x", "y"]})
+    links = pd.DataFrame({"source": [1, 2], "target": [2, 3], "w": [5, 6]})
+    widget = as_reported(ngv.show(links, nodes=people))
+    widget.selected_node = "2"  # As the browser reports it.
+
+    edges, nodes = widget.edges, widget.nodes
+    assert list(nodes["id"]) == ["1", "2", "3"]
+    assert list(edges[edges["source"] == widget.selected_node]["w"]) == [6]
+    merged = edges.merge(nodes, left_on="target", right_on="id")
+    assert list(merged["dept"][:1]) == ["y"]
+    assert len(merged) == 2
+
+    # Digits and all, past what a JSON number can hold.
+    long = as_reported(ngv.show([(2**53 + 1, 2**53 + 2)]))
+    assert list(long.edges.iloc[0]) == ["9007199254740993", "9007199254740994"]
+    assert list(long.nodes["Id"]) == ["9007199254740993", "9007199254740994"]
+
+    # Nothing declared the nodes here, and they still agree.
+    widget = as_reported(ngv.show(links))
+    assert len(widget.edges.merge(widget.nodes, left_on="source", right_on="Id")) == 2
+
+
+def typed_frame():
+    return pd.DataFrame(
+        {
+            "source": ["a", "b", "c"],
+            "target": ["b", "c", "a"],
+            "count": [1, 2, 3],
+            "score": [1.0, 2.0, 3.0],
+            "maybe": pd.array([1, None, 3], dtype="Int64"),
+            "seen": [pd.Timestamp("2024-03-01"), None, pd.Timestamp("2024-03-02 10:30:00.123456")],
+            "local": pd.to_datetime(["2024-01-01", "2024-07-01", None]).tz_localize(
+                "Australia/Sydney"
+            ),
+            "took": pd.to_timedelta(["1h", "2 days", None]),
+            "month": pd.period_range("2024-01", periods=3, freq="M"),
+            "size": pd.Categorical(["m", "s", None], categories=["s", "m", "l"], ordered=True),
+            "day": pd.Categorical(pd.to_datetime(["2024-03-01", "2024-03-02", "2024-03-01"])),
+            "flag": [True, False, True],
+            "note": ["x", None, "z"],
+            "big": [2**53 + 1, 5, -(2**60)],
+        }
+    )
+
+
+def test_a_frame_comes_back_with_the_types_it_had():
+    frame = typed_frame()
+    pd.testing.assert_frame_equal(as_reported(ngv.show(frame)).edges, frame)
+
+
+def test_a_column_that_no_longer_fits_its_type_comes_back_as_it_is():
+    def edit(doc):
+        row = doc["edges"]["rows"][0]
+        row.update(count=1.5, size="xxl", seen="soon", flag="maybe", month=None, took="2h")
+
+    widget = as_reported(ngv.show(typed_frame()), edit)
+    edges = widget.edges
+    assert list(edges["count"]) == [1.5, 2, 3]
+    assert edges["size"][0] == "xxl"
+    assert edges["seen"][0] == "soon"
+    assert edges["flag"][0] == "maybe"
+    # Still what they were: a gap is a gap, and an edit in kind is one more value.
+    assert edges["month"].dtype == "period[M]"
+    assert edges["took"][0] == pd.Timedelta("2h")
+    assert edges["score"].dtype == "float64"
+
+
+def test_a_column_retyped_in_the_browser_keeps_its_new_type():
+    def edit(doc):
+        next(c for c in doc["edges"]["columns"] if c["name"] == "count")["type"] = "text"
+        for row in doc["edges"]["rows"]:
+            row["count"] = str(row["count"])
+
+    assert list(as_reported(ngv.show(typed_frame()), edit).edges["count"]) == ["1", "2", "3"]
+
+
+def test_an_index_that_went_out_comes_back_as_one():
+    calls = pd.DataFrame({"s": ["a", "a", "b"], "t": ["b", "b", "c"], "w": [1, 2, 3]})
+    grouped = calls.groupby(["s", "t"]).agg(total=("w", "sum"), n=("w", "size"))
+    people = pd.DataFrame({"dept": ["x", "y", "x"]}, index=pd.Index(["a", "b", "c"], name="who"))
+
+    widget = as_reported(ngv.show(grouped, nodes=people))
+    pd.testing.assert_frame_equal(widget.edges, grouped)
+    pd.testing.assert_frame_equal(widget.nodes, people)
+    widget.selected_node = "b"
+    assert widget.nodes.loc[widget.selected_node, "dept"] == "y"
+    assert len(widget.edges.merge(widget.nodes, left_on="s", right_on="who")) == 2
+
+    # An index with no name takes the one its column had in the table.
+    unnamed = people.rename_axis(index=None)
+    widget = as_reported(ngv.show(grouped, nodes=unnamed))
+    pd.testing.assert_frame_equal(widget.nodes, unnamed.rename_axis(index="Id"))
+
+    both = people.set_index("dept", drop=False)
+    links = pd.DataFrame({"u": ["a"], "v": ["b"]}, index=pd.DatetimeIndex(["2024-03-01"], name="d"))
+    widget = as_reported(ngv.show(links, nodes=both.assign(who=["a", "b", "c"])))
+    pd.testing.assert_frame_equal(widget.edges, links)
+    assert list(widget.nodes.columns) == ["dept", "who"]
+    assert list(widget.nodes.index) == ["x", "y", "x"]
+
+
+def test_an_index_whose_column_was_removed_stays_away():
+    def edit(doc):
+        table = doc["edges"]
+        table["columns"] = [c for c in table["columns"] if c["name"] != "d"]
+        for row in table["rows"]:
+            del row["d"]
+
+    links = pd.DataFrame({"u": ["a"], "v": ["b"]}, index=pd.Index([7], name="d"))
+    edges = as_reported(ngv.show(links), edit).edges
+    assert list(edges.columns) == ["u", "v"]
+    assert list(edges.index) == [0]
+
+
+def test_a_workspace_built_first_still_knows_the_frame_it_came_from():
+    frame = typed_frame()
+    widget = as_reported(ngv.GraphWidget(ngv.build_workspace(frame)))
+    pd.testing.assert_frame_equal(widget.edges, frame)
+
+
 def test_saving_folds_the_edits_back_into_the_workspace(tmp_path):
     widget = ngv.show(EDGES, source="from", target="to")
     edited = json.loads(widget.workspace)["doc"]

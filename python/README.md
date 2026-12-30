@@ -124,6 +124,24 @@ w.save("graph.ngv.json")
 `w.edges` and `w.nodes` are `None` until the browser has reported something,
 which it does shortly after the widget first draws.
 
+Ids are always text, in `w.edges`, `w.nodes` and `w.selected_node` alike, even
+where the data that went in had numbers. That way they can be compared and
+merged:
+
+```python
+w.edges[w.edges["from"] == w.selected_node]
+w.edges.merge(w.nodes, left_on="to", right_on="Id")
+```
+
+To join them to a frame of your own that has numeric ids, convert one side
+first, as in `w.nodes["Id"].astype(int)`.
+
+If a DataFrame went in, its other columns come back with the dtypes they had,
+dates and categories included, and a named index comes back as the index. The
+index of a `nodes` frame that had no name comes back called `Id`. Plain row
+numbers do not come back, since rows can be added and removed in the browser. A
+column that no longer fits its dtype after an edit is left as it is.
+
 ## How it works
 
 The graph is handed to the browser as the app's own `.ngv.json` workspace, so a

@@ -23,7 +23,7 @@ from typing import Any
 import anywidget
 import traitlets
 
-from .workspace import build_workspace
+from .workspace import FrameTable, _cell_to_id, build_workspace, to_cell
 
 #: The built app: one file, generated rather than committed, and packaged into
 #: the wheel by ``artifacts`` in pyproject.toml. See the module docstring.
@@ -85,25 +85,43 @@ class GraphWidget(anywidget.AnyWidget):
                 f"The widget bundle is missing from {BUNDLE}. Build it with "
                 "`pnpm build:widget` at the repository root."
             )
+        #: The tables as they went out, for the dtypes and the index they had.
+        self._sent: dict[str, Any] = {}
         if isinstance(workspace, dict):
+            self._sent = workspace.get("doc", {})
             workspace = json.dumps(workspace)
         super().__init__(workspace=workspace, **kwargs)
 
     # -- Reading the graph back --------------------------------------------
 
-    def _table(self, which: str) -> dict[str, Any] | None:
-        doc = self.doc
-        return doc.get(which) if doc else None
-
     @property
     def edges(self) -> Any:
-        """The edge table as it now stands, as a DataFrame if pandas is installed."""
-        return _as_frame(self._table("edges"))
+        """The edge table as it now stands, as a DataFrame if pandas is installed.
+
+        The two ends are always text, as :attr:`selected_node` is and as the ids
+        in :attr:`nodes` are, whatever they were in the data that went out. That
+        is what an id is to the app, and it is what makes the three comparable.
+
+        If a DataFrame went out, its other columns come back with the dtypes
+        they had and a named index comes back as the index. A column that no
+        longer fits its dtype, because of an edit in the browser, is left as it
+        arrived.
+        """
+        if not self.doc:
+            return None
+        mapping = self.doc["mapping"]
+        ends = (mapping["source"], mapping["target"])
+        return _as_frame(self.doc["edges"], ends, self._sent.get("edges"))
 
     @property
     def nodes(self) -> Any:
-        """The node table as it now stands, as a DataFrame if pandas is installed."""
-        return _as_frame(self._table("nodes"))
+        """The node table as it now stands, as a DataFrame if pandas is installed.
+
+        Ids, dtypes and the index are treated as they are in :attr:`edges`.
+        """
+        if not self.doc:
+            return None
+        return _as_frame(self.doc["nodes"], (self.doc["nodeIdColumn"],), self._sent.get("nodes"))
 
     def to_json(self, *, indent: int | None = 2) -> str:
         """The workspace as ``.ngv.json`` text, with any edits folded back in."""
@@ -119,16 +137,59 @@ class GraphWidget(anywidget.AnyWidget):
         return path
 
 
-def _as_frame(table: dict[str, Any] | None) -> Any:
+def _as_frame(table: dict[str, Any], ids: Sequence[str], sent: Any) -> Any:
     """A table as a DataFrame, or as its plain rows where pandas is absent."""
-    if table is None:
-        return None
-    rows = table.get("rows", [])
+    rows = [
+        {**row, **{name: _cell_to_id(row.get(name)) for name in ids}}
+        for row in table.get("rows", [])
+    ]
     try:
         import pandas
     except ImportError:
         return rows
-    return pandas.DataFrame(rows, columns=[c["name"] for c in table.get("columns", [])])
+    types = {column["name"]: column.get("type") for column in table.get("columns", [])}
+    frame = pandas.DataFrame(rows, columns=list(types))
+    if not isinstance(sent, FrameTable):
+        return frame
+
+    for column in sent["columns"]:
+        name = column["name"]
+        # A column given another type in the browser is meant to be different.
+        if name not in ids and types.get(name) == column["type"]:
+            cells = [row.get(name) for row in rows]
+            frame[name] = _with_dtype(frame[name], cells, sent.dtypes[name])
+    if sent.index and all(name in types for name in sent.index):
+        frame = frame.set_index(sent.index, drop=False)
+        frame = frame.drop(columns=[name for name in sent.index if name not in sent.own])
+    return frame
+
+
+def _with_dtype(column: Any, cells: Sequence[Any], dtype: Any) -> Any:
+    """A column with the dtype it went out with, if that still says the same thing."""
+    import pandas
+
+    if pandas.api.types.is_object_dtype(dtype) or column.dtype == dtype:
+        return column
+    if isinstance(dtype, pandas.CategoricalDtype):
+        categories = {to_cell(category): category for category in dtype.categories}
+        if not all(cell is None or cell in categories for cell in cells):
+            return column
+        values = [None if cell is None else categories[cell] for cell in cells]
+        return pandas.Series(pandas.Categorical(values, dtype=dtype), index=column.index)
+    try:
+        if dtype.kind == "M" and getattr(dtype, "tz", None) is None:
+            # Named, or an older pandas reads the whole column by its first cell.
+            restored = pandas.to_datetime(column, format="ISO8601").astype(dtype)
+        else:
+            restored = column.astype(dtype)
+    except Exception:  # Whatever a dtype raises when handed something it cannot hold.
+        return column
+    if dtype.kind in "mM":
+        # The same moment can be written many ways, so only a loss is a mismatch.
+        same = restored.isna().equals(column.isna())
+    else:
+        same = [to_cell(value) for value in restored] == list(cells)
+    return restored if same else column
 
 
 def show(

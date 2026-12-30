@@ -212,18 +212,23 @@ export function duckdbSource(
     }
   };
 
-  /** Run the walk into the temp table, and report what each hop brought in. */
+  /**
+   * Run the walk into the temp table, and report what each hop brought in. It
+   * ends early, one node past the budget, when there is more than will fit.
+   */
   const walk = async (selection: EdgeSelection): Promise<HopCount[]> => {
     await ask(Sql.createReached());
     if (selection.seeds.length > 0) await ask(Sql.seedFromSource(selection, selection.seeds));
     const hops: HopCount[] = [
       { depth: 0, nodes: numberOf(await scalar(Sql.countReachedAt(0), "n")) },
     ];
-    for (let depth = 1; depth <= selection.depth; depth++) {
-      await ask(Sql.expandHop(selection, depth));
+    let room = selection.edgeLimit + 1;
+    for (let depth = 1; depth <= selection.depth && room > 0; depth++) {
+      await ask(Sql.expandHop(selection, depth, room));
       const nodes = numberOf(await scalar(Sql.countReachedAt(depth), "n"));
       hops.push({ depth, nodes });
       if (nodes === 0) break;
+      room -= nodes;
     }
     return hops;
   };
@@ -357,7 +362,7 @@ export function duckdbSource(
       let hops: HopCount[] = [];
       let edgeRows: Row[];
       let nodeIds: string[];
-      let total: number;
+      let total: number | null;
 
       if (bounded.seeds.length === 0) {
         total = numberOf(await scalar(Sql.countFromTop(bounded), "n"));
@@ -373,10 +378,12 @@ export function duckdbSource(
       } else {
         hops = await walk(bounded);
         total = numberOf(await scalar(Sql.countRowsSelected(bounded), "n"));
+        if (total > bounded.edgeLimit) total = null;
         edgeRows = await ask(Sql.selectRows(bounded, bounded.edgeLimit));
-        nodeIds = (await ask(Sql.selectReachedIds(bounded.edgeLimit))).map((row) =>
-          String(row.id ?? ""),
+        const reached = await ask(
+          Sql.selectReachedIds(bounded.seeds.length + bounded.edgeLimit + 1),
         );
+        nodeIds = reached.map((row) => String(row.id ?? ""));
       }
 
       const edges: Table = { name: view, columns, rows: edgeRows };
@@ -392,7 +399,8 @@ export function duckdbSource(
       return {
         doc,
         hops,
-        truncated: total > edgeRows.length ? { read: edgeRows.length, total } : undefined,
+        truncated:
+          total === null || total > edgeRows.length ? { read: edgeRows.length, total } : undefined,
       };
     },
 

@@ -433,6 +433,7 @@ export function SourceCard({
         </button>
         {counts !== null && (
           <p className={overBudget ? "warn" : "note"}>
+            {overBudget && "At least "}
             {formatNumber(counts.nodes)} nodes · {formatNumber(counts.edges)} edges
             {overBudget &&
               ` · more than the ${formatNumber(selection.edgeLimit)} row budget, so it will be cut`}

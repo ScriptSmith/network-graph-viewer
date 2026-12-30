@@ -146,7 +146,7 @@ export function nativeSource(dataset: Dataset): DataSource {
           walked.add(link[p]);
           // The budget is a hard ceiling: stop at the hop boundary rather than
           // returning a neighbourhood that is half of one depth.
-          if (walked.size >= selection.edgeLimit) truncated = true;
+          if (walked.size > selection.edgeLimit) truncated = true;
         }
       }
       hops.push({ depth: hop + 1, nodes: next.length });
@@ -170,10 +170,10 @@ export function nativeSource(dataset: Dataset): DataSource {
     selection: EdgeSelection,
   ): {
     rows: Row[];
-    total: number;
+    /** Null when the walk stopped with more to come, so nobody knows. */
+    total: number | null;
     nodes: string[];
     hops: HopCount[];
-    truncated: boolean;
   } | null => {
     const found = walk(selection);
     if (found === null) return null;
@@ -206,10 +206,9 @@ export function nativeSource(dataset: Dataset): DataSource {
     // neighbourhood.
     return {
       rows: kept.slice(0, selection.edgeLimit),
-      total: total ?? kept.length,
+      total: total ?? (truncated ? null : kept.length),
       nodes,
       hops,
-      truncated,
     };
   };
 
@@ -293,7 +292,7 @@ export function nativeSource(dataset: Dataset): DataSource {
         hops: kept.hops,
         nodes: kept.nodes.length,
         edges: kept.rows.length,
-        truncated: kept.truncated || kept.total > kept.rows.length,
+        truncated: kept.total === null || kept.total > kept.rows.length,
       };
     },
 
@@ -317,7 +316,9 @@ export function nativeSource(dataset: Dataset): DataSource {
         doc,
         hops: kept.hops,
         truncated:
-          kept.total > kept.rows.length ? { read: kept.rows.length, total: kept.total } : undefined,
+          kept.total === null || kept.total > kept.rows.length
+            ? { read: kept.rows.length, total: kept.total }
+            : undefined,
       };
     },
 

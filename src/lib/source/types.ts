@@ -154,8 +154,12 @@ export interface NeighborhoodCounts {
  * round-trip that through a guess.
  */
 export interface MaterializeResult extends ImportedGraph {
-  /** Set when the budget clipped the selection, never left to look complete. */
-  truncated?: { read: number; total: number };
+  /**
+   * Set when the budget clipped the selection, never left to look complete.
+   * The total is null where counting stopped once it was past the budget, so
+   * all that is known is that there are more.
+   */
+  truncated?: { read: number; total: number | null };
   hops?: HopCount[];
 }
 

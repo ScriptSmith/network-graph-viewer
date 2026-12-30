@@ -310,8 +310,13 @@ export function seedFromSource(ends: Endpoints, seeds: string[]): Query {
  * One hop: everything adjacent to the last frontier that has not been reached
  * yet, inserted at the new depth. This is the semi-join the whole design turns
  * on, since it never materializes more than the frontier's own neighbourhood.
+ *
+ * The limit has to be past what the budget has room for. Each node arrives over
+ * an edge of its own, so one node too many is what makes the edges come to more
+ * than the budget when they are counted, and a hop stopped short of that would
+ * look complete.
  */
-export function expandHop(selection: EdgeSelection, depth: number): Query {
+export function expandHop(selection: EdgeSelection, depth: number, limit: number): Query {
   const table = ident(selection.table);
   const reached = ident(REACHED);
   const walk = walkableSql(selection);
@@ -345,7 +350,7 @@ export function expandHop(selection: EdgeSelection, depth: number): Query {
     sql:
       `INSERT INTO ${reached} SELECT DISTINCT id, ? FROM (${arms.join(" UNION ALL ")}) ` +
       `WHERE id IS NOT NULL AND id NOT IN (SELECT id FROM ${reached}) LIMIT ?`,
-    params: [depth, ...armParams, selection.edgeLimit],
+    params: [depth, ...armParams, limit],
   };
 }
 

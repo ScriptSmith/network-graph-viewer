@@ -28,8 +28,7 @@ import type {
 import { OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
-import { formatNumber } from "./lib/format";
-import { SOURCE_EXTENSIONS } from "./lib/source";
+import { clippedNotice, SOURCE_EXTENSIONS } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
 import { useSource } from "./useSource";
 import { DetachedSourceCard, SourceCard } from "./components/SourceCard";
@@ -807,9 +806,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     // that must not release what it brought.
     adoptImported(result, { keepSource: true });
     if (result.truncated) {
-      setNotice(
-        `Loaded ${formatNumber(result.truncated.read)} of ${formatNumber(result.truncated.total)} rows; the rest is past the working-set budget.`,
-      );
+      setNotice(clippedNotice(result.truncated));
     }
   }, [adoptImported, loadSource]);
 
@@ -902,9 +899,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           setup: (s) => ({ ...s, sourceSelection: selection }),
         });
         if (result.truncated) {
-          setNotice(
-            `Loaded ${formatNumber(result.truncated.read)} of ${formatNumber(result.truncated.total)} rows; the rest is past the working-set budget.`,
-          );
+          setNotice(clippedNotice(result.truncated));
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : "The metrics could not be re-run.");

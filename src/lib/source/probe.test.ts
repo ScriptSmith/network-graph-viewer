@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { probeFile, WORKING_SET_LIMIT } from "./index";
+import { clippedNotice, probeFile, WORKING_SET_LIMIT } from "./index";
 
 const fileOf = (text: string, name = "edges.csv") => new File([text], name);
 
@@ -42,4 +42,9 @@ test("one enormous line is one row, not a division by zero", async () => {
   expect(probe.rows).toBe(1);
   expect(probe.overLimit).toBe(false);
   expect(await probeFile(fileOf(""))).toEqual({ rows: 0, exact: false, overLimit: false });
+});
+
+test("a total is only stated when somebody counted to it", () => {
+  expect(clippedNotice({ read: 200_000, total: 3_000_000 })).toContain("200000 of 3000000");
+  expect(clippedNotice({ read: 200_000, total: null })).toContain("200000 of more than 200000");
 });

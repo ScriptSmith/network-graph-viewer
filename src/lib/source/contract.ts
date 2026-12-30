@@ -247,6 +247,30 @@ export function runContract(name: string, make: () => Promise<DataSource>): void
     });
   });
 
+  test(`${name}: a walk the budget stops says so, and one that just fits does not`, async () => {
+    await withSource(async (source) => {
+      const cut = async (over: Partial<EdgeSelection>) => {
+        const counts = await source.neighborhood(selection({ seeds: ["a"], ...over }));
+        const { doc, truncated } = await source.materialize(selection({ seeds: ["a"], ...over }));
+        expect(counts.truncated).toBe(truncated !== undefined);
+        if (truncated !== undefined) {
+          expect(truncated.read).toBe(doc.edges.rows.length);
+          // A total nobody counted to is not given as one.
+          if (truncated.total !== null) expect(truncated.total).toBeGreaterThan(truncated.read);
+        }
+        return counts.truncated;
+      };
+      // "a" has two neighbours and there are three edges among them. Room for
+      // one stops the walk in the middle of its first step.
+      expect(await cut({ depth: 1, edgeLimit: 1 })).toBe(true);
+      expect(await cut({ depth: 1, edgeLimit: 2 })).toBe(true);
+      expect(await cut({ depth: 1, edgeLimit: 3 })).toBe(false);
+      expect(await cut({ depth: 1, edgeLimit: 2, walkedOnly: true })).toBe(false);
+      expect(await cut({ depth: 3, edgeLimit: 3 })).toBe(true);
+      expect(await cut({ depth: 3, edgeLimit: 5 })).toBe(false);
+    });
+  });
+
   test(`${name}: counting agrees with materializing`, async () => {
     await withSource(async (source) => {
       for (const over of [
@@ -271,6 +295,8 @@ export function runContract(name: string, make: () => Promise<DataSource>): void
           predicates: [{ column: "w", op: { kind: "range" as const, min: 3, max: null } }],
         },
         { seeds: [] as string[], edgeLimit: 2 },
+        { seeds: ["a", "x"], depth: 1, edgeLimit: 4 },
+        { seeds: ["a", "x"], depth: 2, edgeLimit: 1 },
       ]) {
         const counts = await source.neighborhood(selection(over));
         const result = await source.materialize(selection(over));

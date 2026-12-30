@@ -1,7 +1,8 @@
 import { parquetMetadataAsync } from "hyparquet";
+import { formatNumber } from "../format";
 import { PARQUET_EXTENSIONS } from "../parquet";
 import { WORKING_SET_LIMIT } from "./limits";
-import type { SourceRef } from "./types";
+import type { MaterializeResult, SourceRef } from "./types";
 
 export { nativeSource } from "./native";
 export type {
@@ -101,6 +102,15 @@ async function estimateRows(file: File): Promise<Probe> {
   }
   const rows = Math.round((breaks / head.length) * file.size);
   return { rows, exact: false, overLimit: rows > WORKING_SET_LIMIT };
+}
+
+/** What to say when the budget cut a selection short. */
+export function clippedNotice({
+  read,
+  total,
+}: NonNullable<MaterializeResult["truncated"]>): string {
+  const whole = total === null ? `more than ${formatNumber(read)}` : formatNumber(total);
+  return `Loaded ${formatNumber(read)} of ${whole} rows; the rest is past the working-set budget.`;
 }
 
 /** How a source names itself in a workspace, so it can be found again. */

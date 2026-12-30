@@ -105,17 +105,17 @@ test("the walk fragment folds the constraint and the predicates together", () =>
 });
 
 test("a hop is a semi-join against the previous depth, and it is bounded", () => {
-  const hop = expandHop(selection({ seeds: ["a"], depth: 2 }), 1);
+  const hop = expandHop(selection({ seeds: ["a"], depth: 2 }), 1, 1001);
   expect(hop.sql).toContain("UNION ALL");
   expect(hop.sql).toContain("NOT IN (SELECT id FROM");
   // Nothing that returns rows goes out without a ceiling: there is no spill.
   expect(hop.sql.trimEnd().endsWith("LIMIT ?")).toBe(true);
-  expect(hop.params.at(-1)).toBe(1000);
+  expect(hop.params.at(-1)).toBe(1001);
 
   // Direction picks which arm of the union survives.
-  const out = expandHop(selection({ seeds: ["a"], direction: "out" }), 1);
+  const out = expandHop(selection({ seeds: ["a"], direction: "out" }), 1, 1001);
   expect(out.sql).not.toContain("UNION ALL");
-  const inward = expandHop(selection({ seeds: ["a"], direction: "in" }), 1);
+  const inward = expandHop(selection({ seeds: ["a"], direction: "in" }), 1, 1001);
   expect(inward.sql).not.toContain("UNION ALL");
   expect(out.sql).not.toBe(inward.sql);
 });
@@ -125,8 +125,8 @@ test("a hop binds its parameters in the order the placeholders are written", () 
   // the previous depth the arms match on. Binding them the other way round
   // fails silently in the worst way: every node still arrives, all of them at
   // one depth, and only something reading the depths afterwards can tell.
-  const hop = expandHop(selection({ seeds: ["a"], depth: 3 }), 2);
-  expect(hop.params).toEqual([2, 1, 1, 1000]);
+  const hop = expandHop(selection({ seeds: ["a"], depth: 3 }), 2, 1001);
+  expect(hop.params).toEqual([2, 1, 1, 1001]);
 
   const positions = hop.sql.split("?").length - 1;
   expect(positions).toBe(hop.params.length);
@@ -139,8 +139,9 @@ test("a hop binds its parameters in the order the placeholders are written", () 
       where: { column: "line", values: ["rail"] },
     }),
     1,
+    1001,
   );
-  expect(constrained.params).toEqual([1, 0, "rail", 1000]);
+  expect(constrained.params).toEqual([1, 0, "rail", 1001]);
   expect(constrained.sql.split("?").length - 1).toBe(constrained.params.length);
 });
 

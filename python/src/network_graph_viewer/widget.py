@@ -80,8 +80,14 @@ class GraphWidget(anywidget.AnyWidget):
     #: the widget first draws.
     doc = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
     #: Where each node sits in the browser, by id, as ``{"x": ..., "y": ...}``.
-    #: Reported each time the layout comes to rest, so it is None until then.
+    #: Reported each time the layout comes to rest or the tables are edited, so
+    #: it is None until then.
     positions = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
+
+    #: Which workspace this is, counted, and which one the browser's reports are
+    #: about. A report can be on its way when another workspace is set.
+    _opened = traitlets.Int(0).tag(sync=True)
+    _reported = traitlets.Int(0).tag(sync=True)
 
     def __init__(self, workspace: dict[str, Any] | str, **kwargs: Any) -> None:
         if not BUNDLE.exists():  # pragma: no cover - only in a half-built tree
@@ -95,6 +101,27 @@ class GraphWidget(anywidget.AnyWidget):
             self._sent = workspace.get("doc", {})
             workspace = json.dumps(workspace)
         super().__init__(workspace=workspace, **kwargs)
+
+    @traitlets.validate("workspace")
+    def _replace(self, proposal: Any) -> str:
+        """Let go of what was reported about the workspace this one replaces.
+
+        Before it is set rather than after: the browser opens it on arrival and
+        has to have been told by then that it is another one.
+        """
+        if proposal["value"] != self.workspace:
+            self._opened += 1
+            self._sent = {}
+            self.doc = self.positions = self.selected_node = None
+        return proposal["value"]
+
+    def set_state(self, sync_data: dict[str, Any]) -> None:
+        """Take what the browser sends, but no report about an earlier workspace."""
+        # Only what has changed is sent, so a report may not say which it is about.
+        if sync_data.get("_reported", self._reported) != self._opened:
+            reports = {"doc", "positions", "selected_node"}
+            sync_data = {key: sync_data[key] for key in sync_data if key not in reports}
+        super().set_state(sync_data)
 
     # -- Reading the graph back --------------------------------------------
 

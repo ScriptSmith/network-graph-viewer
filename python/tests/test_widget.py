@@ -298,3 +298,56 @@ def test_a_saved_workspace_has_the_nodes_where_the_browser_left_them(tmp_path):
     # As show() takes them, so a layout can go back out as it came.
     again = ngv.show(EDGES, source="from", target="to", positions=widget.positions)
     assert json.loads(again.workspace)["positions"] == widget.positions
+
+
+def a_report(widget, **state):
+    """What a view of the widget sends, for the graph that was open when it did."""
+    widget.set_state({"_reported": widget._opened, **state})
+
+
+def test_another_workspace_starts_without_the_edits_and_places_of_the_last():
+    widget = ngv.show(EDGES, source="from", target="to", positions={"ana": {"x": 1, "y": 2}})
+    a_report(
+        widget,
+        doc=json.loads(widget.workspace)["doc"],
+        positions={"ana": {"x": 5, "y": 5}},
+        selected_node="ana",
+    )
+    other = ngv.show([("x", "y")], positions={"x": {"x": 3, "y": 4}}).workspace
+    widget.workspace = other
+    assert (widget.doc, widget.positions, widget.selected_node) == (None, None, None)
+    assert json.loads(widget.to_json()) == json.loads(other)
+
+
+def test_setting_the_same_workspace_again_keeps_the_work_on_it():
+    widget = ngv.show(EDGES, source="from", target="to")
+    a_report(widget, positions={"ana": {"x": 5, "y": 5}})
+    widget.workspace = widget.workspace
+    assert widget.positions == {"ana": {"x": 5, "y": 5}}
+    a_report(widget, positions={"ana": {"x": 6, "y": 6}})
+    assert widget.positions == {"ana": {"x": 6, "y": 6}}
+
+
+def test_a_report_on_its_way_from_the_graph_before_is_not_taken_for_this_one():
+    widget = ngv.show(EDGES, source="from", target="to")
+    before = widget._opened
+    a_report(widget, positions={"ana": {"x": 5, "y": 5}})
+    widget.workspace = ngv.show([("x", "y")]).workspace
+
+    # Only what has changed is sent, so it need not say which graph it is for.
+    widget.set_state({"positions": {"ana": {"x": 7, "y": 7}}, "selected_node": "ana"})
+    widget.set_state({"_reported": before, "doc": {"name": "old"}})
+    assert (widget.doc, widget.positions, widget.selected_node) == (None, None, None)
+
+    a_report(widget, positions={"x": {"x": 1, "y": 1}})
+    widget.set_state({"selected_node": "x", "theme": "dark"})
+    assert widget.positions == {"x": {"x": 1, "y": 1}}
+    assert (widget.selected_node, widget.theme) == ("x", "dark")
+
+
+def test_the_browser_hears_that_the_graph_is_another_before_it_hears_which():
+    widget = ngv.show(EDGES, source="from", target="to")
+    sent = []
+    widget.send_state = lambda key=None: sent.append(key)
+    widget.workspace = ngv.show([("x", "y")]).workspace
+    assert sent.index("_opened") < sent.index("workspace")

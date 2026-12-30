@@ -133,8 +133,9 @@ w.save("graph.ngv.json")  # the graph as it now stands, for the app to open
 
 `w.edges` and `w.nodes` are `None` until the browser has reported something,
 which it does shortly after the widget first draws. `w.positions` is reported
-each time the layout comes to rest, so a graph saved while it is still moving
-has the last places the nodes settled in, if they ever have.
+each time the layout comes to rest or the tables are edited, so a graph saved
+while it is still moving has the last places the nodes settled in, if they ever
+have. Setting `w.workspace` to another graph makes all of them `None` again.
 
 Ids are always text, in `w.edges`, `w.nodes` and `w.selected_node` alike, even
 where the data that went in had numbers. That way they can be compared and

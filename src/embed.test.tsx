@@ -191,6 +191,43 @@ test("a closed tab names its panel beside the arrow, not in place of it", async 
   }
 });
 
+test("a notebook is told which of its graphs a report is about", async () => {
+  const state: Record<string, unknown> = { workspace: fixture, _opened: 3 };
+  const reports: Record<string, unknown>[] = [];
+  const handlers = new Map<string, () => void>();
+  let unsaved: Record<string, unknown> = {};
+  const model = {
+    get: (key: string) => state[key],
+    set: (key: string, value: unknown) => {
+      state[key] = value;
+      unsaved[key] = value;
+    },
+    save_changes() {
+      reports.push(unsaved);
+      unsaved = {};
+    },
+    on: (event: string, handler: () => void) => handlers.set(event, handler),
+    off() {},
+  };
+  const waited = () => act(async () => new Promise((done) => setTimeout(done, 300)));
+  let close!: () => void;
+  await act(async () => {
+    close = widget.render({ model, el: host() });
+  });
+  // The number comes ahead of the graph it is for, with the old one still up.
+  state._opened = 4;
+  await waited();
+  expect(reports.some((r) => "doc" in r)).toBe(true);
+  expect(reports.map((r) => r._reported)).toEqual(reports.map(() => 3));
+
+  reports.length = 0;
+  await act(async () => handlers.get("change:workspace")?.());
+  await waited();
+  expect(reports.some((r) => "doc" in r)).toBe(true);
+  expect(reports.map((r) => r._reported)).toEqual(reports.map(() => 4));
+  await act(async () => close());
+});
+
 test("a notebook hears where the nodes are when they come to rest, and not before", async () => {
   const state: Record<string, unknown> = { workspace: fixture };
   const sent: string[] = [];

@@ -38,6 +38,13 @@ export default {
 
     const open = () => {
       handle?.destroy();
+      // Said with each report, since another workspace may be on its way here.
+      const opened = model.get("_opened");
+      const report = (key: string, value: unknown) => {
+        model.set(key, value);
+        model.set("_reported", opened);
+        model.save_changes();
+      };
       handle = mount(el, {
         workspace: str(model.get("workspace")),
         height: str(model.get("height")),
@@ -45,18 +52,9 @@ export default {
         theme: str(model.get("theme")) as never,
         renderer: str(model.get("renderer")) as never,
         appUrl: str(model.get("app_url")),
-        onSelect: (node) => {
-          model.set("selected_node", node);
-          model.save_changes();
-        },
-        onDocChange: (doc) => {
-          model.set("doc", doc);
-          model.save_changes();
-        },
-        onPositions: (positions) => {
-          model.set("positions", positions);
-          model.save_changes();
-        },
+        onSelect: (node) => report("selected_node", node),
+        onDocChange: (doc) => report("doc", doc),
+        onPositions: (positions) => report("positions", positions),
       });
     };
 

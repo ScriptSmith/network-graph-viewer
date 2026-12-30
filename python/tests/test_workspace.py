@@ -38,6 +38,14 @@ def test_derives_a_node_row_for_every_endpoint_once():
     assert [row["Id"] for row in doc["nodes"]["rows"]] == ["ana", "ben", "cleo"]
 
 
+def test_an_id_with_spaces_around_it_is_the_node_the_app_reads_it_as():
+    doc = build_workspace([("ana ", "ben"), ("ana", "  ")])["doc"]
+    assert [row["Id"] for row in doc["nodes"]["rows"]] == ["ana", "ben"]
+
+    doc = build_workspace([("ana", "ben")], nodes=[{"Id": "ana "}, {"Id": "ben"}])["doc"]
+    assert len(doc["nodes"]["rows"]) == 2
+
+
 def test_a_declared_node_table_keeps_its_attributes_and_gains_the_strangers():
     nodes = [{"Id": "ana", "dept": "design"}, {"Id": "zoe", "dept": "ops"}]
     doc = build_workspace(EDGES, source="from", target="to", nodes=nodes)["doc"]

@@ -428,13 +428,14 @@ def to_table(data: Any, name: str, *, source: str = "source", target: str = "tar
 
 
 def _cell_to_id(value: Cell) -> str | None:
-    if value is None or value == "":
+    """A cell as a node id, the way the app reads one: trimmed, and never blank."""
+    if value is None:
         return None
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
-    return str(value)
+    return str(value).strip() or None
 
 
 def _endpoints(edge_rows: Iterable[Row], source: str, target: str) -> Iterator[str]:

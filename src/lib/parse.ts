@@ -569,10 +569,10 @@ export function asTime(v: CellValue): number | null {
   return isNaN(t) ? null : t;
 }
 
-const SOURCE_HINTS = /^(source|from|supervisor|manager|parent|origin|start|head)$/i;
-const TARGET_HINTS = /^(target|to|supervisee|report|child|destination|end|employee)$/i;
-const SOURCE_SOFT = /source|from|supervisor|manager|parent/i;
-const TARGET_SOFT = /target|supervisee|report|child|dest/i;
+const SOURCE_HINTS = /^(source|src|from|supervisor|manager|parent|origin|start|head)$/i;
+const TARGET_HINTS = /^(target|dst|to|supervisee|report|child|destination|end|employee)$/i;
+const SOURCE_SOFT = /source|src|from|supervisor|manager|parent/i;
+const TARGET_SOFT = /target|dst|supervisee|report|child|dest/i;
 const namesAnEnd = (name: CellValue): boolean =>
   [SOURCE_HINTS, SOURCE_SOFT, TARGET_HINTS, TARGET_SOFT].some((hint) => hint.test(String(name)));
 const GROUP_HINTS = /group|department|dept|team|type|category|role|org|unit/i;

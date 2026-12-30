@@ -117,6 +117,11 @@ describe("delimited text", () => {
     expect(nodes).toEqual(["1", "2", "3"]);
   });
 
+  test("the ends of an edge are read alike wherever their columns are", async () => {
+    const { nodes } = await open("date,src,dst\n2024-01-01,1.0,2.0\n2024-01-02,2.0,1.0\n");
+    expect(nodes).toEqual(["1.0", "2.0"]);
+  });
+
   test("version numbers are not mistaken for that", async () => {
     const { nodes } = await open("source,target\n1.0,2.0\n2.0,2.1\n1,1.10\n");
     expect(nodes).toEqual(["1.0", "2.0", "2.1", "1", "1.10"]);

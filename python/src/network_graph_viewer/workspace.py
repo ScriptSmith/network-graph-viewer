@@ -498,13 +498,13 @@ def _reconcile(nodes: dict[str, Any], node_id: str, endpoints: Iterable[str]) ->
 # The app's own rule for reading an edge table's header, `guessMapping` in
 # src/lib/parse.ts. Both sides are held to tests/fixtures/endpoint_columns.json.
 _SOURCE_HINTS = re.compile(
-    r"source|from|supervisor|manager|parent|origin|start|head", re.IGNORECASE
+    r"source|src|from|supervisor|manager|parent|origin|start|head", re.IGNORECASE
 )
 _TARGET_HINTS = re.compile(
-    r"target|to|supervisee|report|child|destination|end|employee", re.IGNORECASE
+    r"target|dst|to|supervisee|report|child|destination|end|employee", re.IGNORECASE
 )
-_SOURCE_SOFT = re.compile(r"source|from|supervisor|manager|parent", re.IGNORECASE)
-_TARGET_SOFT = re.compile(r"target|supervisee|report|child|dest", re.IGNORECASE)
+_SOURCE_SOFT = re.compile(r"source|src|from|supervisor|manager|parent", re.IGNORECASE)
+_TARGET_SOFT = re.compile(r"target|dst|supervisee|report|child|dest", re.IGNORECASE)
 
 
 def _guess_ends(names: Sequence[str], source: str | None, target: str | None) -> tuple[str, str]:

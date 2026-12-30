@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import type { GraphDoc, Table } from "./types";
-import { diffDocs, extendOverlay, EMPTY_OVERLAY, type EditsOverlay } from "./lib/overlay";
+import { EMPTY_OVERLAY, recordEdit, type EditsOverlay } from "./lib/overlay";
 
 /**
  * Undo history over the working document. Every change to the document goes
@@ -18,12 +18,12 @@ import { diffDocs, extendOverlay, EMPTY_OVERLAY, type EditsOverlay } from "./lib
  * passes a budget. A minimum number of steps is always kept whatever they
  * weigh: undo never vanishes, it only stops reaching back so far.
  *
- * The edits overlay rides alongside: each recorded step diffs its before and
- * after documents and folds the delta in, so "update data" can replay the
+ * The edits overlay rides alongside: each step compares its before and after
+ * documents and folds the difference in, so "update data" can replay the
  * user's work onto a fresh file. It is snapshotted with each entry, which is
- * what makes undo rewind the overlay too. Steps applied with `mode: "keep"`
- * change the document without touching the overlay; replacing the data out
- * from under the edits is exactly that.
+ * what makes undo rewind the overlay too. A step that replaces the data out
+ * from under the edits is not one of them, and hands over the overlay that
+ * goes with the new rows instead.
  */
 
 /** How many steps back the table remembers, at most. */
@@ -88,14 +88,17 @@ interface State {
   future: Entry[];
 }
 
-export type EditMode = "record" | "keep";
+export interface EditOptions {
+  /** The overlay to hold from here, for a step that is not itself an edit. */
+  overlay?: EditsOverlay;
+}
 
 export interface DocHistory {
   doc: GraphDoc | null;
   /** The user's table work so far, for saving and for update-data merges. */
   overlay: EditsOverlay;
   /** Apply a change, recording the document it replaced. */
-  edit: (label: string, update: (doc: GraphDoc) => GraphDoc, mode?: EditMode) => void;
+  edit: (label: string, update: (doc: GraphDoc) => GraphDoc, options?: EditOptions) => void;
   /** Adopt a document as a fresh start; the history goes with the old one. */
   reset: (doc: GraphDoc | null, overlay?: EditsOverlay) => void;
   undo: () => void;
@@ -114,14 +117,13 @@ export function useDocHistory(): DocHistory {
   });
 
   const edit = useCallback(
-    (label: string, update: (doc: GraphDoc) => GraphDoc, mode: EditMode = "record") => {
+    (label: string, update: (doc: GraphDoc) => GraphDoc, options: EditOptions = {}) => {
       setState((s) => {
         if (!s.present) return s;
         const next = update(s.present);
         // Edits that changed nothing leave no step to take back.
         if (next === s.present) return s;
-        const overlay =
-          mode === "record" ? extendOverlay(s.overlay, diffDocs(s.present, next)) : s.overlay;
+        const overlay = options.overlay ?? recordEdit(s.overlay, s.present, next);
         return {
           past: trimPast([
             ...s.past,

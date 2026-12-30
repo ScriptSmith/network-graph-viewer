@@ -4,7 +4,7 @@
  * The history hook now carries the edits overlay with each step, and the
  * promise under test is the one item 13 leans on: undoing an edit rewinds
  * the overlay along with the document, and an "update data" step swaps the
- * document without touching the overlay at all.
+ * document for one that comes with an overlay of its own.
  */
 import { afterEach, expect, test } from "vitest";
 import { act } from "react";
@@ -71,7 +71,7 @@ test("undo rewinds the overlay with the document, and redo brings both back", ()
   expect(probe.current().overlay.dirtyCells.has(dirty)).toBe(true);
 });
 
-test("a keep-mode step changes the document without touching the overlay", () => {
+test("a step that brings its own overlay is not recorded as an edit", () => {
   const probe = mount();
   const doc = docOf();
   act(() => probe.current().reset(doc));
@@ -79,12 +79,13 @@ test("a keep-mode step changes the document without touching the overlay", () =>
   const before = probe.current().overlay;
 
   const swapped = docOf();
-  act(() => probe.current().edit("updating the data", () => swapped, "keep"));
+  const overlay = { ...before };
+  act(() => probe.current().edit("updating the data", () => swapped, { overlay }));
   expect(probe.current().doc).toBe(swapped);
-  expect(probe.current().overlay).toBe(before);
+  expect(probe.current().overlay).toBe(overlay);
 
-  // And undoing the update restores the previous document with the same
-  // overlay still in force.
+  // And undoing the update restores the previous document with the overlay
+  // that was in force then.
   act(() => probe.current().undo());
   expect(probe.current().doc?.edges.rows[0].Weight).toBe(9);
   expect(probe.current().overlay).toBe(before);

@@ -65,7 +65,15 @@ import {
   reconcileNodes,
   retargetStyle,
 } from "./lib/doc";
-import { mergeWithOverlay, overlayFromJson, overlayIsEmpty, type MergeReport } from "./lib/overlay";
+import {
+  EMPTY_OVERLAY,
+  fileEnds,
+  mergeWithOverlay,
+  overlayFromJson,
+  overlayIsEmpty,
+  type EditsOverlay,
+  type MergeReport,
+} from "./lib/overlay";
 import { deleteColumn, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
 import { isRemoteSource } from "./lib/images";
@@ -654,7 +662,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       setEdgeTableIndex(0);
       setNodeTableIndex(null);
       seedPositionsRef.current = positions ?? null;
-      resetDoc(next, workspace?.edits ? overlayFromJson(workspace.edits) : undefined);
+      resetDoc(next, workspace?.edits ? overlayFromJson(workspace.edits, next) : undefined);
       setStyle(
         workspace?.style ?? { ...guessStyle(next.edges, next.mapping, next.nodes), ...stated },
       );
@@ -795,8 +803,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    *
    * The working set is replaced rather than added to, because a neighbourhood
    * is defined by its recipe and a bigger one is a different recipe, not a
-   * pile of two. It lands through the same door "Update data" uses: a
-   * `keep`-mode history step, with the edits overlay laid back on top and the
+   * pile of two. It lands through the same door "Update data" uses: one
+   * history step, with the edits overlay laid back on top and the
    * compute recipe re-run, so widening the view costs the reader nothing they
    * had already done to it.
    */
@@ -807,11 +815,10 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       const result = await reloadSource(selection);
       if (result === null) return;
       try {
-        let merged = result.doc;
-        if (!overlayIsEmpty(overlay)) {
-          merged = mergeWithOverlay(doc, overlay, result.doc).doc;
-        }
-        let final = merged;
+        const merged = overlayIsEmpty(overlay)
+          ? { doc: result.doc, overlay: EMPTY_OVERLAY }
+          : mergeWithOverlay(doc, overlay, result.doc);
+        let final = merged.doc;
         for (const run of computedRuns) {
           const graphNow = buildBaseGraph(final, { showIsolated: true });
           const computed = await computeMetrics(
@@ -821,7 +828,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           );
           final = applyComputedColumns(final, computed.result);
         }
-        editDoc("expanding from the source", () => final, "keep");
+        editDoc("expanding from the source", () => final, { overlay: merged.overlay });
         if (result.truncated) {
           setNotice(
             `Loaded ${formatNumber(result.truncated.read)} of ${formatNumber(result.truncated.total)} rows; the rest is past the working-set budget.`,
@@ -941,30 +948,26 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           }
           // The recipe keeps the mapping wherever the new file still answers
           // to it; otherwise the columns are guessed the way a fresh load
-          // guesses them.
+          // guesses them. A column renamed here still has its first name there.
+          const ends = fileEnds(overlay.columnOps, doc.mapping);
           const mapping =
-            hasColumn(edges, doc.mapping.source) && hasColumn(edges, doc.mapping.target)
-              ? {
-                  ...doc.mapping,
-                  attrs: doc.mapping.attrs.filter((a) => hasColumn(edges, a)),
-                }
+            ends !== null && hasColumn(edges, ends.source) && hasColumn(edges, ends.target)
+              ? { ...doc.mapping, ...ends }
               : undefined;
           keptMapping = mapping !== undefined;
           incoming = buildDoc(file.name, edges, { nodes, mapping });
         }
 
         // The user's table work rides on top of whatever arrived.
-        let report: MergeReport | null = null;
-        let merged = incoming;
-        if (!overlayIsEmpty(overlay)) {
-          const result = mergeWithOverlay(doc, overlay, incoming);
-          merged = result.doc;
-          report = result.report;
-        }
+        const merged: { doc: GraphDoc; overlay: EditsOverlay; report: MergeReport | null } =
+          overlayIsEmpty(overlay)
+            ? { doc: incoming, overlay: EMPTY_OVERLAY, report: null }
+            : mergeWithOverlay(doc, overlay, incoming);
+        const { report } = merged;
 
         // The compute recipe re-runs against the new data, over the whole
         // graph: the chain may name the very columns being recomputed.
-        let final = merged;
+        let final = merged.doc;
         for (const run of computedRuns) {
           const graphNow = buildBaseGraph(final, { showIsolated: true });
           const computed = await computeMetrics(
@@ -1036,9 +1039,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         // The new file is now what the tables hold; whatever source was
         // behind the old working set no longer describes them.
         releaseSource();
-        // "keep": the update swaps the data under the edits; the overlay is
-        // exactly what must survive it.
-        editDoc("updating the data", () => final, "keep");
+        // The update swaps the data under the edits, which are exactly what
+        // must survive it.
+        editDoc("updating the data", () => final, { overlay: merged.overlay });
         setStyle(nextStyle);
         setChain(nextChain);
         setSelection(null);

@@ -19,6 +19,17 @@ export function withTable(doc: GraphDoc, target: EditTarget, table: Table): Grap
     : { ...doc, edges: table };
 }
 
+/** Which row each of the rows given went into, by the rows `coalesceById` gave back. */
+const folds = new WeakMap<readonly Row[], Int32Array>();
+
+/**
+ * How a merge folded the rows it was given, for whoever has to know what became
+ * of each: a row that is gone no longer says so itself.
+ */
+export function foldedInto(rows: readonly Row[]): Int32Array | undefined {
+  return folds.get(rows);
+}
+
 /**
  * Fold node rows that have come to share an id into the first of them. Two rows
  * answering to one id is not a state the graph can render: `buildBaseGraph`
@@ -30,31 +41,30 @@ export function withTable(doc: GraphDoc, target: EditTarget, table: Table): Grap
  * arrive with an id on two rows, and those are not this edit's to merge.
  */
 export function coalesceById(rows: Row[], idColumn: string, given: ReadonlySet<string>): Row[] {
-  const byId = new Map<string, Row>();
+  const byId = new Map<string, number>();
   const out: Row[] = [];
-  let merged = false;
-  for (const row of rows) {
+  const into = new Int32Array(rows.length);
+  rows.forEach((row, i) => {
     const id = cellToId(row[idColumn]);
-    if (id === null || !given.has(id)) {
-      out.push(row);
-      continue;
+    const at = id === null ? undefined : byId.get(id);
+    into[i] = at ?? out.length;
+    if (at === undefined) {
+      const shared = id !== null && given.has(id);
+      if (shared) byId.set(id, out.length);
+      out.push(shared ? { ...row } : row);
+      return;
     }
-    const kept = byId.get(id);
-    if (kept === undefined) {
-      const copy = { ...row };
-      byId.set(id, copy);
-      out.push(copy);
-      continue;
-    }
-    merged = true;
+    const kept = out[at];
     for (const [key, value] of Object.entries(row)) {
       // By own property, so a column named after something on the prototype
       // does not read as already filled on every row it touches.
       const held = Object.hasOwn(kept, key) ? kept[key] : null;
       if (held === null && value !== null) kept[key] = value;
     }
-  }
-  return merged ? out : rows;
+  });
+  if (out.length === rows.length) return rows;
+  folds.set(out, into);
+  return out;
 }
 
 /** A node id that is not already taken, based on a preferred stem. */

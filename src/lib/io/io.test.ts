@@ -24,7 +24,7 @@ import { parseGraphml, writeGraphml } from "./graphml";
 import { parseWorkspace, validSource, writeWorkspace } from "./ngv";
 import { detectFormat, extractGistFileHint, extractGistId, matchesFileHint, toCsv } from "./index";
 import { compoundKey } from "../cells";
-import { overlayFromJson } from "../overlay";
+import { EMPTY_OVERLAY } from "../overlay";
 
 const table = SAMPLE_DATASET.tables[0];
 const doc = buildDoc("sample", table);
@@ -671,9 +671,8 @@ test("the edits overlay rides the workspace and validates on the way back", () =
       showIsolated: false,
       preventOverlap: false,
       edits: {
+        ...EMPTY_OVERLAY,
         dirtyCells: new Set([dirty]),
-        tombstones: new Set<string>(),
-        addedRows: new Set<string>(),
         idRenames: [{ from: "Old", to: "New" }],
         columnOps: [{ op: "add", table: "nodes", name: "Notes", type: "text" }],
       },
@@ -685,9 +684,10 @@ test("the edits overlay rides the workspace and validates on the way back", () =
 
   written.edits.columnOps.push({ op: "detonate", table: "nodes" });
   const cleaned = parseWorkspace(JSON.stringify(written), "x").workspace;
-  const back = overlayFromJson(cleaned.edits);
-  expect(back.columnOps).toEqual([{ op: "add", table: "nodes", name: "Notes", type: "text" }]);
-  expect(back.dirtyCells.has(dirty)).toBe(true);
+  expect(cleaned.edits?.columnOps).toEqual([
+    { op: "add", table: "nodes", name: "Notes", type: "text" },
+  ]);
+  expect(cleaned.edits?.dirtyCells).toEqual([dirty]);
 
   // A workspace with no edits carries no block at all.
   const plain = JSON.parse(

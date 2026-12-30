@@ -1,8 +1,16 @@
-import type { CellValue, ColumnType, GraphDoc, Row, Table } from "../types";
+import type { CellValue, ColumnRole, ColumnType, GraphDoc, Mapping, Row, Table } from "../types";
+import { isColumnRole } from "../types";
 import { cellToId, compoundKey, splitKey } from "./cells";
-import { reconcileNodes } from "./doc";
-import { coalesceById, type EditTarget } from "./edit";
-import { addColumn, coerceCell, deleteColumn, renameColumn, retypeColumn } from "./bulk";
+import { hasColumn, reconcileNodes } from "./doc";
+import { coalesceById, foldedInto, tableOf, type EditTarget } from "./edit";
+import {
+  addColumn,
+  coerceCell,
+  deleteColumn,
+  renameColumn,
+  retypeColumn,
+  setColumnRole,
+} from "./bulk";
 
 /**
  * The edits overlay: what the user has done to the tables, kept apart from
@@ -11,34 +19,67 @@ import { addColumn, coerceCell, deleteColumn, renameColumn, retypeColumn } from 
  * problem: edited cells win, unedited cells track the new file, edited rows
  * survive their source vanishing, and deletions hold.
  *
- * Row identity. Nodes go by their id, tracked through `idRenames`, since a
- * rename has to replay onto incoming rows or the old id would resurrect.
- * Edges go by source, target and occurrence index among rows with the same
- * endpoints, which makes edge-cell edits best-effort when a new file changes
- * how many parallel rows a pair has; that is the documented trade.
+ * Row identity. A row is known by what the file calls it, and keeps that key
+ * whatever is done to it here: nodes by their id, edges by source, target and
+ * occurrence index among the file's rows with the same endpoints. Working a
+ * key out again from the row as it now stands would not do. A merge gives two
+ * edges the same ends, and a deleted row no longer says which of them it was.
+ * So `rowKeys` carries the keys along beside the rows. Going by occurrence
+ * makes edge edits best-effort when a new file changes how many parallel rows
+ * a pair has; that is the documented trade.
  *
- * Recording happens by diffing each edit's before and after documents inside
+ * Recording happens by comparing each edit's before and after documents inside
  * the history hook, so nothing that changes the document can slip past it,
  * and undoing a step rewinds the overlay with the snapshot it rode in on.
  */
 
-export type ColumnOp =
+export type ColumnOp = {
+  /**
+   * How many of the overlay's `idRenames` were made before it, when that is
+   * more than are in the keys. A merge fills holes, and a type changed before
+   * it makes different ones than a type changed after.
+   */
+  after?: number;
+} & (
   | { op: "add"; table: EditTarget; name: string; type: ColumnType }
   | { op: "rename"; table: EditTarget; from: string; to: string }
   | { op: "delete"; table: EditTarget; name: string }
-  | { op: "retype"; table: EditTarget; name: string; type: ColumnType };
+  | { op: "retype"; table: EditTarget; name: string; type: ColumnType }
+  /** What the column's values are for; null when that was taken back. */
+  | { op: "role"; table: EditTarget; name: string; role: ColumnRole | null }
+);
+
+/** The key of every row, in the order of the tables' own rows. */
+interface RowKeys {
+  nodes: readonly string[];
+  edges: readonly string[];
+}
 
 export interface EditsOverlay {
-  /** `compoundKey(table, ...rowKey, column)` per cell the user edited. */
+  /** `compoundKey(rowKey, column)` per edited cell, by the column's name now. */
   dirtyCells: ReadonlySet<string>;
-  /** `compoundKey(table, ...rowKey)` per row the user deleted. */
+  /**
+   * The key of every row the user deleted. `compoundKey("nodes", id)` is the
+   * node itself, with every row and edge that names it; one of several rows
+   * sharing an id has its count on the end.
+   */
   tombstones: ReadonlySet<string>;
-  /** `compoundKey(table, ...rowKey)` per row the user created. */
+  /** The key of every row the user created, which no file row can have. */
   addedRows: ReadonlySet<string>;
   /** Node renames and merges, in the order they were made. */
   idRenames: readonly { from: string; to: string }[];
-  /** Added, renamed, deleted and retyped columns, in order. */
+  /** Added, renamed, deleted, retyped and re-purposed columns, in order. */
   columnOps: readonly ColumnOp[];
+  /**
+   * How many of `idRenames`, from the first, the keys are written after. None
+   * of them, unless the overlay was saved by a version that rewrote its keys
+   * with every rename.
+   */
+  folded: number;
+  /** The file's own names for the columns the edge keys are read from. */
+  ends: { source: string; target: string } | null;
+  /** Null until something is recorded: the keys are then the rows' own. */
+  rowKeys: RowKeys | null;
 }
 
 export const EMPTY_OVERLAY: EditsOverlay = {
@@ -47,6 +88,9 @@ export const EMPTY_OVERLAY: EditsOverlay = {
   addedRows: new Set(),
   idRenames: [],
   columnOps: [],
+  folded: 0,
+  ends: null,
+  rowKeys: null,
 };
 
 export function overlayIsEmpty(overlay: EditsOverlay): boolean {
@@ -61,36 +105,111 @@ export function overlayIsEmpty(overlay: EditsOverlay): boolean {
 
 /* ---- Row identity ---- */
 
-const nodeRowKey = (id: string) => compoundKey("nodes", id);
+const nodeKey = (id: string) => compoundKey("nodes", id);
 
 /**
- * Keys for edge rows in table order: source, target, and how many rows with
- * the same pair came before. Rows with a blank endpoint have no identity to
- * track and key to null.
+ * Node keys read off the rows: the id, with a count on every row after the
+ * first to share it and on every row that has none.
  */
-export function edgeRowKeys(doc: GraphDoc, rows: readonly Row[]): (string | null)[] {
+function countNodeKeys(rows: readonly Row[], idColumn: string): string[] {
   const counts = new Map<string, number>();
   return rows.map((row) => {
-    const s = cellToId(row[doc.mapping.source]);
-    const t = cellToId(row[doc.mapping.target]);
-    if (s === null || t === null) return null;
-    const pair = compoundKey(s, t);
-    const n = counts.get(pair) ?? 0;
-    counts.set(pair, n + 1);
-    return compoundKey("edges", s, t, n);
+    const id = cellToId(row[idColumn]) ?? "";
+    const n = counts.get(id) ?? 0;
+    counts.set(id, n + 1);
+    return n === 0 && id !== "" ? nodeKey(id) : compoundKey("nodes", id, n);
   });
 }
 
-/* ---- Recording: diff one edit's before and after ---- */
+/**
+ * Edge keys read off the rows: source, target, and how many rows with the
+ * same pair came before. A blank end counts as an end like any other.
+ */
+function countEdgeKeys(rows: readonly Row[], source: string, target: string): string[] {
+  const counts = new Map<string, number>();
+  return rows.map((row) => {
+    const pair = compoundKey("edges", cellToId(row[source]) ?? "", cellToId(row[target]) ?? "");
+    const n = counts.get(pair) ?? 0;
+    counts.set(pair, n + 1);
+    return compoundKey(pair, n);
+  });
+}
+
+/** A key for a row the file never had. No count reads "+0". */
+function newRowKey(table: EditTarget, taken: ReadonlySet<string>): string {
+  for (let n = taken.size; ; n++) {
+    const key = compoundKey(table, "", `+${n}`);
+    if (!taken.has(key)) return key;
+  }
+}
+
+/** The id the file gave a node, out of its row's key. */
+const fileId = (key: string): string => splitKey(key)[1];
+
+/** A node row's key as the deletion of that row alone. */
+const rowTombstone = (key: string): string =>
+  splitKey(key).length === 2 ? compoundKey(key, 0) : key;
+
+const SEPARATOR = compoundKey("", "");
+
+/** A cell key's two halves. A column name cannot contain the separator. */
+function splitCellKey(key: string): { row: string; column: string } {
+  const at = key.lastIndexOf(SEPARATOR);
+  return { row: key.slice(0, at), column: key.slice(at + 1) };
+}
+
+/* ---- Column names, here and in the file ---- */
+
+/** What the file calls a column, or null when it is not the file's at all. */
+function fileColumn(ops: readonly ColumnOp[], table: EditTarget, name: string): string | null {
+  let current = name;
+  for (let i = ops.length - 1; i >= 0; i--) {
+    const op = ops[i];
+    if (op.table !== table) continue;
+    if (op.op === "rename" && op.to === current) current = op.from;
+    else if (op.op === "add" && op.name === current) return null;
+  }
+  return current;
+}
+
+/** What a column of the file is called here, or null once it is deleted. */
+function columnHere(ops: readonly ColumnOp[], table: EditTarget, name: string): string | null {
+  let current = name;
+  for (const op of ops) {
+    if (op.table !== table) continue;
+    if (op.op === "rename" && op.from === current) current = op.to;
+    else if (op.op === "delete" && op.name === current) return null;
+  }
+  return current;
+}
+
+/** The two endpoint columns under the names the file has for them. */
+export function fileEnds(ops: readonly ColumnOp[], mapping: Mapping): EditsOverlay["ends"] {
+  const source = fileColumn(ops, "edges", mapping.source);
+  const target = fileColumn(ops, "edges", mapping.target);
+  return source === null || target === null ? null : { source, target };
+}
+
+/** The keys a document's rows would have if none of them had been touched. */
+function countRowKeys(doc: GraphDoc, overlay: EditsOverlay): RowKeys {
+  const ends = overlay.ends;
+  const here = (name: string) => columnHere(overlay.columnOps, "edges", name) ?? "";
+  return {
+    nodes: countNodeKeys(doc.nodes.rows, doc.nodeIdColumn),
+    edges: countEdgeKeys(
+      doc.edges.rows,
+      ends === null ? doc.mapping.source : here(ends.source),
+      ends === null ? doc.mapping.target : here(ends.target),
+    ),
+  };
+}
+
+/* ---- Recording: compare one edit's before and after ---- */
 
 const cell = (row: Row | undefined, column: string): CellValue => {
   const v = row?.[column];
   return v === undefined ? null : v;
 };
-
-/** Node id per row, through the id column the document names. */
-const nodeIds = (doc: GraphDoc): (string | null)[] =>
-  doc.nodes.rows.map((row) => cellToId(row[doc.nodeIdColumn]));
 
 interface ColumnDiff {
   ops: ColumnOp[];
@@ -148,169 +267,342 @@ function diffColumns(table: EditTarget, before: Table, after: Table): ColumnDiff
       ops.push({ op: "retype", table, name, type: c.type });
       retyped.set(name, c.type);
     }
+    if (was !== undefined && was.role !== c.role) {
+      ops.push({ op: "role", table, name, role: c.role ?? null });
+    }
   }
   return { ops, renamed, retyped };
 }
 
+interface RowMatch {
+  /** For each row before, the row it became, or -1 if it was deleted. */
+  into: Int32Array;
+  /** For each row after, the first row it was made from, or -1 for a new one. */
+  from: Int32Array;
+  /** Rows after that several rows were merged into, with all of them. */
+  merged: Map<number, number[]>;
+}
+
 /**
- * Node renames read off the shape of the change rather than reported by the
- * call sites, which hand up opaque transforms. A pure rename keeps the node
- * row count and swaps the id at the same index for a fresh one; a merge
- * shrinks the node table but leaves every edge row in place with rewritten
- * endpoints, so the renames are read off the endpoints instead. A node that
- * vanished without either signature was deleted.
+ * Which rows are which across one edit. The transforms never reorder rows:
+ * they rewrite them in place, add to the end, or take some out and hand the
+ * rest back untouched. Only a node merge does otherwise, and it says what went
+ * where.
  */
-function detectRenames(before: GraphDoc, after: GraphDoc): Map<string, string> {
-  const renames = new Map<string, string>();
-  const beforeIds = nodeIds(before);
-  const beforeSet = new Set(beforeIds);
-  const afterSet = new Set(nodeIds(after));
-  const removed = [...beforeSet].filter((id) => id !== null && !afterSet.has(id));
-  if (removed.length === 0) return renames;
-
-  if (before.nodes.rows.length === after.nodes.rows.length) {
-    after.nodes.rows.forEach((row, i) => {
-      const from = beforeIds[i];
-      const to = cellToId(row[after.nodeIdColumn]);
-      if (from !== null && to !== null && from !== to && !beforeSet.has(to)) {
-        renames.set(from, to);
-      }
-    });
-    return renames;
+function matchRows(before: readonly Row[], after: readonly Row[]): RowMatch {
+  const into = new Int32Array(before.length).fill(-1);
+  const from = new Int32Array(after.length).fill(-1);
+  const merged = new Map<number, number[]>();
+  const folds = foldedInto(after);
+  let next = 0;
+  for (let i = 0; i < before.length; i++) {
+    let j = i;
+    if (folds?.length === before.length) j = folds[i];
+    else if (after.length < before.length) {
+      if (after[next] !== before[i]) continue;
+      j = next++;
+    }
+    into[i] = j;
+    if (from[j] === -1) from[j] = i;
+    else merged.set(j, [...(merged.get(j) ?? [from[j]]), i]);
   }
+  return { into, from, merged };
+}
 
-  if (before.edges.rows.length === after.edges.rows.length) {
-    const removedSet = new Set(removed);
-    before.edges.rows.forEach((row, i) => {
-      const arow = after.edges.rows[i];
-      const ends: [string, string][] = [
-        [before.mapping.source, after.mapping.source],
-        [before.mapping.target, after.mapping.target],
-      ];
-      for (const [bCol, aCol] of ends) {
-        const from = cellToId(row[bCol]);
-        const to = cellToId(arow?.[aCol] ?? null);
-        if (from !== null && to !== null && from !== to && removedSet.has(from)) {
-          renames.set(from, to);
-        }
-      }
+/**
+ * Nodes renamed by the edit, merges among them. An id that some row still has
+ * was not renamed: only the row that lost it was edited.
+ */
+function renamedNodes(before: GraphDoc, after: GraphDoc, match: RowMatch): Map<string, string> {
+  const renames = new Map<string, string>();
+  const idBefore = (i: number) => cellToId(before.nodes.rows[i][before.nodeIdColumn]);
+  const idAfter = (i: number) =>
+    match.into[i] === -1 ? null : cellToId(after.nodes.rows[match.into[i]][after.nodeIdColumn]);
+  before.nodes.rows.forEach((row, i) => {
+    if (after.nodes.rows[match.into[i]] === row) return;
+    const from = idBefore(i);
+    const to = idAfter(i);
+    if (from !== null && to !== null && from !== to) renames.set(from, to);
+  });
+  if (renames.size > 0) {
+    before.nodes.rows.forEach((_, i) => {
+      const id = idBefore(i);
+      if (id !== null && renames.has(id) && idAfter(i) !== renames.get(id)) renames.delete(id);
     });
   }
   return renames;
 }
 
-/** The overlay delta one edit produced, computed from its two documents. */
-export function diffDocs(before: GraphDoc, after: GraphDoc): EditsOverlay {
-  const dirtyCells = new Set<string>();
-  const tombstones = new Set<string>();
-  const addedRows = new Set<string>();
+/**
+ * Renames made at once, in an order that comes to the same thing made one by
+ * one: an id is taken only after the node that had it has left. Where they
+ * chase each other round, one steps aside first, under a name no cell can hold.
+ */
+function inOrder(renames: ReadonlyMap<string, string>): { from: string; to: string }[] {
+  const out: { from: string; to: string }[] = [];
+  const done = new Set<string>();
+  for (const start of renames.keys()) {
+    const chain: string[] = [];
+    const inChain = new Set<string>();
+    let id = start;
+    while (renames.has(id) && !done.has(id)) {
+      done.add(id);
+      inChain.add(id);
+      chain.push(id);
+      id = renames.get(id) as string;
+    }
+    const aside = inChain.has(id) ? compoundKey("", id) : null;
+    if (aside !== null) out.push({ from: id, to: aside });
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const from = chain[i];
+      out.push({
+        from: aside !== null && from === id ? aside : from,
+        to: renames.get(from) as string,
+      });
+    }
+  }
+  return out;
+}
 
+/**
+ * Fold one edit into the running overlay, by comparing the documents on either
+ * side of it. A row this session added and then deletes simply leaves again,
+ * since the file never heard of it, and a deleted row takes its edited cells
+ * with it.
+ */
+export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: GraphDoc): EditsOverlay {
   const nodeCols = diffColumns("nodes", before.nodes, after.nodes);
   const edgeCols = diffColumns("edges", before.edges, after.edges);
-  const columnOps = [...nodeCols.ops, ...edgeCols.ops];
+  const ends = overlay.ends ?? fileEnds(overlay.columnOps, before.mapping);
+  const keys = overlay.rowKeys ?? countRowKeys(before, { ...overlay, ends });
 
-  const renames = detectRenames(before, after);
-  const mapId = (id: string) => renames.get(id) ?? id;
+  const addedRows = new Set(overlay.addedRows);
+  const dirty: string[] = [];
+  const tombstones: string[] = [];
+  /** Rows that are no more, whose edited cells go with them. */
+  const left = new Set<string>();
 
-  // Node rows, matched by id with the renames already applied, so a rename
-  // is a rename and not a delete plus a stranger.
-  if (before.nodes !== after.nodes || renames.size > 0) {
-    const beforeById = new Map<string, Row>();
-    for (const row of before.nodes.rows) {
-      const id = cellToId(row[before.nodeIdColumn]);
-      if (id !== null && !beforeById.has(mapId(id))) beforeById.set(mapId(id), row);
+  const remove = (key: string, tombstone: string) => {
+    left.add(key);
+    if (!addedRows.delete(key)) tombstones.push(tombstone);
+  };
+  const add = (table: EditTarget): string => {
+    const key = newRowKey(table, addedRows);
+    addedRows.add(key);
+    return key;
+  };
+
+  let nodeKeys = keys.nodes;
+  let idRenames = overlay.idRenames;
+  let renames: ReadonlyMap<string, string> = new Map();
+  const renamedTo = (id: string | null) => (id === null ? null : (renames.get(id) ?? id));
+
+  /** Note the cells of one row that hold something the edit put there. */
+  const compare = (
+    key: string,
+    was: Row,
+    now: Row,
+    diff: ColumnDiff,
+    columns: readonly { name: string; was: string }[],
+    holdsIds: (column: string) => boolean,
+  ) => {
+    // The transforms copy only the rows they touch, and this is what keeps
+    // the comparison cheap per keystroke.
+    if (was === now) return;
+    for (const column of columns) {
+      const value = cell(now, column.name);
+      const old = carried(diff, column.was, was);
+      if (value === old) continue;
+      if (holdsIds(column.name) && cellToId(value) === renamedTo(cellToId(old))) continue;
+      dirty.push(compoundKey(key, column.name));
     }
-    const afterIds = new Set<string>();
-    const beforeNames = new Map([...nodeCols.renamed].map(([from, to]) => [to, from]));
-    const comparable = after.nodes.columns.filter(
-      (c) => !c.computed && c.name !== after.nodeIdColumn,
-    );
-    for (const row of after.nodes.rows) {
-      const id = cellToId(row[after.nodeIdColumn]);
-      if (id === null) continue;
-      afterIds.add(id);
-      const was = beforeById.get(id);
-      if (was === undefined) {
-        addedRows.add(nodeRowKey(id));
-        continue;
+  };
+
+  if (before.nodes.rows !== after.nodes.rows) {
+    const match = matchRows(before.nodes.rows, after.nodes.rows);
+    const idColumn = after.nodeIdColumn;
+    const columns = comparable(after.nodes, nodeCols);
+    const isId = (name: string) => name === idColumn;
+    if (!nodeCols.retyped.has(idColumn)) renames = renamedNodes(before, after, match);
+    if (renames.size > 0) idRenames = [...idRenames, ...inOrder(renames)];
+
+    // Nodes that turn up with a new mapping are named by the file's own rows.
+    const fromMapping = before.edges.rows === after.edges.rows && before.mapping !== after.mapping;
+    const known = fromMapping ? new Set(keys.nodes) : null;
+    const renamedBefore = new Set<string | null>(overlay.idRenames.map(({ to }) => to));
+    const renamedNow = new Set<string | null>(renames.values());
+
+    nodeKeys = after.nodes.rows.map((now, j) => {
+      if (match.from[j] === -1) {
+        const own = nodeKey(cellToId(now[idColumn]) ?? "");
+        return known !== null && !known.has(own) ? own : add("nodes");
       }
-      for (const column of comparable) {
-        const oldName = beforeNames.get(column.name) ?? column.name;
-        if (cell(row, column.name) !== carried(nodeCols, oldName, was)) {
-          dirtyCells.add(compoundKey("nodes", id, column.name));
+      const was = before.nodes.rows[match.from[j]];
+      const group = match.merged.get(j);
+      if (group === undefined) {
+        const key = keys.nodes[match.from[j]];
+        compare(key, was, now, nodeCols, columns, isId);
+        return key;
+      }
+      return merge(j, group);
+    });
+
+    /**
+     * Several rows made into one. The file will send them apart again and the
+     * renames bring them back together, filling the holes of the first from the
+     * rest, so only what that would not come to is written down.
+     */
+    function merge(j: number, group: number[]): string {
+      const now = after.nodes.rows[j];
+      const id = cellToId(now[idColumn]);
+      const comesBack = (i: number) =>
+        !addedRows.has(keys.nodes[i]) &&
+        !overlay.dirtyCells.has(compoundKey(keys.nodes[i], before.nodeIdColumn)) &&
+        renamedTo(cellToId(before.nodes.rows[i][before.nodeIdColumn])) === id;
+      const kept =
+        group.find(comesBack) ?? group.find((i) => !addedRows.has(keys.nodes[i])) ?? group[0];
+      const key = keys.nodes[kept];
+      const joins = (i: number) => renamedNow.has(id) && comesBack(i);
+      // Of three rows merged in two goes, the file's order may fill a hole from
+      // another one than the merges did.
+      const again = group.some((i) =>
+        renamedBefore.has(cellToId(before.nodes.rows[i][before.nodeIdColumn])),
+      );
+      for (const column of columns) {
+        if (isId(column.name)) {
+          if (!comesBack(kept) && !addedRows.has(key)) dirty.push(compoundKey(key, column.name));
+          continue;
+        }
+        let held: CellValue = null;
+        for (const i of group) {
+          const value = cell(before.nodes.rows[i], column.was);
+          const own = i === kept || joins(i);
+          if (
+            overlay.dirtyCells.has(compoundKey(keys.nodes[i], column.was)) ||
+            (!own && value !== null) ||
+            (held !== null && value !== null && value !== held)
+          ) {
+            dirty.push(compoundKey(key, column.name));
+            break;
+          }
+          held ??= value;
+          if (held !== null && !again) break;
         }
       }
+      for (const i of group) {
+        if (i === kept) continue;
+        if (joins(i)) left.add(keys.nodes[i]);
+        else remove(keys.nodes[i], rowTombstone(keys.nodes[i]));
+      }
+      return key;
     }
-    for (const id of beforeById.keys()) {
-      if (!afterIds.has(id)) tombstones.add(nodeRowKey(id));
+
+    const gone = before.nodes.rows.flatMap((_, i) => (match.into[i] === -1 ? [i] : []));
+    if (gone.length > 0) {
+      const alive = new Set(nodeKeys.map(fileId));
+      const present = new Set(after.nodes.rows.map((row) => cellToId(row[idColumn])));
+      const deleted = new Set<string>();
+      for (const i of gone) {
+        const key = keys.nodes[i];
+        const id = cellToId(before.nodes.rows[i][before.nodeIdColumn]);
+        if (id !== null && !present.has(id) && !addedRows.has(key)) deleted.add(id);
+        const whole = fileId(key) !== "" && !alive.has(fileId(key));
+        remove(key, whole ? nodeKey(fileId(key)) : rowTombstone(key));
+      }
+      // A node takes with it every one that was renamed or merged into it.
+      if (deleted.size > 0) {
+        const final = composeRenames(idRenames.slice(overlay.folded));
+        for (const [from, to] of final) if (deleted.has(to)) tombstones.push(nodeKey(from));
+        for (const id of deleted) if (!final.has(id)) tombstones.push(nodeKey(id));
+      }
     }
   }
 
-  // Edge rows, matched by endpoint-pair-and-occurrence keys, before keyed
-  // through the renames for the same reason.
-  if (before.edges !== after.edges || renames.size > 0) {
-    const renamedBefore =
-      renames.size === 0
-        ? before
-        : {
-            ...before,
-            edges: {
-              ...before.edges,
-              rows: before.edges.rows.map((row) => {
-                const s = cellToId(row[before.mapping.source]);
-                const t = cellToId(row[before.mapping.target]);
-                const next = { ...row };
-                if (s !== null) next[before.mapping.source] = mapId(s);
-                if (t !== null) next[before.mapping.target] = mapId(t);
-                return next;
-              }),
-            },
-          };
-    const bKeys = edgeRowKeys(renamedBefore, renamedBefore.edges.rows);
-    const aKeys = edgeRowKeys(after, after.edges.rows);
-    const beforeByKey = new Map<string, Row>();
-    bKeys.forEach((key, i) => {
-      if (key !== null) beforeByKey.set(key, before.edges.rows[i]);
+  let edgeKeys = keys.edges;
+  if (before.edges.rows !== after.edges.rows) {
+    const match = matchRows(before.edges.rows, after.edges.rows);
+    const columns = comparable(after.edges, edgeCols);
+    const isEnd = (name: string) => name === after.mapping.source || name === after.mapping.target;
+    edgeKeys = after.edges.rows.map((now, j) => {
+      const i = match.from[j];
+      if (i === -1) return add("edges");
+      compare(keys.edges[i], before.edges.rows[i], now, edgeCols, columns, isEnd);
+      return keys.edges[i];
     });
-    const afterKeySet = new Set<string>();
-    const beforeNames = new Map([...edgeCols.renamed].map(([from, to]) => [to, from]));
-    const comparable = after.edges.columns.filter(
-      (c) => !c.computed && c.name !== after.mapping.source && c.name !== after.mapping.target,
-    );
-    aKeys.forEach((key, i) => {
-      if (key === null) return;
-      afterKeySet.add(key);
-      const row = after.edges.rows[i];
-      const was = beforeByKey.get(key);
-      if (was === undefined) {
-        addedRows.add(key);
-        return;
-      }
-      // Reference-equal rows have not changed; the transforms copy only what
-      // they touch, and this is what keeps the diff cheap per keystroke.
-      if (was === row) return;
-      for (const column of comparable) {
-        const oldName = beforeNames.get(column.name) ?? column.name;
-        if (cell(row, column.name) !== carried(edgeCols, oldName, was)) {
-          dirtyCells.add(compoundKey(key, column.name));
-        }
-      }
+    match.into.forEach((j, i) => {
+      if (j === -1) remove(keys.edges[i], keys.edges[i]);
     });
-    for (const key of beforeByKey.keys()) {
-      if (!afterKeySet.has(key)) tombstones.add(key);
-    }
   }
 
+  const when = idRenames.length > overlay.folded ? { after: idRenames.length } : {};
   return {
-    dirtyCells,
-    tombstones,
+    dirtyCells: withCells(overlay.dirtyCells, dirty, left, { nodes: nodeCols, edges: edgeCols }),
+    tombstones:
+      tombstones.length === 0
+        ? overlay.tombstones
+        : new Set([...overlay.tombstones, ...tombstones]),
     addedRows,
-    idRenames: [...renames].map(([from, to]) => ({ from, to })),
-    columnOps,
+    idRenames,
+    columnOps: [
+      ...overlay.columnOps,
+      ...[...nodeCols.ops, ...edgeCols.ops].map((op) => ({ ...op, ...when })),
+    ],
+    folded: overlay.folded,
+    ends,
+    rowKeys: {
+      nodes: sameKeys(keys.nodes, nodeKeys),
+      edges: sameKeys(keys.edges, edgeKeys),
+    },
   };
 }
 
-/* ---- Accumulation ---- */
+/**
+ * The list as it was when no row came or went, so the history holds one for a
+ * whole run of cell edits.
+ */
+function sameKeys(was: readonly string[], now: readonly string[]): readonly string[] {
+  return was.length === now.length && was.every((key, i) => key === now[i]) ? was : now;
+}
+
+/** A table's own columns, each with the name it had before the edit. */
+function comparable(table: Table, diff: ColumnDiff): { name: string; was: string }[] {
+  const before = new Map([...diff.renamed].map(([from, to]) => [to, from]));
+  return table.columns
+    .filter((c) => !c.computed)
+    .map((c) => ({ name: c.name, was: before.get(c.name) ?? c.name }));
+}
+
+/**
+ * The edited cells after one edit: carried through its column renames, without
+ * the rows and columns it deleted, and with the cells it wrote.
+ */
+function withCells(
+  cells: ReadonlySet<string>,
+  written: readonly string[],
+  left: ReadonlySet<string>,
+  diffs: Record<EditTarget, ColumnDiff>,
+): ReadonlySet<string> {
+  const moves = [...diffs.nodes.ops, ...diffs.edges.ops].filter(
+    (op) => op.op === "rename" || op.op === "delete",
+  );
+  if (moves.length === 0 && left.size === 0) {
+    return written.length === 0 ? cells : new Set([...cells, ...written]);
+  }
+  const out = new Set<string>();
+  for (const key of cells) {
+    const { row, column } = splitCellKey(key);
+    if (left.has(row)) continue;
+    const op = moves.find(
+      (m) =>
+        key.startsWith(compoundKey(m.table, "")) &&
+        (m.op === "rename" ? m.from : m.name) === column,
+    );
+    if (op === undefined) out.add(key);
+    else if (op.op === "rename") out.add(compoundKey(row, op.to));
+  }
+  for (const key of written) out.add(key);
+  return out;
+}
 
 /**
  * Where each id ends up once every rename has been made, so that one pass over
@@ -324,68 +616,6 @@ function composeRenames(renames: EditsOverlay["idRenames"]): Map<string, string>
     final.set(from, final.get(to) ?? to);
   }
   return final;
-}
-
-/** Rewrite the node ids in every overlay key through the renames. */
-function renameKeys(keys: ReadonlySet<string>, final: ReadonlyMap<string, string>): Set<string> {
-  const out = new Set<string>();
-  for (const key of keys) {
-    const parts = splitKey(key);
-    const ids = parts[0] === "nodes" ? 1 : 2;
-    for (let i = 1; i <= ids; i++) parts[i] = final.get(parts[i]) ?? parts[i];
-    out.add(compoundKey(...parts));
-  }
-  return out;
-}
-
-/** A cell key's two halves. A column name cannot contain the separator. */
-function splitCellKey(key: string): { row: string; column: string } {
-  const parts = splitKey(key);
-  const column = parts.pop() as string;
-  return { row: compoundKey(...parts), column };
-}
-
-/**
- * Fold one edit's delta into the running overlay. Renames rewrite the keys
- * already held, so a cell edited and then renamed still finds its row; a
- * tombstone for a row this session added simply cancels it, since the file
- * never heard of that row; and a tombstone takes the row's dirty cells with
- * it.
- */
-export function extendOverlay(current: EditsOverlay, delta: EditsOverlay): EditsOverlay {
-  let dirtyCells = new Set(current.dirtyCells);
-  let tombstones = new Set(current.tombstones);
-  let addedRows = new Set(current.addedRows);
-
-  if (delta.idRenames.length > 0) {
-    const final = composeRenames(delta.idRenames);
-    dirtyCells = renameKeys(dirtyCells, final);
-    tombstones = renameKeys(tombstones, final);
-    addedRows = renameKeys(addedRows, final);
-  }
-
-  for (const key of delta.dirtyCells) dirtyCells.add(key);
-  for (const key of delta.addedRows) addedRows.add(key);
-  if (delta.tombstones.size > 0) {
-    for (const dirty of dirtyCells) {
-      if (delta.tombstones.has(splitCellKey(dirty).row)) dirtyCells.delete(dirty);
-    }
-  }
-  for (const key of delta.tombstones) {
-    if (addedRows.has(key)) {
-      addedRows.delete(key);
-      continue;
-    }
-    tombstones.add(key);
-  }
-
-  return {
-    dirtyCells,
-    tombstones,
-    addedRows,
-    idRenames: [...current.idRenames, ...delta.idRenames],
-    columnOps: [...current.columnOps, ...delta.columnOps],
-  };
 }
 
 /* ---- Merge: lay the overlay over a fresh document ---- */
@@ -446,18 +676,38 @@ function renameNodes(doc: GraphDoc, renames: EditsOverlay["idRenames"]): GraphDo
   };
 }
 
+/** Make a column edit again, through the transform that made it. */
+function replayColumn(doc: GraphDoc, op: ColumnOp): GraphDoc {
+  switch (op.op) {
+    case "add":
+      return addColumn(doc, op.table, op.name, op.type);
+    case "rename":
+      return renameColumn(doc, op.table, op.from, op.to);
+    case "delete":
+      return deleteColumn(doc, op.table, op.name);
+    case "retype":
+      return retypeColumn(doc, op.table, op.name, op.type);
+    case "role":
+      return setColumnRole(doc, op.table, op.name, op.role ?? undefined);
+  }
+}
+
 /** A row cut down to the given columns, so stray cells do not ride along. */
-function restrict(row: Row, columns: readonly string[]): Row {
+function restrict(row: Row, columns: ReadonlySet<string>): Row {
   const out: Row = {};
   for (const name of columns) out[name] = Object.hasOwn(row, name) ? (row[name] ?? null) : null;
   return out;
 }
 
+/**
+ * Returns the overlay along with the document: the edits are the same ones,
+ * and the row keys are those of the rows as they now lie.
+ */
 export function mergeWithOverlay(
   current: GraphDoc,
   overlay: EditsOverlay,
   incoming: GraphDoc,
-): { doc: GraphDoc; report: MergeReport } {
+): { doc: GraphDoc; overlay: EditsOverlay; report: MergeReport } {
   const report: MergeReport = {
     updated: 0,
     added: 0,
@@ -465,135 +715,171 @@ export function mergeWithOverlay(
     deletionsHeld: 0,
     keptExtras: 0,
   };
+  const held = overlay.rowKeys ?? countRowKeys(current, overlay);
+  const heldNodes = new Map(held.nodes.map((key, i) => [key, i]));
+  const heldEdges = new Map(held.edges.map((key, i) => [key, i]));
 
-  // Renames replay first, so a row the user renamed or merged arrives under
-  // the name it has here rather than resurrecting the old id.
-  let staged = renameNodes(incoming, overlay.idRenames);
+  // The new file's rows, under the names it has for them.
+  const opened = renameNodes(incoming, overlay.idRenames.slice(0, overlay.folded));
+  const ends =
+    overlay.ends !== null &&
+    hasColumn(opened.edges, overlay.ends.source) &&
+    hasColumn(opened.edges, overlay.ends.target)
+      ? overlay.ends
+      : opened.mapping;
+  const countedNodes = countNodeKeys(opened.nodes.rows, opened.nodeIdColumn);
+  let fileEdges = countEdgeKeys(opened.edges.rows, ends.source, ends.target);
 
-  // Then the column journal, through the same transforms the edits used.
+  // Deletions come first, while the rows still go by those names. An edge
+  // naming a deleted node stays deleted, even one the old file did not have.
+  const deleted = (id: string | null) => id !== null && overlay.tombstones.has(nodeKey(id));
+  const keepNode = opened.nodes.rows.map(
+    (row, i) =>
+      !deleted(cellToId(row[opened.nodeIdColumn])) &&
+      !overlay.tombstones.has(rowTombstone(countedNodes[i])),
+  );
+  const keepEdge = opened.edges.rows.map(
+    (row, i) =>
+      !overlay.tombstones.has(fileEdges[i]) &&
+      (heldEdges.has(fileEdges[i]) ||
+        (!deleted(cellToId(row[opened.mapping.source])) &&
+          !deleted(cellToId(row[opened.mapping.target])))),
+  );
+  const count = keepNode.length + keepEdge.length;
+  const survives = (keep: boolean[]) => (_: unknown, i: number) => keep[i];
+  const nodesLeft = countedNodes.filter(survives(keepNode));
+  fileEdges = fileEdges.filter(survives(keepEdge));
+  report.deletionsHeld = count - nodesLeft.length - fileEdges.length;
+
+  // Then the renames, so a row renamed or merged here arrives under the name
+  // it has here rather than resurrecting the old id. One given an id of its own
+  // is no part of that, and gets the id back with its other edited cells.
+  const nodes = opened.nodes.rows
+    .filter(survives(keepNode))
+    .map((row, i) =>
+      overlay.dirtyCells.has(compoundKey(nodesLeft[i], current.nodeIdColumn))
+        ? { ...row, [opened.nodeIdColumn]: null }
+        : row,
+    );
+  let fileNodes = nodesLeft;
+  let staged: GraphDoc = {
+    ...opened,
+    nodes: { ...opened.nodes, rows: nodes },
+    edges: { ...opened.edges, rows: opened.edges.rows.filter(survives(keepEdge)) },
+  };
+  let made = overlay.folded;
+  const renameUpTo = (count: number) => {
+    if (count <= made) return;
+    staged = renameNodes(staged, overlay.idRenames.slice(made, count));
+    made = count;
+    const folds = foldedInto(staged.nodes.rows);
+    if (folds === undefined) return;
+    const kept: string[] = [];
+    folds.forEach((j, i) => (kept[j] ??= fileNodes[i]));
+    fileNodes = kept;
+  };
   for (const op of overlay.columnOps) {
-    switch (op.op) {
-      case "add":
-        staged = addColumn(staged, op.table, op.name, op.type);
-        break;
-      case "rename":
-        staged = renameColumn(staged, op.table, op.from, op.to);
-        break;
-      case "delete":
-        staged = deleteColumn(staged, op.table, op.name);
-        break;
-      case "retype":
-        staged = retypeColumn(staged, op.table, op.name, op.type);
-        break;
+    renameUpTo(op.after ?? overlay.folded);
+    staged = replayColumn(staged, op);
+    // An id column read as numbers puts rows back for the names it can't hold.
+    // They are no rows of the file's, and the ones still wanted are kept here.
+    if (staged.nodes.rows.length > fileNodes.length) {
+      const rows = staged.nodes.rows.slice(0, fileNodes.length);
+      staged = { ...staged, nodes: { ...staged.nodes, rows } };
     }
   }
+  renameUpTo(overlay.idRenames.length);
 
   const dirty = dirtyColumns(overlay);
-  const nodeColumns = staged.nodes.columns.map((c) => c.name);
-  const edgeColumns = staged.edges.columns.map((c) => c.name);
+  const dirtyCells = new Set(overlay.dirtyCells);
+  const addedRows = new Set(overlay.addedRows);
+  const nodeColumns = new Set(staged.nodes.columns.map((c) => c.name));
+  const edgeColumns = new Set(staged.edges.columns.map((c) => c.name));
 
-  // Nodes: incoming rows lead, deletions hold, edited cells win, and rows
-  // the user added or edited survive the file forgetting them.
-  const currentNodeById = new Map<string, Row>();
-  for (const row of current.nodes.rows) {
-    const id = cellToId(row[current.nodeIdColumn]);
-    if (id !== null && !currentNodeById.has(id)) currentNodeById.set(id, row);
-  }
-
-  const nodeRows: Row[] = [];
-  const seenNodeIds = new Set<string>();
-  for (const row of staged.nodes.rows) {
-    const id = cellToId(row[staged.nodeIdColumn]);
-    if (id === null) {
-      nodeRows.push(row);
-      continue;
-    }
-    if (overlay.tombstones.has(nodeRowKey(id))) {
-      report.deletionsHeld++;
-      continue;
-    }
-    seenNodeIds.add(id);
-    const held = currentNodeById.get(id);
-    if (held === undefined) {
-      report.added++;
-      nodeRows.push(row);
-      continue;
-    }
-    report.updated++;
-    const merged = { ...row };
-    for (const column of dirty.get(nodeRowKey(id)) ?? []) {
-      if (nodeColumns.includes(column)) {
-        merged[column] = held[column] ?? null;
-        report.editsKept++;
-      }
-    }
-    nodeRows.push(merged);
-  }
-  for (const [id, row] of currentNodeById) {
-    if (seenNodeIds.has(id)) continue;
-    const key = nodeRowKey(id);
-    const edited = overlay.addedRows.has(key) || dirty.has(key);
-    if (!edited) continue;
-    report.keptExtras++;
-    nodeRows.push(restrict(row, nodeColumns));
-  }
-
-  // Edges: the same policy over pair-and-occurrence keys, plus one rule of
-  // their own: an edge naming a deleted node stays deleted.
-  const nodeTombstoned = (id: string | null) =>
-    id !== null && overlay.tombstones.has(nodeRowKey(id));
-
-  const currentEdgeByKey = new Map<string, Row>();
-  edgeRowKeys(current, current.edges.rows).forEach((key, i) => {
-    if (key !== null && !currentEdgeByKey.has(key)) {
-      currentEdgeByKey.set(key, current.edges.rows[i]);
-    }
-  });
-
-  const edgeRows: Row[] = [];
-  const seenEdgeKeys = new Set<string>();
-  const stagedKeys = edgeRowKeys(staged, staged.edges.rows);
-  staged.edges.rows.forEach((row, i) => {
-    const key = stagedKeys[i];
-    if (key === null) {
-      edgeRows.push(row);
-      return;
-    }
-    if (overlay.tombstones.has(key)) {
-      report.deletionsHeld++;
-      return;
-    }
-    if (
-      nodeTombstoned(cellToId(row[staged.mapping.source])) ||
-      nodeTombstoned(cellToId(row[staged.mapping.target]))
-    ) {
-      report.deletionsHeld++;
-      return;
-    }
-    seenEdgeKeys.add(key);
-    const held = currentEdgeByKey.get(key);
-    if (held === undefined) {
-      report.added++;
-      edgeRows.push(row);
-      return;
-    }
-    report.updated++;
+  /** One incoming row with the edits made to it here laid back on top. */
+  const lay = (row: Row, here: Row, key: string, columns: ReadonlySet<string>): Row => {
     const merged = { ...row };
     for (const column of dirty.get(key) ?? []) {
-      if (edgeColumns.includes(column)) {
-        merged[column] = held[column] ?? null;
-        report.editsKept++;
-      }
+      if (!columns.has(column)) continue;
+      merged[column] = here[column] ?? null;
+      report.editsKept++;
     }
-    edgeRows.push(merged);
+    return merged;
+  };
+  const edited = (key: string) => addedRows.has(key) || dirty.has(key);
+
+  // Nodes: incoming rows lead, edited cells win, and rows the user added or
+  // edited survive the file forgetting them. A row is found by its key, or
+  // failing that by its id, which is how one added here meets one of the same
+  // name that the file has since gained.
+  const nodeRows: Row[] = [];
+  const nodeKeys: string[] = [];
+  const arrived = new Set(fileNodes);
+  const byId = new Map<string, number>();
+  current.nodes.rows.forEach((row, i) => {
+    const id = cellToId(row[current.nodeIdColumn]);
+    if (id !== null && !arrived.has(held.nodes[i]) && !byId.has(id)) byId.set(id, i);
   });
-  for (const [key, row] of currentEdgeByKey) {
-    if (seenEdgeKeys.has(key)) continue;
-    const edited = overlay.addedRows.has(key) || dirty.has(key);
-    if (!edited) continue;
+  const metNodes = new Set<number>();
+  staged.nodes.rows.forEach((row, j) => {
+    const id = cellToId(row[staged.nodeIdColumn]);
+    const own = fileNodes[j];
+    const i = heldNodes.get(own) ?? (id === null ? undefined : byId.get(id));
+    if (i === undefined || metNodes.has(i)) {
+      report.added++;
+      nodeRows.push(row);
+      nodeKeys.push(own);
+      return;
+    }
+    metNodes.add(i);
+    report.updated++;
+    const key = held.nodes[i];
+    const here = current.nodes.rows[i];
+    const merged = lay(row, here, key, nodeColumns);
+    // As typed, which a rename replayed as text may not be.
+    const hereId = here[current.nodeIdColumn] ?? null;
+    if (cellToId(hereId) === id) merged[staged.nodeIdColumn] = hereId;
+    nodeRows.push(merged);
+    if (!addedRows.delete(key)) {
+      nodeKeys.push(key);
+      return;
+    }
+    // The file has this one now, so from here on it is a row of the file's. It
+    // stays the user's work through its id, which they gave it.
+    nodeKeys.push(own);
+    for (const column of [...(dirty.get(key) ?? []), staged.nodeIdColumn]) {
+      dirtyCells.delete(compoundKey(key, column));
+      dirtyCells.add(compoundKey(own, column));
+    }
+  });
+  current.nodes.rows.forEach((row, i) => {
+    if (metNodes.has(i) || !edited(held.nodes[i])) return;
+    report.keptExtras++;
+    nodeRows.push(restrict(row, nodeColumns));
+    nodeKeys.push(held.nodes[i]);
+  });
+
+  // Edges: the same policy, by key alone.
+  const edgeRows: Row[] = [];
+  const edgeKeys = [...fileEdges];
+  const metEdges = new Set<number>();
+  staged.edges.rows.forEach((row, j) => {
+    const i = heldEdges.get(edgeKeys[j]);
+    if (i === undefined) {
+      report.added++;
+      edgeRows.push(row);
+      return;
+    }
+    metEdges.add(i);
+    report.updated++;
+    edgeRows.push(lay(row, current.edges.rows[i], edgeKeys[j], edgeColumns));
+  });
+  current.edges.rows.forEach((row, i) => {
+    if (metEdges.has(i) || !edited(held.edges[i])) return;
     report.keptExtras++;
     edgeRows.push(restrict(row, edgeColumns));
-  }
+    edgeKeys.push(held.edges[i]);
+  });
 
   const doc: GraphDoc = reconcileNodes({
     ...staged,
@@ -601,11 +887,27 @@ export function mergeWithOverlay(
     edges: { ...staged.edges, rows: edgeRows },
     nodesDeclared: staged.nodesDeclared || current.nodesDeclared,
   });
+  // What is left without a key is a node that only the edges name.
+  const taken = new Set([...held.nodes, ...nodesLeft]);
+  const keyed = doc.nodes.rows.map((row, i) => {
+    if (i < nodeKeys.length) return nodeKeys[i];
+    const own = nodeKey(cellToId(row[doc.nodeIdColumn]) ?? "");
+    const key = taken.has(own) ? newRowKey("nodes", taken) : own;
+    taken.add(key);
+    return key;
+  });
 
-  return { doc, report };
+  return {
+    doc,
+    overlay: { ...overlay, dirtyCells, addedRows, rowKeys: { nodes: keyed, edges: edgeKeys } },
+    report,
+  };
 }
 
 /* ---- Persistence ---- */
+
+/** Rows whose key is not the one they would be counted, by row index. */
+type RowKeyList = [number, string][];
 
 export interface OverlayJson {
   dirtyCells: string[];
@@ -613,53 +915,81 @@ export interface OverlayJson {
   addedRows: string[];
   idRenames: { from: string; to: string }[];
   columnOps: ColumnOp[];
+  /** Absent in an overlay saved before the keys were the file's own. */
+  folded?: number;
+  ends?: { source: string; target: string };
+  rowKeys?: { nodes: RowKeyList; edges: RowKeyList };
 }
 
-export function overlayToJson(overlay: EditsOverlay): OverlayJson {
+export function overlayToJson(overlay: EditsOverlay, doc: GraphDoc): OverlayJson {
+  const counted = countRowKeys(doc, overlay);
+  const unusual = (table: EditTarget): RowKeyList =>
+    (overlay.rowKeys?.[table] ?? []).flatMap(
+      (key, i): RowKeyList => (key === counted[table][i] ? [] : [[i, key]]),
+    );
   return {
     dirtyCells: [...overlay.dirtyCells],
     tombstones: [...overlay.tombstones],
     addedRows: [...overlay.addedRows],
     idRenames: [...overlay.idRenames],
     columnOps: [...overlay.columnOps],
+    folded: overlay.folded,
+    ...(overlay.ends === null ? {} : { ends: overlay.ends }),
+    rowKeys: { nodes: unusual("nodes"), edges: unusual("edges") },
   };
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 
-const stringSet = (v: unknown): Set<string> =>
-  new Set(Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
+const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
 
 const isTarget = (v: unknown): v is EditTarget => v === "nodes" || v === "edges";
 const isType = (v: unknown): v is ColumnType => v === "text" || v === "number" || v === "bool";
 
+const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+
 function validColumnOp(v: unknown): ColumnOp | null {
   if (!isRecord(v) || !isTarget(v.table)) return null;
+  const { table, name, from, to, type, role } = v;
+  const after = isCount(v.after) ? { after: v.after } : {};
+  if (v.op === "rename") {
+    return typeof from === "string" && typeof to === "string"
+      ? { op: "rename", table, from, to, ...after }
+      : null;
+  }
+  if (typeof name !== "string") return null;
   switch (v.op) {
     case "add":
     case "retype":
-      return typeof v.name === "string" && isType(v.type)
-        ? { op: v.op, table: v.table, name: v.name, type: v.type }
-        : null;
-    case "rename":
-      return typeof v.from === "string" && typeof v.to === "string"
-        ? { op: "rename", table: v.table, from: v.from, to: v.to }
-        : null;
+      return isType(type) ? { op: v.op, table, name, type, ...after } : null;
     case "delete":
-      return typeof v.name === "string" ? { op: "delete", table: v.table, name: v.name } : null;
+      return { op: "delete", table, name, ...after };
+    case "role":
+      return role === null || isColumnRole(role)
+        ? { op: "role", table, name, role, ...after }
+        : null;
     default:
       return null;
   }
 }
 
+const validRowKeys = (v: unknown): RowKeyList =>
+  Array.isArray(v)
+    ? v.filter(
+        (e): e is [number, string] => Array.isArray(e) && isCount(e[0]) && typeof e[1] === "string",
+      )
+    : [];
+
 /**
  * An overlay as it arrives inside a workspace, which is to say inside a link
  * anyone could have written: shapes checked, unknown op kinds dropped, and
- * anything that is not a string simply not an edit.
+ * anything that is not a string simply not an edit. Null when there is nothing
+ * in it.
  */
-export function overlayFromJson(value: unknown): EditsOverlay {
-  if (!isRecord(value)) return EMPTY_OVERLAY;
+export function validOverlay(value: unknown): OverlayJson | null {
+  if (!isRecord(value)) return null;
   const idRenames = Array.isArray(value.idRenames)
     ? value.idRenames.filter(
         (r): r is { from: string; to: string } =>
@@ -669,11 +999,49 @@ export function overlayFromJson(value: unknown): EditsOverlay {
   const columnOps = Array.isArray(value.columnOps)
     ? value.columnOps.map(validColumnOp).filter((op): op is ColumnOp => op !== null)
     : [];
-  return {
-    dirtyCells: stringSet(value.dirtyCells),
-    tombstones: stringSet(value.tombstones),
-    addedRows: stringSet(value.addedRows),
+  const { folded, ends, rowKeys } = value;
+  const json: OverlayJson = {
+    dirtyCells: strings(value.dirtyCells),
+    tombstones: strings(value.tombstones),
+    addedRows: strings(value.addedRows),
     idRenames,
     columnOps,
+    ...(isCount(folded) ? { folded } : {}),
+    ...(isRecord(ends) && typeof ends.source === "string" && typeof ends.target === "string"
+      ? { ends: { source: ends.source, target: ends.target } }
+      : {}),
+    ...(isRecord(rowKeys)
+      ? { rowKeys: { nodes: validRowKeys(rowKeys.nodes), edges: validRowKeys(rowKeys.edges) } }
+      : {}),
   };
+  const empty =
+    json.dirtyCells.length === 0 &&
+    json.tombstones.length === 0 &&
+    json.addedRows.length === 0 &&
+    idRenames.length === 0 &&
+    columnOps.length === 0;
+  return empty ? null : json;
+}
+
+/** The overlay out of a workspace, over the document that came with it. */
+export function overlayFromJson(json: OverlayJson, doc: GraphDoc): EditsOverlay {
+  const overlay: EditsOverlay = {
+    dirtyCells: new Set(json.dirtyCells),
+    tombstones: new Set(json.tombstones),
+    addedRows: new Set(json.addedRows),
+    idRenames: json.idRenames,
+    columnOps: json.columnOps,
+    folded: Math.min(json.folded ?? Infinity, json.idRenames.length),
+    ends: json.ends ?? null,
+    rowKeys: null,
+  };
+  const counted = countRowKeys(doc, overlay);
+  const listed = (table: EditTarget): readonly string[] => {
+    const keys = [...counted[table]];
+    for (const [i, key] of json.rowKeys?.[table] ?? []) {
+      if (i < tableOf(doc, table).rows.length) keys[i] = key;
+    }
+    return keys;
+  };
+  return { ...overlay, rowKeys: { nodes: listed("nodes"), edges: listed("edges") } };
 }

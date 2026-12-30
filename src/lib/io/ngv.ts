@@ -12,7 +12,13 @@ import { isColumnFilter, isEgoWhere, isFilterStep, type FilterStep } from "../fi
 import { isLayoutId, type LayoutId, type LayoutParams } from "../layouts";
 import { DEFAULT_METRIC_OPTIONS, isWeightMerge, METRIC_IDS, type ComputedRecipe } from "../metrics";
 import { asNumber, asTime, statesZone } from "../parse";
-import { overlayFromJson, overlayIsEmpty, overlayToJson, type EditsOverlay } from "../overlay";
+import {
+  overlayIsEmpty,
+  overlayToJson,
+  validOverlay,
+  type EditsOverlay,
+  type OverlayJson,
+} from "../overlay";
 import { WORKING_SET_LIMIT } from "../source/limits";
 import type { ColumnPredicate, EdgeSelection, SourceRef } from "../source/types";
 import type { ImportedGraph, Position } from "./types";
@@ -52,7 +58,7 @@ export interface Workspace {
    */
   computed?: ComputedRecipe[];
   /** The user's table edits, so a future reload can lay them back on top. */
-  edits?: ReturnType<typeof overlayToJson>;
+  edits?: OverlayJson;
   /**
    * Where the working set was carved from, when it came out of a source too
    * large to embed: which file, and the recipe that selected it.
@@ -115,7 +121,9 @@ export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOpt
     ...(input.pinned && input.pinned.length > 0 ? { pinned: input.pinned } : {}),
     scripts: input.scripts,
     ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
-    ...(input.edits && !overlayIsEmpty(input.edits) ? { edits: overlayToJson(input.edits) } : {}),
+    ...(input.edits && !overlayIsEmpty(input.edits)
+      ? { edits: overlayToJson(input.edits, input.doc) }
+      : {}),
     ...(input.source ? { source: input.source } : {}),
   };
   return JSON.stringify(workspace, null, options.pretty === false ? undefined : 2);
@@ -497,7 +505,7 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
   const positionRecord = validPositions(workspace.positions);
   const positions = new Map<string, Position>(Object.entries(positionRecord));
   const computed = validComputed(workspace.computed);
-  const edits = overlayFromJson(workspace.edits);
+  const edits = validOverlay(workspace.edits);
   const source = validSource(workspace.source);
   return {
     doc,
@@ -526,7 +534,7 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
         : undefined,
       ...(computed !== undefined ? { computed } : {}),
       ...(source !== undefined ? { source } : {}),
-      ...(overlayIsEmpty(edits) ? {} : { edits: overlayToJson(edits) }),
+      ...(edits === null ? {} : { edits }),
     },
   };
 }

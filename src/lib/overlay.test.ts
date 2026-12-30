@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row, Table } from "../types";
-import { buildDoc } from "./doc";
+import { buildDoc, reconcileNodes } from "./doc";
 import {
   addColumn,
   deleteColumn,
@@ -9,17 +9,18 @@ import {
   renameColumn,
   replaceInColumn,
   retypeColumn,
+  setColumnRole,
 } from "./bulk";
 import { addRow, deleteRows, renameNode, setCell } from "./edit";
 import { compoundKey } from "./cells";
 import {
-  diffDocs,
   EMPTY_OVERLAY,
-  extendOverlay,
   mergeWithOverlay,
   overlayFromJson,
   overlayIsEmpty,
   overlayToJson,
+  recordEdit as record,
+  validOverlay,
   type EditsOverlay,
 } from "./overlay";
 
@@ -72,9 +73,21 @@ const baseDoc = () =>
     ],
   );
 
-/** Diff and fold in one step, the way the history hook does. */
-const record = (overlay: EditsOverlay, before: GraphDoc, after: GraphDoc) =>
-  extendOverlay(overlay, diffDocs(before, after));
+/** A document being worked on, with the overlay the history would hold for it. */
+function work(doc: GraphDoc, overlay: EditsOverlay = EMPTY_OVERLAY) {
+  return {
+    doc,
+    overlay,
+    then: (edit: (doc: GraphDoc) => GraphDoc) => {
+      const next = edit(doc);
+      return work(next, record(overlay, doc, next));
+    },
+    update: (incoming: GraphDoc) => mergeWithOverlay(doc, overlay, incoming),
+  };
+}
+
+/** What one edit alone leaves in the overlay. */
+const diffDocs = (before: GraphDoc, after: GraphDoc) => record(EMPTY_OVERLAY, before, after);
 
 test("a cell edit records exactly one dirty cell", () => {
   const before = baseDoc();
@@ -96,7 +109,7 @@ test("an edge cell edit records under the pair-and-occurrence key", () => {
 test("adding and deleting rows record as additions and tombstones", () => {
   const before = baseDoc();
   const added = addRow(before, "nodes");
-  expect([...diffDocs(before, added).addedRows]).toEqual([compoundKey("nodes", "New node")]);
+  expect(diffDocs(before, added).addedRows.size).toBe(1);
 
   const deleted = deleteRows(before, "edges", [0]);
   expect(diffDocs(before, deleted).tombstones.has(compoundKey("edges", "A", "B", 0))).toBe(true);
@@ -216,14 +229,262 @@ test("a row added and then deleted never existed as far as the file knows", () =
   expect(overlay.tombstones.size).toBe(0);
 });
 
-test("a rename after an edit carries the edit's key with it", () => {
-  const before = baseDoc();
-  const edited = setCell(before, "nodes", 1, "Team", "gold");
-  let overlay = record(EMPTY_OVERLAY, before, edited);
-  const renamed = renameNode(edited, "B", "Bee");
-  overlay = record(overlay, edited, renamed);
-  expect(overlay.dirtyCells.has(compoundKey("nodes", "Bee", "Team"))).toBe(true);
-  expect(overlay.dirtyCells.has(compoundKey("nodes", "B", "Team"))).toBe(false);
+test("an edit made before a rename is still on its row after it", () => {
+  const { doc } = work(baseDoc())
+    .then((d) => setCell(d, "nodes", 1, "Team", "gold"))
+    .then((d) => renameNode(d, "B", "Bee"))
+    .update(baseDoc());
+  expect(doc.nodes.rows.map((r) => `${r.Id}:${r.Team}`)).toEqual(["A:red", "Bee:gold", "C:blue"]);
+});
+
+test("an edit goes with its column when that is renamed", () => {
+  const { doc, report } = work(baseDoc())
+    .then((d) => setCell(d, "edges", 1, "Weight", 9))
+    .then((d) => renameColumn(d, "edges", "Weight", "Load"))
+    .update(baseDoc());
+  expect(doc.edges.rows.map((r) => r.Load)).toEqual([1, 9]);
+  expect(report.editsKept).toBe(1);
+});
+
+test("a deleted column's edits don't fall on a new one of the same name", () => {
+  const { doc, report } = work(baseDoc())
+    .then((d) => setCell(d, "edges", 1, "Weight", 9))
+    .then((d) => deleteColumn(d, "edges", "Weight"))
+    .then((d) => addColumn(d, "edges", "Weight"))
+    .update(baseDoc());
+  expect(doc.edges.rows.map((r) => r.Weight)).toEqual([null, null]);
+  expect(report.editsKept).toBe(0);
+});
+
+/* ---- Edges that a merge gives the same ends ---- */
+
+const parallel = (first = 1, second = 2) =>
+  docOf([
+    ["A", "B", { Weight: first }],
+    ["A", "C", { Weight: second }],
+  ]);
+const weights = (doc: GraphDoc) => doc.edges.rows.map((r) => r.Weight);
+
+test("a deleted edge stays the deleted one after its ends are merged with another's", () => {
+  // The last edge is what makes C more than a leftover once its other one goes.
+  const file = (first: number, second: number) =>
+    docOf([
+      ["A", "B", { Weight: first }],
+      ["A", "C", { Weight: second }],
+      ["C", "D", { Weight: 3 }],
+    ]);
+  for (const [index, kept] of [
+    [0, 20],
+    [1, 10],
+  ]) {
+    const { doc } = work(file(1, 2))
+      .then((d) => deleteRows(d, "edges", [index]))
+      .then((d) => mergeNodes(d, ["C"], "B"))
+      .update(file(10, 20));
+    expect(weights(doc)).toEqual([kept, 3]);
+  }
+});
+
+test("an edited edge stays the edited one after its ends are merged with another's", () => {
+  for (const [index, kept] of [
+    [0, [99, 20]],
+    [1, [10, 99]],
+  ] as const) {
+    const { doc } = work(parallel())
+      .then((d) => setCell(d, "edges", index, "Weight", 99))
+      .then((d) => mergeNodes(d, ["C"], "B"))
+      .update(parallel(10, 20));
+    expect(weights(doc)).toEqual(kept);
+  }
+});
+
+test("deleting one of two parallel edges leaves the other following the file", () => {
+  const twice = (first: number, second: number) =>
+    docOf([
+      ["A", "B", { Weight: first }],
+      ["A", "B", { Weight: second }],
+    ]);
+  const { doc, report } = work(twice(1, 2))
+    .then((d) => deleteRows(d, "edges", [0]))
+    .update(twice(10, 20));
+  expect(weights(doc)).toEqual([20]);
+  expect(report.editsKept).toBe(0);
+});
+
+test("an edge given another end is still the file's edge", () => {
+  const { doc, report } = work(parallel())
+    .then((d) => setCell(d, "edges", 0, "Target", "C"))
+    .update(parallel(10, 20));
+  expect(doc.edges.rows.map((r) => `${r.Target}:${r.Weight}`)).toEqual(["C:10", "C:20"]);
+  expect(report).toMatchObject({ editsKept: 1, deletionsHeld: 0, keptExtras: 0 });
+});
+
+test("an added edge is not taken for one the file has gained", () => {
+  const one = docOf([["A", "B", { Weight: 1 }]]);
+  const added = work(one)
+    .then((d) => addRow(d, "edges"))
+    .then((d) => setCell(d, "edges", 1, "Source", "A"))
+    .then((d) => setCell(d, "edges", 1, "Target", "B"));
+  const { doc } = added.update(
+    docOf([
+      ["A", "B", { Weight: 10 }],
+      ["A", "B", { Weight: 20 }],
+    ]),
+  );
+  expect(weights(doc)).toEqual([10, 20, null]);
+});
+
+/* ---- Rows with nothing in a key column ---- */
+
+test("edits to a row with a blank end are kept", () => {
+  const half = () => {
+    const doc = docOf([["A", "B", { Weight: 1 }]]);
+    const rows = [...doc.edges.rows, { Source: "A", Target: null, Weight: 2 }];
+    return buildDoc("test", { ...doc.edges, rows }, { mapping: doc.mapping });
+  };
+  const edited = work(half()).then((d) => setCell(d, "edges", 1, "Weight", 9));
+  expect(weights(edited.update(half()).doc)).toEqual([1, 9]);
+
+  const filled = work(half()).then((d) => setCell(d, "edges", 1, "Target", "C"));
+  expect(filled.update(half()).doc.edges.rows.map((r) => r.Target)).toEqual(["B", "C"]);
+
+  const deleted = work(half()).then((d) => deleteRows(d, "edges", [1]));
+  expect(weights(deleted.update(half()).doc)).toEqual([1]);
+
+  // A row just added has two of them, and is no less added.
+  const added = work(half()).then((d) => addRow(d, "edges"));
+  expect(added.update(half()).doc.edges.rows).toHaveLength(3);
+});
+
+test("a node row given the id it was missing keeps it", () => {
+  const nameless = () =>
+    docOf(
+      [["A", "B"]],
+      [
+        { Id: "A", Team: "red" },
+        { Id: null, Team: "blue" },
+        { Id: "B", Team: "red" },
+      ],
+    );
+  const { doc } = work(nameless())
+    .then((d) => setCell(d, "nodes", 1, "Id", "D"))
+    .update(nameless());
+  expect(doc.nodes.rows.map((r) => r.Id)).toEqual(["A", "D", "B"]);
+});
+
+test("deleting one of two rows with the same id deletes that one again", () => {
+  const twice = () =>
+    docOf(
+      [["A", "B"]],
+      [
+        { Id: "A", Team: "first" },
+        { Id: "A", Team: "second" },
+        { Id: "B", Team: "red" },
+      ],
+    );
+  const one = work(twice()).then((d) => deleteRows(d, "nodes", [0]));
+  const { doc } = one.update(twice());
+  expect(doc.nodes.rows.map((r) => r.Team)).toEqual(["second", "red"]);
+  expect(doc.edges.rows).toHaveLength(1);
+
+  const both = one.then((d) => deleteRows(d, "nodes", [0])).update(twice()).doc;
+  expect(both.nodes.rows.map((r) => r.Id)).toEqual(["B"]);
+  expect(both.edges.rows).toHaveLength(0);
+});
+
+/* ---- Merged and deleted nodes ---- */
+
+test("a merged node that had no edges is merged into again by new ones", () => {
+  const nodes = [
+    { Id: "A", Team: "red" },
+    { Id: "B", Team: "red" },
+    { Id: "C", Team: "blue" },
+  ];
+  const { doc } = work(docOf([["A", "B"]], nodes))
+    .then((d) => mergeNodes(d, ["C"], "B"))
+    .update(
+      docOf(
+        [
+          ["A", "B"],
+          ["A", "C"],
+        ],
+        nodes,
+      ),
+    );
+  expect(doc.edges.rows.map((r) => r.Target)).toEqual(["B", "B"]);
+  expect(doc.nodes.rows.map((r) => r.Id)).toEqual(["A", "B"]);
+});
+
+test("a node renamed to the name of a deleted one is not deleted with it", () => {
+  const { doc } = work(baseDoc())
+    .then((d) => deleteRows(d, "nodes", [2]))
+    .then((d) => renameNode(d, "A", "C"))
+    .update(baseDoc());
+  expect(doc.nodes.rows.map((r) => `${r.Id}:${r.Team}`)).toEqual(["C:red", "B:red"]);
+  expect(doc.edges.rows.map((r) => `${r.Source}->${r.Target}`)).toEqual(["C->B"]);
+});
+
+test("a node deleted after others were merged into it takes them along", () => {
+  const { doc } = work(baseDoc())
+    .then((d) => mergeNodes(d, ["C"], "A"))
+    .then((d) => deleteRows(d, "nodes", [0]))
+    .update(baseDoc());
+  expect(doc.nodes.rows.map((r) => r.Id)).toEqual(["B"]);
+  expect(doc.edges.rows).toHaveLength(0);
+});
+
+test("names passed along in one edit are passed along again", () => {
+  // 1 becomes 11 and 11 becomes 1111, all at once.
+  const numbered = () => docOf([["1", "11"]]);
+  const { doc } = work(numbered())
+    .then((d) => replaceInColumn(d, "nodes", "Id", null, (id) => id + id))
+    .update(numbered());
+  expect(doc.nodes.rows.map((r) => r.Id)).toEqual(["11", "1111"]);
+  expect(doc.edges.rows[0]).toMatchObject({ Source: "11", Target: "1111" });
+});
+
+/* ---- Columns ---- */
+
+test("what a column is treated as is kept, and so is taking it back", () => {
+  const treated = work(baseDoc()).then((d) => setColumnRole(d, "nodes", "Team", "color"));
+  const role = (doc: GraphDoc) => doc.nodes.columns.find((c) => c.name === "Team")?.role;
+  expect(role(treated.update(baseDoc()).doc)).toBe("color");
+
+  const inferred = setColumnRole(baseDoc(), "nodes", "Team", "url");
+  const plain = work(inferred).then((d) => setColumnRole(d, "nodes", "Team", undefined));
+  expect(role(plain.update(inferred).doc)).toBeUndefined();
+});
+
+test("edges are still known by the file's own ends after the mapping changes", () => {
+  const file = () => {
+    const doc = docOf([
+      ["A", "B", { Weight: 1, Via: "X" }],
+      ["A", "B", { Weight: 2, Via: "Y" }],
+    ]);
+    return { ...doc, edges: { ...doc.edges, columns: [...doc.edges.columns, via] } };
+  };
+  const via = { name: "Via", type: "text" as const };
+  const remap = (doc: GraphDoc) =>
+    reconcileNodes({ ...doc, mapping: { ...doc.mapping, target: "Via" } });
+  const { doc } = work(file())
+    .then((d) => setCell(d, "edges", 1, "Weight", 9))
+    .then(remap)
+    .then((d) => setCell(d, "edges", 0, "Via", "Z"))
+    .update(remap(file()));
+  expect(doc.edges.rows.map((r) => `${r.Via}:${r.Weight}`)).toEqual(["Z:1", "Y:9"]);
+});
+
+test("an update can be edited and updated again", () => {
+  const first = work(parallel())
+    .then((d) => setCell(d, "edges", 0, "Weight", 99))
+    .then((d) => addRow(d, "nodes"))
+    .then((d) => mergeNodes(d, ["C"], "B"))
+    .update(parallel(10, 20));
+  const again = work(first.doc, first.overlay)
+    .then((d) => deleteRows(d, "edges", [1]))
+    .update(parallel(100, 200));
+  expect(weights(again.doc)).toEqual([99]);
+  expect(again.doc.nodes.rows.map((r) => r.Id)).toEqual(["A", "B", "New node"]);
 });
 
 /* ---- The merge policy, rule by rule ---- */
@@ -400,29 +661,107 @@ test("many edits, renames and deletions replay on a large table", () => {
   expect(merged.doc.edges.rows[0]).toMatchObject({ Source: "n-a1", Target: "n-b1", Weight: "-1" });
 });
 
+/** The overlay after a save, and after whatever else a workspace has been through. */
+const reopen = (overlay: EditsOverlay, doc: GraphDoc) => {
+  const json = validOverlay(JSON.parse(JSON.stringify(overlayToJson(overlay, doc))));
+  if (json === null) throw new Error("The overlay came back empty.");
+  return overlayFromJson(json, doc);
+};
+
 test("the overlay survives its trip through JSON, and junk does not", () => {
   const current = baseDoc();
   const edited = setCell(current, "nodes", 0, "Team", "green");
   const overlay = record(EMPTY_OVERLAY, current, edited);
 
-  const back = overlayFromJson(JSON.parse(JSON.stringify(overlayToJson(overlay))));
-  expect([...back.dirtyCells]).toEqual([...overlay.dirtyCells]);
+  const back = reopen(overlay, edited);
+  expect(back).toEqual(overlay);
   expect(overlayIsEmpty(back)).toBe(false);
 
-  expect(overlayIsEmpty(overlayFromJson(null))).toBe(true);
-  expect(overlayIsEmpty(overlayFromJson({ dirtyCells: "everything" }))).toBe(true);
-  const junky = overlayFromJson({
+  expect(validOverlay(null)).toBeNull();
+  expect(validOverlay({ dirtyCells: "everything" })).toBeNull();
+  const junky = validOverlay({
     dirtyCells: ["ok", 7, null],
     tombstones: [],
     addedRows: [],
     idRenames: [{ from: "a", to: "b" }, { from: 1 }],
     columnOps: [
-      { op: "add", table: "nodes", name: "x", type: "text" },
+      { op: "add", table: "nodes", name: "x", type: "text", after: "later" },
       { op: "explode", table: "nodes" },
       { op: "add", table: "elsewhere", name: "x", type: "text" },
+      { op: "role", table: "nodes", name: "x", role: "hat" },
     ],
+    folded: -1,
+    ends: { source: "Source" },
+    rowKeys: {
+      nodes: "all",
+      edges: [
+        [0, "edges"],
+        [-1, "edges"],
+        ["0", "edges"],
+        [99, "edges"],
+      ],
+    },
   });
-  expect(junky.dirtyCells.size).toBe(1);
-  expect(junky.idRenames).toEqual([{ from: "a", to: "b" }]);
-  expect(junky.columnOps).toEqual([{ op: "add", table: "nodes", name: "x", type: "text" }]);
+  expect(junky).toEqual({
+    dirtyCells: ["ok"],
+    tombstones: [],
+    addedRows: [],
+    idRenames: [{ from: "a", to: "b" }],
+    columnOps: [{ op: "add", table: "nodes", name: "x", type: "text" }],
+    rowKeys: {
+      nodes: [],
+      edges: [
+        [0, "edges"],
+        [99, "edges"],
+      ],
+    },
+  });
+  if (junky === null) return;
+  // An index past the end names no row, and gives the list none.
+  expect(overlayFromJson(junky, current).rowKeys?.edges).toHaveLength(2);
+});
+
+test("a reopened overlay still knows which row is which", () => {
+  const worked = work(parallel())
+    .then((d) => setCell(d, "edges", 1, "Weight", 99))
+    .then((d) => mergeNodes(d, ["C"], "B"));
+  const back = work(worked.doc, reopen(worked.overlay, worked.doc));
+  expect(weights(back.update(parallel(10, 20)).doc)).toEqual([10, 99]);
+});
+
+/**
+ * Version 0.3.0 rewrote every key with each rename, and nothing in the file
+ * says so. This is what it saved after renaming B to Bee, setting Bee's team
+ * and the weight of its edge to C, and deleting the edge from A.
+ */
+test("a workspace saved before the keys were the file's own still updates", () => {
+  const current = docOf(
+    [["Bee", "C", { Weight: 9 }]],
+    [
+      { Id: "A", Team: "red" },
+      { Id: "Bee", Team: "gold" },
+      { Id: "C", Team: "blue" },
+    ],
+  );
+  const json = validOverlay({
+    dirtyCells: [
+      compoundKey("nodes", "Bee", "Team"),
+      compoundKey("edges", "Bee", "C", 0, "Weight"),
+    ],
+    tombstones: [compoundKey("edges", "A", "Bee", 0)],
+    addedRows: [],
+    idRenames: [{ from: "B", to: "Bee" }],
+    columnOps: [],
+  });
+  if (json === null) throw new Error("The overlay came back empty.");
+  const opened = work(current, overlayFromJson(json, current));
+  const tables = (doc: GraphDoc) => [doc.nodes.rows, doc.edges.rows];
+  expect(tables(opened.update(baseDoc()).doc)).toEqual(tables(current));
+
+  // And it can be worked on, saved and updated from there.
+  const further = opened.then((d) => renameNode(d, "Bee", "Bea"));
+  const back = work(further.doc, reopen(further.overlay, further.doc));
+  const { doc } = back.update(baseDoc());
+  expect(doc.nodes.rows.map((r) => `${r.Id}:${r.Team}`)).toEqual(["A:red", "Bea:gold", "C:blue"]);
+  expect(doc.edges.rows).toEqual([{ Source: "Bea", Target: "C", Weight: 9 }]);
 });

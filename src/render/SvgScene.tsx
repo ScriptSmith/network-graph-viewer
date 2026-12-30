@@ -349,11 +349,12 @@ export function SvgScene({
         sel.call(behavior.transform, t);
       }
     },
-    centerOn(x: number, y: number, k: number, duration: number) {
+    centerOn(x: number, y: number, atLeast: number, duration: number) {
       const svg = svgRef.current;
       const behavior = zoomRef.current;
       const container = svg?.parentElement;
       if (!svg || !behavior || !container) return;
+      const k = Math.max(zoomTransform(svg).k, atLeast);
       const t = zoomIdentity
         .translate(container.clientWidth / 2 - k * x, container.clientHeight / 2 - k * y)
         .scale(k);

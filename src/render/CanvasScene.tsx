@@ -354,9 +354,10 @@ export function CanvasScene({ shared, ref }: CanvasSceneProps) {
         duration,
       );
     },
-    centerOn(x: number, y: number, k: number, duration: number) {
+    centerOn(x: number, y: number, atLeast: number, duration: number) {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      const k = Math.max(zoomTransform(canvas).k, atLeast);
       applyTransform(
         { x: canvas.clientWidth / 2 - k * x, y: canvas.clientHeight / 2 - k * y, k },
         duration,

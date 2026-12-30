@@ -588,14 +588,18 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
     fit(_box: ExportBox, duration: number) {
       run(() => graphRef.current?.fitView(shared.reducedMotion() ? 0 : duration, 0.1));
     },
-    centerOn(x: number, y: number, k: number, duration: number) {
-      run(() =>
-        graphRef.current?.setZoomTransformByPointPositions(
+    centerOn(x: number, y: number, atLeast: number, duration: number) {
+      run(() => {
+        const graph = graphRef.current;
+        if (!graph) return;
+        // cosmos zooms over its own space, which the mapping may have shrunk
+        // the layout to fit.
+        graph.setZoomTransformByPointPositions(
           new Float32Array([toSpaceX(x), toSpaceY(y)]),
           shared.reducedMotion() ? 0 : duration,
-          k,
-        ),
-      );
+          Math.max(graph.getZoomLevel(), atLeast / mapRef.current.scale),
+        );
+      });
     },
     // cosmos owns its camera; there is no d3 transform to carry to or from
     // the other renderers, so a swap in or out of WebGL refits instead.

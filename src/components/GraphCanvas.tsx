@@ -78,6 +78,8 @@ export interface GraphCanvasHandle {
   tidyLabels: () => void;
   /** Travel to one node and put it in the middle at a readable scale. */
   center: (id: string) => void;
+  /** Bring one node into view if it is out of it, at the scale the view has. */
+  reveal: (id: string) => void;
   /** The scene as a standalone SVG, or null under a renderer that cannot say. */
   buildExport: () => { svgText: string; box: ExportBox } | null;
   /**
@@ -881,7 +883,7 @@ export function GraphCanvas({
   };
 
   /** Bring a node into view, but only when it is not already in it. */
-  const revealNode = (d: GraphNode): void => {
+  const revealNode = (d: GraphNode, pad = 70): void => {
     const container = containerRef.current;
     const r = rendererRef.current;
     if (!container || !r) return;
@@ -889,10 +891,8 @@ export function GraphCanvas({
     if (!at) return;
     const w = container.clientWidth;
     const h = container.clientHeight;
-    const pad = 70;
     if (at.x >= pad && at.x <= w - pad && at.y >= pad && at.y <= h - pad) return;
-    const k = r.transform()?.k ?? 1;
-    r.centerOn(d.x ?? 0, d.y ?? 0, k, reducedMotion.current ? 0 : 220);
+    r.centerOn(d.x ?? 0, d.y ?? 0, 0, reducedMotion.current ? 0 : 220);
   };
 
   /**
@@ -1427,8 +1427,11 @@ export function GraphCanvas({
       if (!r || !node) return;
       // Zoomed out the label would arrive unreadable, so the travel also
       // brings the scale up to one; zoomed in it stays where the reader put it.
-      const k = Math.max(r.transform()?.k ?? 1, 1);
-      r.centerOn(node.x ?? 0, node.y ?? 0, k, reducedMotion.current ? 0 : 450);
+      r.centerOn(node.x ?? 0, node.y ?? 0, 1, reducedMotion.current ? 0 : 450);
+    },
+    reveal: (id: string) => {
+      const node = shared.scene.nodes.find((n) => n.id === id);
+      if (node) revealNode(node, 0);
     },
     buildExport: () => {
       const r = rendererRef.current;

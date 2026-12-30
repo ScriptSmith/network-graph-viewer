@@ -6,7 +6,7 @@
  * the real one, since the coordinates only exist on it. The panels are stood in
  * for by the props they are given, so each test does what a click would.
  */
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "./App";
@@ -352,4 +352,89 @@ test("a node goes to its new coordinates on the map", async () => {
   await edit(() => table().onEditCell("nodes", 2, "Lat", 24));
   expect(places().cat.y).not.toBeCloseTo(before.cat.y, 0);
   expect(places().fay.x).toBeCloseTo(before.fay.x, 0);
+});
+
+/** The stage measured, narrower while the information panel has its column. */
+function measured() {
+  const wide = () => (host.querySelector(".app-stats-collapsed") ? 1000 : 600);
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(wide);
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+  onTestFinished(() => {
+    width.mockRestore();
+    height.mockRestore();
+  });
+}
+
+const app = () => host.querySelector(".app") as HTMLElement;
+const markOf = (id: string) =>
+  [...host.querySelectorAll(".graph-canvas:not(.ambient) [data-nodes] circle")].find(
+    (mark) => (mark as unknown as { __data__: GraphNode }).__data__.id === id,
+  ) as Element;
+const click = (element: Element | null) =>
+  go(() => element?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+
+/** Where a node shows on the stage, and at what scale. */
+function onStage(id: string) {
+  const [, x, y, k] = camera()?.match(/translate\((.+?),(.+?)\) scale\((.+?)\)/) ?? [];
+  const at = places()[id];
+  return { x: Number(x) + at.x * Number(k), y: Number(y) + at.y * Number(k), k: Number(k) };
+}
+
+/** Pick a node out of the find box, which zooms in on it. */
+async function find(name: string) {
+  const input = host.querySelector(".node-search input") as HTMLInputElement;
+  await go(() => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, name);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await go(() =>
+    host
+      .querySelector(".node-search [role=option]")
+      ?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
+  );
+}
+
+test("finding a node puts it in the middle of what the panel leaves", async () => {
+  measured();
+  await openArranged();
+  await go(() => (host.querySelector(".stats-toggle") as HTMLElement).click());
+  expect(app().className).toContain("app-stats-collapsed");
+  for (const id of ["fay", "ana"]) {
+    await find(id);
+    expect(app().className).not.toContain("app-stats-collapsed");
+    expect(onStage(id).x).toBeCloseTo(300);
+    expect(onStage(id).y).toBeCloseTo(250);
+  }
+});
+
+test("selecting leaves the view as it is, whether or not that opens the panel", async () => {
+  measured();
+  await openArranged();
+  const toggle = () => go(() => (host.querySelector(".stats-toggle") as HTMLElement).click());
+  if (!app().className.includes("app-stats-collapsed")) await toggle();
+  // Zoomed in on one node, since a fitted view would be fitted again unseen.
+  await find("cat");
+  await find("cat");
+  const { k } = onStage("cat");
+
+  const view = camera();
+  await click(markOf("dan"));
+  expect(sidebar().selectedId).toBe("dan");
+  expect(camera()).toBe(view);
+
+  await toggle();
+  expect(onStage("cat").x).toBeLessThan(600);
+  const fitted = camera();
+  expect(fitted).not.toBe(view);
+  await click(markOf("cat"));
+  expect(app().className).not.toContain("app-stats-collapsed");
+  expect(camera()).toBe(fitted);
+
+  // Unless the panel would open over what was picked.
+  await toggle();
+  expect(onStage("fay").x).toBeGreaterThan(600);
+  await click(markOf("fay"));
+  expect(onStage("fay").x).toBeCloseTo(300);
+  expect(onStage("fay").k).toBeCloseTo(k);
 });

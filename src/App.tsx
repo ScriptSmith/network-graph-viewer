@@ -1289,6 +1289,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   const setPanelOpen = useCallback((key: Panel, open: boolean) => {
     setCollapsed((current) => {
+      // Handing back the same set is what says nothing changed: a new one with
+      // the same panels in it would refit the view.
+      if (current.has(key) !== open) return current;
       const next = new Set(current);
       if (open) next.delete(key);
       else next.add(key);
@@ -1380,6 +1383,16 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     [pathResult, lightRoute, pathDirected],
   );
 
+  /** What the information panel was last opened to describe, until it has been. */
+  const openedForRef = useRef<GraphSelection | null>(null);
+  const openInfoFor = useCallback(
+    (selected: GraphSelection) => {
+      if (collapsed.has("stats")) openedForRef.current = selected;
+      setPanelOpen("stats", true);
+    },
+    [collapsed, setPanelOpen],
+  );
+
   /**
    * A selection is answered in the info panel, so picking a node or an edge
    * brings that panel out from wherever it was put away. With path mode
@@ -1393,7 +1406,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         tracePath(pathFrom, next.id, pathDirected);
         setPathFrom(null);
         setSelection(null);
-        setPanelOpen("stats", true);
+        openInfoFor(next);
         return;
       }
       // Clicking the background lets go of the route the way it lets go of a
@@ -1411,9 +1424,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setPathResult(null);
       }
       setSelection(next);
-      if (next !== null) setPanelOpen("stats", true);
+      if (next !== null) openInfoFor(next);
     },
-    [setPanelOpen, pathFrom, pathDirected, base, tracePath],
+    [openInfoFor, pathFrom, pathDirected, base, tracePath],
   );
 
   /** Flipping direction re-answers the question already on screen. */
@@ -1482,7 +1495,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   /** A find-box pick selects the node and travels the view to it. */
   const handleSearchPick = useCallback(
     (id: string) => {
-      handleSelect(nodeSelection(id));
+      // Rendered first: the panel it opens takes room from the graph, and the
+      // node belongs in the middle of what is left.
+      flushSync(() => handleSelect(nodeSelection(id)));
       canvasRef.current?.center(id);
     },
     [handleSelect],
@@ -1507,10 +1522,16 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   // Whenever a panel changes how much room the graph has, the view is fitted
   // to what is left, the way it is after a layout runs. A drag waits for the
-  // pointer to come up: re-fitting on every frame of one would be a fight.
+  // pointer to come up: re-fitting on every frame of one would be a fight. A
+  // selection opening the panel that describes it is not a reason to: whoever
+  // picked a node wants to go on looking at it, so the view only moves when the
+  // panel would otherwise push the node out of it.
   useEffect(() => {
     if (resizing) return;
-    canvasRef.current?.fit();
+    const selected = openedForRef.current;
+    openedForRef.current = null;
+    if (selected === null) canvasRef.current?.fit();
+    else if (selected.kind === "node") canvasRef.current?.reveal(selected.id);
   }, [collapsed, resizing, sidebar.size, drawer.size, stats.size]);
 
   // H clears the window or puts it back and P does the same for the panels

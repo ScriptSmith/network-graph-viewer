@@ -378,7 +378,7 @@ export async function parsePastedText(text: string, name = "Pasted data"): Promi
     first.length > 0 &&
     first.every(couldBeName) &&
     new Set(first).size === first.length &&
-    (spaced === null || named || first.some(namesAnEnd) || !(grid[1] ?? []).every(couldBeName));
+    (spaced === null || named || first.some(isEndName) || !(grid[1] ?? []).every(couldBeName));
 
   const width = grid.reduce((w, r) => Math.max(w, r.length), 0);
   const names = Array.from({ length: width }, (_, i) => {
@@ -603,8 +603,10 @@ const SOURCE_HINTS = /^(source|src|from|supervisor|manager|parent|origin|start|h
 const TARGET_HINTS = /^(target|dst|to|supervisee|report|child|destination|end|employee)$/i;
 const SOURCE_SOFT = /source|src|from|supervisor|manager|parent/i;
 const TARGET_SOFT = /target|dst|supervisee|report|child|dest/i;
-const namesAnEnd = (name: CellValue): boolean =>
-  [SOURCE_HINTS, SOURCE_SOFT, TARGET_HINTS, TARGET_SOFT].some((hint) => hint.test(String(name)));
+const isEndName = (name: CellValue): boolean =>
+  SOURCE_HINTS.test(String(name)) || TARGET_HINTS.test(String(name));
+const namesAnEnd = (name: string): boolean =>
+  isEndName(name) || SOURCE_SOFT.test(name) || TARGET_SOFT.test(name);
 const GROUP_HINTS = /group|department|dept|team|type|category|role|org|unit/i;
 
 /** Guess the structural columns from the header names. */

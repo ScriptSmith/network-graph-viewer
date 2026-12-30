@@ -282,6 +282,8 @@ describe("plain edge lists", () => {
 
   test("a list of names without a header does not lose its first edge", async () => {
     expect((await open("ann bob\nbob cat\ncat ann\n", "links.txt")).rows).toHaveLength(3);
+    // Neither do names that have the word for an end somewhere inside them.
+    expect((await open("Fairchild Adams\nAdams Sourceman\n", "links.txt")).rows).toHaveLength(2);
     // networkx.write_edgelist puts the data of each edge after it.
     expect((await open("ann bob {}\nbob cat {}\n", "nx.edgelist")).rows).toHaveLength(2);
     // Here the first line does show itself to be names: there are numbers under it.

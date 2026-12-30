@@ -339,3 +339,13 @@ test("records that happen to hold a data object are still records", () => {
   const { dataset } = parseJson('[{"id":1,"data":{"x":2}},{"id":2,"data":{"x":3}}]', "api.json");
   expect(dataset?.tables[0].rows[0]).toEqual({ id: 1, data: '{"x":2}' });
 });
+
+test("a node-link edge's ends are its source and target, whatever else it holds", () => {
+  const { doc } = parseJson(
+    '{"nodes":[{"id":"a"},{"id":"b"}],"links":[{"start":2001,"end":2004,"source":"a","target":"b"}]}',
+    "graph.json",
+  );
+  expect(doc.mapping).toMatchObject({ source: "source", target: "target" });
+  expect(doc.nodes.rows).toHaveLength(2);
+  expect(doc.edges.rows[0]).toEqual({ source: "a", target: "b", start: 2001, end: 2004 });
+});

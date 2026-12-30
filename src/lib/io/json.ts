@@ -284,16 +284,20 @@ function fromNodeLink(source: NodeLink, name: string): ImportedGraph {
   const linkRecords = source.links.filter(isRecord);
   const linkNames = namesOf(linkRecords);
   // `source` and `target` is the convention, and the same header hints that read
-  // a CSV read anything else. Below two fields there is nothing to find, and an
-  // endpoint column has to exist either way for the edges to have ends.
+  // a CSV read anything else. The hints alone would take an edge's `start` and
+  // `end` dates for its ends if they came first. Below two fields there is
+  // nothing to find, and an endpoint column has to exist either way for the
+  // edges to have ends.
   const mapping =
-    linkNames.length >= 2
-      ? guessMapping({
-          name: "Edges",
-          columns: linkNames.map((n) => ({ name: n, type: "text" as const })),
-          rows: [],
-        })
-      : { source: "Source", target: "Target", attrs: [] };
+    linkNames.includes("source") && linkNames.includes("target")
+      ? { source: "source", target: "target" }
+      : linkNames.length >= 2
+        ? guessMapping({
+            name: "Edges",
+            columns: linkNames.map((n) => ({ name: n, type: "text" as const })),
+            rows: [],
+          })
+        : { source: "Source", target: "Target" };
 
   // Node-link files predating d3 v4 index into the nodes array instead of
   // naming ids. Read that way only when every endpoint is an index and none of

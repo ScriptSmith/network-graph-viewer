@@ -148,11 +148,13 @@ describe("commas", () => {
   });
 });
 
-test("truth values become booleans when nothing else is in the column", () => {
-  expect(reading(["TRUE", "no", "", "Yes"])).toEqual({
+test("truth values make a column of them when nothing else is in it", () => {
+  expect(reading(["TRUE", "false", "", null])).toEqual({
     type: "bool",
-    cells: [true, false, null, true],
+    cells: [true, false, null, null],
   });
+  // A filter or a style is saved against the word, so the word has to stay.
+  expect(reading(["Yes", "no", "True"])).toEqual({ type: "bool", cells: ["Yes", "no", "True"] });
   expect(reading(["true", "maybe"]).type).toBe("text");
 });
 

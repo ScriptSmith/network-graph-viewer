@@ -10,7 +10,8 @@ import type { CellValue, ColumnType } from "../types";
  * The rule, in the order it is applied:
  *
  * 1. A column holding only true, false, yes and no is boolean, unless it is a
- *    column of ids.
+ *    column of ids. TRUE and true become the value, and any other word stays: a
+ *    filter saved on Yes, or on the True that pandas writes, has to find it.
  * 2. A column of ids is a number column only when every value in it is exact:
  *    written the way the number itself would be, so that reading it and
  *    writing it back gives the same text. Two different exact values are
@@ -82,9 +83,9 @@ const asIs = <T>(value: T): T => value;
 const TEXT: ColumnReading = { type: "text", read: asIs };
 
 const readBoolean = (value: CellValue): CellValue => {
-  if (typeof value !== "string") return value;
-  const word = value.trim().toLowerCase();
-  return word === "" ? null : word === "true" || word === "yes";
+  if (value === "TRUE" || value === "true") return true;
+  if (value === "FALSE" || value === "false") return false;
+  return typeof value === "string" && value.trim() === "" ? null : value;
 };
 
 /** Reads the numbers and leaves the strays, given how to take one down to its digits. */

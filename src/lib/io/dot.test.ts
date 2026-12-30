@@ -195,6 +195,27 @@ test("edges between the same two nodes aren't drawn as one for sharing a key", (
   }
 });
 
+test("a layout of any width keeps its nodes apart", () => {
+  const { doc } = parseDot("digraph { a -> b -> c }", "x");
+  const graph = applyStyle(buildBaseGraph(doc), doc, DEFAULT_STYLE);
+  for (const width of [1e-9, 0.0155, 900, 5e7]) {
+    const positions = new Map([
+      ["a", { x: 0, y: 0 }],
+      ["b", { x: width * 0.001, y: width * 0.0004 }],
+      ["c", { x: width, y: -width / 3 }],
+    ]);
+    const colors = new Map<string, string>();
+    const text = writeDot({ doc, graph, positions, style: DEFAULT_STYLE, colors });
+    const back = parseDot(text, "x").positions;
+    for (const [id, at] of positions) {
+      expect(Math.abs((back?.get(id)?.x ?? NaN) - at.x), `${id} of ${width}`).toBeLessThan(
+        width / 50_000,
+      );
+      expect(Math.abs((back?.get(id)?.y ?? NaN) - at.y)).toBeLessThan(width / 50_000);
+    }
+  }
+});
+
 test("positions are written in the unit they are read in", () => {
   // Graphviz takes a pinned position in inches unless it is told otherwise.
   expect(write(CLASHES)).toContain('inputscale="72"');

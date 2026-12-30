@@ -14,6 +14,7 @@ import {
   tableFrom,
   uniqueName,
 } from "./xml";
+import { writtenPositions } from "./ngv";
 import type { ImportedGraph, Position } from "./types";
 
 /**
@@ -688,8 +689,7 @@ function dotId(value: string): string {
   return `"${escaped}"`;
 }
 
-const round = (value: number, places = 2): string =>
-  String(Math.round(value * 10 ** places) / 10 ** places);
+const round = (value: number): string => String(Math.round(value * 100) / 100);
 
 export interface DotExportOptions {
   doc: GraphDoc;
@@ -764,7 +764,8 @@ export function writeDot({
     return ` [${pairs.join(", ")}]`;
   };
 
-  const placed = positions !== undefined && positions.size > 0;
+  const places = writtenPositions(doc, positions);
+  const placed = Object.keys(places).length > 0;
 
   const lines: string[] = [];
   lines.push(`${directed ? "digraph" : "graph"} ${dotId(doc.name || "G")} {`);
@@ -795,8 +796,8 @@ export function writeDot({
       attrs.set("height", inches);
     }
     // Pinned, and with the y axis flipped: Graphviz's points up.
-    const at = positions?.get(id);
-    if (at) attrs.set("pos", `${round(at.x)},${round(-at.y)}!`);
+    const at = places[id];
+    if (at) attrs.set("pos", `${at.x},${0 - at.y}!`);
     lines.push(`  ${dotId(id)}${written(attrs)};`);
   }
 

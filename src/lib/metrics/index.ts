@@ -169,6 +169,9 @@ export const METRICS: MetricDefinition[] = [
 
 export const METRIC_IDS = METRICS.map((m) => m.id);
 
+/** Written beside the modularity class when a run asks for the estimate. */
+const STABILITY_COLUMN = "Modularity stability";
+
 export interface MetricOptions extends EdgeWeights {
   /** Louvain resolution: higher finds more, smaller communities. */
   resolution: number;
@@ -193,6 +196,20 @@ export const DEFAULT_METRIC_OPTIONS: MetricOptions = {
 export interface ComputedRecipe {
   metrics: string[];
   options: MetricOptions;
+  /**
+   * The columns called something else here than their metric calls them, or
+   * null for those deleted. Absent while all are as the metrics left them.
+   */
+  renamed?: Record<string, string | null>;
+}
+
+/** The columns a run writes to one of the tables, as its metrics call them. */
+export function columnsWritten(run: ComputedRecipe, target: MetricTarget): string[] {
+  const names = METRICS.flatMap((m) =>
+    m.target === target && run.metrics.includes(m.id) ? m.columns : [],
+  );
+  const stability = target === "nodes" && run.options.louvainStability === true;
+  return stability && run.metrics.includes("louvain") ? [...names, STABILITY_COLUMN] : names;
 }
 
 export interface ComputedColumn {
@@ -340,7 +357,7 @@ export function runMetrics(
     summary.communityCount = result.communityCount;
     if (options.louvainStability === true) {
       const stability = louvainStability(graph, options.resolution, result.communities);
-      nodeColumn("Modularity stability", "number", (i) => stability[i]);
+      nodeColumn(STABILITY_COLUMN, "number", (i) => stability[i]);
     }
   }
 

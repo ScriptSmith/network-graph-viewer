@@ -656,6 +656,16 @@ test("the compute recipe rides the workspace, unknown metric ids dropped", () =>
   const cleaned = parseWorkspace(JSON.stringify(written), "x").workspace;
   expect(cleaned.computed).toHaveLength(1);
   expect(cleaned.computed?.[0].metrics).toEqual(["degree", "louvain"]);
+
+  // The names its columns were given come too, if they are names of its own.
+  written.computed[0].renamed = {
+    Degree: "Ties",
+    "In-degree": null,
+    "Out-degree": 4,
+    PageRank: "P",
+  };
+  const named = parseWorkspace(JSON.stringify(written), "x").workspace;
+  expect(named.computed?.[0].renamed).toEqual({ Degree: "Ties", "In-degree": null });
 });
 
 test("the edits overlay rides the workspace and validates on the way back", () => {

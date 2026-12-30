@@ -11,7 +11,7 @@ import type {
   TypeStyles,
 } from "../types";
 import { styleColumn } from "../types";
-import type { EdgeWeights, MetricRunResult } from "./metrics";
+import type { ComputedRecipe, EdgeWeights, MetricRunResult } from "./metrics";
 import { cellToId, edgeKey } from "./cells";
 import { guessMapping } from "./parse";
 import { parseColor } from "../theme";
@@ -451,19 +451,33 @@ export function clearComputedColumns(doc: GraphDoc): GraphDoc {
 }
 
 /**
- * Write metric results into the document as ordinary columns. A metric never
- * overwrites a column the user brought with them: if the name is taken by
- * imported data, the result gets a suffixed name instead.
+ * The column a result lands in. A metric never overwrites a column the user
+ * brought with them: if the name is taken by imported data, the result gets a
+ * suffixed name instead.
  */
-export function applyComputedColumns(doc: GraphDoc, result: MetricRunResult): GraphDoc {
-  const nameFor = (table: Table, wanted: string) => {
-    const existing = findColumn(table, wanted);
-    return existing === undefined || existing.computed ? wanted : uniqueColumnName(table, wanted);
+export function computedColumnName(table: Table, wanted: string): string {
+  const existing = findColumn(table, wanted);
+  return existing === undefined || existing.computed ? wanted : uniqueColumnName(table, wanted);
+}
+
+/**
+ * Write metric results into the document as ordinary columns, under the names
+ * they have since been given, and without the ones deleted since.
+ */
+export function applyComputedColumns(
+  doc: GraphDoc,
+  result: MetricRunResult,
+  renamed: ComputedRecipe["renamed"] = {},
+): GraphDoc {
+  const nameIn = (table: Table, own: string) => {
+    const wanted = renamed[own] === undefined ? own : renamed[own];
+    return wanted === null ? null : computedColumnName(table, wanted);
   };
 
   let nodes = doc.nodes;
   for (const column of result.nodeColumns) {
-    const name = nameFor(nodes, column.name);
+    const name = nameIn(nodes, column.name);
+    if (name === null) continue;
     nodes = withColumn(nodes, { name, type: column.type, computed: true }, (row) => {
       const id = cellToId(row[doc.nodeIdColumn]);
       // By own property: a node id is whatever a cell said, and a cell saying
@@ -474,7 +488,8 @@ export function applyComputedColumns(doc: GraphDoc, result: MetricRunResult): Gr
 
   let edges = doc.edges;
   for (const column of result.edgeColumns) {
-    const name = nameFor(edges, column.name);
+    const name = nameIn(edges, column.name);
+    if (name === null) continue;
     edges = withColumn(edges, { name, type: column.type, computed: true }, (row) => {
       const source = cellToId(row[doc.mapping.source]);
       const target = cellToId(row[doc.mapping.target]);

@@ -1,10 +1,10 @@
 import type { Dataset, GraphDoc, GraphStyle } from "../types";
 import { DEFAULT_STYLE } from "../types";
-import { columnNames, hasColumn, retargetStyle } from "./doc";
+import { columnNames, computedColumnName, findColumn, hasColumn, retargetStyle } from "./doc";
 import { tableOf, type EditTarget } from "./edit";
 import { retargetChain, type FilterStep } from "./filter";
 import { LAYOUTS, type LayoutId, type LayoutParams } from "./layouts";
-import type { ComputedRecipe } from "./metrics";
+import { columnsWritten, type ComputedRecipe } from "./metrics";
 import type { EdgeSelection } from "./source/types";
 
 /**
@@ -51,9 +51,39 @@ export interface ColumnRename {
 
 /* ---- Following the columns ---- */
 
+/**
+ * The runs once a column that one of them wrote has another name, or is gone.
+ * One with no columns left has nothing to run for.
+ */
+function retargetRuns(
+  runs: ComputedRecipe[],
+  before: GraphDoc,
+  table: EditTarget,
+  from: string,
+  to: string | null,
+): ComputedRecipe[] {
+  const held = tableOf(before, table);
+  if (findColumn(held, from)?.computed !== true) return runs;
+  const others = { ...held, columns: held.columns.filter((c) => c.name !== from) };
+  return runs.flatMap((run) => {
+    const { renamed: had = {}, ...plain } = run;
+    const renamed = { ...had };
+    for (const own of columnsWritten(run, table)) {
+      const name = had[own] === undefined ? own : had[own];
+      if (name === null || computedColumnName(others, name) !== from) continue;
+      if (to === own) delete renamed[own];
+      else renamed[own] = to;
+    }
+    const written = [...columnsWritten(run, "nodes"), ...columnsWritten(run, "edges")];
+    if (written.every((own) => renamed[own] === null)) return [];
+    return [Object.keys(renamed).length > 0 ? { ...plain, renamed } : plain];
+  });
+}
+
 /** Point everything that names a column at its new name, or off it. */
 function retarget(
   setup: Setup,
+  before: GraphDoc,
   next: GraphDoc,
   table: EditTarget,
   from: string,
@@ -71,14 +101,11 @@ function retarget(
     ...setup,
     style: retargetStyle(setup.style, next, from, to),
     chain: retargetChain(setup.chain, table, from, to),
-    computedRuns:
-      table === "nodes"
-        ? setup.computedRuns
-        : setup.computedRuns.map((run) =>
-            run.options.weightColumn === from
-              ? { ...run, options: { ...run.options, weightColumn: to } }
-              : run,
-          ),
+    computedRuns: retargetRuns(setup.computedRuns, before, table, from, to).map((run) =>
+      table === "edges" && run.options.weightColumn === from
+        ? { ...run, options: { ...run.options, weightColumn: to } }
+        : run,
+    ),
     paramsByLayout,
   };
 }
@@ -100,7 +127,7 @@ export function followColumns(
     for (const name of columnNames(tableOf(before, table))) {
       if (hasColumn(now, name)) continue;
       const to = renamed?.table === table && renamed.from === name ? renamed.to : null;
-      next = retarget(next, after, table, name, to);
+      next = retarget(next, before, after, table, name, to);
     }
   }
   return next;

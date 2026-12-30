@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { DEFAULT_STYLE, type GraphDoc, type GraphStyle } from "../types";
 import { addColumn, deleteColumn, renameColumn } from "./bulk";
-import { buildDoc } from "./doc";
+import { applyComputedColumns, buildDoc, columnNames } from "./doc";
 import { DEFAULT_METRIC_OPTIONS, type ComputedRecipe } from "./metrics";
 import { carrySetup, EMPTY_SETUP, followColumns, type Setup } from "./setup";
 
@@ -54,6 +54,34 @@ test("a rename is followed by runs and layouts, in the table it was made in", ()
   const gone = followColumns(mine, before, deleteColumn(before, "nodes", "Lat"));
   expect(gone.paramsByLayout.geo).toEqual({ latColumn: "", lonColumn: "Weight" });
   expect(gone.computedRuns).toEqual(mine.computedRuns);
+});
+
+test("a run follows its columns by the names they were given", () => {
+  const stable = {
+    metrics: ["louvain", "edges"],
+    options: { ...DEFAULT_METRIC_OPTIONS, louvainStability: true },
+  };
+  // The file has a "Hub" of its own, so the measure's went beside it.
+  const imported = addColumn(doc(), "nodes", "Hub");
+  const column = (name: string) => ({ name, type: "number" as const, values: { A: 1 } });
+  const before = applyComputedColumns(imported, {
+    nodeColumns: ["Hub", "Authority", "Modularity stability"].map(column),
+    edgeColumns: [column("Embeddedness")],
+    summary: {},
+  });
+  expect(columnNames(before.nodes)).toContain("Hub 2");
+  const mine = setup({ computedRuns: [run("hits"), stable] });
+  const without = (table: "nodes" | "edges", name: string) =>
+    followColumns(mine, before, deleteColumn(before, table, name)).computedRuns;
+
+  expect(without("nodes", "Hub 2")).toEqual([{ ...run("hits"), renamed: { Hub: null } }, stable]);
+  expect(without("nodes", "Hub")).toEqual(mine.computedRuns);
+  const steady = "Modularity stability";
+  expect(without("nodes", steady)[1]).toEqual({ ...stable, renamed: { [steady]: null } });
+  expect(without("edges", "Embeddedness")[1]).toEqual({
+    ...stable,
+    renamed: { Embeddedness: null },
+  });
 });
 
 test("nothing moves while every column is where it was", () => {

@@ -10,7 +10,13 @@ import type {
 import { DEFAULT_STYLE, isColumnRole, isStyleCurve, type ColumnFilter } from "../../types";
 import { isColumnFilter, isEgoWhere, isFilterStep, type FilterStep } from "../filter";
 import { isLayoutId, type LayoutId, type LayoutParams } from "../layouts";
-import { DEFAULT_METRIC_OPTIONS, isWeightMerge, METRIC_IDS, type ComputedRecipe } from "../metrics";
+import {
+  columnsWritten,
+  DEFAULT_METRIC_OPTIONS,
+  isWeightMerge,
+  METRIC_IDS,
+  type ComputedRecipe,
+} from "../metrics";
 import { asNumber, asTime, statesZone } from "../parse";
 import {
   overlayIsEmpty,
@@ -286,7 +292,7 @@ function validComputed(value: unknown): ComputedRecipe[] | undefined {
     );
     if (metrics.length === 0) continue;
     const raw = isRecord(entry.options) ? entry.options : {};
-    out.push({
+    const run: ComputedRecipe = {
       metrics,
       options: {
         weightColumn: typeof raw.weightColumn === "string" ? raw.weightColumn : null,
@@ -298,7 +304,15 @@ function validComputed(value: unknown): ComputedRecipe[] | undefined {
             : DEFAULT_METRIC_OPTIONS.resolution,
         ...(raw.louvainStability === true ? { louvainStability: true } : {}),
       },
-    });
+    };
+    const names = isRecord(entry.renamed) ? entry.renamed : {};
+    const renamed = [...columnsWritten(run, "nodes"), ...columnsWritten(run, "edges")].flatMap(
+      (own): [string, string | null][] => {
+        const name = names[own];
+        return name === null || (typeof name === "string" && name !== "") ? [[own, name]] : [];
+      },
+    );
+    out.push(renamed.length > 0 ? { ...run, renamed: Object.fromEntries(renamed) } : run);
   }
   return out.length > 0 ? out : undefined;
 }

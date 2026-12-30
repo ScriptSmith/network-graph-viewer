@@ -880,7 +880,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
             run.metrics,
             run.options,
           );
-          final = applyComputedColumns(final, computed.result);
+          final = applyComputedColumns(final, computed.result, run.renamed);
         }
         // An edit made in the meantime is not in the merge, nor may it be lost.
         if (docRef.current !== doc) {
@@ -1065,7 +1065,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
             run.metrics,
             run.options,
           );
-          final = applyComputedColumns(final, computed.result);
+          final = applyComputedColumns(final, computed.result, run.renamed);
         }
 
         // The hover pickers are refiltered only now, against the merged

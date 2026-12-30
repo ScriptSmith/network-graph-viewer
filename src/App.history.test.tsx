@@ -313,6 +313,42 @@ test("undoing a metrics run takes it off the record", async () => {
   expect(nodeColumns()).not.toContain(name);
 });
 
+test("a measure's column stays deleted, or under its new name, through an update", async () => {
+  await open();
+  const imported = nodeColumns() as string[];
+  await go(() => sidebar().onCompute(["degree", "pagerank"], DEFAULT_METRIC_OPTIONS));
+  await go(() => table().onRenameColumn("nodes", "PageRank", "Clout"));
+  await go(() => table().onDeleteColumn("nodes", "Degree"));
+  const kept = [...imported, "In-degree", "Out-degree", "Clout"];
+  await update([...CLUBS, "dan,rugby,5,a"]);
+  expect(nodeColumns()).toEqual(kept);
+  const clout = () => sidebar().doc?.nodes.rows.map((row) => typeof row.Clout);
+  expect(new Set(clout())).toEqual(new Set(["number"]));
+
+  await reopen(saved());
+  expect(runs()?.[0].renamed).toEqual({ PageRank: "Clout", Degree: null });
+
+  // With all of its columns gone there is nothing left to run again.
+  for (const name of kept.slice(imported.length)) {
+    await go(() => table().onDeleteColumn("nodes", name));
+  }
+  expect(runs()).toEqual([]);
+  await undo();
+  expect(runs()?.[0].metrics).toEqual(["degree", "pagerank"]);
+});
+
+test("undoing the rename of a measure's column gives an update its old name", async () => {
+  await open();
+  await compute();
+  const before = runs();
+  await go(() => table().onRenameColumn("nodes", "PageRank", "Clout"));
+  await undo();
+  expect(runs()).toEqual(before);
+  await update();
+  expect(nodeColumns()).toContain("PageRank");
+  expect(nodeColumns()).not.toContain("Clout");
+});
+
 test("a saved run and a layout follow the weight they use to its new name", async () => {
   await open();
   await compute("Weight");

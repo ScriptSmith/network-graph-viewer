@@ -454,6 +454,7 @@ export function retypeColumn(
     rows: table.rows.map((row) => ({ ...row, [name]: coerceCell(row[name] ?? null, type) })),
   });
   // Emptying the id column would orphan the edges that still name those nodes,
-  // so the reconcile puts the rows back rather than leaving a broken document.
-  return target === "nodes" && name === doc.nodeIdColumn ? reconcileNodes(retyped) : retyped;
+  // and a retyped end can name one that has no row ("02" as a number is 2). The
+  // reconcile puts in the rows rather than leaving a broken document.
+  return structuralColumns(doc, target).has(name) ? reconcileNodes(retyped) : retyped;
 }

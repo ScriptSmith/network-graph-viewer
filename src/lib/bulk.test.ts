@@ -284,6 +284,20 @@ test("retyping re-reads the cells and says beforehand what it cannot read", () =
   expect(column(next.edges, "Weight")).toEqual(["3", "1", "2"]);
 });
 
+test("retyping an end lists the nodes its edges name afterwards", () => {
+  const padded = buildDoc("test", {
+    name: "Edges",
+    columns: [
+      { name: "Source", type: "text" },
+      { name: "Target", type: "text" },
+    ],
+    rows: [{ Source: "01", Target: "02" }],
+  });
+  const next = retypeColumn(padded, "edges", "Target", "number");
+  expect(next.edges.rows[0].Target).toBe(2);
+  expect(ids(next).map(String)).toContain("2");
+});
+
 test("style follows a renamed column and falls back off a deleted one", () => {
   const styled: GraphStyle = {
     ...DEFAULT_STYLE,

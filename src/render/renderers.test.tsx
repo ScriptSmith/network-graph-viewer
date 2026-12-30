@@ -48,6 +48,8 @@ interface Mark {
   radius: number;
 }
 let frame: Mark[] = [];
+/** Shapes closed by hand in the paths the links of a frame share. */
+let closed = 0;
 
 function surface() {
   let radius = 0;
@@ -83,7 +85,9 @@ beforeAll(() => {
       moveTo() {}
       lineTo() {}
       quadraticCurveTo() {}
-      closePath() {}
+      closePath() {
+        closed++;
+      }
     },
   );
   const pen = surface();
@@ -232,6 +236,15 @@ test("an arrowhead is the same colour whoever draws it, on screen and in a file"
   expect(drawn().sort()).toEqual(heads);
   await show("canvas", { selection: lit });
   expect(drawn().sort()).toEqual(heads);
+});
+
+test("the arrowheads are left for the fill to close", async () => {
+  // Chrome goes over all of a path again for each shape closed in it, which
+  // came to seconds a frame with the arrows of some thousands of edges.
+  closed = 0;
+  await show("canvas");
+  expect(frame.some((mark) => mark.path && mark.kind === "fill")).toBe(true);
+  expect(closed).toBe(0);
 });
 
 test("WebGL rings the selected node and a lit route, as the others do", async () => {

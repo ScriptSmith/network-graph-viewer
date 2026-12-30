@@ -43,8 +43,9 @@ function addArrowhead(path: Path2D, g: LinkGeometry): void {
   const by = g.y2 - uy * ARROW_LENGTH;
   path.moveTo(g.x2, g.y2);
   path.lineTo(bx - uy * ARROW_HALF_WIDTH, by + ux * ARROW_HALF_WIDTH);
+  // The fill closes it. Closing it here takes time that grows with the path,
+  // and one path holds the arrowheads of every link of a style.
   path.lineTo(bx + uy * ARROW_HALF_WIDTH, by - ux * ARROW_HALF_WIDTH);
-  path.closePath();
 }
 
 /**

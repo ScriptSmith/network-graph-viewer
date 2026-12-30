@@ -28,6 +28,7 @@ import type {
   LabelMode,
   Row,
   GraphSelection,
+  Table,
 } from "../types";
 import { isCellStyle } from "../types";
 import {
@@ -44,6 +45,7 @@ import {
   type Point,
 } from "../lib/layouts";
 import { edgeKey, isBlank } from "../lib/cells";
+import { hasColumn } from "../lib/doc";
 import { endpointId as endpoint, weightScale } from "../lib/graph";
 import { incidenceOf, nodeIndex, sameStructure } from "../lib/graphIndex";
 import { isRemoteSource } from "../lib/images";
@@ -263,10 +265,18 @@ function linksReplaced(
 /**
  * Whether an edit changed where a map puts anything: a coordinate cell, or a
  * node that was not there before. On the geographic layout the cells are the
- * places, so this is the one edit that moves nodes.
+ * places, so this is the one edit that moves nodes. A column the table did not
+ * have was renamed or brought back, and holds what it did.
  */
-function coordinatesEdited(before: BaseGraph, after: BaseGraph, params: LayoutParams): boolean {
-  const columns = [params.latColumn, params.lonColumn].filter((c) => typeof c === "string");
+function coordinatesEdited(
+  before: BaseGraph,
+  after: BaseGraph,
+  had: Table | undefined,
+  params: LayoutParams,
+): boolean {
+  const columns = [params.latColumn, params.lonColumn].filter(
+    (c) => typeof c === "string" && had !== undefined && hasColumn(had, c),
+  ) as string[];
   const rows = new Map(before.nodes.map((n) => [n.id, n.row]));
   return after.nodes.some((n) => {
     const row = rows.get(n.id);
@@ -1128,7 +1138,7 @@ export function GraphCanvas({
     const mapEdited =
       edited &&
       liveRef.current.layout === "geo" &&
-      coordinatesEdited(built.base, base, liveRef.current.layoutParams);
+      coordinatesEdited(built.base, base, built.doc?.nodes, liveRef.current.layoutParams);
     if (edited && sameStructure(built.base, base)) {
       shared.scene.nodes.forEach((n, i) => (n.row = base.nodes[i].row));
       shared.scene.links.forEach((l, i) => (l.rows = base.links[i].rows));
@@ -1338,9 +1348,10 @@ export function GraphCanvas({
   }, [graph]);
 
   // Layout and spacing switches morph the existing scene. A rebuild in the
-  // same commit already applied them, which covers the mount as well.
+  // same commit already applied them, which covers the mount as well. So has an
+  // edit, whose settings changed because it renamed or removed a column.
   useEffect(() => {
-    if (justBuiltRef.current) return;
+    if (justBuiltRef.current || editRef.current) return;
     applyLayoutForces(0.9, true);
     // Physics layouts are still spreading at 700ms, so fit once early for
     // feedback; the settle fit re-frames the layout once it actually ends.
@@ -1364,7 +1375,7 @@ export function GraphCanvas({
   // it, with just enough heat for the released node to drift home. A document
   // load replaces the set wholesale, and the rebuild has already honoured it.
   useEffect(() => {
-    if (justBuiltRef.current) return;
+    if (justBuiltRef.current || editRef.current) return;
     applyLayoutForces(0.08);
     restyle();
     // oxlint-disable-next-line react-hooks/exhaustive-deps

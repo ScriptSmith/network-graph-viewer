@@ -345,6 +345,53 @@ test.each([
   expect(camera()).toBe(view);
 });
 
+test("no change to the columns moves the nodes or the view, and nor does taking it back", async () => {
+  const before = await openArranged(EDGES, (w) => {
+    w.layout = "forceatlas2";
+    w.layoutParams = { weightColumn: "Weight" };
+  });
+  const view = camera();
+  const steps: [string, () => unknown][] = [
+    ["rename the weight", () => table().onRenameColumn("edges", "Weight", "Strength")],
+    ["undo it", () => table().onUndo()],
+    ["duplicate it", () => table().onBulkEdit("x", (d) => duplicateColumn(d, "edges", "Weight"))],
+    ["undo that", () => table().onUndo()],
+    ["compute", () => sidebar().onCompute(["degree"], DEFAULT_METRIC_OPTIONS)],
+    ["undo the metric", () => table().onUndo()],
+    ["redo it", () => table().onRedo()],
+    ["clear the computed columns", () => sidebar().onClearComputed()],
+    ["delete the weight", () => table().onDeleteColumn("edges", "Weight")],
+    ["undo the last", () => table().onUndo()],
+  ];
+  const moved: string[] = [];
+  for (const [what, act] of steps) {
+    await edit(act);
+    await wait(20);
+    const now = places();
+    if (camera() !== view || Object.keys(before).some((id) => now[id].x !== before[id].x)) {
+      moved.push(what);
+      break;
+    }
+  }
+  expect(moved).toEqual([]);
+});
+
+test("the map stays where it is when a column of its coordinates changes name", async () => {
+  const before = await openArranged(EDGES, (w) => {
+    w.layout = "geo";
+    w.layoutParams = { latColumn: "Lat", lonColumn: "Lon" };
+    w.doc.nodes.columns.push({ name: "Lat", type: "number" }, { name: "Lon", type: "number" });
+    w.doc.nodes.rows.forEach((row: any, i: number) => Object.assign(row, { Lat: i, Lon: i * 2 }));
+  });
+  await edit(() => table().onRenameColumn("nodes", "Lat", "North"));
+  expect(sidebar().layoutParams.latColumn).toBe("North");
+  expectSamePlaces(places(), before, 9);
+  await edit(() => table().onUndo());
+  expectSamePlaces(places(), before, 9);
+  await edit(() => table().onEditCell("nodes", 0, "Lat", 9));
+  expect(places().ana).not.toEqual(before.ana);
+});
+
 test("a cell the sizes are read from resizes its node where it stands", async () => {
   const before = await openArranged(EDGES, (w) => (w.style.nodeSize = "column:Weight"));
   const radius = () =>

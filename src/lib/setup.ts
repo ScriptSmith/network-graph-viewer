@@ -91,12 +91,12 @@ function retarget(
   from: string,
   to: string | null,
 ): Setup {
-  const paramsByLayout = { ...setup.paramsByLayout };
+  let { paramsByLayout } = setup;
   for (const { id, params } of LAYOUTS) {
     for (const param of params) {
       const held = paramsByLayout[id];
       if (param.kind !== "column" || param.scope !== table || held?.[param.key] !== from) continue;
-      paramsByLayout[id] = { ...held, [param.key]: to ?? param.default };
+      paramsByLayout = { ...paramsByLayout, [id]: { ...held, [param.key]: to ?? param.default } };
     }
   }
   return {

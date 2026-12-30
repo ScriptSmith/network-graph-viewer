@@ -222,3 +222,120 @@ test("a dropped file reaches the reader through the same door the rest do", asyn
   const records = await parseText('{"source":"a","target":"b"}\n', "edges.jsonl");
   expect(records.dataset?.tables[0].rows).toEqual([{ source: "a", target: "b" }]);
 });
+
+/** Two ids a digit apart, past what a number holds, and the digits in a string beside them. */
+test("integers too long for a number keep their digits", () => {
+  const a = "1234567890123456789";
+  const b = "1234567890123456788";
+  const nodeLink = parseJson(
+    `{"nodes":[{"id":${a},"note":"see \\"${b}\\", ${b}"},{"id": -${b}},{"id":3, "x":0.${a}, "y":1e-${"0".repeat(16)}2}],
+      "links":[{"source":${a},"target":3},{"source":-${b},"target":3}]}`,
+    "graph.json",
+  );
+  expect(nodeLink.doc.nodes.rows.map((r) => r.id)).toEqual([a, `-${b}`, 3]);
+  expect(nodeLink.doc.nodes.rows[0].note).toBe(`see "${b}", ${b}`);
+  expect(nodeLink.doc.nodes.rows[2]).toMatchObject({ x: Number(`0.${a}`), y: 0.01 });
+  expect(buildBaseGraph(nodeLink.doc).links).toHaveLength(2);
+
+  const records = parseJson(`[{"from":${a},"to":${b}},{"from":1,"to":2}]`, "edges.json");
+  expect(records.doc.edges.rows[0]).toEqual({ from: a, to: b });
+  expect(columnType(records.doc.edges.columns, "from")).toBe("text");
+
+  const lines = parseJson(`{"from":${a},"to":${b}}\n{"from":${b},"to":${a}}\n`, "edges.jsonl");
+  expect(lines.doc.edges.rows[1]).toEqual({ from: b, to: a });
+
+  // Long, but a number holds every digit of it.
+  const exact = parseJson('[{"from":"a","to":"b","n":9007199254740992}]', "edges.json");
+  expect(exact.doc.edges.rows[0].n).toBe(9007199254740992);
+});
+
+test("a string ends at the first quote that is not escaped", () => {
+  const { doc } = parseJson(
+    String.raw`[{"from":"C:\\","to":1234567890123456789},{"from":"\\\" 1234567890123456789","to":2}]`,
+    "edges.json",
+  );
+  expect(doc.edges.rows).toEqual([
+    { from: "C:\\", to: "1234567890123456789" },
+    { from: '\\" 1234567890123456789', to: 2 },
+  ]);
+});
+
+test("a Cytoscape network opens with its names, its columns and its layout", async () => {
+  // As the desktop program writes it. Its y axis points down, as ours does.
+  const text = JSON.stringify({
+    format_version: "1.0",
+    generated_by: "cytoscape-3.10.1",
+    target_cytoscapejs_version: "~2.1",
+    data: { shared_name: "net", name: "net", SUID: 52, selected: true },
+    elements: {
+      nodes: [
+        {
+          data: { id: "62", shared_name: "TP53", name: "TP53", SUID: 62, selected: false },
+          position: { x: 10.5, y: -20 },
+          selected: false,
+        },
+        {
+          data: { id: "63", shared_name: "MDM2", name: "MDM2", SUID: 63, selected: false },
+          position: { x: 3, y: 4 },
+          selected: false,
+        },
+      ],
+      edges: [{ data: { id: "70", source: "62", target: "63", interaction: "inhibits" } }],
+    },
+  });
+  expect(detectFormat("net.cyjs", text)).toBe("json");
+  const { doc, positions, style, dataset } = await parseText(text, "net.cyjs");
+  expect(dataset).toBeUndefined();
+  expect(doc.nodeIdColumn).toBe("id");
+  expect(doc.nodes.rows.map((r) => [r.id, r.name])).toEqual([
+    ["62", "TP53"],
+    ["63", "MDM2"],
+  ]);
+  expect(style).toEqual({ nodeLabel: "column:name" });
+  expect(doc.mapping).toMatchObject({ source: "source", target: "target" });
+  expect(doc.edges.rows[0]).toMatchObject({ source: "62", target: "63", interaction: "inhibits" });
+  expect([...(positions ?? [])]).toEqual([
+    ["62", { x: 10.5, y: -20 }],
+    ["63", { x: 3, y: 4 }],
+  ]);
+});
+
+test("Cytoscape elements can be one list, with or without the file around it", () => {
+  const list = [
+    { data: { id: "a", label: "Ann" }, classes: "person" },
+    { data: { id: "b" } },
+    { group: "edges", data: { id: "ab", source: "a", target: "b", weight: 2 } },
+  ];
+  for (const value of [list, { elements: list, zoom: 1 }]) {
+    const { doc, positions, style } = parseJson(JSON.stringify(value), "elements.json");
+    expect(doc.nodes.rows).toEqual([
+      { id: "a", label: "Ann" },
+      { id: "b", label: null },
+    ]);
+    expect(doc.edges.rows).toEqual([{ source: "a", target: "b", id: "ab", weight: 2 }]);
+    expect(positions).toBeUndefined();
+    expect(style).toEqual({ nodeLabel: "column:label" });
+  }
+});
+
+test("Cytoscape elements with no edges among them are still a network", () => {
+  const { doc } = parseJson('{"elements":[{"data":{"id":"a"}},{"data":{"id":"b"}}]}', "x.json");
+  expect(doc.nodes.rows).toEqual([{ id: "a" }, { id: "b" }]);
+});
+
+test("networkx's Cytoscape file says when it has no direction", () => {
+  const { doc, style } = parseJson(
+    `{"data": [], "directed": false, "multigraph": false, "elements": {
+      "nodes": [{"data": {"age": 30, "id": "n1", "value": "n1", "name": "n1"}},
+                {"data": {"age": 41, "id": "n2", "value": "n2", "name": "n2"}}],
+      "edges": [{"data": {"weight": 2.5, "source": "n1", "target": "n2"}}]}}`,
+    "nx.cyjs",
+  );
+  expect(doc.nodes.rows).toHaveLength(2);
+  expect(style).toEqual({ arrows: false });
+});
+
+test("records that happen to hold a data object are still records", () => {
+  const { dataset } = parseJson('[{"id":1,"data":{"x":2}},{"id":2,"data":{"x":3}}]', "api.json");
+  expect(dataset?.tables[0].rows[0]).toEqual({ id: 1, data: '{"x":2}' });
+});

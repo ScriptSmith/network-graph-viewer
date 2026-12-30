@@ -2935,7 +2935,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                     <button type="button" className="dropzone" onClick={pickAnyFile}>
                       <strong>Drop a file here or click to browse</strong>
                       <span className="hint">
-                        .csv · .xlsx · .parquet · .json · .gexf · .graphml · .dot
+                        .csv · .xlsx · .parquet · .json · .cyjs · .gexf · .graphml · .dot
                       </span>
                     </button>
                     <p className="example-caption">

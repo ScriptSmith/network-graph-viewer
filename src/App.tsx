@@ -865,6 +865,18 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       const asked = liveSourceRef.current?.selection;
       const result = await reloadSource(selection);
       if (result === null) return;
+      // When the rows don't come, the recipe goes back to that of the ones
+      // here, unless it was set in the card and can be loaded from there.
+      const keepHeld = () => {
+        const held = sourceSelectionRef.current;
+        if (
+          held !== null &&
+          asked !== selection &&
+          liveSourceRef.current?.selection === selection
+        ) {
+          setLiveSelection(held);
+        }
+      };
       try {
         const merged = overlayIsEmpty(overlay)
           ? { doc: result.doc, overlay: EMPTY_OVERLAY }
@@ -882,16 +894,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         // An edit made in the meantime is not in the merge, nor may it be lost.
         if (docRef.current !== doc) {
           setError("The tables changed while more rows were being read. Load them again.");
-          // The rows didn't come, so the recipe goes back to that of the ones
-          // here, unless it was set in the card and can be loaded from there.
-          const held = sourceSelectionRef.current;
-          if (
-            held !== null &&
-            asked !== selection &&
-            liveSourceRef.current?.selection === selection
-          ) {
-            setLiveSelection(held);
-          }
+          keepHeld();
           return;
         }
         editDoc("expanding from the source", () => withHoverPicks(final, doc.mapping), {
@@ -903,6 +906,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : "The metrics could not be re-run.");
+        keepHeld();
       }
     },
     [

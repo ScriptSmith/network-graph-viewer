@@ -16,6 +16,7 @@ import type { TableDrawer } from "./components/TableDrawer";
 import type { FilterStep } from "./lib/filter";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
+import { computeMetrics } from "./lib/metrics/runner";
 
 const panels = vi.hoisted(() => ({
   sidebar: null as unknown,
@@ -44,6 +45,7 @@ vi.mock("./components/StatsPanel", () => ({
     return null;
   },
 }));
+vi.mock("./lib/metrics/runner", { spy: true });
 vi.mock("./components/GraphCanvas", () => ({ GraphCanvas: () => null }));
 
 /** A file behind a URL, opened as a source: ana to ben to cat to dan. */
@@ -452,6 +454,53 @@ test("an edit made while a source brings more rows is not lost to them", async (
   await give(() => stats().onExpandFrom("ben"));
   expect(card().selection.seeds).toEqual(["ana", "ben"]);
   expect(rows()?.map((row) => row.Since)).toEqual(["1999", "2002"]);
+});
+
+test("a source and its card stay as they were when a measure can't be run again", async () => {
+  await openSource();
+  await compute();
+  vi.mocked(computeMetrics).mockRejectedValueOnce(new Error("Out of memory."));
+  await give(() => stats().onExpandFrom("ben"));
+  expect(message()).toBe("Out of memory.");
+  expect(rows()).toHaveLength(1);
+  expect(card().selection.seeds).toEqual(["ana"]);
+
+  // Asked again, it is not taken for a node that is already in the view.
+  await give(() => stats().onExpandFrom("ben"));
+  expect(rows()).toHaveLength(2);
+  expect(card().selection.seeds).toEqual(["ana", "ben"]);
+});
+
+test("a neighbourhood that is cut off is undone along with its selection", async () => {
+  await openSource();
+  const before = card().selection;
+  const cut = { ...before, seeds: ["ana", "cat"], edgeLimit: 2 };
+  await go(() => card().onSelectionChange(cut));
+  await give(() => card().onLoad());
+  expect(rows()).toHaveLength(2);
+  expect(host.textContent).toContain("Loaded 2 of");
+  expect(card().selection).toBe(cut);
+  await undo();
+  expect(rows()).toHaveLength(1);
+  expect(card().selection).toBe(before);
+  await redo();
+  expect(rows()).toHaveLength(2);
+  expect(card().selection).toBe(cut);
+});
+
+test("a selection with nothing in it leaves the rows and what they came from", async () => {
+  await openSource();
+  await give(() => stats().onExpandFrom("ben"));
+  const loaded = card().selection;
+  await go(() => card().onSelectionChange({ ...loaded, seeds: ["nobody"] }));
+  await go(() => card().onLoad());
+  await until(() => card().error !== null);
+  expect(rows()).toHaveLength(2);
+  // Undone and redone, the card is back to what is on screen.
+  await undo();
+  expect(card().selection.seeds).toEqual(["ana"]);
+  await redo();
+  expect(card().selection).toBe(loaded);
 });
 
 test("more rows from a source leave the hover details that were picked", async () => {

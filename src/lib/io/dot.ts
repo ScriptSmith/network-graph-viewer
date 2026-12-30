@@ -5,7 +5,7 @@ import { DEFAULT_NODE_ID_COLUMN, hasColumn } from "../doc";
 import { DEFAULT_COLORS, type Palette } from "../../theme";
 import { markColor } from "../graph";
 import { inferColumns } from "../parse";
-import { cellToText, coerce, tableFrom, uniqueName } from "./xml";
+import { cellToText, coerceColumns, tableFrom, uniqueName } from "./xml";
 import type { ImportedGraph, Position } from "./types";
 
 /**
@@ -437,12 +437,7 @@ function positionFrom(raw: string | undefined): Position | null {
  */
 function typedColumns(rows: Row[], names: string[]): Column[] {
   const columns = inferColumns(rows, names);
-  for (const row of rows) {
-    for (const column of columns) {
-      const value = row[column.name];
-      if (typeof value === "string") row[column.name] = coerce(value, column.type);
-    }
-  }
+  coerceColumns(rows, columns);
   return columns;
 }
 

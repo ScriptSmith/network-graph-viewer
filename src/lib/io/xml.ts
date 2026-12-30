@@ -1,15 +1,24 @@
 import type { CellValue, Column, ColumnType, Row, Table } from "../../types";
-import { asNumber } from "../parse";
+import { parseCell } from "../cells";
 
 /**
  * Shared plumbing for the two XML graph formats. Both are read with the
  * platform's own DOMParser and written with XMLSerializer, which is why
  * neither needs a library. The parts that are about tables rather than about
- * XML (`coerce`, `cellToText`, `tableFrom`, `uniqueName`) are DOT's and JSON's
- * too.
+ * XML (`coerceColumns`, `cellToText`, `tableFrom`, `uniqueName` and what they
+ * use) are DOT's and JSON's too.
  */
 
 export const SVG_NS = "http://www.w3.org/2000/svg";
+
+/**
+ * What our own files say wrote them. In one of those the ids are the ids the
+ * document had, so the reader has nothing to work out from the labels.
+ */
+export const CREATOR = "Network Graph Viewer";
+
+/** The column an id is kept in when a label takes its place as the node id. */
+export const ORIGINAL_ID_COLUMN = "Original id";
 
 export function parseXml(text: string, what: string): Document {
   const doc = new DOMParser().parseFromString(text, "application/xml");
@@ -38,9 +47,13 @@ export function columnTypeFrom(declared: string | null): ColumnType {
     case "integer":
     case "int":
     case "long":
+    case "short":
+    case "byte":
+    case "biginteger":
     case "float":
     case "double":
     case "decimal":
+    case "bigdecimal":
       return "number";
     case "boolean":
     case "bool":
@@ -57,18 +70,45 @@ export function declaredTypeFor(type: ColumnType): string {
 }
 
 /**
- * Coerce a raw attribute string into the column's type. "yes" counts as true
- * because the type inference behind a DOT column counts it as a boolean; the
- * two XML formats spell their booleans out.
+ * Coerce a raw attribute string into the column's type. One that does not read
+ * as that type stays the text it was, since a word among the numbers is better
+ * than a hole where the word was. The exception is NaN, which is how these
+ * formats write a number that is missing.
  */
-export function coerce(raw: string, type: ColumnType): CellValue {
+function coerce(raw: string, type: ColumnType): CellValue {
   if (raw === "") return null;
-  if (type === "number") return asNumber(raw);
-  if (type === "bool") {
-    const word = raw.trim().toLowerCase();
-    return word === "true" || word === "yes";
+  if (type === "text") return raw;
+  if (type === "number" && !isFinite(Number(raw))) return /^\s*nan\s*$/i.test(raw) ? null : raw;
+  return parseCell(type, raw);
+}
+
+/**
+ * Whether a number is a whole one with more digits than a number can hold,
+ * which would come back rounded: two long ids a digit apart would be one id.
+ */
+export function losesDigits(raw: string): boolean {
+  const whole = /^\s*[+-]?0*(\d+)\s*$/.exec(raw);
+  return whole !== null && whole[1].length > 15 && String(Number(whole[1])) !== whole[1];
+}
+
+/**
+ * Turn the strings a reader has collected into cells of each column's type. A
+ * number column holding an integer that would lose digits becomes a text one,
+ * all of it, so that the ids in it still compare like with like.
+ */
+export function coerceColumns(rows: Row[], columns: Column[]): void {
+  for (const column of columns) {
+    const { name } = column;
+    const tooLong = (row: Row) => {
+      const value = row[name];
+      return typeof value === "string" && losesDigits(value);
+    };
+    if (column.type === "number" && rows.some(tooLong)) column.type = "text";
+    for (const row of rows) {
+      const value = row[name];
+      if (typeof value === "string") row[name] = coerce(value, column.type);
+    }
   }
-  return raw;
 }
 
 export function cellToText(value: CellValue): string {
@@ -78,16 +118,103 @@ export function cellToText(value: CellValue): string {
 }
 
 /**
+ * Write a cell by column name. Assigning to `__proto__` sets an object's
+ * prototype rather than a property, so a column of that name is defined.
+ */
+export function setCell(row: Row, name: string, value: CellValue): void {
+  if (name === "__proto__") {
+    Object.defineProperty(row, name, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  } else row[name] = value;
+}
+
+/**
  * Assemble a table from rows built as loose maps, filling every column on
- * every row so downstream code never has to test for missing keys.
+ * every row so downstream code never has to test for missing keys. Read by own
+ * property, or a column called `constructor` would find a function in the rows
+ * that say nothing about it.
  */
 export function tableFrom(name: string, columns: Column[], rows: Row[]): Table {
   const filled = rows.map((row) => {
     const full: Row = {};
-    for (const column of columns) full[column.name] = row[column.name] ?? null;
+    for (const column of columns) {
+      setCell(
+        full,
+        column.name,
+        Object.hasOwn(row, column.name) ? (row[column.name] ?? null) : null,
+      );
+    }
     return full;
   });
   return { name, columns, rows: filled };
+}
+
+/**
+ * Columns for what a format says outside its declared attributes: an edge's
+ * label, a node's dates. Each appears the first time something has a value for
+ * it, so a file that never uses one gets no empty column, and is a number
+ * column for as long as numbers are all it has been given.
+ */
+export function impliedColumns(taken: Set<string>): {
+  columns: Column[];
+  /** Writes the cell and says which column it went in, or null for a blank. */
+  put: (row: Row, name: string, value: CellValue) => string | null;
+} {
+  const byName = new Map<string, Column>();
+  const columns: Column[] = [];
+  const put = (row: Row, name: string, value: CellValue) => {
+    if (value === null || value === "") return null;
+    let column = byName.get(name);
+    if (!column) {
+      column = { name: uniqueName(taken, name), type: "number" };
+      byName.set(name, column);
+      columns.push(column);
+    }
+    if (typeof value !== "number") column.type = "text";
+    setCell(row, column.name, value);
+    return column.name;
+  };
+  return { columns, put };
+}
+
+/** A number where the text reads as one, else the text, for values with no declared type. */
+export function numberOrText(raw: string | null): CellValue {
+  // An open end is a blank, however the writer spells forever.
+  if (raw === null || raw.trim() === "" || /^\s*[+-]?inf(inity)?\s*$/i.test(raw)) return null;
+  return isFinite(Number(raw)) && !losesDigits(raw) ? Number(raw) : raw;
+}
+
+/**
+ * The labels as node ids, or null when they can't be: every node needs one and
+ * no two may share one. Ids are trimmed wherever the graph reads them, so two
+ * labels a space apart are one id, and are compared here as one.
+ */
+export function labelsAsIds(labels: string[]): string[] | null {
+  const ids = labels.map((label) => label.trim());
+  return ids.length > 0 && !ids.includes("") && new Set(ids).size === ids.length ? ids : null;
+}
+
+/**
+ * The column our writers took a file's labels from. They label a node with that
+ * column's cell, and with its id where the cell is blank.
+ */
+export function columnBehind(
+  labels: string[],
+  ids: string[],
+  rows: Row[],
+  columns: Column[],
+): string | null {
+  const source = columns.find(({ name }) =>
+    rows.every((row, i) => {
+      const cell = Object.hasOwn(row, name) ? cellToText(row[name]).trim() : "";
+      return labels[i] === (cell === "" ? ids[i] : cell);
+    }),
+  );
+  return source?.name ?? null;
 }
 
 /** A column name that has not been used yet in this list. */

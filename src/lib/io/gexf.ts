@@ -1,17 +1,25 @@
-import type { Column, GraphDoc, Graph, GraphStyle, Row } from "../../types";
+import type { CellValue, Column, GraphDoc, Graph, GraphStyle, Row } from "../../types";
 import { styleColumn } from "../../types";
 import { cellToId } from "../cells";
 import { DEFAULT_NODE_ID_COLUMN, hasColumn } from "../doc";
 import { DEFAULT_COLORS, NEUTRAL, type Palette } from "../../theme";
 import { markColor } from "../graph";
+import { asTime } from "../parse";
 import {
   cellToText,
   childrenNamed,
-  coerce,
+  coerceColumns,
+  columnBehind,
   columnTypeFrom,
+  CREATOR,
   declaredTypeFor,
+  impliedColumns,
+  labelsAsIds,
+  numberOrText,
+  ORIGINAL_ID_COLUMN,
   parseXml,
   serialize,
+  setCell,
   tableFrom,
   uniqueName,
 } from "./xml";
@@ -20,8 +28,8 @@ import type { ImportedGraph } from "./types";
 /**
  * GEXF, the format Gephi reads and writes. Node ids in the wild are often
  * meaningless counters with the real name in `label`, so labels become our
- * node ids when they are present and distinct, and edge endpoints are mapped
- * through. Positions, sizes and colours are written in the `viz` namespace, so
+ * node ids when they are present and distinct, edge endpoints are mapped
+ * through, and the id the file used is kept as a column. Positions, sizes and colours are written in the `viz` namespace, so
  * a file opened in Gephi looks like it did here rather than being re-laid-out
  * from scratch, and the positions are read back.
  */
@@ -32,6 +40,10 @@ const XMLNS_NS = "http://www.w3.org/2000/xmlns/";
 
 interface AttributeDef {
   column: Column;
+  /** What the elements that don't mention the attribute have. */
+  default: string | null;
+  /** Every dated value, in a column of its own, once the file has given one. */
+  history: Column | null;
 }
 
 function readAttributeDefs(
@@ -40,9 +52,9 @@ function readAttributeDefs(
   taken: Set<string>,
 ): Map<string, AttributeDef> {
   const defs = new Map<string, AttributeDef>();
-  for (const block of graph.querySelectorAll("attributes")) {
+  for (const block of childrenNamed(graph, "attributes")) {
     if (block.getAttribute("class") !== scope) continue;
-    for (const attribute of block.querySelectorAll("attribute")) {
+    for (const attribute of childrenNamed(block, "attribute")) {
       const id = attribute.getAttribute("id");
       if (id === null) continue;
       const title = attribute.getAttribute("title") ?? id;
@@ -51,24 +63,109 @@ function readAttributeDefs(
           name: uniqueName(taken, title),
           type: columnTypeFrom(attribute.getAttribute("type")),
         },
+        default: childrenNamed(attribute, "default")[0]?.textContent?.trim() ?? null,
+        history: null,
       });
     }
   }
   return defs;
 }
 
-function readAttValues(element: Element, defs: Map<string, AttributeDef>, row: Row): void {
-  for (const value of element.querySelectorAll("attvalues > attvalue")) {
-    const def = defs.get(value.getAttribute("for") ?? "");
-    if (!def) continue;
-    row[def.column.name] = coerce(value.getAttribute("value") ?? "", def.column.type);
+interface Span {
+  start: CellValue;
+  end: CellValue;
+}
+
+/** When something holds, or null when the file doesn't say. A moment is both its ends. */
+function spanOf(element: Element): Span | null {
+  const at = (...names: string[]) =>
+    numberOrText(names.map((name) => element.getAttribute(name)).find((v) => v !== null) ?? null);
+  const start = at("start", "startopen", "timestamp");
+  const end = at("end", "endopen", "timestamp");
+  return start === null && end === null ? null : { start, end };
+}
+
+/**
+ * When a node or an edge exists. One that comes and goes has a spell for each
+ * time, and a row has room for one, so it gets the start of the first and the
+ * end of the last.
+ */
+function lifetimeOf(element: Element): Span | null {
+  const own = spanOf(element);
+  if (own !== null) return own;
+  const spells = childrenNamed(element, "spells").flatMap((s) => childrenNamed(s, "spell"));
+  if (spells.length === 0) return null;
+  return {
+    start: spanOf(spells[0])?.start ?? null,
+    end: spanOf(spells[spells.length - 1])?.end ?? null,
+  };
+}
+
+/**
+ * Read an element's attributes into its row, as the strings the file holds.
+ *
+ * In a dynamic graph an attribute has a value for each period, and a cell holds
+ * one. The cell gets the latest, which keeps the column the type it was
+ * declared as and so able to size or colour a node. All of them, with their
+ * dates, go into a text column beside it as JSON, the way the JSON reader keeps
+ * whatever is deeper than a cell.
+ */
+function readAttValues(
+  element: Element,
+  defs: Map<string, AttributeDef>,
+  row: Row,
+  taken: Set<string>,
+): void {
+  for (const def of defs.values()) {
+    if (def.default !== null) setCell(row, def.column.name, def.default);
+  }
+  const dated = new Map<AttributeDef, ({ value: string } & Span)[]>();
+  for (const block of childrenNamed(element, "attvalues")) {
+    for (const attvalue of childrenNamed(block, "attvalue")) {
+      const def = defs.get(attvalue.getAttribute("for") ?? "");
+      if (!def) continue;
+      const value = attvalue.getAttribute("value") ?? "";
+      const span = spanOf(attvalue);
+      if (span === null) {
+        setCell(row, def.column.name, value);
+        continue;
+      }
+      const values = dated.get(def) ?? [];
+      values.push({ value, ...span });
+      dated.set(def, values);
+    }
+  }
+  for (const [def, values] of dated) {
+    const from = (span: Span) => asTime(span.start) ?? -Infinity;
+    const latest = values.reduce((best, v) => (from(v) >= from(best) ? v : best));
+    setCell(row, def.column.name, latest.value);
+    def.history ??= { name: uniqueName(taken, `${def.column.name} history`), type: "text" };
+    setCell(row, def.history.name, historyText(values, def.column));
   }
 }
+
+function historyText(values: ({ value: string } & Span)[], column: Column): string {
+  const entries = values.map(({ value, start, end }) => {
+    const typed: Row = { value };
+    coerceColumns([typed], [{ name: "value", type: column.type }]);
+    return {
+      value: typed.value,
+      ...(start === null ? {} : { start }),
+      ...(end === null ? {} : { end }),
+    };
+  });
+  return JSON.stringify(entries);
+}
+
+/** The declared columns, each followed by the history it turned out to have. */
+const attributeColumns = (defs: Map<string, AttributeDef>): Column[] =>
+  [...defs.values()].flatMap((d) => (d.history === null ? [d.column] : [d.column, d.history]));
 
 export function parseGexf(text: string, name: string): ImportedGraph {
   const xml = parseXml(text, "GEXF");
   const graph = xml.querySelector("graph");
   if (!graph) throw new Error("That GEXF file has no <graph> element.");
+  const ours = xml.querySelector("meta > creator")?.textContent?.trim() === CREATOR;
 
   const nodeTaken = new Set<string>([DEFAULT_NODE_ID_COLUMN]);
   const nodeDefs = readAttributeDefs(graph, "node", nodeTaken);
@@ -76,27 +173,37 @@ export function parseGexf(text: string, name: string): ImportedGraph {
   const edgeDefs = readAttributeDefs(graph, "edge", edgeTaken);
 
   const elements = [...graph.querySelectorAll("nodes > node")];
-  const rawIds = elements.map((n) => n.getAttribute("id") ?? "");
-  const labels = elements.map((n) => n.getAttribute("label") ?? "");
-  // Prefer labels as ids, but only when every one is present and distinct.
-  const useLabels =
-    labels.length > 0 &&
-    labels.every((l) => l.trim() !== "") &&
-    new Set(labels).size === labels.length;
-  const nameOf = new Map<string, string>();
-  elements.forEach((_, i) => nameOf.set(rawIds[i], useLabels ? labels[i] : rawIds[i]));
+  const rawIds = elements.map((n) => (n.getAttribute("id") ?? "").trim());
+  const labels = elements.map((n) => (n.getAttribute("label") ?? "").trim());
+  const staged = elements.map((element) => {
+    const row: Row = {};
+    readAttValues(element, nodeDefs, row, nodeTaken);
+    return row;
+  });
+
+  // A label that only repeats the id says nothing. Our own files take the rest
+  // from a column that is in the file as well, so there the ids stay the ids.
+  const labelled = labels.some((label, i) => label !== "" && label !== rawIds[i]);
+  const nodeAttributes = [...nodeDefs.values()].map((d) => d.column);
+  let labelColumn = ours && labelled ? columnBehind(labels, rawIds, staged, nodeAttributes) : null;
+  const unexplained = labelled && labelColumn === null;
+  const promoted = unexplained ? labelsAsIds(labels) : null;
+  const ids = promoted ?? rawIds;
+  const nameOf = new Map(rawIds.map((rawId, i) => [rawId, ids[i]]));
 
   const positions = new Map<string, { x: number; y: number }>();
-  const nodeRows: Row[] = [];
-  const labelColumn = useLabels
-    ? null
-    : { name: uniqueName(nodeTaken, "Label"), type: "text" as const };
-
+  const nodeExtras = impliedColumns(nodeTaken);
   elements.forEach((element, i) => {
-    const id = nameOf.get(rawIds[i]) as string;
-    const row: Row = { [DEFAULT_NODE_ID_COLUMN]: id };
-    if (labelColumn && labels[i] !== "") row[labelColumn.name] = labels[i];
-    readAttValues(element, nodeDefs, row);
+    const row = staged[i];
+    row[DEFAULT_NODE_ID_COLUMN] = ids[i];
+    if (promoted !== null) nodeExtras.put(row, ORIGINAL_ID_COLUMN, rawIds[i]);
+    // Labels that can't be ids are still what the nodes are called.
+    else if (unexplained) labelColumn = nodeExtras.put(row, "Label", labels[i]) ?? labelColumn;
+    const parent = element.parentElement?.closest("node")?.getAttribute("id") ?? null;
+    if (parent !== null) nodeExtras.put(row, "Parent", nameOf.get(parent.trim()) ?? parent);
+    const lifetime = lifetimeOf(element);
+    nodeExtras.put(row, "Start", lifetime?.start ?? null);
+    nodeExtras.put(row, "End", lifetime?.end ?? null);
 
     // Found by local name, since each version of the format, and each writer of
     // it, gives the viz namespace a different address.
@@ -105,42 +212,44 @@ export function parseGexf(text: string, name: string): ImportedGraph {
       const x = Number(position.getAttribute("x"));
       const y = Number(position.getAttribute("y"));
       // GEXF's y axis points up; SVG's points down.
-      if (isFinite(x) && isFinite(y)) positions.set(id, { x, y: 0 - y });
+      if (isFinite(x) && isFinite(y)) positions.set(ids[i], { x, y: 0 - y });
     }
-    nodeRows.push(row);
   });
 
   const edgeRows: Row[] = [];
-  let weightColumn: Column | null = null;
+  const edgeExtras = impliedColumns(edgeTaken);
   for (const element of graph.querySelectorAll("edges > edge")) {
-    const source = nameOf.get(element.getAttribute("source") ?? "");
-    const target = nameOf.get(element.getAttribute("target") ?? "");
+    const source = nameOf.get((element.getAttribute("source") ?? "").trim());
+    const target = nameOf.get((element.getAttribute("target") ?? "").trim());
     if (source === undefined || target === undefined) continue;
     const row: Row = { Source: source, Target: target };
-    const weight = element.getAttribute("weight");
-    if (weight !== null && weight !== "") {
-      weightColumn ??= { name: uniqueName(edgeTaken, "Weight"), type: "number" };
-      row[weightColumn.name] = Number(weight);
-    }
-    readAttValues(element, edgeDefs, row);
+    edgeExtras.put(row, "Weight", numberOrText(element.getAttribute("weight")));
+    edgeExtras.put(row, "Label", element.getAttribute("label"));
+    edgeExtras.put(row, "Kind", element.getAttribute("kind"));
+    const lifetime = lifetimeOf(element);
+    edgeExtras.put(row, "Start", lifetime?.start ?? null);
+    edgeExtras.put(row, "End", lifetime?.end ?? null);
+    readAttValues(element, edgeDefs, row, edgeTaken);
     edgeRows.push(row);
   }
 
   const nodeColumns: Column[] = [
     { name: DEFAULT_NODE_ID_COLUMN, type: "text" },
-    ...(labelColumn ? [labelColumn] : []),
-    ...[...nodeDefs.values()].map((d) => d.column),
+    ...nodeExtras.columns,
+    ...attributeColumns(nodeDefs),
   ];
   const edgeColumns: Column[] = [
     { name: "Source", type: "text" },
     { name: "Target", type: "text" },
-    ...(weightColumn ? [weightColumn] : []),
-    ...[...edgeDefs.values()].map((d) => d.column),
+    ...edgeExtras.columns,
+    ...attributeColumns(edgeDefs),
   ];
+  coerceColumns(staged, nodeColumns);
+  coerceColumns(edgeRows, edgeColumns);
 
   const doc: GraphDoc = {
     name,
-    nodes: tableFrom("Nodes", nodeColumns, nodeRows),
+    nodes: tableFrom("Nodes", nodeColumns, staged),
     edges: tableFrom("Edges", edgeColumns, edgeRows),
     nodeIdColumn: DEFAULT_NODE_ID_COLUMN,
     mapping: {
@@ -150,7 +259,11 @@ export function parseGexf(text: string, name: string): ImportedGraph {
     },
     nodesDeclared: true,
   };
-  return { doc, positions: positions.size > 0 ? positions : undefined };
+  return {
+    doc,
+    positions: positions.size > 0 ? positions : undefined,
+    style: labelColumn === null ? undefined : { nodeLabel: `column:${labelColumn}` },
+  };
 }
 
 /** #rrggbb to the r/g/b attributes GEXF's viz namespace expects. */
@@ -189,6 +302,9 @@ export function writeGexf({
   const make = (name: string) => xml.createElementNS(GEXF_NS, name);
 
   const meta = make("meta");
+  const creator = make("creator");
+  creator.textContent = CREATOR;
+  meta.appendChild(creator);
   const description = make("description");
   description.textContent = doc.name;
   meta.appendChild(description);

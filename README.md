@@ -19,7 +19,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Parquet is read column-typed straight from its own schema, so a zero-padded id column stays text instead of being guessed into a number, and only the byte ranges the file actually needs are read
 - Paste cells straight from Excel or Google Sheets
 - Import JSON and line-delimited JSON (`.json`, `.jsonl`, `.ndjson`): an array of records reads as an edge table, and node-link, the shape d3 and NetworkX write, arrives as nodes and edges at once with the attributes already on the nodes. JSON states its own types, so a zero-padded id stays text here too
-- Import GEXF and GraphML, including node and edge attributes and Gephi's saved positions
+- Import GEXF and GraphML, including node and edge attributes and Gephi's saved positions. Where every node has a label of its own the nodes go by those, and the ids from the file stay as a column. A GEXF with dates keeps each start and end, and every value an attribute has had
 - Import Graphviz DOT (`.dot`, `.gv`): defaults, subgraphs and edge chains are flattened onto the tables, clusters arrive as a node column, and a file Graphviz has already laid out keeps its positions
 - Open a `#data=…` link and the graph it carries is already there; nothing is fetched
 - Load from a public GitHub gist by URL or id, or share a `?gist=…` link that opens straight into the graph

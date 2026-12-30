@@ -538,6 +538,9 @@ def _guess_ends(names: Sequence[str], source: str | None, target: str | None) ->
     return source, target
 
 
+_NODE_ID_HINTS = frozenset({"id", "name", "label", "node", "node id", "key"})
+
+
 def _index_holds_ids(
     index: Any, own: Sequence[str], rows: Sequence[Row], endpoints: Set[str]
 ) -> bool:
@@ -557,7 +560,11 @@ def _index_holds_ids(
     by_column = max(len(endpoints & {_cell_to_id(row[name]) for row in rows}) for name in own)
     if row_numbers:
         return by_index > 0 and by_column == 0
-    return by_index > by_column or (by_index == by_column and index.is_unique)
+    if by_index != by_column:
+        return by_index > by_column
+    # Nothing to choose between them but what they are called.
+    named = str(index.name).lower() in _NODE_ID_HINTS
+    return index.is_unique and (named or not any(name.lower() in _NODE_ID_HINTS for name in own))
 
 
 def _read_nodes(nodes: Any, node_id: str | None, endpoints: Set[str]) -> tuple[dict[str, Any], str]:
@@ -580,9 +587,8 @@ def _read_nodes(nodes: Any, node_id: str | None, endpoints: Set[str]) -> tuple[d
 
 
 def _guess_node_id(columns: Sequence[Mapping[str, str]]) -> str:
-    hints = {"id", "name", "label", "node", "node id", "key"}
     for column in columns:
-        if column["name"].lower() in hints:
+        if column["name"].lower() in _NODE_ID_HINTS:
             return column["name"]
     for column in columns:
         if column["type"] == "text":

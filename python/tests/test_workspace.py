@@ -229,6 +229,21 @@ def test_an_index_of_ids_does_not_displace_a_column_of_them():
     assert node_ids(people.set_index("key")) == ("person", ["ana", "ben", "cleo"])
 
 
+def test_a_column_named_like_an_id_keeps_the_ids_when_the_index_does_no_better():
+    people = pd.DataFrame({"Id": ["ana", "ben"], "dept": ["x", "y"]})
+    # The same names again, and an edge to somebody neither of them lists.
+    twice = people.set_axis(people["Id"].tolist())
+    assert node_ids(twice) == ("Id", ["ana", "ben", "cleo"])
+
+    # Nothing for the edges to say, as when a filter leaves none.
+    mailed = people.assign(email=["a@x", "b@x"]).set_index("email")
+    none_left = pd.DataFrame({"source": ["ana"], "target": ["ben"]})[:0]
+    assert build_workspace(none_left, nodes=mailed)["doc"]["nodeIdColumn"] == "Id"
+    # Between two names that both read like an id, the index is the key.
+    keyed = people.rename(columns={"dept": "label"}).set_index("Id")
+    assert build_workspace(none_left, nodes=keyed)["doc"]["nodeIdColumn"] == "Id"
+
+
 def test_an_index_that_repeats_is_not_a_key_unless_it_names_the_edges():
     staff = pd.DataFrame({"person": ["ana", "ben", "cleo"], "team": ["x", "x", "y"]})
     assert node_ids(staff.set_index("team"), [("p", "q")])[0] == "person"

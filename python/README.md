@@ -82,8 +82,9 @@ ngv.show(edges, source="from", target="to", nodes=people, node_id="Id")
 
 Without `node_id`, a `nodes` frame indexed by its ids is read that way, whether
 or not the index has a name. If one of its columns matches more of the edges
-than the index does, or the index is only row numbers, the id is a column: the
-first one with a name like `id` or `name`, or else the first one holding text.
+than the index does, or as many under a name like `id`, or the index is only row
+numbers, the id is a column: the first one with a name like `id` or `name`, or
+else the first one holding text.
 
 ### Placing the nodes
 

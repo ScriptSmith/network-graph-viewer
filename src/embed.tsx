@@ -52,7 +52,7 @@ export interface EmbedOptions {
   appUrl?: string;
   onSelect?: (node: string | null) => void;
   onDocChange?: (doc: GraphDoc) => void;
-  /** Where every node is, each time the layout comes to rest. */
+  /** Where every node is, each time the layout comes to rest or an edit is made. */
   onPositions?: (positions: Record<string, Position>) => void;
 }
 

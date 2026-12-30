@@ -281,8 +281,9 @@ export interface EmbedProps {
   /** Called after the tables are edited, so a host can read the changes back. */
   onDocChange?: (doc: GraphDoc) => void;
   /**
-   * Called with where every node is, once the layout has come to rest and not
-   * while it moves: a host pays for a message each time.
+   * Called with where every node is, once the layout has come to rest or the
+   * tables were edited, and not while it moves: a host pays for a message each
+   * time.
    */
   onPositions?: (positions: Record<string, Position>) => void;
 }
@@ -659,19 +660,28 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const [layoutActivity, setLayoutActivity] = useState<"idle" | "running" | "paused">("idle");
   const onPositions = embed?.onPositions;
   const restTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const layoutMovingRef = useRef(false);
+  /** Tell the host where the nodes are, unless they turn out to be on the move. */
+  const reportPositions = useCallback(() => {
+    clearTimeout(restTimerRef.current);
+    if (!onPositions) return;
+    restTimerRef.current = setTimeout(() => {
+      const positions = canvasRef.current?.positions();
+      if (layoutMovingRef.current || !docRef.current || !positions) return;
+      onPositions(writtenPositions(docRef.current, positions));
+    }, 250);
+  }, [onPositions]);
+  // An edit made at rest can rename, add or remove a node with no layout run.
+  useEffect(() => reportPositions(), [doc, reportPositions]);
   const handleSimulationRunning = useCallback(
     (running: boolean) => {
       setLayoutActivity((current) =>
         running ? "running" : current === "paused" ? "paused" : "idle",
       );
-      clearTimeout(restTimerRef.current);
-      if (running || !onPositions) return;
-      restTimerRef.current = setTimeout(() => {
-        const positions = canvasRef.current?.positions();
-        if (docRef.current && positions) onPositions(writtenPositions(docRef.current, positions));
-      }, 250);
+      layoutMovingRef.current = running;
+      if (!running) reportPositions();
     },
-    [onPositions],
+    [reportPositions],
   );
   const handleLayoutPause = useCallback(() => {
     if (layoutActivity === "paused") {

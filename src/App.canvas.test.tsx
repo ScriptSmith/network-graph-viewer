@@ -9,12 +9,19 @@
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import App from "./App";
+import App, { type EmbedProps } from "./App";
 import type { Sidebar } from "./components/Sidebar";
 import type { TableDrawer } from "./components/TableDrawer";
 import { duplicateColumn } from "./lib/bulk";
 import { addRow, deleteRows, setCell } from "./lib/edit";
-import { exportAs, parseText, readUrlSource, decodePayload, type ExportFormat } from "./lib/io";
+import {
+  exportAs,
+  parseText,
+  parseWorkspace,
+  readUrlSource,
+  decodePayload,
+  type ExportFormat,
+} from "./lib/io";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
 import { DEFAULT_COLORS, NEUTRAL } from "./theme";
 import type { GraphNode, GraphStyle } from "./types";
@@ -143,7 +150,7 @@ let root: Root | null = null;
 let host: HTMLElement;
 
 /** The app on an empty page, for a reader who does or doesn't want movement. */
-async function start(still: boolean) {
+async function start(still: boolean, embed?: EmbedProps) {
   await act(async () => root?.unmount());
   reduced = still;
   document.body.replaceChildren();
@@ -151,7 +158,7 @@ async function start(still: boolean) {
   document.body.append(host);
   await act(async () => {
     root = createRoot(host);
-    root.render(<App />);
+    root.render(<App embed={embed} />);
   });
 }
 
@@ -469,6 +476,22 @@ test.each(["", "ben"])(
     expectSamePlaces(await placesSaved(), { ...others, ben }, 9);
   },
 );
+
+test("a notebook hears where the nodes are after an edit made with the layout at rest", async () => {
+  await openArranged();
+  const { workspace: initial } = parseWorkspace(await saved("workspace").text(), "Graph");
+  const reports: Places[] = [];
+  await start(true, { initial, onPositions: (at) => reports.push(at) });
+  await wait(300);
+  expect(reports).toHaveLength(1);
+
+  await go(() => table().onEditCell("nodes", 1, "Id", "bea"));
+  await go(() => table().onEditCell("nodes", 1, "Id", "bee"));
+  await wait(300);
+  expect(reports).toHaveLength(2);
+  const { ben, ...others } = reports[0];
+  expectSamePlaces(reports[1], { ...others, bee: ben }, 9);
+});
 
 test("an edit in the middle of a layout does not stop it", async () => {
   await start(false);

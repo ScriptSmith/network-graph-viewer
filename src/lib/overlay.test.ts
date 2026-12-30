@@ -166,6 +166,45 @@ test("column work records as ops, and computed columns stay invisible", () => {
   expect(delta.dirtyCells.size).toBe(0);
 });
 
+test("changing a column's type edits no cell in it", () => {
+  const before = docOf(
+    [
+      ["A", "B", { Weight: 1 }],
+      ["B", "C", { Weight: 2 }],
+    ],
+    [
+      { Id: "A", Team: "1" },
+      { Id: "B", Team: "none" },
+    ],
+  );
+  expect(diffDocs(before, retypeColumn(before, "edges", "Weight", "text")).dirtyCells.size).toBe(0);
+  // "none" is not a number and comes out empty, which is the type's doing too.
+  expect(diffDocs(before, retypeColumn(before, "nodes", "Team", "number")).dirtyCells.size).toBe(0);
+});
+
+test("a retyped column follows the new file, in its new type", () => {
+  const texts = (weights: string[]) => {
+    const doc = docOf(weights.map((w, i) => [`A${i}`, "B", { Weight: w }]));
+    return {
+      ...doc,
+      edges: {
+        ...doc.edges,
+        columns: doc.edges.columns.map((c) =>
+          c.name === "Weight" ? { ...c, type: "text" as const } : c,
+        ),
+      },
+    };
+  };
+  const loaded = texts(["1", "2", "3"]);
+  const retyped = retypeColumn(loaded, "edges", "Weight", "number");
+  const edited = setCell(retyped, "edges", 1, "Weight", 9);
+  const overlay = record(record(EMPTY_OVERLAY, loaded, retyped), retyped, edited);
+
+  const { doc, report } = mergeWithOverlay(edited, overlay, texts(["100", "200", "300"]));
+  expect(doc.edges.rows.map((r) => r.Weight)).toEqual([100, 9, 300]);
+  expect(report.editsKept).toBe(1);
+});
+
 test("a row added and then deleted never existed as far as the file knows", () => {
   const before = baseDoc();
   const added = addRow(before, "nodes");

@@ -2,7 +2,7 @@ import type { CellValue, ColumnType, GraphDoc, Row, Table } from "../types";
 import { cellToId, compoundKey, splitKey } from "./cells";
 import { reconcileNodes } from "./doc";
 import { renameNode, type EditTarget } from "./edit";
-import { addColumn, deleteColumn, renameColumn, retypeColumn } from "./bulk";
+import { addColumn, coerceCell, deleteColumn, renameColumn, retypeColumn } from "./bulk";
 
 /**
  * The edits overlay: what the user has done to the tables, kept apart from
@@ -96,6 +96,18 @@ interface ColumnDiff {
   ops: ColumnOp[];
   /** before-name to after-name, for the row diff to compare through. */
   renamed: Map<string, string>;
+  /** Columns whose type changed, with the type their cells were read into. */
+  retyped: Map<string, ColumnType>;
+}
+
+/**
+ * What a cell would hold had only its column changed: the old value, read the
+ * way the new type reads it. A cell holding anything else was edited.
+ */
+function carried(diff: ColumnDiff, column: string, was: Row): CellValue {
+  const value = cell(was, column);
+  const type = diff.retyped.get(column);
+  return type === undefined ? value : coerceCell(value, type);
 }
 
 /**
@@ -108,6 +120,7 @@ interface ColumnDiff {
 function diffColumns(table: EditTarget, before: Table, after: Table): ColumnDiff {
   const ops: ColumnOp[] = [];
   const renamed = new Map<string, string>();
+  const retyped = new Map<string, ColumnType>();
   const bCols = new Map(before.columns.filter((c) => !c.computed).map((c) => [c.name, c]));
   const aCols = new Map(after.columns.filter((c) => !c.computed).map((c) => [c.name, c]));
 
@@ -133,9 +146,10 @@ function diffColumns(table: EditTarget, before: Table, after: Table): ColumnDiff
     const was = bCols.get(name);
     if (was !== undefined && was.type !== c.type) {
       ops.push({ op: "retype", table, name, type: c.type });
+      retyped.set(name, c.type);
     }
   }
-  return { ops, renamed };
+  return { ops, renamed, retyped };
 }
 
 /**
@@ -222,7 +236,7 @@ export function diffDocs(before: GraphDoc, after: GraphDoc): EditsOverlay {
       }
       for (const column of comparable) {
         const oldName = beforeNames.get(column.name) ?? column.name;
-        if (cell(row, column.name) !== cell(was, oldName)) {
+        if (cell(row, column.name) !== carried(nodeCols, oldName, was)) {
           dirtyCells.add(compoundKey("nodes", id, column.name));
         }
       }
@@ -277,7 +291,7 @@ export function diffDocs(before: GraphDoc, after: GraphDoc): EditsOverlay {
       if (was === row) return;
       for (const column of comparable) {
         const oldName = beforeNames.get(column.name) ?? column.name;
-        if (cell(row, column.name) !== cell(was, oldName)) {
+        if (cell(row, column.name) !== carried(edgeCols, oldName, was)) {
           dirtyCells.add(compoundKey(key, column.name));
         }
       }

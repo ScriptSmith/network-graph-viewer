@@ -135,7 +135,7 @@ access.
 | `panels`  | Plus the read-only panels: find, fit, layout and view buttons, the legend, the timeline and the info panel                      |
 | `app`     | The whole app (data table, filters, style, metrics, export, keyboard shortcuts) minus every way of bringing data in             |
 
-An unrecognised word means `display`. A double tap on a node narrows the graph to its neighbours only from `panels` up, where the info panel can undo it; `expand=1` or `expand=0` overrides that. Other options: `theme=light|dark`, `renderer=svg|canvas|webgl`, `card=0` to leave the node card to the host.
+An unrecognised word means `display`. A double tap on a node narrows the graph to its neighbours only from `panels` up, where the info panel can undo it; `expand=1` or `expand=0` overrides that. Other options: `theme=light|dark`, `renderer=svg|canvas|webgl` to draw every graph with that one instead of whichever suits its size, `card=0` to leave the node card to the host.
 
 A host page drives a kiosk with `postMessage` to the window the app runs in, as objects tagged `{ ngv: 1, type, … }`. Only messages from the parent window are accepted.
 

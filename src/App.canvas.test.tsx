@@ -35,6 +35,32 @@ vi.mock("./components/TableDrawer", () => ({
   },
 }));
 
+/** Whether this machine has WebGL, and whether its device then starts. */
+const gpu = vi.hoisted(() => ({ available: false, starts: true }));
+
+vi.mock("./render", async (original) => ({
+  ...(await original<typeof import("./render")>()),
+  webglSupported: () => gpu.available,
+}));
+
+vi.mock("@cosmos.gl/graph", () => ({
+  Graph: class {
+    ready = gpu.starts ? Promise.resolve() : Promise.reject(new Error("no device"));
+    constructor() {
+      return new Proxy(this, {
+        get: (target, name) => {
+          if (name === "ready") return target.ready;
+          if (name === "then") return undefined;
+          if (name === "getZoomLevel") return () => 1;
+          if (name === "getPointPositions") return () => [];
+          if (name === "spaceToScreenPosition") return () => [0, 0];
+          return () => {};
+        },
+      });
+    }
+  },
+}));
+
 const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
 const table = () => panels.table as ComponentProps<typeof TableDrawer>;
 
@@ -90,6 +116,8 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = null;
   localStorage.clear();
+  window.history.replaceState(null, "", "/");
+  Object.assign(gpu, { available: false, starts: true });
 });
 
 /** One thing done to the app, as a click would do it. */
@@ -494,4 +522,117 @@ test("a node with no value is drawn neutral, and the legend says what that means
   const row = workspace.doc.nodes.rows.findIndex((r: { Id: string }) => r.Id === "cat");
   await go(() => table().onEditCell("nodes", row, "Score", 60));
   expect(legend()).not.toContain("No value");
+});
+
+/** A ring of nodes, twice that many marks, with the places it is laid out in. */
+function ring(count: number): File {
+  const id = (i: number) => `n${i % count}`;
+  const at = (i: number) => (i / count) * Math.PI * 2;
+  const rows = Array.from({ length: count }, (_, i) => ({ From: id(i), To: id(i + 1), Note: "" }));
+  const doc = {
+    name: `ring of ${count}`,
+    edges: {
+      name: "Edges",
+      columns: ["From", "To", "Note"].map((name) => ({ name, type: "text" })),
+      rows,
+    },
+    nodes: {
+      name: "Nodes",
+      columns: [{ name: "Id", type: "text" }],
+      rows: rows.map((r) => ({ Id: r.From })),
+    },
+    nodeIdColumn: "Id",
+    mapping: { source: "From", target: "To", attrs: [] },
+    nodesDeclared: true,
+  };
+  const positions = Object.fromEntries(
+    rows.map((r, i) => [r.From, { x: Math.cos(at(i)) * 900, y: Math.sin(at(i)) * 900 }]),
+  );
+  const file = { format: "network-graph-viewer", version: 1, doc, positions };
+  return new File([JSON.stringify(file)], "ring.ngv.json");
+}
+
+const button = (label: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === label) ?? null;
+const drawnBy = () =>
+  host.querySelector(".graph-canvas:not(.ambient) .graph-webgl")
+    ? "webgl"
+    : host.querySelector(".graph-canvas:not(.ambient) canvas")
+      ? "canvas"
+      : host.querySelector(".graph-canvas:not(.ambient) svg.graph-svg")
+        ? "svg"
+        : null;
+
+test("the renderer question is asked once for a graph, however much it is edited", async () => {
+  gpu.available = true;
+  await start(true);
+  await open(ring(10_500));
+  expect(drawnBy()).toBeNull();
+  await click(button("Use Canvas"));
+  expect(drawnBy()).toBe("canvas");
+
+  await go(() => table().onEditCell("edges", 3, "Note", "seen"));
+  expect(drawnBy()).toBe("canvas");
+  expect(host.querySelector(".toast")).toBeNull();
+
+  // The next one is a new question.
+  await open(ring(10_501));
+  expect(drawnBy()).toBeNull();
+  await click(button("Keep Canvas"));
+  await go(() => table().onEditCell("edges", 3, "Note", "seen"));
+  expect(drawnBy()).toBe("canvas");
+});
+
+/** A kiosk at an address, and a way for the page around it to send a graph. */
+async function kiosk(address: string) {
+  const parent = { postMessage: () => {} };
+  vi.stubGlobal("parent", parent);
+  onTestFinished(() => void vi.stubGlobal("parent", window));
+  window.history.replaceState(null, "", address);
+  await start(true);
+  return async (file: File) => {
+    const event = new MessageEvent("message", {
+      data: { ngv: 1, type: "load", workspace: await file.text() },
+    });
+    Object.defineProperty(event, "source", { value: parent });
+    await go(() => window.dispatchEvent(event));
+    // The library behind WebGL arrives after the scene does.
+    await wait(20);
+  };
+}
+
+test.each([
+  { webgl: true, small: "svg", large: "webgl" },
+  { webgl: false, small: "svg", large: "canvas" },
+])("a kiosk draws a graph of any size without asking", async ({ webgl, small, large }) => {
+  gpu.available = webgl;
+  const send = await kiosk("/?kiosk=touch");
+  await send(ring(10_500));
+  expect(host.querySelector(".empty-title")).toBeNull();
+  expect(drawnBy()).toBe(large);
+  // What suits the last graph is not held against the next one.
+  await send(ring(20));
+  expect(drawnBy()).toBe(small);
+  await send(ring(10_500));
+  expect(drawnBy()).toBe(large);
+});
+
+test("a kiosk keeps to the renderer its address names", async () => {
+  gpu.available = true;
+  const send = await kiosk("/?kiosk=touch&renderer=canvas");
+  await send(ring(10_500));
+  expect(drawnBy()).toBe("canvas");
+  await send(ring(20));
+  expect(drawnBy()).toBe("canvas");
+});
+
+test("a kiosk whose WebGL will not start stays with what does", async () => {
+  Object.assign(gpu, { available: true, starts: false });
+  const silent = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => silent.mockRestore());
+  const send = await kiosk("/?kiosk=touch");
+  await send(ring(10_500));
+  expect(drawnBy()).toBe("canvas");
+  await send(ring(10_501));
+  expect(drawnBy()).toBe("canvas");
 });

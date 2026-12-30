@@ -188,6 +188,13 @@ function sourceKey(source: UrlSource): string {
 const CANVAS_SUGGESTION = 2_000;
 const WEBGL_SUGGESTION = 20_000;
 
+/** The renderer to suggest over the one in force, or null when that one will do. */
+function lighterRenderer(marks: number, renderer: RendererId, webgl: boolean): RendererId | null {
+  if (marks > WEBGL_SUGGESTION && renderer !== "webgl" && webgl) return "webgl";
+  if (marks > CANVAS_SUGGESTION && renderer === "svg") return "canvas";
+  return null;
+}
+
 /**
  * What is put away before anything has been asked for. Wide, the panels sit
  * around the graph and cover nothing, so all three are out. Narrow each one is
@@ -575,7 +582,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * of the force layouts, and leaving hands the physics back to ours; the
    * computed layouts mean the same thing under every renderer and stay put.
    */
-  const handleRendererChange = useCallback(
+  const switchRenderer = useCallback(
     (next: RendererId) => {
       setRendererPref(next);
       setLayout((current) => {
@@ -585,6 +592,20 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       });
     },
     [setRendererPref],
+  );
+
+  /**
+   * Whether each graph is given the renderer that suits its size, which is how
+   * a kiosk works until its address, its reader or a WebGL that will not start
+   * settles on one.
+   */
+  const [picksRenderer, setPicksRenderer] = useState(kiosk !== null && !kiosk.renderer);
+  const handleRendererChange = useCallback(
+    (next: RendererId) => {
+      setPicksRenderer(false);
+      switchRenderer(next);
+    },
+    [switchRenderer],
   );
 
   /** The cheap probe passed but the device did not; land somewhere that works. */
@@ -2631,38 +2652,39 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * A graph too big for the renderer in force is suggested a lighter one,
    * once per document: the reader may have reasons (the SVG export, the
    * crisper marks), so it is an offer, never a switch made for them. The
-   * dismissal is keyed to the document rather than stored, because the next
-   * big file is a new decision.
+   * dismissal is keyed to the arrival rather than stored, because the next
+   * big file is a new decision, and an edit to this one is not.
    */
-  const [rendererPromptFor, setRendererPromptFor] = useState<GraphDoc | null>(null);
-  const rendererSuggestion = useMemo<RendererId | null>(() => {
-    if (base === null) return null;
-    const marks = base.nodes.length + base.links.length;
-    if (marks > WEBGL_SUGGESTION && renderer !== "webgl" && webglAvailable) return "webgl";
-    if (marks > CANVAS_SUGGESTION && renderer === "svg") return "canvas";
-    return null;
-  }, [base, renderer, webglAvailable]);
+  const [rendererPromptFor, setRendererPromptFor] = useState<number | null>(null);
+  const marks = base === null ? 0 : base.nodes.length + base.links.length;
   const rendererPrompt =
-    doc !== null && rendererSuggestion !== null && rendererPromptFor !== doc
-      ? rendererSuggestion
+    kiosk === null && doc !== null && rendererPromptFor !== arrivals
+      ? lighterRenderer(marks, renderer, webglAvailable)
       : null;
+  // Nobody can answer the question in a kiosk, so there it is not asked. Done
+  // while rendering, or the graph would be drawn once by a renderer that the
+  // size of it locks up.
+  if (picksRenderer && base !== null) {
+    const from = rendererPromptFor === arrivals ? renderer : "svg";
+    const suited = lighterRenderer(marks, from, webglAvailable) ?? from;
+    if (rendererPromptFor !== arrivals) setRendererPromptFor(arrivals);
+    if (suited !== renderer) switchRenderer(suited);
+  }
+
   /**
    * Past the WebGL threshold the first paint is itself the problem: an SVG
    * scene of hundreds of thousands of marks locks the page before any toast
    * could be read, let alone clicked. So at that size the question is asked
    * in place of the graph, and the scene is not built until it is answered.
    */
-  const rendererGate =
-    rendererPrompt !== null &&
-    base !== null &&
-    base.nodes.length + base.links.length > WEBGL_SUGGESTION;
+  const rendererGate = rendererPrompt !== null && marks > WEBGL_SUGGESTION;
 
   const chooseRenderer = useCallback(
     (next: RendererId | null) => {
-      if (doc) setRendererPromptFor(doc);
+      setRendererPromptFor(arrivals);
       if (next !== null) handleRendererChange(next);
     },
-    [doc, handleRendererChange],
+    [arrivals, handleRendererChange],
   );
 
   // The sidebar owns the one file input; the empty state's dropzone borrows it.
@@ -2829,9 +2851,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           {graph && base && doc && rendererGate ? (
             <div className="empty">
               <div className="empty-card">
-                <h2 className="empty-title">
-                  {(base.nodes.length + base.links.length).toLocaleString()} nodes and edges
-                </h2>
+                <h2 className="empty-title">{marks.toLocaleString()} nodes and edges</h2>
                 <p className="empty-tag">
                   That is more than the {renderer === "svg" ? "SVG" : "Canvas"} renderer stays
                   smooth with. Pick how this graph should be drawn; the View menu can change it at
@@ -3171,27 +3191,24 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                   <span>Opening the file as a source; starting the query engine…</span>
                 </div>
               )}
-              {rendererPrompt !== null && !rendererGate && base !== null && doc !== null && (
+              {rendererPrompt !== null && !rendererGate && (
                 <div className="toast" role="status">
                   <span>
-                    {(base.nodes.length + base.links.length).toLocaleString()} nodes and edges is a
-                    lot for the {renderer === "svg" ? "SVG" : "Canvas"} renderer. The{" "}
+                    {marks.toLocaleString()} nodes and edges is a lot for the{" "}
+                    {renderer === "svg" ? "SVG" : "Canvas"} renderer. The{" "}
                     {rendererPrompt === "webgl" ? "WebGL" : "Canvas"} one stays smoother at this
                     size.
                   </span>
                   <button
                     type="button"
                     className="toast-action"
-                    onClick={() => {
-                      setRendererPromptFor(doc);
-                      handleRendererChange(rendererPrompt);
-                    }}
+                    onClick={() => chooseRenderer(rendererPrompt)}
                   >
                     Use {rendererPrompt === "webgl" ? "WebGL" : "Canvas"}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setRendererPromptFor(doc)}
+                    onClick={() => chooseRenderer(null)}
                     aria-label="Keep the current renderer"
                   >
                     ×

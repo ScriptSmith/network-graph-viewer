@@ -535,9 +535,14 @@ export function asNumber(v: CellValue): number | null {
   return null;
 }
 
-/** A date and time that says which zone it is in, or a bare ISO date, which means UTC. */
-const STATES_ZONE =
-  /\dz$|\b(?:gmt|utc|[ecmp][sd]t)\b|:\d\d\S*\s*[+-]\d\d(?::?\d\d)?$|^\d{4}(?:-\d\d){1,2}$/i;
+/** A zone by its name, or an offset, which is only one after a time. */
+const ZONE =
+  /(?<![a-z(])(?:z|ut|utc|gmt|[ecmp][sd]t)(?![a-z])|:\d\d(?:\.\d+)?\s*(?:[ap]m)?\s*[+-]\d/i;
+const ISO_DATE = /^\d{4}(?:-\d\d){1,2}$/;
+const ISO_TIME = /^(\d{4}(?:-\d\d){1,2})[T ](\d\d:\d\d(?::\d\d(?:\.\d+)?)?)$/i;
+
+/** Whether a date says which zone it is in. A bare ISO one means UTC. */
+const statesZone = (text: string): boolean => ISO_DATE.test(text) || ZONE.test(text);
 
 /**
  * A cell as a point on a time axis: a number as itself (a year, an epoch, a
@@ -556,14 +561,9 @@ export function asTime(v: CellValue): number | null {
   const text = v.trim();
   // Digits are required: Date.parse is enthusiastic about bare month names.
   if (!/\d/.test(text)) return null;
-  const t = Date.parse(text);
-  if (isNaN(t)) return null;
-  if (STATES_ZONE.test(text)) return t;
-  const d = new Date(t);
-  const day = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  return (
-    day + ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 + d.getMilliseconds()
-  );
+  const iso = ISO_TIME.exec(text);
+  const t = Date.parse(iso ? `${iso[1]}T${iso[2]}Z` : statesZone(text) ? text : `${text} UTC`);
+  return isNaN(t) ? null : t;
 }
 
 const SOURCE_HINTS = /^(source|from|supervisor|manager|parent|origin|start|head)$/i;

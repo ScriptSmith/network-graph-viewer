@@ -479,7 +479,7 @@ describe("dates in a spreadsheet", () => {
   });
 });
 
-test.each(["UTC", "Australia/Brisbane", "America/New_York"])(
+test.each(["UTC", "Australia/Brisbane", "America/New_York", "Asia/Kolkata"])(
   "text with no zone in it is the same moment wherever it is read: %s",
   (tz) => {
     const zone = process.env.TZ;
@@ -491,11 +491,22 @@ test.each(["UTC", "Australia/Brisbane", "America/New_York"])(
       expect(asTime("01-15-2024")).toBe(Date.UTC(2024, 0, 15));
       expect(asTime("2024-01-15T09:30:00")).toBe(nine);
       expect(asTime("2024-01-15 09:30")).toBe(nine);
+      expect(asTime("1/15/2024 9:30 AM")).toBe(nine);
+      expect(asTime("Mon Jan 15 09:30:00 2024")).toBe(nine);
+      // The clocks went forward over this hour in New York.
+      expect(asTime("2024-03-10 02:30")).toBe(Date.UTC(2024, 2, 10, 2, 30));
+      expect(asTime("3/10/2024 2:30")).toBe(Date.UTC(2024, 2, 10, 2, 30));
       // One that states its zone is taken at its word.
       expect(asTime("2024-01-15T09:30:00Z")).toBe(nine);
       expect(asTime("2024-01-15T19:30:00+10:00")).toBe(nine);
       expect(asTime("2024-01-15 04:30:00 -0500")).toBe(nine);
+      expect(asTime("2024-01-15 09:30 Z")).toBe(nine);
+      expect(asTime("1/15/2024 4:30 AM -0500")).toBe(nine);
       expect(asTime("Mon, 15 Jan 2024 09:30:00 GMT")).toBe(nine);
+      expect(asTime("Mon Jan 15 2024 15:00:00 GMT+0530 (India Standard Time)")).toBe(nine);
+      expect(asTime("2024-01-15 04:30:00 EST")).toBe(nine);
+      // As Twitter writes them.
+      expect(asTime("Mon Jan 15 09:30:00 +0000 2024")).toBe(nine);
     } finally {
       if (zone === undefined) delete process.env.TZ;
       else process.env.TZ = zone;

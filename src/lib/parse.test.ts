@@ -209,6 +209,25 @@ describe("delimited text", () => {
     expect(rows).toHaveLength(2);
   });
 
+  test("row numbers with no name over them are not an end of the edges", async () => {
+    const { doc, types, nodes } = await open(",person,friend\n0,1.10,1.1\n1,1.1,2.0\n");
+    expect(doc.mapping).toEqual({ source: "person", target: "friend", attrs: ["Column A"] });
+    expect(types).toEqual({ "Column A": "number", person: "text", friend: "text" });
+    expect(nodes).toEqual(["1.10", "1.1", "2.0"]);
+
+    // DataFrame.to_excel leaves the cell over them empty.
+    const cells = [
+      [null, "person", "friend"],
+      [0, "ann", "bob"],
+    ];
+    const { tables } = await parseFile(new File([await workbook({ Links: cells })], "a.xlsx"));
+    expect(buildDoc("a", tables[0]).mapping).toMatchObject({ source: "person", target: "friend" });
+
+    // With no names at all there is nothing to go by but the order.
+    const bare = await open("1\tann\tbob\n2\tbob\tcat", "Pasted data");
+    expect(bare.doc.mapping).toMatchObject({ source: "Column A", target: "Column B" });
+  });
+
   test("a row of names with a hole in it is still a row", async () => {
     expect((await open("ann\t\tbob\nbob\tclose\tcat", "Pasted data")).rows).toHaveLength(2);
     expect((await open("\tbob\nbob\tcat\ncat\tann", "Pasted data")).rows).toHaveLength(3);

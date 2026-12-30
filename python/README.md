@@ -42,7 +42,8 @@ w
 `source` and `target` can be left out where the columns say it themselves. The
 widget looks for the names the app looks for, such as `source` and `target`,
 `from` and `to`, or `parent` and `child`, and takes the first two columns where
-it finds no such pair.
+it finds no such pair. Row numbers that `read_csv` called `Unnamed: 0` are passed
+over.
 
 A named index is a column too, and so is each level of a `MultiIndex`, so a
 grouped frame can go straight in:

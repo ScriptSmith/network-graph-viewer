@@ -1,5 +1,6 @@
 import datetime
 import decimal
+import io
 import json
 import pathlib
 
@@ -137,6 +138,15 @@ def test_the_ends_of_an_edge_and_the_ids_of_the_nodes_are_typed_as_ids():
     frame = pd.DataFrame({"Id": [1, 2]})
     doc = build_workspace([(1, 2), (2, "x")], nodes=frame)["doc"]
     assert doc["nodes"]["columns"] == [{"name": "Id", "type": "text"}]
+
+
+def test_row_numbers_read_back_from_a_csv_are_not_an_end():
+    frame = pd.DataFrame({"person": ["ann"], "friend": ["bob"]})
+    back = pd.read_csv(io.StringIO(frame.to_csv()))
+    assert list(back.columns) == ["Unnamed: 0", "person", "friend"]
+    assert ends(back) == ("person", "friend")
+    assert ends(back, source="person") == ("person", "friend")
+    assert ends(back, target="person") == ("friend", "person")
 
 
 def test_an_end_that_was_named_always_stands():

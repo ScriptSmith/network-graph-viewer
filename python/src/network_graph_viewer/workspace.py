@@ -556,6 +556,8 @@ _TARGET_HINTS = re.compile(
 )
 _SOURCE_SOFT = re.compile(r"source|src|from|supervisor|manager|parent", re.IGNORECASE)
 _TARGET_SOFT = re.compile(r"target|dst|supervisee|report|child|dest", re.IGNORECASE)
+# What a column with no name in its file is called, by ``read_csv`` among others.
+_NAMELESS = re.compile(r"|Column [A-Z]+|__EMPTY(_[0-9]+)?|Unnamed: [0-9]+")
 
 
 def _guess_ends(names: Sequence[str], source: str | None, target: str | None) -> tuple[str, str]:
@@ -563,8 +565,12 @@ def _guess_ends(names: Sequence[str], source: str | None, target: str | None) ->
 
     An end the caller named stands, and only the other one is looked for. With
     neither named, both have to be found or the first two columns are taken: one
-    match on its own is as likely to be a coincidence.
+    match on its own is as likely to be a coincidence. A column its file gave no
+    name is passed over there while two others have one, since it is most often
+    the row numbers of a frame that was saved with them.
     """
+    named = [name for name in names if not _NAMELESS.fullmatch(name)]
+    pool = names if len(named) < 2 else named
 
     def find(exact: re.Pattern[str], soft: re.Pattern[str], taken: str | None) -> str | None:
         free = [name for name in names if name != taken]
@@ -575,7 +581,7 @@ def _guess_ends(names: Sequence[str], source: str | None, target: str | None) ->
         return None
 
     def other(taken: str) -> str:
-        return next((name for name in names if name != taken), names[0])
+        return next((name for name in pool if name != taken), pool[0])
 
     if source is not None and target is not None:
         return source, target
@@ -586,7 +592,7 @@ def _guess_ends(names: Sequence[str], source: str | None, target: str | None) ->
     source = find(_SOURCE_HINTS, _SOURCE_SOFT, None)
     target = None if source is None else find(_TARGET_HINTS, _TARGET_SOFT, source)
     if source is None or target is None:
-        return names[0], other(names[0])
+        return pool[0], other(pool[0])
     return source, target
 
 

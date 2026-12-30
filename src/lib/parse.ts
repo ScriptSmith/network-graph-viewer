@@ -618,7 +618,17 @@ const namesAnEnd = (name: string): boolean =>
   isEndName(name) || SOURCE_SOFT.test(name) || TARGET_SOFT.test(name);
 const GROUP_HINTS = /group|department|dept|team|type|category|role|org|unit/i;
 
-/** Guess the structural columns from the header names. */
+/**
+ * What a column is called when its file gave it no name: here, by SheetJS, and
+ * by pandas, which leaves its row numbers unnamed on the way out and calls them
+ * this on the way back in.
+ */
+const NAMELESS = /^(?:|Column [A-Z]+|__EMPTY(?:_\d+)?|Unnamed: \d+)$/;
+
+/**
+ * Guess the structural columns from the header names, or else take the first
+ * two, passing over any without a name while two others have one.
+ */
 export function guessMapping(table: Table): Mapping {
   const cols = table.columns.map((c) => c.name);
   const find = (re: RegExp, taken: string[]) => cols.find((c) => re.test(c) && !taken.includes(c));
@@ -626,8 +636,10 @@ export function guessMapping(table: Table): Mapping {
   let source = find(SOURCE_HINTS, []) ?? find(SOURCE_SOFT, []);
   let target = source ? (find(TARGET_HINTS, [source]) ?? find(TARGET_SOFT, [source])) : undefined;
   if (!source || !target) {
-    source = cols[0];
-    target = cols.find((c) => c !== source) ?? cols[0];
+    const named = cols.filter((c) => !NAMELESS.test(c));
+    const pool = named.length < 2 ? cols : named;
+    source = pool[0];
+    target = pool.find((c) => c !== source) ?? pool[0];
   }
 
   const attrs = cols.filter((c) => c !== source && c !== target);

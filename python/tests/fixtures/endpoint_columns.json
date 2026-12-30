@@ -21,5 +21,16 @@
   { "columns": ["a", "b", "source"], "source": "a", "target": "b" },
   { "columns": ["a", "b", "target"], "source": "a", "target": "b" },
   { "columns": ["a", "b", "heading", "ending"], "source": "a", "target": "b" },
-  { "columns": ["s", "t", "total"], "source": "s", "target": "t" }
+  { "columns": ["s", "t", "total"], "source": "s", "target": "t" },
+  { "columns": ["Column A", "person", "friend"], "source": "person", "target": "friend" },
+  { "columns": ["Unnamed: 0", "person", "friend"], "source": "person", "target": "friend" },
+  { "columns": ["", "person", "friend"], "source": "person", "target": "friend" },
+  {
+    "columns": ["__EMPTY", "__EMPTY_1", "person", "friend"],
+    "source": "person",
+    "target": "friend"
+  },
+  { "columns": ["person", "Column B", "friend"], "source": "person", "target": "friend" },
+  { "columns": ["Column A", "Column B", "Column C"], "source": "Column A", "target": "Column B" },
+  { "columns": ["Column A", "person"], "source": "Column A", "target": "person" }
 ]

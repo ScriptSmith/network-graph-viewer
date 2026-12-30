@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { Worker as Thread } from "node:worker_threads";
 import type { SchemaElement } from "hyparquet";
 import { parquetWriteBuffer } from "hyparquet-writer";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { toCsv } from "../io";
 import { parseParquet } from "../parquet";
 import { FIXTURE, runContract, selection } from "./contract";
@@ -31,6 +31,9 @@ const extension = fileURLToPath(
   new URL("./extension/parquet.duckdb_extension.wasm", import.meta.url),
 );
 
+/** The engines that are running. */
+const threads = new Set<Thread>();
+
 class ThreadedWorker extends EventTarget {
   private readonly thread: Thread;
 
@@ -38,6 +41,8 @@ class ThreadedWorker extends EventTarget {
     super();
     const workerData: EngineScript = { script: dist(url), wasm, extension };
     this.thread = new Thread(new URL("./nodeWorker.ts", import.meta.url), { workerData });
+    threads.add(this.thread);
+    this.thread.on("exit", () => threads.delete(this.thread));
     this.thread.on("message", (data) => this.dispatchEvent(new MessageEvent("message", { data })));
     // Thrown so the run fails and says why; the engine would wait for an answer.
     this.thread.on("error", (error) => {
@@ -159,4 +164,12 @@ test("names the engine cannot tell apart are told apart for it", async () => {
     { A: "b", a_1: "c", Kind: 2, kind_2: "y", kind_1: "z" },
   ]);
   source.dispose();
+});
+
+// On its own, or the engines of other tests are counted with it.
+test.sequential("a file that does not open leaves no engine running", async () => {
+  const before = new Set(threads);
+  const source = duckdbSource(new File(["node\na\nb\n"], "one.csv"));
+  await expect(source.schema()).rejects.toThrow("at least two columns");
+  await vi.waitFor(() => expect([...threads].filter((t) => !before.has(t))).toEqual([]));
 });

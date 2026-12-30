@@ -83,11 +83,16 @@ interface Engine {
 async function start(): Promise<Engine> {
   const duckdb = await import("@duckdb/duckdb-wasm");
   const worker = new Worker(BUNDLE.mainWorker, { type: "module" });
-  const logger = new duckdb.VoidLogger();
-  const db = new duckdb.AsyncDuckDB(logger, worker);
-  await db.instantiate(BUNDLE.mainModule);
-  const connection = await db.connect();
-  return { db, connection, worker };
+  try {
+    const logger = new duckdb.VoidLogger();
+    const db = new duckdb.AsyncDuckDB(logger, worker);
+    await db.instantiate(BUNDLE.mainModule);
+    const connection = await db.connect();
+    return { db, connection, worker };
+  } catch (e) {
+    worker.terminate();
+    throw e;
+  }
 }
 
 /** What the last path segment of a URL calls the file, for the reader choice. */
@@ -138,8 +143,9 @@ export function duckdbSource(
     if (disposed) throw new Error("This source was closed.");
     if (engine !== null) return engine;
     opening ??= (async () => {
+      let started: Engine | null = null;
       try {
-        const started = await start();
+        started = await start();
         for (const setting of Sql.OWN_EXTENSIONS) await run(started, setting);
         if (Sql.isParquet(fileName)) {
           await run(started, Sql.loadExtension(PARQUET_READER()));
@@ -175,16 +181,14 @@ export function duckdbSource(
         }
         // Disposal can arrive while the start was in flight; an engine with no
         // owner left must take itself down rather than hold a worker forever.
-        if (disposed) {
-          teardown(started);
-          throw new Error("This source was closed.");
-        }
+        if (disposed) throw new Error("This source was closed.");
         engine = started;
         return started;
       } catch (e) {
         // A failed start must not jam the source: the next question asked
         // starts a fresh attempt instead of re-reading a held rejection.
         opening = null;
+        if (started !== null) teardown(started);
         throw e;
       }
     })();

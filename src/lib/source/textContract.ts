@@ -82,6 +82,23 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
     "spaces around quoted cells",
     'source, target, "the kind"\na, "Smith, John", x\n "Smith, John", b,"y, "" z" \nb,5" pipe, "a"\n',
   ],
+  [
+    "quotes that are never closed",
+    `from,to,size\n${lines(300, (i) => `a${i},b${i},${i % 99 === 98 ? '"5 inch pipe' : `${i % 9}" pipe`}`)}`,
+  ],
+  ["a quote left open under a header in quotes", '"from, or by","to","w\na,"b\nc,d,1\n'],
+  ["two cells in a row that open a quote", 'from,to\na,b\n"5 inch,"6 inch\n"5 inch,6" x\nc,d\n'],
+  ["a quote left open in the last row", 'from,to,w\na,b,1\nc,d,2\n"5 inch,d,3\n'],
+  ["a quote left open in the header", '"from,to,w\na,b,1\nc,d,2\n'],
+  ["a header over several lines", '"from\n\nwhom","to","5"" x\n"\na,b,1\nc,"d",2\n'],
+  [
+    "an inch mark before a cell and another after one, between tabs",
+    `from\tto\n${lines(300, (i) => (i === 100 ? 'a\t"5 inch' : i === 200 ? 'b\t6"' : `a${i}\tb${i}`))}`,
+  ],
+  [
+    "quoted cells over several lines, with commas and quotes in them",
+    'from,to,said\na,b,"""Yes,"""\nb,c,"He said ""no,""\n""but,"""\nc,a,"\n"\n',
+  ],
   ["old Mac line endings", "source,target\ra,b\rb,c\r"],
   [
     "columns called what the statements call their own",

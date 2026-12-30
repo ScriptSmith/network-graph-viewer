@@ -1,4 +1,5 @@
 import { decodeText, guessEncoding, markedEncoding } from "../parse";
+import { quoteScanner, type QuoteScan } from "../quotes";
 
 /**
  * A file of text before the engine gets it: its opening, from which its layout
@@ -61,6 +62,20 @@ export async function encodingOf(stream: ReadableStream<Uint8Array<ArrayBuffer>>
     if (done) return guessEncoding(texts);
     // Only what is past ASCII is evidence, so no more of the file is held.
     texts.push(value.replace(/\p{ASCII}+/gu, ""));
+  }
+}
+
+/** What the quotes of a file in UTF-8 turn out to do. */
+export async function scanQuotes(
+  stream: ReadableStream<Uint8Array<ArrayBuffer>>,
+  rows: { delimiter: string; skip: number },
+): Promise<QuoteScan> {
+  const scanner = quoteScanner(rows);
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return scanner.end();
+    scanner.push(value);
   }
 }
 

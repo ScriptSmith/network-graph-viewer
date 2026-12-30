@@ -213,10 +213,12 @@ describe("a quote that is never closed", () => {
   });
 
   test.each([
-    ["with more after it than fits in a line", 230_101],
-    ["near the end", 300],
-  ])("is pointed out by its line where other cells need theirs, %s", async (_what, count) => {
-    const broken = { 7: '"Smith, John",b,3', 101: 'a,b,"5 inch pipe' };
+    ["with more after it than fits in a line", 230_101, 7],
+    ["near the end", 300, 7],
+    // Here the engine finds a quote to close it with, and goes on.
+    ["before them", 300, 200],
+  ])("is pointed out by its line where other cells need theirs, %s", async (_what, count, at) => {
+    const broken = { [at]: '"Smith, John",b,3', 101: 'a,b,"5 inch pipe' };
     const source = duckdbSource(file(rows(count, broken)));
     const error: Error = await source.schema().then(
       () => new Error("It opened."),

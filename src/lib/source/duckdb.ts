@@ -8,13 +8,14 @@ import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
 import type { Bins } from "../histogram";
 import { isIdName, settleColumn, type ColumnReading } from "../infer";
 import { toCell } from "../parquet";
-import { guessMapping, inferColumnRole, textLayout, type TextLayout } from "../parse";
+import { guessMapping, inferColumnRole, layoutAsText, textLayout, type TextLayout } from "../parse";
+import { layoutWithoutQuotes } from "../quotes";
 import { columnType } from "./cellSql";
 import * as Csv from "./csvSql";
 import { WORKING_SET_LIMIT } from "./limits";
 import { remoteError, urlFileName } from "./remote";
 import * as Sql from "./sql";
-import { asUtf8, encodingOf, openingOf } from "./textFile";
+import { asUtf8, encodingOf, openingOf, scanQuotes } from "./textFile";
 import type {
   DataSource,
   DistinctValue,
@@ -75,8 +76,8 @@ const MAX_DECLARED = 100_000;
 interface OpenedText {
   columns: (Csv.WrittenColumn & { reading: ColumnReading })[];
   rowCount: number;
-  /** Whether it ends in a cell with a line break in it. */
-  broken: boolean;
+  /** Whether it has cells that a quote left open could have made. */
+  wide: boolean;
 }
 
 interface Engine {
@@ -216,41 +217,53 @@ export function duckdbSource(
    * how many rows there are takes as well.
    */
   const openText = async (target: Engine) => {
-    const attempt = async (name: string, text: string) => {
+    const attempt = async (name: string, text: string, stream: typeof bytes) => {
       const layout = await textLayout(text);
-      if (layout.names.length < 2) {
+      const checkWidth = ({ names }: TextLayout) => {
+        if (names.length > 1) return;
         throw new Error(`"${fileName}" needs at least two columns to be an edge list.`);
-      }
+      };
+      // A quote left open in the header takes rows for part of a name.
+      const isTorn =
+        text.includes('"') &&
+        (layout.names.length < 2 || layout.names.some((n) => /[\r\n]/.test(n)));
       let opened: OpenedText | null = null;
       let failure: unknown = null;
-      try {
-        opened = await typeText(target, name, layout);
-        if (!opened.broken) return opened;
-      } catch (e) {
-        // A cell gets this long when the quote that opens it is never closed.
-        if (!(e instanceof Error) || !/maximum line size/i.test(e.message)) throw e;
-        failure = e;
+      if (!isTorn) {
+        checkWidth(layout);
+        try {
+          opened = await typeText(target, name, layout);
+          if (!opened.wide) return opened;
+        } catch (e) {
+          // A cell gets this long when the quote that opens it is never closed.
+          if (!(e instanceof Error) || !/maximum line size/i.test(e.message)) throw e;
+          failure = e;
+        }
       }
-      const unquoted = await textLayout(text.replaceAll('"', ""));
-      const [quotes] = await run(target, Csv.readQuotes(name, unquoted));
-      if (opened !== null && (quotes.closed === true || quotes.open === null)) return opened;
-      if (quotes.open === null) throw failure;
-      if (quotes.needed === 0) return typeText(target, name, unquoted, false);
-      const line = lineOf(failure) ?? quotes.open;
-      throw new Error(`Line ${line} of "${fileName}" opens a quote that is never closed.`);
+      const plain = await layoutWithoutQuotes(
+        fileName,
+        layout,
+        () => layoutAsText(text),
+        async (rows) => scanQuotes(await stream(), rows),
+      );
+      if (failure !== null && plain === null) throw failure;
+      checkWidth(plain ?? layout);
+      if (plain !== null) return typeText(target, name, plain, false);
+      return opened ?? typeText(target, name, layout);
     };
     const recoded = async (encoding: string) => {
       const file = new File([await asUtf8(await bytes(), encoding)], "text");
       const duckdb = await import("@duckdb/duckdb-wasm");
       const protocol = duckdb.DuckDBDataProtocol.BROWSER_FILEREADER;
       await target.db.registerFileHandle(RECODED, file, protocol, true);
-      return attempt(RECODED, (await openingOf(file.stream()))?.text ?? "");
+      const text = (await openingOf(file.stream()))?.text ?? "";
+      return attempt(RECODED, text, async () => file.stream());
     };
     const opening = await openingOf(await bytes());
     if (opening === null) throw new Error(`"${fileName}" does not hold text.`);
     if (opening.encoding !== null) return recoded(opening.encoding);
     try {
-      return await attempt(fileName, opening.text);
+      return await attempt(fileName, opening.text, bytes);
     } catch (e) {
       // Nothing but reading it all shows that a file is not in UTF-8.
       if (!(e instanceof Error) || !/not utf-8 encoded|invalid unicode/i.test(e.message)) throw e;
@@ -279,14 +292,14 @@ export function duckdbSource(
     }));
     const table = { fileName: name, layout, columns, quoted, hasBlankRows: false };
     let rowCount = 0;
-    let broken = false;
+    let wide = false;
     const count = async () => {
       const [row] = await run(target, Csv.countKinds(table));
       const blank = numberOf(row.blank);
       rowCount = numberOf(row.n) - blank;
       // Once left out they are not there to be counted again.
       table.hasBlankRows ||= blank > 0;
-      broken = quoted && row.broken === true;
+      wide = quoted && row.wide === true;
       return columns.map((_, i) => Csv.readCounts(row[`c${i}`]));
     };
 
@@ -309,7 +322,7 @@ export function duckdbSource(
     return {
       columns: written.map((column, i) => ({ ...column, reading: readings[i] })),
       rowCount,
-      broken,
+      wide,
     };
   };
 

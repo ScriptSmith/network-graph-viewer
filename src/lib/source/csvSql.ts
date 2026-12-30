@@ -242,40 +242,24 @@ export function countKinds(table: TextTable): Query {
     return `CAST(${(id ? idKindOf : kindOf)(text, untidy)} AS UTINYINT) AS k${i}`;
   });
   const counts = columns.map((_, i) => `CAST(histogram(k${i}) AS VARCHAR) AS ${cellName(i)}`);
-  // The last cell there is, which a quote left open has the rest of the file in.
-  const end = `coalesce(${columns
-    .map((_, i) => cellName(i))
-    .toReversed()
-    .join(", ")})`;
+  // Hardly any file has cells like these, and in the ones that do they can be
+  // the work of a quote left open: see `quotes.ts`. One that takes no more than
+  // the cells after it leaves its row short.
+  const { delimiter } = table.layout;
+  const anyHas = (...characters: string[]) =>
+    columns
+      .flatMap((_, i) => characters.map((c) => `contains(${cellName(i)}, ${literal(c)})`))
+      .join(" OR ");
+  const wide = anyHas("\n", "\r", ...(delimiter === "\t" ? [delimiter] : []));
   return {
     sql:
-      `SELECT count(*) AS n, count(*) FILTER (blank) AS blank, last(broken) AS broken, ` +
+      `SELECT count(*) AS n, count(*) FILTER (blank) AS blank, ` +
+      `coalesce(bool_or(wide), false) AS wide, ` +
       `${counts.join(", ")} FROM ` +
       `(SELECT ${isBlankRow(columns.length)} AS blank, ` +
-      `(contains(${end}, '\n') OR contains(${end}, '\r')) AS broken, ${kinds.join(", ")} ` +
+      `(${wide} OR (${cellName(columns.length - 1)} IS NULL AND (${anyHas(delimiter)}))) AS wide, ` +
+      `${kinds.join(", ")} ` +
       `FROM (${textRows(table)}))`,
-    params: [],
-  };
-}
-
-/**
- * What the lines of a file say about its quotes, once one of them seems to be
- * left open: where, whether the file ends in a closed one after all, and
- * whether it could do without. It could when no cell is in quotes, and every
- * line has as many cells as the next with the quotes taken for what they say.
- */
-export function readQuotes(fileName: string, { names, delimiter, skip }: TextLayout): Query {
-  const separator = `\\x{${delimiter.codePointAt(0)!.toString(16)}}`;
-  const width = `strlen(line) - strlen(replace(line, ${literal(delimiter)}, '')) + 1`;
-  const cell = (rest: string) => literal(`(^|${separator}) *"([^"]|"")*${rest}`);
-  return {
-    sql:
-      `SELECT max(n) FILTER (regexp_matches(line, ${cell("$")})) AS open, ` +
-      `last(ends_with(rtrim(line), '"')) AS closed, ` +
-      `count(*) FILTER (regexp_matches(line, ${cell(`" *(${separator}|$)`)}) ` +
-      `OR ${width} <> ${names.length}) AS needed ` +
-      `FROM (SELECT line, ${skip} + row_number() OVER () AS n FROM ${linesOf(fileName, skip)}) ` +
-      `WHERE line <> ''`,
     params: [],
   };
 }

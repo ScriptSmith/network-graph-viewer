@@ -12,8 +12,7 @@ import { tableFrom, uniqueName } from "./xml";
  * As in the GEXF and GraphML readers, the labels become the node ids when every
  * node has a distinct one, and otherwise the numbers stay and the labels are a
  * column, which here the display name is pointed at. The numbers are kept in
- * that first case too, since other files about the same network may use them,
- * but as a column left out of the details a node shows on hover.
+ * that first case too, since other files about the same network may use them.
  */
 
 /** Where the file's own numbering goes once the labels have replaced it. */
@@ -114,7 +113,6 @@ export function documentFrom(
     return row;
   });
 
-  const shown = [...(labelColumn === null ? [] : [labelColumn]), ...nodeColumnFor.values()];
   const nodeColumns: Column[] = [
     { name: DEFAULT_NODE_ID_COLUMN, type: "text" },
     ...(labelColumn === null ? [] : [{ name: labelColumn, type: "text" as const }]),
@@ -133,12 +131,7 @@ export function documentFrom(
     nodes: tableFrom("Nodes", nodeColumns, nodeRows),
     edges: tableFrom("Edges", edgeColumns, edgeRows),
     nodeIdColumn: DEFAULT_NODE_ID_COLUMN,
-    mapping: {
-      source: "Source",
-      target: "Target",
-      attrs,
-      ...(numberColumn === null ? {} : { nodeAttrs: shown }),
-    },
+    mapping: { source: "Source", target: "Target", attrs },
     nodesDeclared: true,
   };
 

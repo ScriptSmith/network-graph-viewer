@@ -87,7 +87,8 @@ test("names become the ids, and the numbers stay in a column of their own", () =
   ]);
   expect(doc.edges.rows[1]).toEqual({ Source: "Valjean", Target: "Myriel", value: 5 });
   expect(doc.edges.columns.find((c) => c.name === "value")?.type).toBe("number");
-  expect(doc.mapping).toMatchObject({ attrs: ["value"], nodeAttrs: [] });
+  // Nothing is picked for the tooltips, so a column computed later shows in them.
+  expect(doc.mapping).toEqual({ source: "Source", target: "Target", attrs: ["value"] });
   expect(style).toEqual({ arrows: false });
   expect(buildBaseGraph(doc).links).toHaveLength(2);
 });

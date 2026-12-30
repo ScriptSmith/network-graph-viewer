@@ -335,7 +335,11 @@ function matchRows(before: readonly Row[], after: readonly Row[]): RowMatch {
  * Nodes renamed by the edit, merges among them. An id that some row still has
  * was not renamed: only the row that lost it was edited.
  */
-function renamedNodes(before: GraphDoc, after: GraphDoc, match: RowMatch): Map<string, string> {
+export function renamedNodes(
+  before: GraphDoc,
+  after: GraphDoc,
+  match = matchRows(before.nodes.rows, after.nodes.rows),
+): Map<string, string> {
   const renames = new Map<string, string>();
   const idBefore = (i: number) => cellToId(before.nodes.rows[i][before.nodeIdColumn]);
   const idAfter = (i: number) =>

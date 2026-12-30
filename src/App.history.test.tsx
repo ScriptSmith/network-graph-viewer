@@ -266,6 +266,52 @@ test("undoing a deleted column brings back what named it, and no more", async ()
   expect(filtered()).toEqual(["Club", "Kind", "Person"]);
 });
 
+test("a filter around a node follows it to its new name, and back", async () => {
+  await open();
+  const around = (...centers: string[]): FilterStep => ({
+    id: centers.join(),
+    enabled: true,
+    kind: "ego",
+    centers,
+    depth: 1,
+    direction: "any",
+  });
+  const centres = () =>
+    sidebar().chain.flatMap((step) => (step.kind === "ego" ? step.centers : []));
+  const rename = (from: string, to: string) => {
+    const at = sidebar().doc?.nodes.rows.findIndex((row) => row.Id === from) as number;
+    return go(() => table().onEditCell("nodes", at, "Id", to));
+  };
+  await filter(around("ana"));
+  expect(links()).toBe(1);
+
+  await rename("ana", "anna");
+  expect(centres()).toEqual(["anna"]);
+  expect(links()).toBe(1);
+  await undo();
+  expect(centres()).toEqual(["ana"]);
+  await redo();
+  expect(centres()).toEqual(["anna"]);
+
+  // Chosen since the rename, and still about the same node without it.
+  await filter(around("anna", "chess"));
+  await undo();
+  expect(centres()).toEqual(["ana", "chess"]);
+
+  // Merged, and apart again.
+  await filter(around("ana", "ben"));
+  await rename("ana", "ben");
+  expect(centres()).toEqual(["ben"]);
+  await undo();
+  expect(centres()).toEqual(["ana", "ben"]);
+
+  // An update brings other rows, whose places say nothing about names.
+  await update(["zoe,chess,1,a", ...CLUBS]);
+  expect(centres()).toEqual(["ana", "ben"]);
+  await undo();
+  expect(centres()).toEqual(["ana", "ben"]);
+});
+
 test("undoing a projection brings back the filters and the edge width", async () => {
   await open();
   await go(() => sidebar().onStyleChange({ edgeWidth: "column:Weight" }));

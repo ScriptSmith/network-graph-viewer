@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
 import { DEFAULT_STYLE, type GraphDoc, type GraphStyle } from "../types";
-import { addColumn, deleteColumn, renameColumn } from "./bulk";
+import { addColumn, deleteColumn, renameColumn, replaceInColumn } from "./bulk";
 import { applyComputedColumns, buildDoc, columnNames } from "./doc";
+import type { FilterStep } from "./filter";
 import { DEFAULT_METRIC_OPTIONS, type ComputedRecipe } from "./metrics";
-import { carrySetup, EMPTY_SETUP, followColumns, type Setup } from "./setup";
+import { carrySetup, EMPTY_SETUP, followColumns, followNodes, type Setup } from "./setup";
 
 const doc = (): GraphDoc => {
   const text = (name: string) => ({ name, type: "text" as const });
@@ -54,6 +55,24 @@ test("a rename is followed by runs and layouts, in the table it was made in", ()
   const gone = followColumns(mine, before, deleteColumn(before, "nodes", "Lat"));
   expect(gone.paramsByLayout.geo).toEqual({ latColumn: "", lonColumn: "Weight" });
   expect(gone.computedRuns).toEqual(mine.computedRuns);
+});
+
+test("a filter around two nodes that swap their names still has the one it had", () => {
+  const before = doc();
+  const after = replaceInColumn(before, "nodes", "Id", null, (id) => (id === "A" ? "B" : "A"));
+  const around = (center: string): FilterStep => ({
+    id: "1",
+    enabled: true,
+    kind: "ego",
+    centers: [center],
+    depth: 1,
+    direction: "any",
+  });
+  const mine = setup({ chain: [around("A")] });
+  expect(followNodes(mine, before, after, "on").chain).toEqual([around("B")]);
+  expect(followNodes(setup({ chain: [around("B")] }), before, after, "back").chain).toEqual(
+    mine.chain,
+  );
 });
 
 test("a run follows its columns by the names they were given", () => {

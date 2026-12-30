@@ -1,7 +1,14 @@
 import { useCallback, useState } from "react";
 import type { Dataset, GraphDoc, Table } from "./types";
 import { EMPTY_OVERLAY, recordEdit, type EditsOverlay } from "./lib/overlay";
-import { carrySetup, EMPTY_SETUP, followColumns, type ColumnRename, type Setup } from "./lib/setup";
+import {
+  carrySetup,
+  EMPTY_SETUP,
+  followColumns,
+  followNodes,
+  type ColumnRename,
+  type Setup,
+} from "./lib/setup";
 
 /**
  * Undo history over the working document. Every change to the document goes
@@ -54,6 +61,8 @@ interface Entry {
   setup: { left: Setup; reached: Setup };
   /** The column that gets another name on the way back here, if one does. */
   renames?: ColumnRename;
+  /** Whether other rows took the place of these, rather than these edited. */
+  replaced: boolean;
   /** Row objects this entry keeps alive that its successor does not share. */
   weight: number;
 }
@@ -114,8 +123,7 @@ type Loaded = State & { present: GraphDoc };
 function leave(
   s: Loaded,
   next: { doc: GraphDoc; setup: Setup },
-  label: string,
-  renamed?: ColumnRename,
+  { label, replaced, renamed }: { label: string; replaced: boolean; renamed?: ColumnRename },
 ): Entry {
   return {
     doc: s.present,
@@ -123,14 +131,17 @@ function leave(
     label,
     setup: { left: s.setup, reached: next.setup },
     renames: renamed && { ...renamed, from: renamed.to, to: renamed.from },
+    replaced,
     weight:
       entryWeight(s.present, next.doc) + fileWeight(s.setup.dataset, next.setup.dataset, s.present),
   };
 }
 
 /** The setup to have after going back to an entry, or on to one undone. */
-function setupAt(s: Loaded, { doc, setup, renames }: Entry): Setup {
-  return followColumns(carrySetup(s.setup, setup.reached, setup.left), s.present, doc, renames);
+function setupAt(s: Loaded, { doc, setup, renames, replaced }: Entry, way: "on" | "back"): Setup {
+  const [before, after] = way === "on" ? [s.present, doc] : [doc, s.present];
+  const now = replaced ? s.setup : followNodes(s.setup, before, after, way);
+  return followColumns(carrySetup(now, setup.reached, setup.left), s.present, doc, renames);
 }
 
 const isLoaded = (s: State): s is Loaded => s.present !== null;
@@ -188,9 +199,14 @@ export function useDocHistory(): DocHistory {
         const asked = options.setup?.(s.setup) ?? s.setup;
         // Edits that changed nothing leave no step to take back.
         if (next === s.present) return asked === s.setup ? s : { ...s, setup: asked };
-        const setup = followColumns(asked, s.present, next, options.renamed);
+        // New rows under the old edits are not the old rows with new names.
+        const replaced = options.overlay !== undefined;
+        const named = replaced ? asked : followNodes(asked, s.present, next, "on");
+        const { renamed } = options;
+        const setup = followColumns(named, s.present, next, renamed);
+        const left = leave(s, { doc: next, setup }, { label, replaced, renamed });
         return {
-          past: trimPast([...s.past, leave(s, { doc: next, setup }, label, options.renamed)]),
+          past: trimPast([...s.past, left]),
           present: next,
           overlay: options.overlay ?? recordEdit(s.overlay, s.present, next),
           setup,
@@ -218,14 +234,14 @@ export function useDocHistory(): DocHistory {
     setState((s) => {
       const previous = s.past[s.past.length - 1];
       if (!previous || !isLoaded(s)) return s;
-      const { doc, overlay, label, renames } = previous;
-      const setup = setupAt(s, previous);
+      const { doc, overlay, label, replaced, renames: renamed } = previous;
+      const setup = setupAt(s, previous, "back");
       return {
         past: s.past.slice(0, -1),
         present: doc,
         overlay,
         setup,
-        future: [leave(s, { doc, setup }, label, renames), ...s.future],
+        future: [leave(s, { doc, setup }, { label, replaced, renamed }), ...s.future],
       };
     });
   }, []);
@@ -234,10 +250,10 @@ export function useDocHistory(): DocHistory {
     setState((s) => {
       const [next, ...rest] = s.future;
       if (!next || !isLoaded(s)) return s;
-      const { doc, overlay, label, renames } = next;
-      const setup = setupAt(s, next);
+      const { doc, overlay, label, replaced, renames: renamed } = next;
+      const setup = setupAt(s, next, "on");
       return {
-        past: trimPast([...s.past, leave(s, { doc, setup }, label, renames)]),
+        past: trimPast([...s.past, leave(s, { doc, setup }, { label, replaced, renamed })]),
         present: doc,
         overlay,
         setup,

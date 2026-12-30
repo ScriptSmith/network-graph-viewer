@@ -1,10 +1,12 @@
 import type { Dataset, GraphDoc, GraphStyle } from "../types";
 import { DEFAULT_STYLE } from "../types";
 import { columnNames, computedColumnName, findColumn, hasColumn, retargetStyle } from "./doc";
+import { cellToId } from "./cells";
 import { tableOf, type EditTarget } from "./edit";
 import { retargetChain, type FilterStep } from "./filter";
 import { LAYOUTS, type LayoutId, type LayoutParams } from "./layouts";
 import { columnsWritten, type ComputedRecipe } from "./metrics";
+import { renamedNodes } from "./overlay";
 import type { EdgeSelection } from "./source/types";
 
 /**
@@ -131,6 +133,42 @@ export function followColumns(
     }
   }
   return next;
+}
+
+/* ---- Following the nodes ---- */
+
+/**
+ * The setup once the nodes that an edit renamed or merged go by their new
+ * names, or on the way back by the ones they had. A filter names the nodes it
+ * is drawn around.
+ */
+export function followNodes(
+  setup: Setup,
+  before: GraphDoc,
+  after: GraphDoc,
+  way: "on" | "back",
+): Setup {
+  const names = (step: FilterStep) => (step.kind === "ego" ? step.centers : []);
+  if (before.nodes.rows === after.nodes.rows || !setup.chain.some((s) => names(s).length > 0)) {
+    return setup;
+  }
+  let renames = renamedNodes(before, after);
+  if (way === "back" && renames.size > 0) {
+    // One that others were merged into had its name all along.
+    const had = new Set(before.nodes.rows.map((row) => cellToId(row[before.nodeIdColumn])));
+    const back = new Map<string, string>();
+    for (const [from, to] of renames) {
+      if (!back.has(to) && (renames.has(to) || !had.has(to))) back.set(to, from);
+    }
+    renames = back;
+  }
+  if (!setup.chain.some((step) => names(step).some((id) => renames.has(id)))) return setup;
+  const chain = setup.chain.map((step) =>
+    step.kind === "ego"
+      ? { ...step, centers: [...new Set(step.centers.map((id) => renames.get(id) ?? id))] }
+      : step,
+  );
+  return { ...setup, chain };
 }
 
 /* ---- Going back and forth ---- */

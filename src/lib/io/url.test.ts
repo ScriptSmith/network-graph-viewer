@@ -68,8 +68,24 @@ test("a round trip through a link finds its way back to the source", async () =>
   expect(await decodePayload(source?.kind === "data" ? source.payload : "")).toContain("Alex");
 });
 
-test("a gist link names the gist and nothing else", () => {
-  expect(gistLink("deadbeef", `${HOME}#data=zabc`)).toBe(`${HOME}?gist=deadbeef`);
+test("a new link replaces whatever graph the address held, wherever it was", () => {
+  const crowded = `${HOME}?gist=old&data=zold#gist=old&data=zold`;
+  expect(gistLink("deadbeef", crowded)).toBe(`${HOME}?gist=deadbeef`);
+  expect(dataLink("zabc", crowded)).toBe(`${HOME}#data=zabc`);
+});
+
+test("a new link keeps the rest of the address, or a reload would lose the kiosk", () => {
+  expect(gistLink("deadbeef", `${HOME}?kiosk=display&gist=old&theme=dark`)).toBe(
+    `${HOME}?kiosk=display&theme=dark&gist=deadbeef`,
+  );
+  expect(dataLink("zabc", `${HOME}?kiosk=display&gist=old`)).toBe(
+    `${HOME}?kiosk=display#data=zabc`,
+  );
+  // The mode may sit in the fragment too, beside the graph.
+  expect(gistLink("deadbeef", `${HOME}#kiosk=panels&data=zold`)).toBe(
+    `${HOME}?gist=deadbeef#kiosk=panels`,
+  );
+  expect(dataLink("zabc", `${HOME}#kiosk=panels&data=zold`)).toBe(`${HOME}#kiosk=panels&data=zabc`);
 });
 
 test("dropping the source leaves the rest of the address alone", () => {

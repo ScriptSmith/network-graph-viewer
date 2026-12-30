@@ -207,7 +207,7 @@ export function DataTable({
     () =>
       table.columns.map((column) => ({
         id: column.name,
-        accessorFn: (row: Row) => row[column.name],
+        accessorFn: (row: Row) => row[column.name] ?? null,
         header: column.name,
         enableGrouping: true,
         sortingFn: column.type === "number" ? "basic" : "alphanumeric",

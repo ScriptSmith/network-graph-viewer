@@ -315,7 +315,11 @@ function matchRows(before: readonly Row[], after: readonly Row[]): RowMatch {
     }
     into[i] = j;
     if (from[j] === -1) from[j] = i;
-    else merged.set(j, [...(merged.get(j) ?? [from[j]]), i]);
+    else {
+      const group = merged.get(j);
+      if (group === undefined) merged.set(j, [from[j], i]);
+      else group.push(i);
+    }
   }
   return { into, from, merged };
 }

@@ -663,6 +663,18 @@ test("many edits, renames and deletions replay on a large table", () => {
   expect(merged.doc.edges.rows[0]).toMatchObject({ Source: "n-a1", Target: "n-b1", Weight: "-1" });
 });
 
+test("tens of thousands of nodes merged into one are recorded in good time", () => {
+  const size = 60_000;
+  const file = docOf(
+    Array.from({ length: size }, (_, i): [string, string] => [`n-${i}`, `n-${(i * 7) % size}`]),
+  );
+  const { doc, overlay } = work(file).then((d) =>
+    replaceInColumn(d, "nodes", "Id", null, (id) => id.slice(0, 1)),
+  );
+  expect(doc.nodes.rows).toHaveLength(1);
+  expect(overlay.idRenames).toHaveLength(size);
+});
+
 /** The overlay after a save, and after whatever else a workspace has been through. */
 const reopen = (overlay: EditsOverlay, doc: GraphDoc) => {
   const json = validOverlay(JSON.parse(JSON.stringify(overlayToJson(overlay, doc))));

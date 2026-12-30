@@ -275,7 +275,7 @@ function withoutComments(text: string): { body: string; named: boolean } {
   };
   const data = cellsIn(rest.split(/[\r\n]/, 1)[0]);
   const hasHeader =
-    data.every(couldBeName) &&
+    data.every((name) => name === "" || couldBeName(name)) &&
     data.some((name) => SOURCE_HINTS.test(name)) &&
     data.some((name) => TARGET_HINTS.test(name));
   if (hasHeader || data.length < 2) return { body: rest, named: false };
@@ -373,20 +373,26 @@ export async function parsePastedText(text: string, name = "Pasted data"): Promi
 
   // Copied ranges often lack a header row. Real headers are distinct
   // non-empty names, so anything else means the first row is data and
-  // column names get synthesized instead of swallowing an edge. A list
+  // column names get synthesized instead of swallowing an edge. One name may be
+  // missing: pandas and R leave out the first, over their row numbers, and
+  // anywhere else the rest have to say that they are a header. A list
   // separated by spaces hardly ever has them, so there they have to show it: by
   // their own wording, or by a number or a date underneath.
   const first = grid[0] ?? [];
+  const isMissing = (name: CellValue): boolean => name === null || String(name).trim() === "";
+  const missing = first.filter(isMissing).length;
+  const mayLackOne = first.length > 2 && (isMissing(first[0]) || first.some(isEndName));
   const hasHeader =
     first.length > 0 &&
-    first.every(couldBeName) &&
+    missing <= (mayLackOne ? 1 : 0) &&
+    first.every((name) => isMissing(name) || couldBeName(name)) &&
     new Set(first).size === first.length &&
     (spaced === null || named || first.some(isEndName) || !(grid[1] ?? []).every(couldBeName));
 
   const width = grid.reduce((w, r) => Math.max(w, r.length), 0);
   const names = Array.from({ length: width }, (_, i) => {
-    const header = hasHeader ? first[i] : null;
-    return typeof header === "string" ? header.trim() : `Column ${utils.encode_col(i)}`;
+    const header = hasHeader ? String(first[i] ?? "").trim() : "";
+    return header === "" ? `Column ${utils.encode_col(i)}` : header;
   });
 
   const rows: Row[] = [];

@@ -198,6 +198,23 @@ describe("delimited text", () => {
     ]);
   });
 
+  test.each([
+    // DataFrame.to_csv and R's write.csv leave the name of the row numbers out.
+    [",source,target\n0,a,b\n1,b,c\n", ["Column A", "source", "target"]],
+    ['"","person","friend"\n"1","a","b"\n"2","b","c"\n', ["Column A", "person", "friend"]],
+    ["source,,target\na,x,b\nb,y,c\n", ["source", "Column B", "target"]],
+  ])("a header with one name missing is still a header: %j", async (text, names) => {
+    const { doc, rows } = await open(text);
+    expect(doc.edges.columns.map((c) => c.name)).toEqual(names);
+    expect(rows).toHaveLength(2);
+  });
+
+  test("a row of names with a hole in it is still a row", async () => {
+    expect((await open("ann\t\tbob\nbob\tclose\tcat", "Pasted data")).rows).toHaveLength(2);
+    expect((await open("\tbob\nbob\tcat\ncat\tann", "Pasted data")).rows).toHaveLength(3);
+    expect((await open("\t\tbob\nbob\tclose\tcat", "Pasted data")).rows).toHaveLength(2);
+  });
+
   test("names with digits in them are still a header", async () => {
     const { doc } = await open("Person 1\tPerson 2\tMay visits\nann\tbob\t3", "Pasted data");
     expect(doc.edges.columns.map((c) => c.name)).toEqual(["Person 1", "Person 2", "May visits"]);

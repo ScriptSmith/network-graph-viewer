@@ -132,12 +132,13 @@ export function columnRange(view: string, column: string): Query {
   };
 }
 
-/** How many cells in a column read as numbers, the way `numericValues` counts. */
+/** How many cells read as numbers, the way `numericValues` counts, and how many are whole. */
 export function countNumeric(view: string, column: string): Query {
+  const value = amountOf(ident(column));
   return {
     sql:
-      `SELECT count(*) AS n FROM ${ident(view)} ` +
-      `WHERE (${amountOf(ident(column))}) IS NOT NULL`,
+      `SELECT count(*) AS n, count(*) FILTER ((${value}) = floor(${value})) AS whole ` +
+      `FROM ${ident(view)} WHERE (${value}) IS NOT NULL`,
     params: [],
   };
 }

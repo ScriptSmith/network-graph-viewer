@@ -143,6 +143,8 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
         if (type !== "number") continue;
         const range = await source.range(tables[0].name, column);
         expect([column, range]).toEqual([column, await reference.range(table.name, column)]);
+        const bins = await source.bins(tables[0].name, column, 24);
+        expect([column, bins]).toEqual([column, await reference.bins(table.name, column, 24)]);
       }
 
       // The last row is where a file differs from what its opening promised.

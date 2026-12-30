@@ -394,31 +394,29 @@ export function duckdbSource(
       return { min: lo, max: hi };
     },
 
-    async bins(table, column, count): Promise<Bins | null> {
+    async bins(table, column, most): Promise<Bins | null> {
       const extent = await this.range(table, column);
       if (extent === null) return null;
-      if (extent.min === extent.max) {
-        // Numeric cells only, the way `computeBins` over `numericValues`
-        // counts: a null or a stray word is not in any bucket.
-        const n = numberOf(await scalar(Sql.countNumeric(view, column), "n"));
-        return { counts: [n], min: extent.min, max: extent.max, step: 1 };
-      }
-      const rows = await ask(Sql.binCounts(view, column, extent.min, extent.max, count));
+      const { min, max } = extent;
+      // Numeric cells only, the way `computeBins` over `numericValues` counts:
+      // a null or a stray word is not in any bucket.
+      const [row] = await ask(Sql.countNumeric(view, column));
+      const n = numberOf(row.n);
+      if (min === max) return { counts: [n], min, max, step: 1 };
+
+      // As many buckets as `computeBins` makes, and the step it would choose:
+      // whole numbers never get more than there are values to fill.
+      const integers = numberOf(row.whole) === n;
+      const span = max - min;
+      const count = integers ? Math.min(most, span + 1) : most;
+      const rows = await ask(Sql.binCounts(view, column, min, max, count));
       const counts = new Array<number>(count).fill(0);
       for (const row of rows) {
         const at = numberOf(row.bin);
         if (at >= 0 && at < count) counts[at] = numberOf(row.n);
       }
-      // The step the brackets move by is the one `computeBins` would have
-      // chosen, worked out from the extent rather than from every value.
-      const span = extent.max - extent.min;
-      const integers = Number.isInteger(extent.min) && Number.isInteger(extent.max);
-      return {
-        counts,
-        min: extent.min,
-        max: extent.max,
-        step: integers && span >= 1 ? Math.max(1, Math.round(span / 100)) : span / 100,
-      };
+      const step = integers && span >= 1 ? Math.max(1, Math.round(span / 100)) : span / 100;
+      return { counts, min, max, step };
     },
 
     async nodeCount(ends): Promise<NodeCount> {

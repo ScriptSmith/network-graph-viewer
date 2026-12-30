@@ -1,13 +1,17 @@
 /**
  * @vitest-environment jsdom
  *
- * The app served as a page: what its address opens and what is left in the
- * address afterwards. `embed.test.tsx` has the other way of mounting it.
+ * The app served as a page: what its address opens, what is left in the address
+ * afterwards, and what the page around a kiosk hears. `embed.test.tsx` has the
+ * other way of mounting it.
  */
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import fixture from "../python/tests/fixtures/workspace.json";
 import App from "./App";
+import type { AppMessage } from "./lib/hostBridge";
+import { encodePayload } from "./lib/io";
 import { readKiosk } from "./lib/kiosk";
 
 // The same stand-ins `embed.test.tsx` needs to get the canvas past its mount.
@@ -53,6 +57,27 @@ async function openAt(address: string) {
   mounted = createRoot(el);
   await act(async () => mounted?.render(<App />));
   return el;
+}
+
+/** A page around the kiosk: what it was sent, and a way to send something. */
+function hostPage() {
+  const sent: AppMessage[] = [];
+  const parent = { postMessage: (message: AppMessage) => sent.push(message) };
+  vi.stubGlobal("parent", parent);
+  return {
+    errors: () => sent.flatMap((m) => (m.type === "error" ? [m.message] : [])),
+    loads: () => sent.filter((m) => m.type === "loaded").length,
+    /** Several at once arrive as they would from a host that does not wait. */
+    async post(...commands: Record<string, unknown>[]) {
+      await act(async () => {
+        for (const command of commands) {
+          const event = new MessageEvent("message", { data: { ngv: 1, ...command } });
+          Object.defineProperty(event, "source", { value: parent });
+          window.dispatchEvent(event);
+        }
+      });
+    },
+  };
 }
 
 /** GitHub's answer for a gist holding one small edge list. */
@@ -106,4 +131,98 @@ test("an error page in place of a long gist file is an error, not a graph", asyn
   await vi.waitFor(() => expect(el.querySelector(".toast.error")).not.toBeNull());
   expect(el.querySelector(".toast.error")?.textContent).toContain("429");
   expect(el.textContent).not.toContain("Too many");
+});
+
+test("a link that cannot be opened is reported to the host, each time it is sent", async () => {
+  const host = hostPage();
+  const el = await openAt("/?kiosk=app");
+  await host.post({ type: "link", payload: "what is this" });
+  await vi.waitFor(() => expect(host.errors()).toHaveLength(1));
+  expect(host.errors()[0]).toMatch(/does not carry a graph/);
+  // The same words the reader is shown.
+  expect(el.querySelector(".toast.error")?.textContent).toContain(host.errors()[0]);
+
+  await host.post({ type: "link", payload: "what is this" });
+  await vi.waitFor(() => expect(host.errors()).toHaveLength(2));
+
+  // Unpacks, and is not a graph.
+  await host.post({
+    type: "link",
+    payload: await encodePayload('{"format":"network-graph-viewer"'),
+  });
+  await vi.waitFor(() => expect(host.errors()).toHaveLength(3));
+});
+
+test("a graph the kiosk's own address cannot open is reported too", async () => {
+  const host = hostPage();
+  await openAt("/?kiosk=display#data=broken");
+  await vi.waitFor(() => expect(host.errors()).toHaveLength(1));
+
+  vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
+  await act(async () => mounted?.unmount());
+  await openAt(`/?kiosk=display&gist=${GIST}`);
+  await vi.waitFor(() => expect(host.errors()).toHaveLength(2));
+  expect(host.errors()[1]).toMatch(/No gist found/);
+});
+
+test("a workspace that will not go into JSON is an error message, not a crash", async () => {
+  const host = hostPage();
+  await openAt("/?kiosk=display");
+  const thrown = vi.fn((e: ErrorEvent) => e.preventDefault());
+  window.addEventListener("error", thrown);
+  try {
+    await host.post({ type: "load", workspace: { ...fixture, version: 1n } });
+    const cycle: Record<string, unknown> = { ...fixture };
+    cycle.self = cycle;
+    await host.post({ type: "load", workspace: cycle });
+  } finally {
+    window.removeEventListener("error", thrown);
+  }
+  expect(thrown).not.toHaveBeenCalled();
+  expect(host.errors()).toHaveLength(2);
+  expect(host.errors()[0]).toMatch(/JSON.*BigInt/);
+});
+
+test("every command that comes to nothing says so once, and one that works says nothing", async () => {
+  const host = hostPage();
+  await openAt("/?kiosk=display");
+  await host.post({ type: "load", workspace: fixture });
+  await host.post({ type: "select", id: "ana" });
+  await host.post({ type: "select", id: null });
+  await host.post({ type: "layout", id: "circle" });
+  await host.post({ type: "theme", theme: "light" });
+  await host.post({ type: "link", payload: await encodePayload("Source,Target\nx,y") });
+  await vi.waitFor(() => expect(host.loads()).toBe(2));
+  expect(host.errors()).toEqual([]);
+
+  for (const command of [
+    { type: "load", workspace: "{}" },
+    { type: "load", workspace: 5 },
+    { type: "link", payload: "nonsense" },
+    { type: "sample", id: "nope" },
+    { type: "select", id: "nobody" },
+    { type: "select", id: "nobody" },
+    { type: "layout", id: "geo" },
+    { type: "theme", theme: "pink" },
+  ]) {
+    const before = host.errors().length;
+    await host.post(command);
+    await vi.waitFor(() => expect(host.errors()).toHaveLength(before + 1));
+  }
+});
+
+test("a node may be selected straight behind the graph it is in", async () => {
+  const host = hostPage();
+  await openAt("/?kiosk=display");
+  await host.post({ type: "load", workspace: fixture }, { type: "select", id: "ana" });
+  expect(host.errors()).toEqual([]);
+  await host.post({ type: "sample", id: "supervision" }, { type: "select", id: "ana" });
+  expect(host.errors()).toHaveLength(1);
+});
+
+test("a message that is not a command is left alone", async () => {
+  const host = hostPage();
+  await openAt("/?kiosk=display");
+  await host.post({ type: "error", message: "an echo" }, { type: "format-disk" }, { ngv: 2 });
+  expect(host.errors()).toEqual([]);
 });

@@ -135,7 +135,7 @@ import { Legend } from "./components/Legend";
 import { ViewMenu } from "./components/ViewMenu";
 import iconUrl from "../docs/icon.svg";
 import { kioskAllows, readKiosk } from "./lib/kiosk";
-import { parseHostCommand, sendToHost } from "./lib/hostBridge";
+import { parseHostCommand, sendToHost, type HostCommand } from "./lib/hostBridge";
 
 const AMBIENT_TABLE = SAMPLE_DATASET.tables[0];
 const AMBIENT_DOC = buildDoc(SAMPLE_DATASET.fileName, AMBIENT_TABLE);
@@ -1486,6 +1486,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     [adoptDataset, forgetUrlSource],
   );
 
+  /** A graph that would not open, told to the page around a kiosk as well as the reader. */
+  const reportUnopened = useCallback(
+    (message: string) => {
+      setError(message);
+      if (kiosk) sendToHost({ type: "error", message });
+    },
+    [kiosk],
+  );
+
   /**
    * Load a gist by id or URL. Multi-file gists pick the first file that looks
    * like a graph, unless the URL's #file- fragment named one.
@@ -1494,7 +1503,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     async (reference: string) => {
       const id = extractGistId(reference);
       if (id === null) {
-        setError("That does not look like a gist URL or id.");
+        reportUnopened("That does not look like a gist URL or id.");
         return;
       }
       setError(null);
@@ -1519,10 +1528,10 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setGistId(id);
         rewriteUrl(gistLink(id));
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not load that gist.");
+        reportUnopened(e instanceof Error ? e.message : "Could not load that gist.");
       }
     },
-    [adoptDataset, adoptImported, rewriteUrl],
+    [adoptDataset, adoptImported, rewriteUrl, reportUnopened],
   );
 
   /**
@@ -1544,10 +1553,10 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         if (imported.dataset) adoptDataset(imported.dataset);
         else adoptImported(imported);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not read the graph in that link.");
+        reportUnopened(e instanceof Error ? e.message : "Could not read the graph in that link.");
       }
     },
-    [adoptDataset, adoptImported, handleGist],
+    [adoptDataset, adoptImported, handleGist, reportUnopened],
   );
 
   // A link with a graph in it opens straight into that graph. Embedded, the
@@ -1612,13 +1621,20 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    */
   const bridgeRef = useRef({ adoptImported, handleUrlSource, handleSample, handleSelectNode });
   bridgeRef.current = { adoptImported, handleUrlSource, handleSample, handleSelectNode };
+  const askedForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!kiosk) return;
     const fail = (e: unknown, fallback: string) =>
       sendToHost({ type: "error", message: e instanceof Error ? e.message : fallback });
     const onMessage = (e: MessageEvent) => {
       if (e.source === null || e.source !== window.parent) return;
-      const command = parseHostCommand(e.data);
+      let command: HostCommand | null;
+      try {
+        command = parseHostCommand(e.data);
+      } catch (err) {
+        fail(err, "That message could not be read.");
+        return;
+      }
       if (!command) return;
       const bridge = bridgeRef.current;
       switch (command.type) {
@@ -1636,9 +1652,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           }
           break;
         case "link":
-          void bridge
-            .handleUrlSource({ kind: "data", payload: command.payload })
-            .catch((err) => fail(err, "That link could not be read."));
+          // Says for itself when the link will not open.
+          void bridge.handleUrlSource({ kind: "data", payload: command.payload });
           break;
         case "sample": {
           const network = SAMPLES.find((n) => n.id === command.id);
@@ -1647,6 +1662,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           break;
         }
         case "select":
+          askedForRef.current = command.id;
           bridge.handleSelectNode(command.id);
           if (command.id !== null && command.center) canvasRef.current?.center(command.id);
           break;
@@ -1721,6 +1737,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       });
     } else sendToHost({ type: "select", id: null, label: "", degree: 0, neighbors: [] });
   }, [kiosk, picked]);
+
+  // Whether the graph has the node a host asked for is known only here: a
+  // `select` right behind a `load` arrives before that graph has rendered.
+  useEffect(() => {
+    const id = askedForRef.current;
+    if (id === null || id !== selectedId) return;
+    askedForRef.current = null;
+    if (!picked) sendToHost({ type: "error", message: `No node called ${id} in this graph.` });
+  }, [selection, selectedId, picked]);
 
   const handleClear = useCallback(() => {
     forgetUrlSource();

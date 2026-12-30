@@ -146,7 +146,7 @@ A host page drives a kiosk with `postMessage` to the window the app runs in, as 
 | `select` with `id` (or null), `center`                            | Select a node and centre it         |
 | `fit`, `reheat`, `layout` with `id`, `theme` with `theme`, `ping` | View controls                       |
 
-The app sends `ready` (with the sample ids), `loaded` (node and edge counts), `select` (id, label, degree and neighbours; id is null when cleared), `activity` (a pointer is down or moving, at most four a second, since the host cannot see events inside this window) and `error`. The protocol is in `src/lib/hostBridge.ts`.
+The app sends `ready` (with the sample ids), `loaded` (node and edge counts), `select` (id, label, degree and neighbours; id is null when cleared), `activity` (a pointer is down or moving, at most four a second, since the host cannot see events inside this window) and `error` (with a `message`). An `error` is sent once for each `load`, `link`, `sample`, `select`, `layout` or `theme` that cannot be carried out, and when the graph in the kiosk's own address will not open. A message that is not one of the commands above is ignored. The protocol is in `src/lib/hostBridge.ts`.
 
 ## In a Jupyter notebook
 

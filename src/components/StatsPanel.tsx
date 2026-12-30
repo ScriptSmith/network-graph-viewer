@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import type { BaseGraph, Graph, GraphDoc, GraphSelection, GraphStyle, Row } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
-import { cellKey, edgeKey } from "../lib/cells";
+import { edgeKey } from "../lib/cells";
 import { componentCount } from "../lib/graph";
 import type { EgoWhere } from "../lib/filter";
 import { groupable as isGroupable } from "../lib/stats";
 import { CENTRALITY_NAMES, graphMetrics, toMetricGraph, type CentralityKind } from "../lib/metrics";
 import { computeCentrality } from "../lib/metrics/runner";
 import { maxOf } from "../lib/numbers";
-import { asNumber } from "../lib/parse";
+import { pivot } from "../lib/pivot";
 import { parseColor, type Palette } from "../theme";
 import { formatMetric, formatNumber } from "../lib/format";
 import { NodeDetails } from "./NodeDetails";
@@ -124,36 +124,6 @@ const RANK_OPTION_LABELS: Record<CentralityKind, string> = {
   pagerank: "PageRank",
 };
 
-interface PivotRow {
-  key: string;
-  value: number;
-}
-
-function pivot(rows: Row[], groupBy: string, measure: string): PivotRow[] {
-  const sums = new Map<string, number>();
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    const key = cellKey(row[groupBy]);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-    if (measure !== "count") {
-      const col = measure.slice(4);
-      const v = asNumber(row[col]);
-      if (v !== null) sums.set(key, (sums.get(key) ?? 0) + v);
-    }
-  }
-  const result: PivotRow[] = [];
-  for (const [key, count] of counts) {
-    if (measure === "count") {
-      result.push({ key, value: count });
-    } else if (measure.startsWith("sum:")) {
-      result.push({ key, value: sums.get(key) ?? 0 });
-    } else {
-      result.push({ key, value: (sums.get(key) ?? 0) / count });
-    }
-  }
-  return result.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
-}
-
 export function StatsPanel({
   doc,
   rows,
@@ -231,7 +201,7 @@ export function StatsPanel({
 
   const bars = useMemo(() => pivot(rows, groupBy, measure), [rows, groupBy, measure]);
   const maxBar = maxOf(
-    bars.map((b) => b.value),
+    bars.map((b) => b.value ?? 0),
     1e-9,
   );
   const components = useMemo(() => componentCount(base), [base]);
@@ -579,13 +549,15 @@ export function StatsPanel({
               >
                 <span className="bar-head">
                   <span className="bar-name">{b.key === "" ? "(blank)" : b.key}</span>
-                  <span className="bar-value">{formatNumber(b.value)}</span>
+                  <span className="bar-value">
+                    {b.value === null ? "none" : formatNumber(b.value)}
+                  </span>
                 </span>
                 <span className="bar-track">
                   <span
                     className="bar-fill"
                     style={{
-                      width: `${Math.max(1.5, (100 * b.value) / maxBar)}%`,
+                      width: b.value === null ? 0 : `${Math.max(1.5, (100 * b.value) / maxBar)}%`,
                       background: barColor(b.key),
                     }}
                   />

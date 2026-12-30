@@ -25,17 +25,24 @@ export function withTable(doc: GraphDoc, target: EditTarget, table: Table): Grap
  * takes the first and the rest are a ghost in the Nodes tab. The survivor keeps
  * everything it had and takes only what it was missing, so a merge never
  * overwrites an attribute, it only fills a hole.
+ *
+ * Only the ids named in `given`, the ones an edit just handed out. A file can
+ * arrive with an id on two rows, and those are not this edit's to merge.
  */
-export function coalesceById(rows: Row[], idColumn: string): Row[] {
+export function coalesceById(rows: Row[], idColumn: string, given: ReadonlySet<string>): Row[] {
   const byId = new Map<string, Row>();
   const out: Row[] = [];
   let merged = false;
   for (const row of rows) {
     const id = cellToId(row[idColumn]);
-    const kept = id === null ? undefined : byId.get(id);
+    if (id === null || !given.has(id)) {
+      out.push(row);
+      continue;
+    }
+    const kept = byId.get(id);
     if (kept === undefined) {
       const copy = { ...row };
-      if (id !== null) byId.set(id, copy);
+      byId.set(id, copy);
       out.push(copy);
       continue;
     }
@@ -79,8 +86,18 @@ export function setCell(
   if (target === "nodes" && column === doc.nodeIdColumn) {
     const from = cellToId(row[doc.nodeIdColumn]);
     const to = cellToId(value);
-    if (from === null || to === null || from === to) return doc;
-    return renameNode(doc, from, to);
+    if (to === null || from === to) return doc;
+    const shared = table.rows.some(
+      (r, i) => i !== rowIndex && cellToId(r[doc.nodeIdColumn]) === from,
+    );
+    if (from !== null && !shared) return renameNode(doc, from, to);
+    // A row with no id has no edges to carry, and one that shares its id leaves
+    // them with the row that keeps it.
+    const given = table.rows.map((r, i) => (i === rowIndex ? { ...r, [doc.nodeIdColumn]: to } : r));
+    return withTable(doc, "nodes", {
+      ...table,
+      rows: coalesceById(given, doc.nodeIdColumn, new Set([to])),
+    });
   }
 
   const rows = table.rows.map((r, i) => (i === rowIndex ? { ...r, [column]: value } : r));
@@ -98,7 +115,7 @@ export function renameNode(doc: GraphDoc, from: string, to: string): GraphDoc {
   const renamed = doc.nodes.rows.map((row) =>
     cellToId(row[doc.nodeIdColumn]) === from ? { ...row, [doc.nodeIdColumn]: to } : row,
   );
-  const nodes = { ...doc.nodes, rows: coalesceById(renamed, doc.nodeIdColumn) };
+  const nodes = { ...doc.nodes, rows: coalesceById(renamed, doc.nodeIdColumn, new Set([to])) };
   const { source, target } = doc.mapping;
   const edges = {
     ...doc.edges,
@@ -158,15 +175,19 @@ export function addRow(doc: GraphDoc, target: EditTarget): GraphDoc {
   return { ...doc, edges: { ...doc.edges, rows: [...doc.edges.rows, row] } };
 }
 
+/** Remove rows. A node's edges go with the last row that carries its id. */
 export function deleteRows(doc: GraphDoc, target: EditTarget, indexes: number[]): GraphDoc {
   const gone = new Set(indexes);
   if (gone.size === 0) return doc;
   if (target === "nodes") {
+    const idOf = (row: Row) => cellToId(row[doc.nodeIdColumn]);
+    const rows = doc.nodes.rows.filter((_, i) => !gone.has(i));
+    const left = new Set(rows.map(idOf));
     const ids = doc.nodes.rows
       .filter((_, i) => gone.has(i))
-      .map((row) => cellToId(row[doc.nodeIdColumn]))
-      .filter((id): id is string => id !== null);
-    return deleteNodes(doc, ids);
+      .map(idOf)
+      .filter((id): id is string => id !== null && !left.has(id));
+    return deleteNodes(withTable(doc, "nodes", { ...doc.nodes, rows }), ids);
   }
   const rows = doc.edges.rows.filter((_, i) => !gone.has(i));
   return { ...doc, edges: { ...doc.edges, rows } };

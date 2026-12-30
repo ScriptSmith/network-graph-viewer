@@ -180,6 +180,22 @@ test("renaming ids merges the nodes and rewires every edge that named them", () 
   expect(buildBaseGraph(next).nodes).toHaveLength(3);
 });
 
+test("renaming one of two rows that share an id leaves the edges with the other", () => {
+  const twice: Table = {
+    name: "Nodes",
+    columns: [{ name: "Id", type: "text" }],
+    rows: [{ Id: "Priya" }, { Id: "Priya" }, { Id: "Alex" }],
+  };
+  const start = buildDoc("test", clone(edges), {
+    nodes: twice,
+    mapping: { source: "Source", target: "Target", attrs: [] },
+  });
+  const picked = new Set([start.nodes.rows[1]]);
+  const next = renameValues(start, "nodes", "Id", new Map([["Priya", "Pri"]]), picked);
+  expect(ids(next).slice(0, 3)).toEqual(["Priya", "Pri", "Alex"]);
+  expect(next.edges.rows).toEqual(start.edges.rows);
+});
+
 test("merging nodes is the same act by another name", () => {
   const merged = mergeNodes(doc(), ["Alex", "A. Rivera"], "Alex");
   expect(ids(merged)).toEqual(["Alex", "Priya", "Grace"]);

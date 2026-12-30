@@ -58,14 +58,23 @@ export function mapColumn(
   }
 
   const renames = new Map<string, string>();
+  const given = new Set<string>();
+  const kept = new Set<string>();
   table.rows.forEach((row, i) => {
     const from = cellToId(row[doc.nodeIdColumn]);
     const to = cellToId(rows[i][doc.nodeIdColumn]);
-    if (from !== null && to !== null && from !== to) renames.set(from, to);
+    if (from === to) {
+      if (from !== null) kept.add(from);
+      return;
+    }
+    if (to !== null) given.add(to);
+    if (from !== null && to !== null) renames.set(from, to);
   });
+  // An id that a row out of scope still carries keeps its edges.
+  for (const id of kept) renames.delete(id);
   return {
     ...doc,
-    nodes: { ...table, rows: coalesceById(rows, doc.nodeIdColumn) },
+    nodes: { ...table, rows: coalesceById(rows, doc.nodeIdColumn, given) },
     edges: renames.size === 0 ? doc.edges : remapEndpoints(doc, renames),
     nodesDeclared: true,
   };

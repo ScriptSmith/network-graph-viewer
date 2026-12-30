@@ -435,7 +435,11 @@ function renameNodes(doc: GraphDoc, renames: EditsOverlay["idRenames"]): GraphDo
     ...doc,
     nodes: {
       ...doc.nodes,
-      rows: coalesceById(rename(doc.nodes.rows, [doc.nodeIdColumn]), doc.nodeIdColumn),
+      rows: coalesceById(
+        rename(doc.nodes.rows, [doc.nodeIdColumn]),
+        doc.nodeIdColumn,
+        new Set(final.values()),
+      ),
     },
     edges: { ...doc.edges, rows: rename(doc.edges.rows, [source, target]) },
     nodesDeclared: true,

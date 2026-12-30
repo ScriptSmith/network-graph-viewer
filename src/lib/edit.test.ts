@@ -71,6 +71,76 @@ test("deleting a row from the node table removes that node and its edges", () =>
   expect(next.edges.rows).toHaveLength(0);
 });
 
+/** A node table where one id is on two rows and one row has none. */
+const namesakes = (): GraphDoc =>
+  buildDoc("test", base().edges, {
+    mapping: base().mapping,
+    nodes: {
+      name: "Nodes",
+      columns: [
+        { name: "Id", type: "text" },
+        { name: "Team", type: "text" },
+      ],
+      rows: [
+        { Id: "A", Team: "red" },
+        { Id: "B", Team: "first" },
+        { Id: "B", Team: "second" },
+        { Id: null, Team: "nobody" },
+        { Id: "C", Team: "blue" },
+        { Id: "C", Team: "green" },
+      ],
+    },
+  });
+const teams = (doc: GraphDoc) => doc.nodes.rows.map((r) => `${r.Id}:${r.Team}`);
+
+test("deleting one of two rows with the same id leaves the other, and the edges", () => {
+  const one = deleteRows(namesakes(), "nodes", [1]);
+  expect(teams(one)).toEqual(["A:red", "B:second", "null:nobody", "C:blue", "C:green"]);
+  expect(one.edges.rows).toHaveLength(2);
+
+  // With the last of them gone there is no such node, so its edges go too.
+  const both = deleteRows(one, "nodes", [1]);
+  expect(teams(both)).toEqual(["A:red", "null:nobody", "C:blue", "C:green"]);
+  expect(both.edges.rows).toHaveLength(0);
+
+  const together = deleteRows(namesakes(), "nodes", [1, 2]);
+  expect(teams(together)).toEqual(teams(both));
+  expect(together.edges.rows).toHaveLength(0);
+});
+
+test("a row with no id can be deleted", () => {
+  const doc = deleteRows(namesakes(), "nodes", [3]);
+  expect(teams(doc)).toEqual(["A:red", "B:first", "B:second", "C:blue", "C:green"]);
+  expect(doc.edges.rows).toHaveLength(2);
+});
+
+test("a row with no id can be given one", () => {
+  const doc = setCell(namesakes(), "nodes", 3, "Id", "D");
+  expect(teams(doc)).toEqual(["A:red", "B:first", "B:second", "D:nobody", "C:blue", "C:green"]);
+
+  // An id already taken makes it that node, as it does for any other row.
+  const taken = setCell(namesakes(), "nodes", 3, "Id", "A");
+  expect(teams(taken)).toEqual(["A:red", "B:first", "B:second", "C:blue", "C:green"]);
+});
+
+test("a new id for one of two rows with the same id leaves the other, and the edges", () => {
+  const doc = setCell(namesakes(), "nodes", 2, "Id", "D");
+  expect(teams(doc)).toEqual(["A:red", "B:first", "D:second", "null:nobody", "C:blue", "C:green"]);
+  expect(doc.edges.rows.map((r) => `${r.Source}->${r.Target}`)).toEqual(["A->B", "B->C"]);
+});
+
+test("renaming a node leaves other rows that share an id apart", () => {
+  const doc = renameNode(namesakes(), "A", "Ann");
+  expect(teams(doc)).toEqual([
+    "Ann:red",
+    "B:first",
+    "B:second",
+    "null:nobody",
+    "C:blue",
+    "C:green",
+  ]);
+});
+
 test("deleting a row from the edge table leaves the nodes alone", () => {
   const next = deleteRows(base(), "edges", [0]);
   expect(next.edges.rows).toHaveLength(1);

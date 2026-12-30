@@ -1,6 +1,7 @@
 import type { AsyncDuckDB, AsyncDuckDBConnection } from "@duckdb/duckdb-wasm";
 import ehWasm from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
 import ehWorker from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
+import parquetReader from "./extension/parquet.duckdb_extension.wasm?url";
 import type { CellValue, Column, Row, Table } from "../../types";
 import { compoundKey } from "../cells";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
@@ -41,6 +42,13 @@ import type { Query } from "./sql";
 
 /** The single-threaded build. Pages cannot set COOP/COEP, so threads are out. */
 const BUNDLE = { mainModule: ehWasm, mainWorker: ehWorker };
+
+/**
+ * What reads parquet is an extension the npm package leaves out. This is the
+ * one from https://extensions.duckdb.org/v1.4.3/wasm_eh/, and it is good only
+ * for the engine version it is named for, so the two are updated together.
+ */
+const PARQUET_READER = () => new URL(parquetReader, location.href).href;
 
 /** Past this many distinct nodes, searching scans instead of using a directory. */
 export const DIRECTORY_LIMIT = 5_000_000;
@@ -111,6 +119,10 @@ export function duckdbSource(
     opening ??= (async () => {
       try {
         const started = await start();
+        for (const setting of Sql.OWN_EXTENSIONS) await run(started, setting);
+        if (Sql.readerFor(fileName) === "read_parquet") {
+          await run(started, Sql.loadExtension(PARQUET_READER()));
+        }
         // A dropped file is read by byte range through the browser's own
         // reader, a URL by ranged HTTP requests: nothing copies the whole
         // thing into the wasm heap either way.

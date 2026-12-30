@@ -22,7 +22,7 @@ export default defineConfig({
   test: {
     // Vitest stubs stylesheets out by default. The embed takes its own as
     // text and puts it in a shadow root, so for that one file the real
-    // contents are the thing under test.
-    css: { include: [/index\.css/] },
+    // contents are the thing under test. So is what the page's fonts name.
+    css: { include: [/index\.css/, /fonts\.css/] },
   },
 });

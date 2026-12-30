@@ -43,10 +43,21 @@ export function idOf(column: string): string {
 export function readerFor(fileName: string): string {
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".parquet") || lower.endsWith(".pq")) return "read_parquet";
-  if (lower.endsWith(".json") || lower.endsWith(".ndjson") || lower.endsWith(".jsonl")) {
-    return "read_json_auto";
-  }
   return "read_csv_auto";
+}
+
+/**
+ * Settings for a new engine. Left to itself it fetches an extension it finds
+ * it needs from its makers' server; it gets the one it needs from us.
+ */
+export const OWN_EXTENSIONS: Query[] = [
+  { sql: "SET autoinstall_known_extensions = false", params: [] },
+  { sql: "SET autoload_known_extensions = false", params: [] },
+];
+
+/** Load an extension from an address of ours. The engine checks its signature. */
+export function loadExtension(url: string): Query {
+  return { sql: `LOAD ${literal(url)}`, params: [] };
 }
 
 /** A column of the file as the engine describes it. */

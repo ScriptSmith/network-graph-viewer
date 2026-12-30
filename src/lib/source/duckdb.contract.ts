@@ -9,9 +9,14 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Worker as Thread } from "node:worker_threads";
+import type { SchemaElement } from "hyparquet";
+import { parquetWriteBuffer } from "hyparquet-writer";
+import { expect, test } from "vitest";
 import { toCsv } from "../io";
-import { FIXTURE, runContract } from "./contract";
+import { parseParquet } from "../parquet";
+import { FIXTURE, runContract, selection } from "./contract";
 import { duckdbSource } from "./duckdb";
 import type { EngineScript } from "./nodeWorker";
 
@@ -21,12 +26,16 @@ const dist = (url: string) =>
 
 const wasm = await WebAssembly.compile(await readFile(dist("duckdb-eh.wasm")));
 
+const extension = fileURLToPath(
+  new URL("./extension/parquet.duckdb_extension.wasm", import.meta.url),
+);
+
 class ThreadedWorker extends EventTarget {
   private readonly thread: Thread;
 
   constructor(url: string) {
     super();
-    const workerData: EngineScript = { script: dist(url), wasm };
+    const workerData: EngineScript = { script: dist(url), wasm, extension };
     this.thread = new Thread(new URL("./nodeWorker.ts", import.meta.url), { workerData });
     this.thread.on("message", (data) => this.dispatchEvent(new MessageEvent("message", { data })));
     // Thrown so the run fails and says why; the engine would wait for an answer.
@@ -45,6 +54,7 @@ class ThreadedWorker extends EventTarget {
 }
 
 globalThis.Worker = ThreadedWorker as unknown as typeof Worker;
+globalThis.location = { href: "http://localhost/" } as Location;
 
 const csv = toCsv(
   FIXTURE.columns.map((c) => c.name),
@@ -52,3 +62,83 @@ const csv = toCsv(
 );
 
 runContract("duckdb", async () => duckdbSource(new File([csv], `${FIXTURE.name}.csv`)));
+
+type Typed = Omit<SchemaElement, "name" | "repetition_type">;
+
+/** A column of each type the two readers have a rule for. */
+const TYPES: Record<string, { type: Typed; data: unknown[] }> = {
+  whole: { type: { type: "INT64" }, data: [1n, 9007199254740993n, null] },
+  double: { type: { type: "DOUBLE" }, data: [1.5, NaN, 1e21] },
+  yes: { type: { type: "BOOLEAN" }, data: [true, false, null] },
+  cents: {
+    type: { type: "INT32", converted_type: "DECIMAL", precision: 9, scale: 2 },
+    data: [7.1, -0.57, null],
+  },
+  day: {
+    type: { type: "INT32", converted_type: "DATE" },
+    data: [new Date("2024-02-29"), new Date("1969-07-20"), null],
+  },
+  at: {
+    type: { type: "INT64", converted_type: "TIMESTAMP_MILLIS" },
+    data: [new Date("2024-02-29T12:30:00.250Z"), new Date("1969-07-20T20:17:40Z"), null],
+  },
+  clock: {
+    type: { type: "INT64", logical_type: { type: "TIME", isAdjustedToUTC: false, unit: "MICROS" } },
+    data: [3_723_456_789n, 0n, null],
+  },
+  json: {
+    type: { type: "BYTE_ARRAY", converted_type: "JSON" },
+    data: [{ a: [1, 2] }, "x", null],
+  },
+  bytes: {
+    type: { type: "BYTE_ARRAY" },
+    data: [new Uint8Array([104, 105]), new Uint8Array([255, 0, 1]), null],
+  },
+};
+
+const parquet = (() => {
+  const columns = Object.entries(TYPES);
+  const text: Typed = { type: "BYTE_ARRAY", converted_type: "UTF8" };
+  const ends = { src: ["a", "b", "c"], dst: ["b", "c", "a"] };
+  const buffer = parquetWriteBuffer({
+    columnData: [
+      ...Object.entries(ends).map(([name, data]) => ({ name, data })),
+      ...columns.map(([name, { data }]) => ({ name, data })),
+    ] as Parameters<typeof parquetWriteBuffer>[0]["columnData"],
+    schema: [
+      { name: "root", num_children: columns.length + 2 },
+      ...Object.keys(ends).map((name) => ({ ...text, name, repetition_type: "REQUIRED" as const })),
+      ...columns.map(([name, { type }]) => ({
+        ...type,
+        name,
+        repetition_type: "OPTIONAL" as const,
+      })),
+    ],
+  });
+  return new File([buffer], "typed.parquet");
+})();
+
+test("a parquet file reads the same as it does when it opens whole", async () => {
+  const [small] = (await parseParquet(parquet)).tables;
+  const source = duckdbSource(parquet);
+  const { tables } = await source.schema();
+  expect(tables[0].columns).toEqual(small.columns);
+  const { doc } = await source.materialize(selection({ table: "typed" }));
+  expect(doc.edges.rows).toEqual(small.rows);
+
+  // A constraint holds the value as the cell has it, whatever the file stores.
+  for (const column of Object.keys(TYPES)) {
+    const value = String(small.rows[0][column]);
+    const { edges } = await source.neighborhood(
+      selection({
+        table: "typed",
+        seeds: ["a"],
+        depth: 1,
+        walkedOnly: true,
+        where: { column, values: [value] },
+      }),
+    );
+    expect([column, edges]).toEqual([column, 1]);
+  }
+  source.dispose();
+});

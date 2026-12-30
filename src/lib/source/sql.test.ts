@@ -37,7 +37,6 @@ test("identifiers survive whatever a file called its columns", () => {
 test("a file's reader is chosen by its extension, and its name is bound", () => {
   expect(readerFor("x.parquet")).toBe("read_parquet");
   expect(readerFor("X.PQ")).toBe("read_parquet");
-  expect(readerFor("x.ndjson")).toBe("read_json_auto");
   expect(readerFor("x.csv")).toBe("read_csv_auto");
   expect(readerFor("x.tsv")).toBe("read_csv_auto");
 

@@ -1,15 +1,8 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-
-/** A kiosk may run with nothing but its own files to hand, so no web fonts. */
-const withoutWebFonts = (): Plugin => ({
-  name: "kiosk-without-web-fonts",
-  transformIndexHtml: (html) =>
-    html.replace(/\s*<link[^>]*(fonts\.googleapis\.com|fonts\.gstatic\.com)[^>]*>/g, ""),
-});
 
 /**
  * The page build for a host that embeds it as a kiosk (`?kiosk=…`): relative
@@ -19,7 +12,7 @@ const withoutWebFonts = (): Plugin => ({
  */
 export default defineConfig({
   base: "./",
-  plugins: [react(), withoutWebFonts()],
+  plugins: [react()],
   resolve: {
     alias: {
       "#worker": src("./src/workers/spawn.ts"),

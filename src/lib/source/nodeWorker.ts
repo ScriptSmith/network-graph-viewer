@@ -3,9 +3,11 @@
  *
  * The script is the one a page starts and the wasm behind it is the same. What
  * is filled in here is the little it takes from a browser: messages, the fetch
- * of its wasm, and reading a slice of a file without waiting for it.
+ * of its wasm and its extension, and reading a slice of a file without waiting
+ * for it.
  */
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInThisContext } from "node:vm";
 import { parentPort, workerData } from "node:worker_threads";
@@ -14,9 +16,11 @@ export interface EngineScript {
   script: string;
   /** Compiled by the test and shared, since every engine starts from the same. */
   wasm: WebAssembly.Module;
+  /** The one file the page serves the engine besides itself. */
+  extension: string;
 }
 
-const { script, wasm } = workerData as EngineScript;
+const { script, wasm, extension } = workerData as EngineScript;
 const port = parentPort!;
 
 /** What a worker may ask of a `File` synchronously, over bytes read up front. */
@@ -40,6 +44,18 @@ const scope = globalThis as unknown as Record<string, unknown> & {
 scope.FileReaderSync = class {
   readAsArrayBuffer(file: LoadedFile): ArrayBuffer {
     return file.bytes.buffer;
+  }
+};
+scope.XMLHttpRequest = class {
+  status = 0;
+  response: ArrayBuffer | null = null;
+  open(_method: string, url: string): void {
+    // Anything else would have gone out to somebody's server.
+    if (!url.endsWith(basename(extension))) throw new Error(`The engine asked for ${url}`);
+  }
+  send(): void {
+    this.status = 200;
+    this.response = new Uint8Array(readFileSync(extension)).buffer;
   }
 };
 scope.postMessage = (message: unknown, transfer: ArrayBuffer[]) =>

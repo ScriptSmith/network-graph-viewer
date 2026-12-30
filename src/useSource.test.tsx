@@ -369,4 +369,6 @@ test("checkSourceUrl mirrors the workspace validator's rules", () => {
   expect(checkSourceUrl("not a url")).not.toBeNull();
   expect(checkSourceUrl("file:///etc/passwd")).not.toBeNull();
   expect(checkSourceUrl("https://a:b@example.com/x")).not.toBeNull();
+  // Reading these takes a part of the engine we do not ship.
+  expect(checkSourceUrl("https://example.com/graph.json?v=2")).toMatch(/JSON/);
 });

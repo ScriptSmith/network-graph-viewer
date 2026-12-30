@@ -116,6 +116,9 @@ export function checkSourceUrl(url: string): string | null {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     return "Only http(s) URLs can be opened.";
   }
+  if (/\.(json|jsonl|ndjson)$/i.test(parsed.pathname)) {
+    return "Only CSV and Parquet files can be opened from a URL. Download the JSON and open it here.";
+  }
   if (parsed.username !== "" || parsed.password !== "") {
     return "URLs carrying credentials are not opened: a workspace must never hold a secret.";
   }

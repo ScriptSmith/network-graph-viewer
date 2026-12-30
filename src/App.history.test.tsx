@@ -49,11 +49,11 @@ vi.mock("#duckdb", async () => {
   const text = (name: string) => ({ name, type: "text" as const });
   const edges = {
     name: "Edges",
-    columns: [text("Person"), text("Friend")],
+    columns: [text("Person"), text("Friend"), text("Since")],
     rows: [
-      { Person: "ana", Friend: "ben" },
-      { Person: "ben", Friend: "cat" },
-      { Person: "cat", Friend: "dan" },
+      { Person: "ana", Friend: "ben", Since: "2001" },
+      { Person: "ben", Friend: "cat", Since: "2002" },
+      { Person: "cat", Friend: "dan", Since: "2003" },
     ],
   };
   return { duckdbSource: () => nativeSource({ fileName: "far.csv", tables: [edges] }) };
@@ -345,6 +345,14 @@ test("undoing an expansion leaves the source as ready to expand again", async ()
   expect(card().selection.seeds).toEqual(["ana"]);
   await give(() => stats().onExpandFrom("ben"));
   expect(rows()).toHaveLength(2);
+});
+
+test("more rows from a source leave the hover details that were picked", async () => {
+  await openSource();
+  await go(() => sidebar().onMappingChange({ attrs: ["Since"], nodeAttrs: [] }));
+  await give(() => stats().onExpandFrom("ben"));
+  expect(rows()).toHaveLength(2);
+  expect(sidebar().doc?.mapping).toMatchObject({ attrs: ["Since"], nodeAttrs: [] });
 });
 
 test("undoing an added node hides the unconnected ones again", async () => {

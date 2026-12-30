@@ -65,6 +65,7 @@ import {
   nodeDetailColumnsFor,
   presentWeights,
   reconcileNodes,
+  withHoverPicks,
 } from "./lib/doc";
 import {
   EMPTY_OVERLAY,
@@ -877,7 +878,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           );
           final = applyComputedColumns(final, computed.result);
         }
-        editDoc("expanding from the source", () => final, {
+        editDoc("expanding from the source", () => withHoverPicks(final, doc.mapping), {
           overlay: merged.overlay,
           setup: (s) => ({ ...s, sourceSelection: selection }),
         });
@@ -1041,18 +1042,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         // The hover pickers are refiltered only now, against the merged
         // tables, because the overlay may have just restored user-added
         // columns the early guess against the raw file could not see.
-        if (incomingDataset !== null && keptMapping) {
-          final = {
-            ...final,
-            mapping: {
-              ...final.mapping,
-              attrs: doc.mapping.attrs.filter((a) => hasColumn(final.edges, a)),
-              ...(doc.mapping.nodeAttrs !== undefined
-                ? { nodeAttrs: doc.mapping.nodeAttrs.filter((a) => hasColumn(final.nodes, a)) }
-                : {}),
-            },
-          };
-        }
+        if (incomingDataset !== null && keptMapping) final = withHoverPicks(final, doc.mapping);
 
         // Steps and tokens naming columns the new data lacks degrade exactly
         // like a deleted column does, and the shortfall is counted.

@@ -241,6 +241,20 @@ export function edgeStyleColumns(doc: GraphDoc): Column[] {
   );
 }
 
+/** The hover details picked in a mapping, on fresh tables that may lack some. */
+export function withHoverPicks(doc: GraphDoc, { attrs, nodeAttrs }: Mapping): GraphDoc {
+  return {
+    ...doc,
+    mapping: {
+      ...doc.mapping,
+      attrs: attrs.filter((a) => hasColumn(doc.edges, a)),
+      ...(nodeAttrs !== undefined
+        ? { nodeAttrs: nodeAttrs.filter((a) => hasColumn(doc.nodes, a)) }
+        : {}),
+    },
+  };
+}
+
 /**
  * The weights a saved run or step asks for, less a column the edges no longer
  * have. Every edge would be without a weight then, which is a different thing

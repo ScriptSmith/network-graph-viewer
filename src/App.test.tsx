@@ -56,12 +56,14 @@ async function openAt(address: string) {
 }
 
 /** GitHub's answer for a gist holding one small edge list. */
-function gistResponse(): Response {
+function gistResponse(file: Record<string, unknown> = {}): Response {
   return Response.json({
     id: GIST,
     description: "",
     html_url: `https://gist.github.com/someone/${GIST}`,
-    files: { "edges.csv": { filename: "edges.csv", content: "Source,Target\nana,ben\n" } },
+    files: {
+      "edges.csv": { filename: "edges.csv", content: "Source,Target\nana,ben\n", ...file },
+    },
   });
 }
 
@@ -73,4 +75,35 @@ test("a kiosk opened from a gist is still a kiosk when it is reloaded", async ()
   // The address was tidied to the plain id, and nothing else in it moved.
   expect(window.location.search).toBe(`?kiosk=display&theme=light&gist=${GIST}`);
   expect(readKiosk()?.level).toBe("display");
+});
+
+test("a gist opens past a token GitHub refuses, and the reader hears about the token", async () => {
+  sessionStorage.setItem("ngv.gist.token", "expired");
+  try {
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) =>
+      new Headers(init?.headers).has("authorization")
+        ? Response.json({ message: "Bad credentials" }, { status: 401 })
+        : gistResponse(),
+    );
+    const el = await openAt(`/?gist=${GIST}`);
+    await vi.waitFor(() => expect(el.querySelector(".toast")).not.toBeNull());
+    expect(el.querySelector(".toast")?.textContent).toMatch(/refused the saved token/);
+    expect(el.querySelector(".toast.error")).toBeNull();
+    expect(el.textContent).toContain("ana");
+  } finally {
+    sessionStorage.clear();
+  }
+});
+
+test("an error page in place of a long gist file is an error, not a graph", async () => {
+  const raw = `https://gist.githubusercontent.com/someone/${GIST}/raw/abc/edges.csv`;
+  vi.stubGlobal("fetch", async (url: string) =>
+    url === raw
+      ? new Response("Source,Target\nToo many,requests", { status: 429 })
+      : gistResponse({ truncated: true, raw_url: raw }),
+  );
+  const el = await openAt(`/?gist=${GIST}`);
+  await vi.waitFor(() => expect(el.querySelector(".toast.error")).not.toBeNull());
+  expect(el.querySelector(".toast.error")?.textContent).toContain("429");
+  expect(el.textContent).not.toContain("Too many");
 });

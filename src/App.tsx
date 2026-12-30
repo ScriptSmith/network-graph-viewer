@@ -39,6 +39,7 @@ import {
   extractGistFileHint,
   extractGistId,
   fetchGist,
+  gistFileText,
   gistLink,
   matchesFileHint,
   parseText,
@@ -1505,9 +1506,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           hinted ??
           gist.files.find((f) => detectFormat(f.name, f.content) !== "delimited") ??
           gist.files[0];
-        const imported = await parseText(file.content, file.name);
+        const imported = await parseText(await gistFileText(file), file.name);
         if (imported.dataset) adoptDataset(imported.dataset);
         else adoptImported(imported);
+        if (gist.tokenRefused) {
+          setNotice(
+            "GitHub refused the saved token, so this gist was opened without it. Saving to a gist will need a new one.",
+          );
+        }
         // Whatever was pasted, the address bar ends up holding the plain id, so
         // the page's own URL is the link worth sharing.
         setGistId(id);

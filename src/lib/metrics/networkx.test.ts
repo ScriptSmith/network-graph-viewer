@@ -19,7 +19,8 @@ interface Reference {
   source: number[];
   target: number[];
   weight: number[];
-  expected: Record<string, number | number[]>;
+  /** HITS is null where several answers are as good as each other. */
+  expected: Record<string, number | number[] | null>;
 }
 
 const REFERENCES = JSON.parse(text) as Reference[];
@@ -29,6 +30,8 @@ const NODE_COLUMNS = {
   "In-degree": "inDegree",
   "Out-degree": "outDegree",
   PageRank: "pagerank",
+  Hub: "hub",
+  Authority: "authority",
   Betweenness: "betweenness",
   Closeness: "closeness",
   "Harmonic closeness": "harmonic",
@@ -62,6 +65,7 @@ for (const reference of REFERENCES) {
     const { nodeColumns, edgeColumns } = runMetrics(graph, METRIC_IDS);
 
     for (const [name, key] of Object.entries(NODE_COLUMNS)) {
+      if (expected[key] === null) continue;
       test(name, () => {
         const values = nodeColumns.find((c) => c.name === name)?.values;
         const ours = graph.ids.map((id) => values?.[id] as number);

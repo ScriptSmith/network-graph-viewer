@@ -231,51 +231,101 @@ export interface Hits {
  */
 export function hits(graph: MetricGraph): Hits {
   const d = directed(graph);
-  const n = d.n;
-  let hubs = new Float64Array(n).fill(1);
-  let authorities = new Float64Array(n).fill(1);
-  let nextHubs = new Float64Array(n);
-  let nextAuthorities = new Float64Array(n);
-
-  for (let iter = 0; iter < 100; iter++) {
-    nextAuthorities.fill(0);
-    for (let v = 0; v < n; v++) {
+  const authorities = new Float64Array(d.n);
+  const pointFrom = (hubs: Float64Array) => {
+    authorities.fill(0);
+    for (let v = 0; v < d.n; v++) {
       const targets = d.out[v];
       const weights = d.outWeight[v];
-      for (let i = 0; i < targets.length; i++) nextAuthorities[targets[i]] += hubs[v] * weights[i];
+      for (let i = 0; i < targets.length; i++) authorities[targets[i]] += hubs[v] * weights[i];
     }
-    nextHubs.fill(0);
-    for (let v = 0; v < n; v++) {
+  };
+
+  const hubs = leadingVector(d.n, d.n + 2 * graph.source.length, (x, out) => {
+    pointFrom(x);
+    for (let v = 0; v < d.n; v++) {
       const targets = d.out[v];
       const weights = d.outWeight[v];
-      for (let i = 0; i < targets.length; i++)
-        nextHubs[v] += nextAuthorities[targets[i]] * weights[i];
+      let sum = 0;
+      for (let i = 0; i < targets.length; i++) sum += authorities[targets[i]] * weights[i];
+      out[v] = sum;
     }
-
-    normalizeL2(nextAuthorities);
-    normalizeL2(nextHubs);
-    let diff = 0;
-    for (let v = 0; v < n; v++) {
-      diff += Math.abs(nextHubs[v] - hubs[v]) + Math.abs(nextAuthorities[v] - authorities[v]);
-    }
-    // Swapped rather than copied, the way `pagerank` above does it: the old
-    // vectors are about to be overwritten anyway.
-    [hubs, nextHubs] = [nextHubs, hubs];
-    [authorities, nextAuthorities] = [nextAuthorities, authorities];
-    if (diff < 1e-9) break;
-  }
-
-  scaleToMax(hubs);
+  });
+  pointFrom(hubs);
   scaleToMax(authorities);
   return { hubs, authorities };
 }
 
-function normalizeL2(v: Float64Array): void {
-  let norm = 0;
-  for (let i = 0; i < v.length; i++) norm += v[i] * v[i];
-  norm = Math.sqrt(norm);
-  if (norm === 0) return;
-  for (let i = 0; i < v.length; i++) v[i] /= norm;
+/** Steps `leadingVector` may spend, about half a second's worth. */
+const SOLVER_BUDGET = 5e7;
+/** How far off an eigenvector the answer may be, as a share of its eigenvalue. */
+const SOLVER_TOLERANCE = 1e-10;
+
+/**
+ * The eigenvector of the largest eigenvalue, scaled so its largest entry is 1,
+ * for a symmetric matrix with no negative entries. `multiply` writes the matrix
+ * times `x` into `out`, and `cost` is roughly how many steps that takes.
+ *
+ * Multiplying over and over gets there too, but on two clusters of nearly the
+ * same strength it takes tens of thousands of passes, and stopping early gives
+ * a wrong answer that looks like any other. This is a conjugate gradient climb
+ * instead: each pass turns `x` towards the search direction by the angle that
+ * the matrix stretches most, and tens of passes do for most graphs.
+ */
+function leadingVector(
+  n: number,
+  cost: number,
+  multiply: (x: Float64Array, out: Float64Array) => void,
+): Float64Array {
+  const x = new Float64Array(n).fill(1 / Math.sqrt(n));
+  const ax = new Float64Array(n);
+  const step = new Float64Array(n);
+  const aStep = new Float64Array(n);
+  multiply(x, ax);
+
+  const passes = Math.max(100, Math.floor(SOLVER_BUDGET / cost));
+  let lastError = 0;
+  for (let pass = 0; pass < passes; pass++) {
+    const value = dot(x, ax);
+    let error = 0;
+    for (let i = 0; i < n; i++) error += (ax[i] - value * x[i]) ** 2;
+    if (Math.sqrt(error) <= SOLVER_TOLERANCE * value) break;
+
+    // Uphill from here, plus a share of the direction taken last time.
+    const carry = lastError === 0 ? 0 : error / lastError;
+    lastError = error;
+    for (let i = 0; i < n; i++) step[i] = ax[i] - value * x[i] + carry * step[i];
+    // Rounding lets a little of `x` back in, and the turn needs a right angle.
+    const lean = dot(step, x);
+    for (let i = 0; i < n; i++) step[i] -= lean * x[i];
+    const length = Math.sqrt(dot(step, step));
+    if (length === 0) break;
+    multiply(step, aStep);
+
+    const across = dot(x, aStep) / length;
+    const along = dot(step, aStep) / length ** 2;
+    const angle = Math.atan2(2 * across, value - along) / 2;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    for (let i = 0; i < n; i++) {
+      const xi = x[i];
+      const axi = ax[i];
+      x[i] = cos * xi + (sin * step[i]) / length;
+      ax[i] = cos * axi + (sin * aStep[i]) / length;
+      step[i] = cos * step[i] - sin * xi * length;
+    }
+  }
+
+  scaleToMax(ax);
+  // Anything smaller than the answer is accurate to is really a zero.
+  for (let i = 0; i < n; i++) if (ax[i] < 1e-9) ax[i] = 0;
+  return ax;
+}
+
+function dot(a: Float64Array, b: Float64Array): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
+  return sum;
 }
 
 function scaleToMax(v: Float64Array): void {

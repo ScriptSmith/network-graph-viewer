@@ -184,6 +184,20 @@ describe("delimited text", () => {
     expect(doc.edges.columns[0].name).toBe("Column A");
   });
 
+  test("tabs separate the cells, however many commas there are in them", async () => {
+    const pasted = "Person\tBoss\nSmith, John\tDoe, Jane\nDoe, Jane\tPoe, Ed, Jr\n";
+    expect((await open(pasted, "Pasted data")).rows).toEqual([
+      ["Smith, John", "Doe, Jane"],
+      ["Doe, Jane", "Poe, Ed, Jr"],
+    ]);
+    // A stray tab in a file separated by commas is part of a cell.
+    expect((await open("source,target,note\na,b,x\ty\nb,c,z\n")).rows[0]).toEqual([
+      "a",
+      "b",
+      "x\ty",
+    ]);
+  });
+
   test("names with digits in them are still a header", async () => {
     const { doc } = await open("Person 1\tPerson 2\tMay visits\nann\tbob\t3", "Pasted data");
     expect(doc.edges.columns.map((c) => c.name)).toEqual(["Person 1", "Person 2", "May visits"]);

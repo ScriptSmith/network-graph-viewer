@@ -204,8 +204,8 @@ describe.each(documents)("%s", (_, original) => {
         expect(cells(back)).toEqual(cells(went));
       }
     }
+    expect(opened(first).style.nodeLabel).toBe(original.style.nodeLabel);
     if (format !== "graphml") {
-      expect(opened(first).style.nodeLabel).toBe(original.style.nodeLabel);
       for (const node of placed(original).nodes) {
         const back = first.positions?.get(node.id);
         const digits = format === "gexf" ? 12 : 1;

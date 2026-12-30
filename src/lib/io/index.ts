@@ -172,7 +172,7 @@ export function exportAs(format: ExportFormat, input: ExportInput): ExportedFile
       return {
         name: `${base}.graphml`,
         mime: "application/xml",
-        content: writeGraphml(input.doc),
+        content: writeGraphml(input.doc, input.style),
       };
     case "dot":
       return {

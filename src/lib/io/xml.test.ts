@@ -76,8 +76,10 @@ describe("a label that becomes the node id", () => {
       writeGexf({ doc, graph, style: DEFAULT_STYLE, colors: new Map() }),
       writeGraphml(doc),
     ];
-    // Another program keeps the graph and signs the file itself.
-    const theirs = ours.map((text) => text.replaceAll(CREATOR, "Gephi 0.10.1"));
+    // Another program keeps the graph and nothing we say about the file.
+    const theirs = ours.map((text) =>
+      text.replaceAll(CREATOR, "Gephi 0.10.1").replaceAll("ngv_label", "note"),
+    );
     for (const [i, text] of [...ours, ...theirs].entries()) {
       const back = i % 2 === 0 ? parseGexf(text, "x") : parseGraphml(text, "x");
       expect(back.doc.nodes).toEqual(doc.nodes);
@@ -150,6 +152,34 @@ describe("a label that becomes the node id", () => {
       expect(style).toEqual({ nodeLabel: "column:Label" });
     }
   });
+});
+
+test("GraphML says which column names the nodes, and keeps their ids", () => {
+  const { doc } = graphml(
+    `<key id="l" for="node" attr.name="label" attr.type="string"/>
+     <key id="n" for="node" attr.name="Id" attr.type="string"/>
+     <key id="t" for="node" attr.name="title" attr.type="string"/>`,
+    `<node id="1"><data key="l">x</data><data key="n">Ann</data><data key="t">CEO</data></node>
+     <node id="2"><data key="l">x</data><data key="n">Bob</data><data key="t">CTO</data></node>
+     <edge source="1" target="2"/>`,
+  );
+  expect(names(doc.nodes)).toEqual(["Id", "label", "Id 2", "title"]);
+  // Shown by their ids, which a column called label or title doesn't change.
+  for (const nodeLabel of ["column:Id 2", "column:title", "none"]) {
+    const text = writeGraphml(doc, { ...DEFAULT_STYLE, nodeLabel });
+    const back = parseGraphml(text, "x");
+    expect(back.doc.nodes).toEqual(doc.nodes);
+    expect(back.doc.edges).toEqual(doc.edges);
+    expect(back.style?.nodeLabel ?? "none").toBe(nodeLabel);
+  }
+  // networkx keeps the graph's attributes, so its copy isn't guessed at either.
+  const ids = (nodeLabel: string) =>
+    parseGraphml(
+      writeGraphml(doc, { ...DEFAULT_STYLE, nodeLabel }).replaceAll(CREATOR, "NetworkX"),
+      "x",
+    ).doc.nodes.rows.map((r) => r.Id);
+  expect(ids("column:Id 2")).toEqual(["Ann", "Bob"]);
+  expect(ids("none")).toEqual(["1", "2"]);
 });
 
 test("a GraphML key belongs to the table it is declared for", () => {

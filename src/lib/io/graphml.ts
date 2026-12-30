@@ -1,4 +1,4 @@
-import type { Column, GraphDoc, Row } from "../../types";
+import { type Column, DEFAULT_STYLE, type GraphDoc, type Row, styleColumn } from "../../types";
 import { cellToId } from "../cells";
 import { DEFAULT_NODE_ID_COLUMN } from "../doc";
 import {
@@ -38,6 +38,13 @@ const LABEL_KEYS = ["label", "name", "title"];
 
 /** What our own files open with, since GraphML has nowhere else to say it. */
 const WRITTEN_BY = `Written by ${CREATOR}`;
+
+/**
+ * An attribute our files give the graph: the column its nodes are shown by, or
+ * the id column when that is what is shown. GraphML has no label to put it in,
+ * and other programs keep a graph's attributes, so it outlasts being saved by one.
+ */
+const LABEL_ATTR = "ngv_label";
 
 interface KeyDef {
   /** The name in the file, before it is made unique among the columns. */
@@ -98,6 +105,12 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   const graph = xml.querySelector("graph");
   if (!graph) throw new Error("That GraphML file has no <graph> element.");
   const ours = childrenNamed(root, "desc")[0]?.textContent?.trim() === WRITTEN_BY;
+  const labelAttr = childrenNamed(root, "key").find(
+    (k) => k.getAttribute("for") === "graph" && k.getAttribute("attr.name") === LABEL_ATTR,
+  );
+  const shownBy = childrenNamed(graph, "data").find(
+    (d) => labelAttr !== undefined && d.getAttribute("key") === labelAttr.getAttribute("id"),
+  )?.textContent;
 
   const nodeTaken = new Set<string>([DEFAULT_NODE_ID_COLUMN]);
   const edgeTaken = new Set<string>(["Source", "Target"]);
@@ -113,14 +126,15 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   });
 
   // Use the label key as the node id when it is complete and unambiguous. In a
-  // file of our own the ids already are what the nodes are called.
-  const labelKey = ours
-    ? undefined
-    : LABEL_KEYS.map((wanted) =>
-        [...nodeKeys.values()].find((k) => k.title.trim().toLowerCase() === wanted),
-      ).find((k) => k !== undefined);
+  // file of our own the ids stay the ids, and it is only what they are shown by.
+  const labelKey =
+    shownBy !== undefined
+      ? [...nodeKeys.values()].find((k) => k.title === shownBy)
+      : LABEL_KEYS.map((wanted) =>
+          [...nodeKeys.values()].find((k) => k.title.trim().toLowerCase() === wanted),
+        ).find((k) => k !== undefined);
   const labels = labelKey ? nodeRows.map((row) => textIn(row, labelKey.column.name)) : [];
-  const promoted = labelsAsIds(labels);
+  const promoted = ours ? null : labelsAsIds(labels);
   const ids = promoted ?? rawIds;
   const nameOf = new Map(rawIds.map((rawId, i) => [rawId, ids[i]]));
 
@@ -185,7 +199,7 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   return { doc, style: statedStyle(directed, called?.column.name ?? null) };
 }
 
-export function writeGraphml(doc: GraphDoc): string {
+export function writeGraphml(doc: GraphDoc, style = DEFAULT_STYLE): string {
   // The root already carries the GraphML namespace from createDocument, and
   // every child has to be created in it too or it serializes as xmlns="".
   const xml = document.implementation.createDocument(GRAPHML_NS, "graphml", null);
@@ -216,11 +230,21 @@ export function writeGraphml(doc: GraphDoc): string {
   };
   declare("node", nodeAttrs, doc.nodes.rows);
   declare("edge", edgeAttrs, doc.edges.rows);
+  const labelAttr = make("key");
+  labelAttr.setAttribute("id", "g0");
+  labelAttr.setAttribute("for", "graph");
+  labelAttr.setAttribute("attr.name", LABEL_ATTR);
+  labelAttr.setAttribute("attr.type", "string");
+  root.appendChild(labelAttr);
 
   const graph = make("graph");
   graph.setAttribute("id", doc.name || "G");
   graph.setAttribute("edgedefault", "directed");
   root.appendChild(graph);
+  const shownBy = make("data");
+  shownBy.setAttribute("key", "g0");
+  shownBy.textContent = styleColumn(style.nodeLabel) ?? doc.nodeIdColumn;
+  graph.appendChild(shownBy);
 
   const writeData = (parent: Element, row: Row, scope: "node" | "edge", columns: Column[]) => {
     for (const column of columns) {

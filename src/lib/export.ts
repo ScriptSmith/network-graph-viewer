@@ -73,38 +73,6 @@ export function downloadBlob(blob: Blob, fileName: string): void {
   triggerDownload(blob, fileName);
 }
 
-export async function downloadPng(
-  svgText: string,
-  box: ExportBox,
-  baseName: string,
-): Promise<void> {
-  const scale = 2;
-  const image = new Image();
-  const url = URL.createObjectURL(new Blob([svgText], { type: "image/svg+xml;charset=utf-8" }));
-  try {
-    await new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve();
-      image.onerror = () => reject(new Error("Could not rasterize the SVG."));
-      image.src = url;
-    });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(box.width * scale);
-    canvas.height = Math.round(box.height * scale);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas 2D is unavailable in this browser.");
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error("PNG encoding failed."))),
-        "image/png",
-      );
-    });
-    triggerDownload(blob, `${baseName}.png`);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
 function triggerDownload(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

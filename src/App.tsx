@@ -112,7 +112,7 @@ import {
   watchHostTheme,
   type ThemePreference,
 } from "./lib/hostTheme";
-import { downloadBlob, downloadPng, downloadSvg } from "./lib/export";
+import { downloadBlob, downloadSvg } from "./lib/export";
 import { isRendererId, webglSupported, type RendererId } from "./render";
 import { groupColorMap, resolvePalette } from "./theme";
 import { usePanelSize, type PanelSizeOptions } from "./usePanelSize";
@@ -2562,21 +2562,18 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   /**
    * Picture exports. SVG is a serialization of the live SVG scene, so it is
-   * only offered while that renderer is up. PNG under the SVG renderer keeps
-   * its old path, rasterizing the exported SVG; under the raster renderers the
-   * scene is repainted offscreen at export scale instead, which is crisper
-   * than any screenshot and owes nothing to the window's size.
+   * only offered while that renderer is up. A PNG is the scene repainted
+   * offscreen at export scale, whichever renderer is up, which is crisper than
+   * any screenshot and owes nothing to the window's size.
    */
   const handleExport = useCallback(
     async (format: "svg" | "png") => {
       if (!doc) return;
       const base = `${doc.name.replace(/\.[^.]+$/, "")}-graph`;
       try {
-        if (format === "svg" || renderer === "svg") {
-          const result = canvasRef.current?.buildExport();
-          if (!result) return;
-          if (format === "svg") downloadSvg(result.svgText, base);
-          else await downloadPng(result.svgText, result.box, base);
+        if (format === "svg") {
+          const svgText = canvasRef.current?.buildExport();
+          if (svgText) downloadSvg(svgText, base);
           return;
         }
         const blob = await canvasRef.current?.exportPng();
@@ -2585,7 +2582,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setError(e instanceof Error ? e.message : "Export failed.");
       }
     },
-    [doc, renderer],
+    [doc],
   );
 
   const handleDrop = useCallback(

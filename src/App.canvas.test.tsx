@@ -16,7 +16,7 @@ import { duplicateColumn } from "./lib/bulk";
 import { addRow, deleteRows, setCell } from "./lib/edit";
 import { exportAs, parseText, readUrlSource, decodePayload, type ExportFormat } from "./lib/io";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
-import { NEUTRAL } from "./theme";
+import { DEFAULT_COLORS, NEUTRAL } from "./theme";
 import type { GraphNode } from "./types";
 
 const panels = vi.hoisted(() => ({ sidebar: null as unknown, table: null as unknown }));
@@ -438,6 +438,42 @@ test("selecting leaves the view as it is, whether or not that opens the panel", 
   await click(markOf("fay"));
   expect(onStage("fay").x).toBeCloseTo(300);
   expect(onStage("fay").k).toBeCloseTo(k);
+});
+
+test("a node whose picture cannot go in a PNG wears its colour there", async () => {
+  await open(csv());
+  const file = JSON.parse(await saved("workspace").text());
+  file.doc.nodes.columns.push({ name: "Face", type: "text", role: "image" });
+  for (const row of file.doc.nodes.rows) row.Face = "https://example.com/face.png";
+  file.style.nodeImage = "column:Face";
+  await open(new File([JSON.stringify(file)], "faces.ngv.json"));
+  const load = [...host.querySelectorAll("button")].find((b) => b.textContent === "Load images");
+  await click(load ?? null);
+  expect(markOf("ana").getAttribute("fill")).toContain("url(");
+
+  const fills: string[] = [];
+  const pen = {
+    fillStyle: "",
+    fill: (path?: unknown) => void (path === undefined && fills.push(pen.fillStyle)),
+  };
+  const surface = new Proxy(pen, {
+    get: (target, name) => (name in target ? target[name as keyof typeof target] : () => {}),
+  });
+  vi.stubGlobal("Path2D", function Path2D() {
+    return surface;
+  });
+  const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext");
+  context.mockReturnValue(surface as never);
+  const encoded = vi.spyOn(HTMLCanvasElement.prototype, "toBlob");
+  encoded.mockImplementation((done) => done(new Blob(["png"])));
+  const link = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  URL.createObjectURL = () => "blob:";
+  URL.revokeObjectURL = () => {};
+  onTestFinished(() => [context, encoded, link].forEach((spy) => spy.mockRestore()));
+
+  await go(() => sidebar().onExport("png"));
+  expect(link).toHaveBeenCalledOnce();
+  expect(fills).toEqual(NAMES.map(() => DEFAULT_COLORS.categorical[0]));
 });
 
 test("a node with no value is drawn neutral, and the legend says what that means", async () => {

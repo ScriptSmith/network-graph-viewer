@@ -1,0 +1,250 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * One graph under each of the three painters, which are all meant to give the
+ * same answers. jsdom draws nothing, so the painter's strokes and what cosmos
+ * is told are written down here instead.
+ */
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { act, createRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { buildDoc } from "../lib/doc";
+import { applyStyle, buildBaseGraph } from "../lib/graph";
+import type { RendererId } from "./types";
+import { GRAPH_THEMES } from "../theme";
+import { DEFAULT_STYLE } from "../types";
+import { GraphCanvas, type GraphCanvasHandle } from "../components/GraphCanvas";
+
+const cosmos = vi.hoisted(() => ({ config: {} as Record<string, unknown> }));
+
+vi.mock("@cosmos.gl/graph", () => ({
+  Graph: class {
+    ready = Promise.resolve();
+    constructor() {
+      cosmos.config = {};
+      return new Proxy(this, {
+        get: (target, name) => {
+          if (name === "ready") return target.ready;
+          if (name === "then") return undefined;
+          if (name === "getZoomLevel") return () => 1;
+          if (name === "getPointPositions") return () => [];
+          if (name === "spaceToScreenPosition") return () => [0, 0];
+          if (name === "setConfigPartial") {
+            return (config: object) => Object.assign(cosmos.config, config);
+          }
+          return () => {};
+        },
+      });
+    }
+  },
+}));
+
+/** Every fill and stroke of the last frame, with the ink it was given. */
+interface Mark {
+  kind: "fill" | "stroke";
+  ink: string;
+  /** Links are paths of their own; a node is an arc drawn on the surface. */
+  path: boolean;
+  radius: number;
+}
+let frame: Mark[] = [];
+
+function surface() {
+  let radius = 0;
+  const pen = {
+    fillStyle: "",
+    strokeStyle: "",
+    clearRect: () => (frame = []),
+    fillRect: () => (frame = []),
+    arc: (_x: number, _y: number, r: number) => (radius = r),
+    fill: (path?: unknown) =>
+      frame.push({ kind: "fill", ink: pen.fillStyle, path: path !== undefined, radius }),
+    stroke: (path?: unknown) =>
+      frame.push({ kind: "stroke", ink: pen.strokeStyle, path: path !== undefined, radius }),
+  };
+  return new Proxy(pen, {
+    get: (target, name) => (name in target ? target[name as keyof typeof target] : () => {}),
+  });
+}
+
+beforeAll(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "Path2D",
+    class {
+      moveTo() {}
+      lineTo() {}
+      quadraticCurveTo() {}
+      closePath() {}
+    },
+  );
+  const pen = surface();
+  HTMLCanvasElement.prototype.getContext = (() => pen) as never;
+  HTMLCanvasElement.prototype.toBlob = (done: BlobCallback) => done(new Blob(["png"]));
+  const svg = SVGSVGElement.prototype as unknown as Record<string, unknown>;
+  svg.width ??= { baseVal: { value: 0 } };
+  svg.height ??= { baseVal: { value: 0 } };
+});
+
+const table = {
+  name: "Edges",
+  columns: [
+    { name: "From", type: "text" as const },
+    { name: "To", type: "text" as const },
+    { name: "Ink", type: "text" as const },
+  ],
+  rows: [
+    { From: "a", To: "b", Ink: null },
+    { From: "b", To: "c", Ink: "#112233" },
+    { From: "b", To: "d", Ink: null },
+  ],
+};
+const doc = buildDoc("small", table);
+const style = { ...DEFAULT_STYLE, edgeColor: "cell:Ink" as const, arrows: true };
+const base = buildBaseGraph(doc);
+const graph = applyStyle(base, doc, style);
+const theme = GRAPH_THEMES.dark;
+
+let host: HTMLElement;
+let root: Root;
+const canvas = createRef<GraphCanvasHandle>();
+
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+const show = (
+  renderer: RendererId,
+  props: Partial<React.ComponentProps<typeof GraphCanvas>> = {},
+): Promise<void> =>
+  act(async () => {
+    root.render(
+      <GraphCanvas
+        ref={canvas}
+        base={base}
+        graph={graph}
+        renderer={renderer}
+        layout="circle"
+        layoutParams={{}}
+        preventOverlap={false}
+        labelMode="none"
+        style={style}
+        colors={new Map()}
+        edgeColors={new Map()}
+        theme={theme}
+        selection={null}
+        onSelect={() => {}}
+        reducedMotion
+        {...props}
+      />,
+    );
+    // The library behind WebGL arrives after the scene does.
+    await new Promise((done) => setTimeout(done, 20));
+  });
+
+const raster = () => host.querySelector(".graph-raster") as HTMLElement;
+
+test.each(["canvas", "webgl"] as const)(
+  "the keyboard is given back when it leaves the graph under %s",
+  async (renderer) => {
+    await show(renderer);
+    const ringed = () =>
+      renderer === "webgl"
+        ? cosmos.config.focusedPointIndex !== undefined
+        : frame.some((m) => m.kind === "stroke" && m.ink === theme.selectRing);
+    const idle = () => {
+      expect(raster().hasAttribute("data-nodes")).toBe(false);
+      expect(raster().getAttribute("aria-label")).toBe("Network graph");
+      expect(ringed()).toBe(false);
+    };
+    const press = (key: string) =>
+      act(async () => raster().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    idle();
+
+    await act(async () => raster().focus());
+    await press("ArrowRight");
+    expect(raster().hasAttribute("data-nodes")).toBe(true);
+    expect(ringed()).toBe(true);
+    const at = raster().getAttribute("aria-label");
+    expect(at).not.toBe("Network graph");
+
+    await act(async () => raster().blur());
+    idle();
+
+    // Coming back finds the same node, the way a tab stop would.
+    await act(async () => raster().focus());
+    await press("ArrowRight");
+    await press("ArrowLeft");
+    expect(raster().getAttribute("aria-label")).toBe(at);
+
+    // A press of the pointer takes it off a node just as well, although the
+    // surface is still what has the focus.
+    await act(async () => raster().dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    idle();
+
+    // And a node that is taken off the stage takes nothing with it.
+    await press("ArrowRight");
+    expect(raster().getAttribute("aria-label")).toBe(at);
+    const rest = buildBaseGraph(buildDoc("rest", { ...table, rows: [{ From: "x", To: "y" }] }));
+    await show(renderer, { base: rest, graph: applyStyle(rest, doc, style) });
+    idle();
+  },
+);
+
+test.each(["canvas", "webgl"] as const)(
+  "changing to %s does not take the keyboard",
+  async (renderer) => {
+    await show("svg");
+    const mark = host.querySelector("circle[tabindex]") as SVGCircleElement;
+    await act(async () => mark.focus());
+    await show(renderer);
+    expect(document.activeElement).not.toBe(raster());
+    expect(raster().hasAttribute("data-nodes")).toBe(false);
+  },
+);
+
+test("an arrowhead is the same colour whoever draws it, on screen and in a file", async () => {
+  const lit = { kind: "edge", source: "b", target: "d" } as const;
+  await show("svg", { selection: lit });
+  const heads = [...host.querySelectorAll("[data-links] path")].map((path) => {
+    const id = /#(.+)\)/.exec(path.getAttribute("marker-end") ?? "")?.[1];
+    return host.querySelector(`marker#${id} path`)?.getAttribute("fill");
+  });
+  expect(heads.sort()).toEqual([theme.arrowDim, "#112233", theme.edgeLit].sort());
+
+  const drawn = () => frame.filter((m) => m.kind === "fill" && m.path).map((m) => m.ink);
+  await canvas.current?.exportPng();
+  expect(drawn().sort()).toEqual(heads);
+  await show("canvas", { selection: lit });
+  expect(drawn().sort()).toEqual(heads);
+});
+
+test("WebGL rings the selected node and a lit route, as the others do", async () => {
+  const ids = graph.nodes.map((n) => n.id);
+  const ringed = () =>
+    ((cosmos.config.outlinedPointIndices ?? []) as number[]).map((i) => ids[i]).sort();
+  await show("webgl");
+  expect(ringed()).toEqual([]);
+  await show("webgl", { selection: { kind: "node", id: "c" } });
+  expect(ringed()).toEqual(["c"]);
+  expect(cosmos.config.outlinedPointRingColor).toBe(theme.selectRing);
+  await show("webgl", {
+    highlightPath: { nodes: new Set(["a", "b"]), links: new Set() },
+  });
+  expect(ringed()).toEqual(["a", "b"]);
+});

@@ -304,10 +304,19 @@ export function CanvasScene({ shared, ref }: CanvasSceneProps) {
       const node = entry === null ? undefined : shared.scene.nodes.find((n) => n.id === entry);
       if (node) shared.callbacks.onNodeFocus(node);
     };
-    const onBlur = () => shared.callbacks.onNodeBlur();
+    // The keyboard leaves the node when it leaves the graph, and when the
+    // pointer takes over. The controller remembers which one for its return.
+    const onLetGo = () => {
+      if (focusedRef.current === null) return;
+      focusedRef.current = null;
+      canvas.removeAttribute("data-nodes");
+      canvas.setAttribute("aria-label", "Network graph");
+      shared.callbacks.onNodeBlur();
+    };
     canvas.addEventListener("keydown", onKeyDown);
     canvas.addEventListener("focus", onFocus);
-    canvas.addEventListener("blur", onBlur);
+    canvas.addEventListener("blur", onLetGo);
+    canvas.addEventListener("pointerdown", onLetGo);
 
     return () => {
       sel.on(".zoom", null).on(".drag", null);
@@ -317,7 +326,8 @@ export function CanvasScene({ shared, ref }: CanvasSceneProps) {
       canvas.removeEventListener("dblclick", onDblClick);
       canvas.removeEventListener("keydown", onKeyDown);
       canvas.removeEventListener("focus", onFocus);
-      canvas.removeEventListener("blur", onBlur);
+      canvas.removeEventListener("blur", onLetGo);
+      canvas.removeEventListener("pointerdown", onLetGo);
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);

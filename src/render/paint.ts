@@ -57,6 +57,7 @@ interface LinkBatch {
   width: number;
   opacity: number;
   lines: Path2D;
+  arrow: string;
   arrows: Path2D | null;
 }
 
@@ -76,7 +77,7 @@ export function paintScene(
   for (const l of links) {
     const paint = linkPaint(l, view);
     const width = Math.round(paint.width * 20) / 20;
-    const key = `${paint.stroke}|${width}|${paint.opacity}`;
+    const key = `${paint.stroke}|${paint.arrow}|${width}|${paint.opacity}`;
     let batch = batches.get(key);
     if (!batch) {
       batch = {
@@ -84,6 +85,7 @@ export function paintScene(
         width,
         opacity: paint.opacity,
         lines: new Path2D(),
+        arrow: paint.arrow,
         arrows: view.arrows ? new Path2D() : null,
       };
       batches.set(key, batch);
@@ -100,7 +102,7 @@ export function paintScene(
     ctx.lineWidth = batch.width;
     ctx.stroke(batch.lines);
     if (batch.arrows) {
-      ctx.fillStyle = batch.stroke;
+      ctx.fillStyle = batch.arrow;
       ctx.fill(batch.arrows);
     }
   }

@@ -15,9 +15,9 @@
  * stand its own physics down.
  *
  * Known divergences, all deliberate: no in-graph labels, no per-node images,
- * reciprocal-pair arcs draw straight, and the pin's dashed ring has no GPU
- * equivalent. The tooltip, the legend, the keyboard and the exports behave
- * the same as everywhere else.
+ * reciprocal-pair arcs draw straight, an arrowhead takes its edge's own
+ * colour, and the pin's dashed ring has no GPU equivalent. The tooltip, the
+ * legend, the keyboard and the exports behave the same as everywhere else.
  *
  * cosmos.gl is imported dynamically: the page build serves it as a chunk
  * nobody pays for until they pick this renderer; the single-file builds fold
@@ -30,7 +30,7 @@ import type { Graph as CosmosGraph } from "@cosmos.gl/graph";
 import type { GraphNode } from "../types";
 import type { LayoutId } from "../lib/layouts";
 import type { ExportBox } from "../lib/export";
-import { linkPaint, nodeOpacity, nodeTint } from "./appearance";
+import { linkPaint, nodeOpacity, nodePicked, nodeTint } from "./appearance";
 import type { RendererHandle, SharedScene } from "./types";
 
 /**
@@ -247,9 +247,11 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
       const scale = mapRef.current.scale;
       const pointColors = new Float32Array(nodes.length * 4);
       const pointSizes = new Float32Array(nodes.length);
+      const picked: number[] = [];
       for (let i = 0; i < nodes.length; i++) {
         pushRgba(pointColors, i * 4, nodeTint(nodes[i], view), nodeOpacity(nodes[i], view));
         pointSizes[i] = nodes[i].radius * 2 * scale;
+        if (nodePicked(nodes[i], view)) picked.push(i);
       }
       graph.setPointColors(pointColors);
       graph.setPointSizes(pointSizes);
@@ -268,6 +270,8 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
       const focused =
         view.keyboardFocusId === null ? undefined : indexOfRef.current.get(view.keyboardFocusId);
       graph.setConfigPartial({
+        outlinedPointIndices: picked,
+        outlinedPointRingColor: view.theme.selectRing,
         focusedPointIndex: focused,
         focusedPointRingColor: view.theme.selectRing,
         hoveredPointRingColor: view.theme.selectRing,
@@ -521,12 +525,21 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
       const node = entry === null ? undefined : shared.scene.nodes.find((n) => n.id === entry);
       if (node) shared.callbacks.onNodeFocus(node);
     };
-    const onBlur = () => shared.callbacks.onNodeBlur();
+    // The keyboard leaves the node when it leaves the graph, and when the
+    // pointer takes over. The controller remembers which one for its return.
+    const onLetGo = () => {
+      if (focusedRef.current === null) return;
+      focusedRef.current = null;
+      host.removeAttribute("data-nodes");
+      host.setAttribute("aria-label", "Network graph");
+      shared.callbacks.onNodeBlur();
+    };
     host.addEventListener("mousemove", onMove);
     host.addEventListener("dblclick", onDblClick);
     host.addEventListener("keydown", onKeyDown);
     host.addEventListener("focus", onFocus);
-    host.addEventListener("blur", onBlur);
+    host.addEventListener("blur", onLetGo);
+    host.addEventListener("pointerdown", onLetGo);
 
     return () => {
       cancelled = true;
@@ -534,7 +547,8 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
       host.removeEventListener("dblclick", onDblClick);
       host.removeEventListener("keydown", onKeyDown);
       host.removeEventListener("focus", onFocus);
-      host.removeEventListener("blur", onBlur);
+      host.removeEventListener("blur", onLetGo);
+      host.removeEventListener("pointerdown", onLetGo);
       // A GPU simulation's last word goes back onto the nodes, so whichever
       // renderer comes next starts from the layout the reader was seeing.
       if (simulatingRef.current) syncPositions();

@@ -47,7 +47,7 @@ import { edgeKey, isBlank } from "../lib/cells";
 import { endpointId as endpoint, weightScale } from "../lib/graph";
 import { incidenceOf, nodeIndex, sameStructure } from "../lib/graphIndex";
 import { isRemoteSource } from "../lib/images";
-import { contentBounds, type ExportBox } from "../lib/export";
+import { contentBounds } from "../lib/export";
 import { displayCell, formatMetric } from "../lib/format";
 import { DEFAULT_COLORS, type GraphTheme, type Palette } from "../theme";
 import type {
@@ -81,7 +81,7 @@ export interface GraphCanvasHandle {
   /** Bring one node into view if it is out of it, at the scale the view has. */
   reveal: (id: string) => void;
   /** The scene as a standalone SVG, or null under a renderer that cannot say. */
-  buildExport: () => { svgText: string; box: ExportBox } | null;
+  buildExport: () => string | null;
   /**
    * Where every node of the document is, or last was for one that is not on
    * stage. These objects are the only ones that ever hold coordinates: the
@@ -513,6 +513,8 @@ export function GraphCanvas({
   const orderRef = useRef<string[]>([]);
   const neighborListRef = useRef<Map<string, string[]>>(new Map());
   const focusedIdRef = useRef<string | null>(null);
+  /** Whether it has the keyboard now, or only had it last. */
+  const hasKeyboardRef = useRef(false);
   const liveRegionRef = useRef<HTMLDivElement>(null);
   // As a ref, the way the other live values are: handlers installed once read
   // it when they run, and a re-render in between is neither needed nor wanted.
@@ -585,7 +587,7 @@ export function GraphCanvas({
         focusId: focus,
         neighbors: focus ? (adjacencyRef.current.get(focus) ?? null) : null,
         hoverLink: hoverLinkRef.current,
-        keyboardFocusId: focusedIdRef.current,
+        keyboardFocusId: hasKeyboardRef.current ? focusedIdRef.current : null,
         path: live.highlightPath,
         dimmed: live.dimmed,
         pinned: live.pinned,
@@ -615,6 +617,7 @@ export function GraphCanvas({
       onNodeKeyDown: (event, d) => onNodeKeyDownRef.current(event, d),
       onNodeFocus: (d) => focusNodeRef.current(d.id, { move: false }),
       onNodeBlur: () => {
+        hasKeyboardRef.current = false;
         hoverNodeRef.current = null;
         hideTooltipRef.current();
         rendererRef.current?.restyle();
@@ -904,6 +907,7 @@ export function GraphCanvas({
     const r = rendererRef.current;
     if (!r) return;
     focusedIdRef.current = id;
+    hasKeyboardRef.current = id !== null;
     r.focusNode(id, options);
     if (id === null) {
       hoverNodeRef.current = null;
@@ -1222,6 +1226,8 @@ export function GraphCanvas({
     // Whoever was focused may not be here any more.
     if (focusedIdRef.current !== null && !byId.has(focusedIdRef.current)) {
       focusedIdRef.current = null;
+      hasKeyboardRef.current = false;
+      rendererRef.current?.focusNode(null);
     }
 
     computeBaseLabels();
@@ -1375,7 +1381,8 @@ export function GraphCanvas({
       // A camera-less renderer (WebGL owns its own) refits instead of restoring.
       if (swapCameraRef.current && r.transform() !== null) r.setTransform(swapCameraRef.current);
       else fitRef.current(0);
-      r.focusNode(focusedIdRef.current, { move: false });
+      // The element that had the focus went with the old renderer.
+      hasKeyboardRef.current = false;
       r.restyle();
       r.draw();
       // Only when the physics changes hands: a renderer-owned layout was
@@ -1438,7 +1445,7 @@ export function GraphCanvas({
       const nodes = shared.scene.nodes;
       if (!r?.exportSvg || nodes.length === 0) return null;
       const box = contentBounds(nodes, 70);
-      return { svgText: r.exportSvg(box, liveRef.current.theme.surface), box };
+      return r.exportSvg(box, liveRef.current.theme.surface);
     },
     positions: () => {
       rendererRef.current?.syncPositions?.();

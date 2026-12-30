@@ -172,3 +172,8 @@ test("the drawing's attributes say what is on screen, whatever the columns are c
   expect(said("label")).toBeUndefined();
   expect(text).toMatch(/n1 -> n2 \[.*[[ ]weight="3"/);
 });
+
+test("positions are written in the unit they are read in", () => {
+  // Graphviz takes a pinned position in inches unless it is told otherwise.
+  expect(write(CLASHES)).toContain('inputscale="72"');
+});

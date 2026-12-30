@@ -762,7 +762,11 @@ export function writeDot({
 
   const lines: string[] = [];
   lines.push(`${directed ? "digraph" : "graph"} ${dotId(doc.name || "G")} {`);
-  if (placed) lines.push(`  graph [layout="neato", overlap="true"];`);
+  // neato takes the positions it is given in inches, which would put the nodes
+  // 72 times as far apart as they are wide. These are in points.
+  if (placed) {
+    lines.push(`  graph [layout="neato", overlap="true", inputscale="${POINTS_PER_INCH}"];`);
+  }
   const drawn = `${DRAWN_ATTR}="${DRAWN_NODE_ATTRS.join(" ")}"`;
   lines.push(`  node [shape="circle", style="filled", fixedsize="true", ${drawn}];`);
   if (weighted) lines.push(`  edge [${DRAWN_ATTR}="weight"];`);

@@ -141,6 +141,46 @@ def test_an_index_level_with_no_name_is_numbered():
     assert ends(pd.DataFrame(index=index)) == ("level_0", "level_1")
 
 
+def calls():
+    return pd.DataFrame(
+        {"caller": ["ana", "ben"], "callee": ["ben", "cleo"], "minutes": [1, 2], "cost": [3, 4]}
+    )
+
+
+def test_an_index_over_a_frame_that_holds_both_ends_does_not_replace_them():
+    apart = calls().assign(team=["p", "q"], year=[2024, 2024], month=[1, 2])
+    stacked = pd.concat({"jan": calls(), "feb": calls()})
+    # A group key over the row numbers, which is what `apply` leaves behind.
+    picked = pd.concat({"p": calls()[:1], "q": calls()[1:]}, names=["team", None])
+    for edges in (stacked, picked, apart.set_index(["year", "month"])):
+        assert ends(edges) == ("caller", "callee")
+
+    # The same with people who are numbers, where the names cannot help.
+    for edges in (stacked, picked):
+        numbered = edges.assign(caller=range(len(edges)), callee=range(1, len(edges) + 1))
+        assert ends(numbered) == ("caller", "callee")
+    dated = pd.DataFrame(
+        {"caller": [1, 2], "callee": [2, 3], "year": [2024, 2024], "month": [1, 1]}
+    )
+    assert ends(dated.set_index(["year", "month"])) == ("caller", "callee")
+
+    doc = build_workspace(stacked)["doc"]
+    assert doc["mapping"]["attrs"] == ["minutes", "cost", "level_0", "level_1"]
+
+
+def test_the_levels_of_a_grouped_frame_are_its_ends():
+    grouped = calls().groupby(["caller", "callee"])
+    assert ends(grouped.sum()) == ("caller", "callee")
+    assert ends(calls().groupby(["minutes", "cost"]).size().to_frame("n").assign(m=1)) == (
+        "minutes",
+        "cost",
+    )
+    # Two dates are not two people, though the table holds both as text.
+    when = calls().assign(when=pd.to_datetime(["2024-03-01", "2024-03-02"]))
+    spans = when.groupby(["caller", "callee"]).agg(first=("when", "min"), last=("when", "max"))
+    assert ends(spans) == ("caller", "callee")
+
+
 def test_row_numbers_stay_out_of_the_edge_table():
     frame = pd.DataFrame({"a": ["x", "y", "z"], "b": ["y", "z", "x"], "w": [1, 2, 3]})
     for edges in (frame, frame[frame["w"] > 1], frame.sort_values("w", ascending=False)):
@@ -207,6 +247,13 @@ def test_numbers_in_a_node_index_are_ids_only_when_the_edges_say_so():
     # Row numbers that happen to be ids too lose to a column that holds them.
     towns = pd.DataFrame({"region": ["n", "s"], "code": [1, 2]}, index=[2, 3])
     assert node_ids(towns, [(1, 2)])[0] == "region"
+
+
+def test_the_levels_over_a_node_frame_come_after_its_columns():
+    people = pd.DataFrame({"person": ["ana", "ben", "cleo"], "age": [1, 2, 3]})
+    for frame in (people, people[["person"]]):
+        nodes = pd.concat({"staff": frame[:2], "guests": frame[2:]})
+        assert node_ids(nodes) == ("person", ["ana", "ben", "cleo"])
 
 
 def test_a_node_id_that_was_named_always_stands():

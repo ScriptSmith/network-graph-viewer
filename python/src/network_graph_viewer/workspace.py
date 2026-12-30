@@ -278,12 +278,7 @@ def _add_index(table: FrameTable, index: Any) -> None:
     """
     if index.nlevels == 1 and index.name is None:
         return
-    # Where no name says which columns are the ends it is the first two, so the
-    # order matters. The levels of a grouped frame are its ends. One index on
-    # its own is a key or a date far more often, unless the frame is short of
-    # an end without it.
-    own = len(table.own)
-    first = 0 if index.nlevels > 1 or own < 2 else own
+    own = len(table["columns"])
     for level, label in enumerate(index.names):
         values = index.get_level_values(level)
         name = f"level_{level}" if label is None else str(label)
@@ -292,9 +287,39 @@ def _add_index(table: FrameTable, index: Any) -> None:
             table.index.append(name)  # Already a column, as ``set_index(drop=False)`` leaves it.
             continue
         name = _free_name(name, taken)
-        _add_column(table, name, values, first)
+        _add_column(table, name, values, len(table["columns"]))
         table.index.append(name)
-        first += 1
+    # Where no name says which columns are the ends it is the first two, so the
+    # order matters.
+    if _index_holds_ends(table, index):
+        table["columns"] = [*table["columns"][own:], *table["columns"][:own]]
+
+
+def _index_holds_ends(table: FrameTable, index: Any) -> bool:
+    """Whether a frame's index is likelier to hold the ends of its edges than its columns are.
+
+    Grouping by both ends puts them in the index and leaves the frame holding
+    totals. In a frame stacked out of others, or indexed by month, the levels
+    describe edges whose ends are still columns. One index on its own does too,
+    unless the frame is short of an end without it.
+    """
+    if len(table.own) < 2:
+        return True
+    if index.nlevels == 1:
+        return False
+    # A date is held as text, and is nobody's name.
+    names = {
+        column["name"]
+        for column in table["columns"]
+        if column["type"] == "text" and table.dtypes[column["name"]].kind not in "mM"
+    }
+    if len(names.intersection(table.own)) >= 2:
+        return False
+    # Numbers could be either. A group comes out once, under the names it was
+    # grouped by, where a year and a month repeat.
+    return len(names.intersection(table.index)) >= 2 or (
+        None not in index.names and index.is_unique
+    )
 
 
 def _table_from_dataframe(frame: Any, name: str) -> FrameTable:
@@ -541,7 +566,8 @@ def _read_nodes(nodes: Any, node_id: str | None, endpoints: Set[str]) -> tuple[d
         table = to_table(nodes, "Nodes")
         return table, node_id or _guess_node_id(table["columns"])
     table = _table_from_dataframe(nodes, "Nodes")
-    candidates = table["columns"]
+    # A key over several levels says where a row came from before who it is.
+    candidates = sorted(table["columns"], key=lambda column: column["name"] not in table.own)
     if node_id is None and nodes.index.nlevels == 1 and len(nodes) > 0:
         if _index_holds_ids(nodes.index, table.own, table["rows"], endpoints):
             if not table.index:

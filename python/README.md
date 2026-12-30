@@ -51,6 +51,11 @@ grouped frame can go straight in:
 ngv.show(calls.groupby(["caller", "callee"]).agg(total=("minutes", "sum")))
 ```
 
+The levels are taken as the ends there because the rest of the frame is numbers.
+Where two of its other columns hold text, those are taken instead, as in a frame
+stacked with `pd.concat`. Name `source` and `target` if that is not what you
+meant.
+
 `edges` can also be a list of dicts, a list of `(source, target)` pairs, or a
 networkx graph, in which case the node attributes come with it:
 

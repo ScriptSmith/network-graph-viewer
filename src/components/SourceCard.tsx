@@ -133,12 +133,13 @@ export function SourceCard({
   const searchId = useRef(0);
   useEffect(() => {
     const text = query.trim();
+    const id = ++searchId.current;
     setNoMatches(false);
     if (text === "") {
       setHits([]);
+      setSearching(false);
       return;
     }
-    const id = ++searchId.current;
     setSearching(true);
     const timer = setTimeout(() => {
       void source

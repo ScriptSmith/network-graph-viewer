@@ -22,6 +22,7 @@ function heldSource(): { source: DataSource; letGo: () => Promise<void> } {
       ...native,
       neighborhood: (asked) => held(native.neighborhood(asked)),
       lookupIds: (...asked) => held(native.lookupIds(...asked)),
+      searchNodes: (...asked) => held(native.searchNodes(...asked)),
       nodeCount: (ends) => held(native.nodeCount(ends)),
     },
     letGo: () => act(async () => waiting.shift()?.()),
@@ -62,6 +63,15 @@ async function mounted(source: DataSource) {
       select.value = value;
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
+  /** Type into the search box, and give it as long as it waits for more. */
+  const search = async (text: string, wait = 300) => {
+    const input = el.querySelector<HTMLInputElement>("input[type=text]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(() => new Promise((done) => setTimeout(done, wait)));
+  };
   const paste = (text: string) =>
     act(async () => {
       const event = new Event("paste", { bubbles: true, cancelable: true });
@@ -73,6 +83,7 @@ async function mounted(source: DataSource) {
     press,
     choose,
     paste,
+    search,
     chosen: () => chosen,
     /** The selection changed by something other than the card, as an undo does. */
     change: (next: EdgeSelection) => act(async () => setChosen(next)),
@@ -117,6 +128,28 @@ test("a count goes when something else changes the selection, as an undo does", 
   expect(el.textContent).toContain("3 nodes · 3 edges");
   await change({ ...counted, depth: 0 });
   expect(el.textContent).not.toContain("3 edges");
+  unmount();
+});
+
+test("a search that is cleared leaves nothing behind", async () => {
+  const { source, letGo } = heldSource();
+  const { el, search, unmount } = await mounted(source);
+  const matches = () => el.querySelectorAll(".chain-seed-opt").length;
+
+  // Before it was asked, and while it waits for its answer.
+  await search("b", 0);
+  await search("");
+  expect(el.textContent).not.toContain("Searching");
+  await search("b");
+  expect(el.textContent).toContain("Searching");
+  await search("");
+  expect(el.textContent).not.toContain("Searching");
+  await letGo();
+  expect(matches()).toBe(0);
+
+  await search("b");
+  await letGo();
+  expect(matches()).toBe(1);
   unmount();
 });
 

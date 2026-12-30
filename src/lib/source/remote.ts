@@ -19,13 +19,13 @@ function withPlainUrls(text: string): string {
  * Why a remote file could not be read, in words the reader can act on.
  *
  * The engine only ever says that it found no file, so the server is asked once
- * more for a single byte, with the same header the engine sends. If the browser
- * will not even say what the answer was, that is what CORS looks like.
+ * more, the same way the engine asks, and the answer dropped once it has begun.
+ * If the browser will not even say what it was, that is what CORS looks like.
  */
 export async function remoteError(url: string, error: unknown): Promise<Error> {
   let status: number;
   try {
-    const response = await fetch(url, { headers: { Range: "bytes=0-0" } });
+    const response = await fetch(url);
     status = response.status;
     void response.body?.cancel();
   } catch {

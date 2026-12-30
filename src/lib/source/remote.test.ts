@@ -25,8 +25,9 @@ test("a failed read says what the server answered", async () => {
   const refused = await remoteError(SIGNED, engine);
   expect(refused.message).toMatch(/refused.*403.*expired/);
   expect(refused.message).not.toMatch(/CORS/);
-  // One byte is asked for, since a server may answer with the whole file.
-  expect(new Headers(fetch.mock.calls[0][1]?.headers).get("Range")).toBe("bytes=0-0");
+  // Asked as the engine asks, or a server that minds the difference would
+  // answer some other question.
+  expect(fetch.mock.calls).toEqual([[SIGNED]]);
 
   status(404);
   expect((await remoteError(SIGNED, engine)).message).toMatch(/no file.*404/);
@@ -42,7 +43,7 @@ test("CORS is named only when the browser was not told anything", async () => {
 });
 
 test("where the file can be read, the engine's own words stand, without the signature", async () => {
-  status(206);
+  status(200);
   const said = await remoteError(
     SIGNED,
     new Error(`Failed to load '${SIGNED}': too small to be a Parquet file`),

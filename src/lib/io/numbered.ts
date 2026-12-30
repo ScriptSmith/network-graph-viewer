@@ -2,7 +2,7 @@ import type { Column, GraphDoc, GraphStyle, Row } from "../../types";
 import { DEFAULT_NODE_ID_COLUMN, reconcileNodes } from "../doc";
 import { readColumn } from "../infer";
 import type { ImportedGraph, Position } from "./types";
-import { tableFrom, uniqueName } from "./xml";
+import { ORIGINAL_ID_COLUMN, tableFrom, uniqueName } from "./xml";
 
 /**
  * The document behind GML and Pajek files, which describe a graph the same way:
@@ -14,9 +14,6 @@ import { tableFrom, uniqueName } from "./xml";
  * column, which here the display name is pointed at. The numbers are kept in
  * that first case too, since other files about the same network may use them.
  */
-
-/** Where the file's own numbering goes once the labels have replaced it. */
-const NUMBER_COLUMN = "Original id";
 
 export interface NumberedNode {
   id: string;
@@ -79,7 +76,9 @@ export function documentFrom(
   const labelColumn =
     !byLabel && nodes.some((n) => n.label !== null) ? uniqueName(nodeTaken, "Label") : null;
   const numberColumn =
-    byLabel && nodes.some((n) => n.label !== n.id) ? uniqueName(nodeTaken, NUMBER_COLUMN) : null;
+    byLabel && nodes.some((n) => n.label !== n.id)
+      ? uniqueName(nodeTaken, ORIGINAL_ID_COLUMN)
+      : null;
   const nodeColumnFor = columnsFor(
     nodes.map((n) => n.attrs),
     nodeTaken,

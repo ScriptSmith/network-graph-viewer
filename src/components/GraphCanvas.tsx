@@ -44,7 +44,7 @@ import {
   type LayoutParams,
   type Point,
 } from "../lib/layouts";
-import { edgeKey, isBlank } from "../lib/cells";
+import { cellToId, edgeKey, isBlank } from "../lib/cells";
 import { hasColumn } from "../lib/doc";
 import { endpointId as endpoint, weightScale } from "../lib/graph";
 import { incidenceOf, nodeIndex, sameStructure } from "../lib/graphIndex";
@@ -895,6 +895,20 @@ export function GraphCanvas({
     }
   };
 
+  /**
+   * A row that was given another id is the same node under a new name, on stage
+   * or not. One merged into another is not: that one has a place already.
+   */
+  const carryPlaces = (before: GraphDoc | null) => {
+    if (!renames || renames.size === 0 || before === null) return;
+    const places = placesRef.current.at;
+    const had = new Set(before.nodes.rows.map((row) => cellToId(row[before.nodeIdColumn])));
+    const moved = [...renames].filter(([, id]) => !had.has(id) || renames.has(id));
+    const at = moved.map(([was]) => places.get(was));
+    for (const [was] of moved) places.delete(was);
+    moved.forEach(([, id], i) => at[i] && places.set(id, at[i]));
+  };
+
   /** The user has taken the camera; a fit still waiting on the layout lets go. */
   const disarmSettleFit = () => {
     simRef.current?.on("end.fit", null);
@@ -1142,6 +1156,7 @@ export function GraphCanvas({
     if (edited && sameStructure(built.base, base)) {
       shared.scene.nodes.forEach((n, i) => (n.row = base.nodes[i].row));
       shared.scene.links.forEach((l, i) => (l.rows = base.links[i].rows));
+      carryPlaces(built.doc);
       editRef.current = { kick: mapEdited ? 0.9 : null };
       return;
     }
@@ -1158,14 +1173,7 @@ export function GraphCanvas({
     const seeds = seedPositions?.current ?? null;
     if (seedPositions) seedPositions.current = null;
     if (seeds) for (const [id, at] of seeds) places.set(id, at);
-    // A row that was given another id is the same node under a new name. One
-    // merged into another is not: that one was here, and stays put.
-    if (edited && renames) {
-      const moved = [...renames].filter(([, id]) => !previous.has(id));
-      const at = moved.map(([was]) => places.get(was));
-      for (const [was] of moved) places.delete(was);
-      moved.forEach(([, id], i) => at[i] && places.set(id, at[i]));
-    }
+    if (edited) carryPlaces(built.doc);
     // An arrangement most of the graph already has is kept: a layout already
     // run somewhere else, in a GEXF with positions or a shared workspace, or
     // the one on stage before an edit. Any heat at all would let the links pull

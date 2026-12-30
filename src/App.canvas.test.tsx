@@ -445,6 +445,31 @@ test("a renamed node keeps its place whatever else had that name", async () => {
   expect(Math.hypot(again.x - ben.x, again.y - ben.y)).toBeGreaterThan(20);
 });
 
+test.each(["", "ben"])(
+  "a hidden node keeps its place under another name (pinned: %s)",
+  async (pin) => {
+    await openArranged(EDGES, (w) => (w.pinned = pin === "" ? [] : [pin]));
+    const placesSaved = async () => JSON.parse(await saved("workspace").text()).positions as Places;
+    await edit(() => sidebar().onChainChange([EXTREMES]));
+    const shown = places();
+    const { ben, ...others } = await placesSaved();
+    expect(shown.ben).toBeUndefined();
+
+    await edit(() => table().onEditCell("nodes", 1, "Id", "bea"));
+    expectSamePlaces(places(), shown, 9);
+    expectSamePlaces(await placesSaved(), { ...others, bea: ben }, 9);
+
+    await edit(() => table().onUndo());
+    expectSamePlaces(places(), shown, 9);
+    expectSamePlaces(await placesSaved(), { ...others, ben }, 9);
+
+    // Merged into another, it goes by that one's place, and gets its own back.
+    await edit(() => table().onEditCell("nodes", 1, "Id", "ana"));
+    await edit(() => table().onUndo());
+    expectSamePlaces(await placesSaved(), { ...others, ben }, 9);
+  },
+);
+
 test("an edit in the middle of a layout does not stop it", async () => {
   await start(false);
   await open(csv());

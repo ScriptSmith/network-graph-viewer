@@ -117,6 +117,11 @@ export function cellToText(value: CellValue): string {
   return String(value);
 }
 
+/** A cell as text by column name, blank where the row says nothing of the column. */
+export function textIn(row: Row, name: string): string {
+  return Object.hasOwn(row, name) ? cellToText(row[name]) : "";
+}
+
 /**
  * Write a cell by column name. Assigning to `__proto__` sets an object's
  * prototype rather than a property, so a column of that name is defined.
@@ -200,7 +205,9 @@ export function labelsAsIds(labels: string[]): string[] | null {
 
 /**
  * The column our writers took a file's labels from. They label a node with that
- * column's cell, and with its id where the cell is blank.
+ * column's cell, and with its id where the cell is blank. Numbers are compared
+ * as numbers, since a program that has saved the file again may have written 2
+ * as 2.0 in the column and left the label alone.
  */
 export function columnBehind(
   labels: string[],
@@ -208,10 +215,14 @@ export function columnBehind(
   rows: Row[],
   columns: Column[],
 ): string | null {
-  const source = columns.find(({ name }) =>
+  const source = columns.find(({ name, type }) =>
     rows.every((row, i) => {
-      const cell = Object.hasOwn(row, name) ? cellToText(row[name]).trim() : "";
-      return labels[i] === (cell === "" ? ids[i] : cell);
+      const cell = textIn(row, name).trim();
+      const label = cell === "" ? ids[i] : cell;
+      return (
+        labels[i] === label ||
+        (type === "number" && numberOrText(labels[i]) === numberOrText(label))
+      );
     }),
   );
   return source?.name ?? null;

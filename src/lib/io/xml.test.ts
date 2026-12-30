@@ -85,6 +85,53 @@ describe("a label that becomes the node id", () => {
     }
   });
 
+  test("adds no copy of the names and weights when another program saves the file", () => {
+    const { doc } = gexf(
+      `<nodes>
+         <node id="1" label="Ann"><attvalues><attvalue for="n" value="Ann"/><attvalue for="a" value="30"/></attvalues></node>
+         <node id="2" label="Bob"><attvalues><attvalue for="n" value="Bob"/><attvalue for="a" value="41"/></attvalues></node>
+         <node id="3" label="Ann"><attvalues><attvalue for="n" value="Ann"/><attvalue for="a" value="30"/></attvalues></node>
+       </nodes>
+       <edges>
+         <edge source="1" target="2" weight="2.0"><attvalues><attvalue for="w" value="2"/></attvalues></edge>
+         <edge source="2" target="3"><attvalues><attvalue for="w" value="1"/></attvalues></edge>
+       </edges>`,
+      `<attributes class="node"><attribute id="n" title="name" type="string"/><attribute id="a" title="age" type="double"/></attributes>
+       <attributes class="edge"><attribute id="w" title="Meetings" type="double"/></attributes>`,
+    );
+    expect(names(doc.nodes)).toEqual(["Id", "name", "age"]);
+    // Gephi leaves out a weight of 1, which is what an edge has by default.
+    expect(names(doc.edges)).toEqual(["Source", "Target", "Meetings"]);
+
+    for (const nodeLabel of ["column:name", "column:age"]) {
+      const style = { ...DEFAULT_STYLE, nodeLabel, edgeWidth: "column:Meetings" };
+      const graph = applyStyle(buildBaseGraph(doc), doc, style);
+      // networkx signs the file itself and writes 2 as 2.0, but not in a label.
+      const theirs = writeGexf({ doc, graph, style, colors: new Map() })
+        .replaceAll(CREATOR, "NetworkX 3.4")
+        .replace(/ (value|weight)="(\d+)"/g, ' $1="$2.0"');
+      const back = parseGexf(theirs, "x");
+      expect(back.doc.nodes).toEqual(doc.nodes);
+      expect(back.doc.edges).toEqual(doc.edges);
+      expect(back.style).toEqual({ nodeLabel });
+    }
+  });
+
+  test("keeps a weight that no column repeats", () => {
+    const { doc } = gexf(
+      `<nodes><node id="a"/><node id="b"/></nodes>
+       <edges>
+         <edge source="a" target="b" weight="2"><attvalues><attvalue for="w" value="2"/></attvalues></edge>
+         <edge source="b" target="a" weight="3"><attvalues><attvalue for="w" value="5"/></attvalues></edge>
+       </edges>`,
+      `<attributes class="edge"><attribute id="w" title="Meetings" type="double"/></attributes>`,
+    );
+    expect(doc.edges.rows.map((r) => [r.Weight, r.Meetings])).toEqual([
+      [2, 2],
+      [3, 5],
+    ]);
+  });
+
   // Ids are trimmed when the graph is built, so these two would be one node.
   test("is refused when two labels differ only by a space", () => {
     const read = [

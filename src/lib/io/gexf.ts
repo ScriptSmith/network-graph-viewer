@@ -22,6 +22,7 @@ import {
   setCell,
   statedStyle,
   tableFrom,
+  textIn,
   uniqueName,
 } from "./xml";
 import type { ImportedGraph } from "./types";
@@ -186,9 +187,10 @@ export function parseGexf(text: string, name: string): ImportedGraph {
   // from a column that is in the file as well, so there the ids stay the ids.
   const labelled = labels.some((label, i) => label !== "" && label !== rawIds[i]);
   const nodeAttributes = [...nodeDefs.values()].map((d) => d.column);
-  let labelColumn = ours && labelled ? columnBehind(labels, rawIds, staged, nodeAttributes) : null;
-  const unexplained = labelled && labelColumn === null;
-  const promoted = unexplained ? labelsAsIds(labels) : null;
+  const behind = labelled ? columnBehind(labels, rawIds, staged, nodeAttributes) : null;
+  const promoted = labelled && !(ours && behind !== null) ? labelsAsIds(labels) : null;
+  let labelColumn = promoted === null ? behind : null;
+  const unexplained = labelled && promoted === null && behind === null;
   const ids = promoted ?? rawIds;
   const nameOf = new Map(rawIds.map((rawId, i) => [rawId, ids[i]]));
 
@@ -226,23 +228,35 @@ export function parseGexf(text: string, name: string): ImportedGraph {
       ? defaultType !== "undirected"
       : edgeElements.some((e) => (e.getAttribute("type") ?? defaultType) !== "undirected");
 
+  const stagedEdges = edgeElements.map((element) => {
+    const row: Row = {};
+    readAttValues(element, edgeDefs, row, edgeTaken);
+    return row;
+  });
+  // Our files write the weight beside the column it came from, and a program
+  // that opens one and saves it writes both again under its own name.
+  const weights = edgeElements.map((e) => numberOrText(e.getAttribute("weight")));
+  const repeated = [...edgeDefs.values()].some(({ column: { name } }) =>
+    weights.every((w, i) => w === null || w === numberOrText(textIn(stagedEdges[i], name))),
+  );
+
   const edgeRows: Row[] = [];
   const edgeExtras = impliedColumns(edgeTaken);
-  for (const element of edgeElements) {
+  edgeElements.forEach((element, i) => {
     const source = nameOf.get((element.getAttribute("source") ?? "").trim());
     const target = nameOf.get((element.getAttribute("target") ?? "").trim());
-    if (source === undefined || target === undefined) continue;
-    const row: Row = { Source: source, Target: target };
-    // In a file of our own the weight is a copy of a column that is also there.
-    if (!ours) edgeExtras.put(row, "Weight", numberOrText(element.getAttribute("weight")));
+    if (source === undefined || target === undefined) return;
+    const row = stagedEdges[i];
+    row.Source = source;
+    row.Target = target;
+    if (!ours && !repeated) edgeExtras.put(row, "Weight", weights[i]);
     edgeExtras.put(row, "Label", element.getAttribute("label"));
     edgeExtras.put(row, "Kind", element.getAttribute("kind"));
     const lifetime = lifetimeOf(element);
     edgeExtras.put(row, "Start", lifetime?.start ?? null);
     edgeExtras.put(row, "End", lifetime?.end ?? null);
-    readAttValues(element, edgeDefs, row, edgeTaken);
     edgeRows.push(row);
-  }
+  });
 
   const nodeColumns: Column[] = [
     { name: DEFAULT_NODE_ID_COLUMN, type: "text" },

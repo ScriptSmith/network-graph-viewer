@@ -16,6 +16,7 @@ import {
   setCell,
   statedStyle,
   tableFrom,
+  textIn,
   uniqueName,
 } from "./xml";
 import type { ImportedGraph } from "./types";
@@ -118,11 +119,7 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
     : LABEL_KEYS.map((wanted) =>
         [...nodeKeys.values()].find((k) => k.title.trim().toLowerCase() === wanted),
       ).find((k) => k !== undefined);
-  const labels = labelKey
-    ? nodeRows.map((row) =>
-        Object.hasOwn(row, labelKey.column.name) ? cellToText(row[labelKey.column.name]) : "",
-      )
-    : [];
+  const labels = labelKey ? nodeRows.map((row) => textIn(row, labelKey.column.name)) : [];
   const promoted = labelsAsIds(labels);
   const ids = promoted ?? rawIds;
   const nameOf = new Map(rawIds.map((rawId, i) => [rawId, ids[i]]));

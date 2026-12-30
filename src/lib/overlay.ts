@@ -601,7 +601,7 @@ function withCells(
   cells: ReadonlySet<string>,
   written: readonly string[],
   left: ReadonlySet<string>,
-  diffs: Record<EditTarget, ColumnDiff>,
+  diffs: Record<EditTarget, Pick<ColumnDiff, "ops">>,
 ): ReadonlySet<string> {
   const moves = [...diffs.nodes.ops, ...diffs.edges.ops].filter(
     (op) => op.op === "rename" || op.op === "delete",
@@ -655,9 +655,9 @@ export interface MergeReport {
 }
 
 /** The edited columns of every row that has any, by row key. */
-function dirtyColumns(overlay: EditsOverlay): Map<string, string[]> {
+function dirtyColumns(dirtyCells: ReadonlySet<string>): Map<string, string[]> {
   const byRow = new Map<string, string[]>();
-  for (const key of overlay.dirtyCells) {
+  for (const key of dirtyCells) {
     const { row, column } = splitCellKey(key);
     const columns = byRow.get(row);
     if (columns === undefined) byRow.set(row, [column]);
@@ -769,9 +769,16 @@ function replayColumn(doc: GraphDoc, op: ColumnOp): GraphDoc {
 }
 
 /** A row cut down to the given columns, so stray cells do not ride along. */
-function restrict(row: Row, columns: ReadonlySet<string>): Row {
+function restrict(
+  row: Row,
+  columns: ReadonlySet<string>,
+  namedHere: ReadonlyMap<string, string>,
+): Row {
   const out: Row = {};
-  for (const name of columns) out[name] = Object.hasOwn(row, name) ? (row[name] ?? null) : null;
+  for (const name of columns) {
+    const here = namedHere.get(name) ?? name;
+    out[name] = Object.hasOwn(row, here) ? (row[here] ?? null) : null;
+  }
   return out;
 }
 
@@ -866,18 +873,38 @@ export function mergeWithOverlay(
   }
   renameUpTo(overlay.idRenames.length);
 
-  const dirty = dirtyColumns(overlay);
-  const dirtyCells = new Set(overlay.dirtyCells);
+  // The id and the two ends are found by what they are for, since the new file
+  // can have other names for them.
+  const idHere = new Map([[staged.nodeIdColumn, current.nodeIdColumn]]);
+  const endsHere = new Map([
+    [staged.mapping.source, current.mapping.source],
+    [staged.mapping.target, current.mapping.target],
+  ]);
+  const toFile = (table: EditTarget, names: ReadonlyMap<string, string>): ColumnOp[] =>
+    [...names].flatMap(([to, from]) => (to === from ? [] : [{ op: "rename", table, from, to }]));
+  const dirtyCells = new Set(
+    withCells(overlay.dirtyCells, [], new Set(), {
+      nodes: { ops: toFile("nodes", idHere) },
+      edges: { ops: toFile("edges", endsHere) },
+    }),
+  );
+  const dirty = dirtyColumns(dirtyCells);
   const addedRows = new Set(overlay.addedRows);
   const nodeColumns = new Set(staged.nodes.columns.map((c) => c.name));
   const edgeColumns = new Set(staged.edges.columns.map((c) => c.name));
 
   /** One incoming row with the edits made to it here laid back on top. */
-  const lay = (row: Row, here: Row, key: string, columns: ReadonlySet<string>): Row => {
+  const lay = (
+    row: Row,
+    here: Row,
+    key: string,
+    columns: ReadonlySet<string>,
+    namedHere: ReadonlyMap<string, string>,
+  ): Row => {
     const merged = { ...row };
     for (const column of dirty.get(key) ?? []) {
       if (!columns.has(column)) continue;
-      merged[column] = here[column] ?? null;
+      merged[column] = here[namedHere.get(column) ?? column] ?? null;
       report.editsKept++;
     }
     return merged;
@@ -911,7 +938,7 @@ export function mergeWithOverlay(
     report.updated++;
     const key = held.nodes[i];
     const here = current.nodes.rows[i];
-    const merged = lay(row, here, key, nodeColumns);
+    const merged = lay(row, here, key, nodeColumns, idHere);
     // As typed, which a rename replayed as text may not be.
     const hereId = here[current.nodeIdColumn] ?? null;
     if (cellToId(hereId) === id) merged[staged.nodeIdColumn] = hereId;
@@ -931,7 +958,7 @@ export function mergeWithOverlay(
   current.nodes.rows.forEach((row, i) => {
     if (metNodes.has(i) || !edited(held.nodes[i])) return;
     report.keptExtras++;
-    nodeRows.push(restrict(row, nodeColumns));
+    nodeRows.push(restrict(row, nodeColumns, idHere));
     nodeKeys.push(held.nodes[i]);
   });
 
@@ -948,12 +975,12 @@ export function mergeWithOverlay(
     }
     metEdges.add(i);
     report.updated++;
-    edgeRows.push(lay(row, current.edges.rows[i], edgeKeys[j], edgeColumns));
+    edgeRows.push(lay(row, current.edges.rows[i], edgeKeys[j], edgeColumns, endsHere));
   });
   current.edges.rows.forEach((row, i) => {
     if (metEdges.has(i) || !edited(held.edges[i])) return;
     report.keptExtras++;
-    edgeRows.push(restrict(row, edgeColumns));
+    edgeRows.push(restrict(row, edgeColumns, endsHere));
     edgeKeys.push(held.edges[i]);
   });
 

@@ -641,6 +641,58 @@ test("one of two rows with the same id follows the file under the id it was give
   expect(named(doc, "Boston")).toEqual([{ Id: "Boston", Pop: 30 }]);
 });
 
+/** A file of two edges and three nodes, its columns named as given. */
+const fileNaming = (source: string, target: string, id: string) =>
+  buildDoc(
+    "test",
+    {
+      name: "Edges",
+      columns: [source, target, "Kind"].map((name) => ({ name, type: "text" as const })),
+      rows: [
+        { [source]: "a", [target]: "b", Kind: "x" },
+        { [source]: "b", [target]: "c", Kind: "y" },
+      ],
+    },
+    {
+      mapping: { source, target, attrs: [] },
+      nodes: {
+        name: "Nodes",
+        columns: [id, "Team"].map((name) => ({ name, type: "text" as const })),
+        rows: ["a", "b", null].map((value) => ({ [id]: value, Team: "red" })),
+      },
+    },
+  );
+
+test("rows added here keep their id and ends when the file names those columns otherwise", () => {
+  const edited = work(fileNaming("Source", "Target", "Id"))
+    .then((doc) => addRow(doc, "edges"))
+    .then((doc) => setCell(doc, "edges", 2, "Source", "a"))
+    .then((doc) => setCell(doc, "edges", 2, "Target", "z"))
+    .then((doc) => addRow(doc, "nodes"))
+    .then((doc) => setCell(doc, "nodes", doc.nodes.rows.length - 1, "Id", "mine"));
+  const { doc } = edited.update(fileNaming("From", "To", "Name"));
+  expect(doc.edges.rows.at(-1)).toEqual({ From: "a", To: "z", Kind: null });
+  expect(doc.nodes.rows.map((row) => row.Name)).toEqual(
+    expect.arrayContaining(["a", "b", "c", "z", "mine"]),
+  );
+  expect(doc.nodes.rows.filter((row) => row.Name === null)).toHaveLength(1);
+});
+
+test("an end or an id typed here outlives the file naming its column otherwise, twice", () => {
+  const edited = work(fileNaming("Source", "Target", "Id"))
+    .then((doc) => setCell(doc, "edges", 1, "Target", "a"))
+    .then((doc) => setCell(doc, "nodes", 2, "Id", "mine"));
+  const once = edited.update(fileNaming("From", "To", "Name"));
+  const twice = mergeWithOverlay(once.doc, once.overlay, fileNaming("Source", "Target", "Id"));
+  for (const [{ doc }, target] of [
+    [once, "To"],
+    [twice, "Target"],
+  ] as const) {
+    expect(doc.edges.rows[1][target]).toBe("a");
+    expect(doc.nodes.rows[2]).toEqual({ [doc.nodeIdColumn]: "mine", Team: "red" });
+  }
+});
+
 test("user columns replay onto the new file, values and all", () => {
   const current = baseDoc();
   let working = addColumn(current, "nodes", "Notes");

@@ -5,7 +5,7 @@ import { DEFAULT_NODE_ID_COLUMN, hasColumn } from "../doc";
 import { DEFAULT_COLORS, type Palette } from "../../theme";
 import { markColor } from "../graph";
 import { inferColumns } from "../parse";
-import { cellToText, coerceColumns, tableFrom, uniqueName } from "./xml";
+import { cellToText, coerceColumns, columnBehind, setCell, tableFrom, uniqueName } from "./xml";
 import type { ImportedGraph, Position } from "./types";
 
 /**
@@ -28,8 +28,57 @@ const CLUSTER_COLUMN = "Cluster";
 /**
  * Geometry Graphviz writes back into a file it has already laid out. `pos`
  * becomes positions rather than a column; the rest is a drawing, not data.
+ * Its names are case-sensitive, and a `POS` is somebody's part of speech.
  */
-const INTERNAL_ATTRS = /^(pos|lp|_[a-z]*draw_)$/i;
+const INTERNAL_ATTRS = /^(pos|lp|_[a-z]*draw_)$/;
+
+/**
+ * Our own files say which of a node's or an edge's attributes are the drawing
+ * rather than the data, because by name alone nobody could tell a width that
+ * came from a table from one that is how big the circle is. The attribute that
+ * says so is a list of the others, set in the `node` and `edge` blocks.
+ */
+const DRAWN_ATTR = "ngv_drawn";
+
+/** Goes in front of a column whose name the drawing needs for itself. */
+const COLUMN_PREFIX = "column_";
+
+/** What the node block declares and every node then states about itself. */
+const DRAWN_NODE_ATTRS = [
+  "shape",
+  "style",
+  "fixedsize",
+  "label",
+  "color",
+  "fillcolor",
+  "width",
+  "height",
+];
+
+/** Attributes whose text Graphviz expands `\N` and its kin in. */
+const EXPANDED_ATTRS =
+  /^(id|x?label|(head|tail)label|(edge|head|label|tail)?(href|URL|target|tooltip))$/;
+
+/** Whether a name is the drawing's in a file that draws with the ones given. */
+const isDrawing = (name: string, drawn: ReadonlySet<string>): boolean =>
+  name === DRAWN_ATTR || INTERNAL_ATTRS.test(name) || drawn.has(name);
+
+/**
+ * The attribute a column is written as. A name that already carries the prefix
+ * in front of one of the drawing's gets another, so that reading, which takes
+ * one off, always arrives back at the column it started from.
+ */
+function attrForColumn(name: string, drawn: ReadonlySet<string>): string {
+  const bare = name.replace(/^(?:column_)+(?=.)/, "");
+  return isDrawing(bare, drawn) ? COLUMN_PREFIX + name : name;
+}
+
+/** The column an attribute is read into, or null when it is part of the drawing. */
+function columnForAttr(attr: string, drawn: ReadonlySet<string>): string | null {
+  if (isDrawing(attr, drawn)) return null;
+  const name = attr.startsWith(COLUMN_PREFIX) ? attr.slice(COLUMN_PREFIX.length) : attr;
+  return name !== attr && attrForColumn(name, drawn) === attr ? name : attr;
+}
 
 /** Words the language keeps for itself, which is why the writer quotes them. */
 const RESERVED = new Set(["node", "edge", "graph", "digraph", "subgraph", "strict"]);
@@ -41,6 +90,8 @@ type TokenKind = "id" | "punct" | "edge" | "eof";
 interface Token {
   kind: TokenKind;
   value: string;
+  /** The value with its backslashes as written: what they mean depends on what it is a value of. */
+  raw: string;
   /** Quoted and HTML names are values, whatever they happen to spell. */
   quoted: boolean;
 }
@@ -70,10 +121,26 @@ function plainText(markup: string): string {
     .trim();
 }
 
+/**
+ * A quoted string's text. `\n`, `\l` and `\r` are the language's line breaks
+ * and read as one here. `names` holds what the capital letters stand for where
+ * the string is one Graphviz expands; anything else is left as written.
+ */
+function unescape(raw: string, names: Record<string, string> = {}): string {
+  if (!raw.includes("\\")) return raw;
+  return raw.replace(/\\([\s\S])/g, (whole, c: string) => {
+    if (c === "\\") return c;
+    if (c === "n" || c === "l" || c === "r") return "\n";
+    return names[c] ?? whole;
+  });
+}
+
 function tokenize(text: string): Token[] {
   const tokens: Token[] = [];
-  const push = (kind: TokenKind, value: string, quoted = false) =>
-    tokens.push({ kind, value, quoted });
+  const push = (kind: TokenKind, value: string) =>
+    tokens.push({ kind, value, raw: value, quoted: false });
+  const pushQuoted = (raw: string) =>
+    tokens.push({ kind: "id", value: unescape(raw), raw, quoted: true });
 
   const atLineStart = (from: number): boolean => {
     for (let i = from - 1; i >= 0; i--) {
@@ -101,7 +168,10 @@ function tokenize(text: string): Token[] {
     }
   };
 
-  /** A quoted name, and where it ends. Graphviz joins `"a" + "b"` into one. */
+  /**
+   * A quoted name with its escapes still in it, and where it ends. Graphviz
+   * joins `"a" + "b"` into one.
+   */
   const readQuoted = (from: number): [string, number] => {
     let i = from;
     let out = "";
@@ -113,21 +183,12 @@ function tokenize(text: string): Token[] {
           i++;
           continue;
         }
-        const escaped = text[i + 1];
-        // A backslash before a newline continues the line; \n, \l and \r are
-        // the language's line breaks and read as one here. Anything else is
-        // left as written, since \N and its kin are for Graphviz to expand.
-        if (escaped === "\n") i += 2;
-        else if (escaped === '"' || escaped === "\\") {
-          out += escaped;
-          i += 2;
-        } else if (escaped === "n" || escaped === "l" || escaped === "r") {
-          out += "\n";
-          i += 2;
-        } else {
-          out += text[i];
-          i++;
-        }
+        const escaped = text[i + 1] ?? "";
+        // A backslash before a newline continues the line, and one before a
+        // quote is there for the quote. The rest wait to be read by `unescape`.
+        if (escaped === '"') out += escaped;
+        else if (escaped !== "\n") out += text[i] + escaped;
+        i += 2;
       }
       if (i >= text.length)
         throw new Error("That DOT file has a quoted name that is never closed.");
@@ -153,19 +214,21 @@ function tokenize(text: string): Token[] {
       i++;
     }
     if (depth !== 0) throw new Error("That DOT file has an HTML name that is never closed.");
-    return [plainText(text.slice(from + 1, i - 1)), i];
+    // Markup has no line breaks to escape, but `\N` means the same in it.
+    const shown = plainText(text.slice(from + 1, i - 1));
+    return [shown.replace(/\\(?![A-Z])/g, "\\\\"), i];
   };
 
   let at = 0;
   while ((at = trivia(at)) < text.length) {
     const c = text[at];
     if (c === '"') {
-      const [value, end] = readQuoted(at);
-      push("id", value, true);
+      const [raw, end] = readQuoted(at);
+      pushQuoted(raw);
       at = end;
     } else if (c === "<") {
-      const [value, end] = readHtml(at);
-      push("id", value, true);
+      const [raw, end] = readHtml(at);
+      pushQuoted(raw);
       at = end;
     } else if (c === "-" && (text[at + 1] === "-" || text[at + 1] === ">")) {
       push("edge", text.slice(at, at + 2));
@@ -186,7 +249,10 @@ function tokenize(text: string): Token[] {
   return tokens;
 }
 
-/** A node as the file declares it: its attributes, and the cluster it sits in. */
+/**
+ * A node as the file declares it: its attributes, with their escapes still in
+ * them, and the cluster it sits in.
+ */
 interface RawNode {
   attrs: Record<string, string>;
   cluster: string | null;
@@ -199,6 +265,8 @@ interface RawEdge {
 }
 
 interface DotSource {
+  /** What the graph calls itself, which is what `\G` stands for. */
+  name: string;
   directed: boolean;
   /** Every node named anywhere, in the order the file first names it. */
   nodes: Map<string, RawNode>;
@@ -275,7 +343,7 @@ function readDot(text: string): DotSource {
         if (value.kind !== "id") {
           throw new Error(`That DOT file gives the attribute "${token.value}" no value.`);
         }
-        attrs[token.value] = value.value;
+        attrs[token.value] = value.raw;
       }
       take();
     }
@@ -357,7 +425,7 @@ function readDot(text: string): DotSource {
       take();
       take();
       const value = take();
-      if (value.kind === "id" && token.value.toLowerCase() === "label") scope.label = value.value;
+      if (value.kind === "id" && token.value.toLowerCase() === "label") scope.label = value.raw;
       return [];
     }
 
@@ -399,7 +467,10 @@ function readDot(text: string): DotSource {
     // than a set of shared settings. A nested cluster has already claimed its
     // own nodes by the time the one around it gets to ask.
     if (name !== null && /^cluster/i.test(name)) {
-      const trimmed = inner.label ?? name.replace(/^cluster[_\-.]?/i, "");
+      const trimmed =
+        inner.label === null
+          ? name.replace(/^cluster[_\-.]?/i, "")
+          : unescape(inner.label, { G: name });
       const cluster = trimmed.trim() === "" ? name : trimmed;
       for (const id of members) {
         const node = nodes.get(id);
@@ -415,12 +486,12 @@ function readDot(text: string): DotSource {
   if (!directed && !keyword(kind, "graph")) {
     throw new Error('That DOT file does not start with "graph" or "digraph".');
   }
-  if (peek().kind === "id") take();
+  const name = peek().kind === "id" ? take().value : "";
   expect("{");
   statements({ node: record(), edge: record(), label: null });
   expect("}");
 
-  return { directed, nodes, edges };
+  return { name, directed, nodes, edges };
 }
 
 /** A `pos` attribute as a point, dropping the `!` that pins one in place. */
@@ -431,12 +502,19 @@ function positionFrom(raw: string | undefined): Position | null {
   return isFinite(x) && isFinite(y) ? { x, y: -y } : null;
 }
 
+/** A code that only looks like a number: `00042` would lose its zeros. */
+const PADDED = /^\s*[+-]?0[\dxob]/i;
+
 /**
  * Type the columns from what their values look like, then coerce the cells to
  * match. DOT declares nothing, so every value arrives here as a string.
  */
 function typedColumns(rows: Row[], names: string[]): Column[] {
   const columns = inferColumns(rows, names);
+  for (const column of columns) {
+    const padded = (row: Row) => PADDED.test(cellToText(row[column.name]));
+    if (column.type === "number" && rows.some(padded)) column.type = "text";
+  }
   coerceColumns(rows, columns);
   return columns;
 }
@@ -448,51 +526,110 @@ export function parseDot(text: string, name: string): ImportedGraph {
   const nodeTaken = new Set<string>([DEFAULT_NODE_ID_COLUMN]);
   const edgeTaken = new Set<string>(["Source", "Target"]);
 
-  /** Every attribute name used, in the order the file first uses it. */
-  const attrNames = (records: Record<string, string>[]): string[] => {
-    const names = new Set<string>();
-    for (const attrs of records) {
-      for (const key of Object.keys(attrs)) if (!INTERNAL_ATTRS.test(key)) names.add(key);
-    }
-    return [...names];
+  // The list is the same string on every node, so it is only read once.
+  const drawnLists = new Map<string, ReadonlySet<string>>();
+  const drawnIn = (attrs: Record<string, string>): ReadonlySet<string> => {
+    const list = attrs[DRAWN_ATTR] ?? "";
+    const known = drawnLists.get(list) ?? new Set(list.split(" "));
+    drawnLists.set(list, known);
+    return known;
   };
+
+  /** The column for each attribute used, in the order the file first uses it. */
+  const columnsFor = (
+    records: Record<string, string>[],
+    taken: Set<string>,
+  ): Map<string, string> => {
+    const columns = new Map<string, string>();
+    for (const attrs of records) {
+      const drawn = drawnIn(attrs);
+      for (const key of Object.keys(attrs)) {
+        if (columns.has(key)) continue;
+        const column = columnForAttr(key, drawn);
+        if (column !== null) columns.set(key, uniqueName(taken, column));
+      }
+    }
+    return columns;
+  };
+
+  /** An element's attributes as its cells, given what its escapes stand for. */
+  const fill = (
+    row: Row,
+    attrs: Record<string, string>,
+    columns: Map<string, string>,
+    names: Record<string, string>,
+  ) => {
+    for (const [key, column] of columns) {
+      const raw = attrs[key];
+      const value = raw === undefined ? null : unescape(raw, EXPANDED_ATTRS.test(key) ? names : {});
+      setCell(row, column, value);
+    }
+  };
+
+  // Graphviz writes `label="\N"` for every node that was given none, which
+  // calls it what it is called already and is as good as no label.
+  const labels = entries.map(([id, { attrs }]) =>
+    attrs.label === undefined || attrs.label === "\\N"
+      ? ""
+      : unescape(attrs.label, { G: source.name, N: id }),
+  );
+  const labelled = labels.some((label, i) => label.trim() !== "" && label !== entries[i][0]);
 
   // A GEXF or GraphML label becomes the node id when every node has a distinct
   // one, because ids in those are so often counters. A DOT id is written by
   // hand and read by people, and its label is as likely to be a record's field
   // layout as a name, so here the id stays the id and the label is a column
   // the display name is pointed at.
-  const nodeColumnFor = new Map(
-    attrNames(entries.map(([, node]) => node.attrs)).map((key) => [
-      key,
-      uniqueName(nodeTaken, key),
-    ]),
+  const nodeColumnFor = columnsFor(
+    entries.map(([, node]) => node.attrs),
+    nodeTaken,
   );
-  const labelColumn = entries.some(([, node]) => (node.attrs.label ?? "") !== "")
-    ? (nodeColumnFor.get("label") ?? null)
-    : null;
+  if (!labelled) nodeColumnFor.delete("label");
   const clustered = entries.some(([, node]) => node.cluster !== null);
   const clusterColumn = clustered ? uniqueName(nodeTaken, CLUSTER_COLUMN) : null;
 
   const positions = new Map<string, Position>();
-  const nodeRows: Row[] = entries.map(([id, node]) => {
+  const nodeRows: Row[] = entries.map(([id, node], i) => {
     const row: Row = { [DEFAULT_NODE_ID_COLUMN]: id };
-    for (const [key, column] of nodeColumnFor) row[column] = node.attrs[key] ?? null;
+    fill(row, node.attrs, nodeColumnFor, { G: source.name, N: id, L: labels[i] || id });
+    // The one attribute with a word for the absence of a value.
+    const own = nodeColumnFor.get("label");
+    if (own !== undefined) row[own] = labels[i];
     if (clusterColumn !== null) row[clusterColumn] = node.cluster;
     const position = positionFrom(node.attrs.pos);
     if (position !== null) positions.set(id, position);
     return row;
   });
 
-  const edgeColumnFor = new Map(
-    attrNames(source.edges.map((edge) => edge.attrs)).map((key) => [
-      key,
-      uniqueName(edgeTaken, key),
-    ]),
+  // In a file of our own the label was taken from a column that is there too.
+  let labelColumn: string | null = null;
+  if (labelled) {
+    const ids = entries.map(([id]) => id);
+    labelColumn =
+      nodeColumnFor.get("label") ??
+      columnBehind(
+        labels.map((label, i) => label || ids[i]),
+        ids,
+        nodeRows,
+        [...nodeColumnFor.values()].map((name) => ({ name, type: "text" })),
+      );
+  }
+
+  const edgeColumnFor = columnsFor(
+    source.edges.map((edge) => edge.attrs),
+    edgeTaken,
   );
+  const line = source.directed ? "->" : "--";
   const edgeRows: Row[] = source.edges.map((edge) => {
     const row: Row = { Source: edge.source, Target: edge.target };
-    for (const [key, column] of edgeColumnFor) row[column] = edge.attrs[key] ?? null;
+    const names = {
+      G: source.name,
+      E: edge.source + line + edge.target,
+      T: edge.source,
+      H: edge.target,
+    };
+    const label = unescape(edge.attrs.label ?? "", names);
+    fill(row, edge.attrs, edgeColumnFor, { ...names, L: label });
     return row;
   });
 
@@ -573,9 +710,10 @@ export interface DotExportOptions {
  * leaves the engine unnamed, since a `pos` defaulted to the origin would pin
  * the whole network into one pile.
  *
- * Attributes are collected into a map keyed by name, with what the style says
- * written last, so a column that happens to be called `color` is stated once
- * and says what the graph is actually showing.
+ * Graphviz draws by the names of attributes, so the ones the drawing uses say
+ * what the graph is showing, and a column that happens to be called `color` is
+ * written as `column_color`. `ngv_drawn` lists them for the reader, which gives
+ * the columns their names back and leaves the drawing out of the tables.
  */
 export function writeDot({
   doc,
@@ -594,14 +732,22 @@ export function writeDot({
 
   const labelColumn = styleColumn(style.nodeLabel);
   const labelled = labelColumn !== null && hasColumn(doc.nodes, labelColumn);
+  // A column called weight is already the attribute it would be copied to.
   const widthColumn = styleColumn(style.edgeWidth);
+  const weighted = widthColumn !== null && widthColumn !== "weight";
+  const drawnOnNodes = new Set(DRAWN_NODE_ATTRS);
+  const drawnOnEdges = new Set(weighted ? ["weight"] : []);
 
-  const dataAttrs = (row: Row, columns: Column[]): Map<string, string> => {
+  const dataAttrs = (
+    row: Row,
+    columns: Column[],
+    drawn: ReadonlySet<string>,
+  ): Map<string, string> => {
     const attrs = new Map<string, string>();
     for (const column of columns) {
       const value = row[column.name];
       if (value === null || value === undefined || value === "") continue;
-      attrs.set(column.name, cellToText(value));
+      attrs.set(attrForColumn(column.name, drawn), cellToText(value));
     }
     return attrs;
   };
@@ -617,13 +763,17 @@ export function writeDot({
   const lines: string[] = [];
   lines.push(`${directed ? "digraph" : "graph"} ${dotId(doc.name || "G")} {`);
   if (placed) lines.push(`  graph [layout="neato", overlap="true"];`);
-  lines.push(`  node [shape="circle", style="filled", fixedsize="true"];`);
+  const drawn = `${DRAWN_ATTR}="${DRAWN_NODE_ATTRS.join(" ")}"`;
+  lines.push(`  node [shape="circle", style="filled", fixedsize="true", ${drawn}];`);
+  if (weighted) lines.push(`  edge [${DRAWN_ATTR}="weight"];`);
 
   for (const row of doc.nodes.rows) {
     const id = cellToId(row[doc.nodeIdColumn]);
     if (id === null) continue;
-    const attrs = dataAttrs(row, nodeAttrs);
-    attrs.set("label", labelled ? (cellToId(row[labelColumn]) ?? id) : id);
+    const attrs = dataAttrs(row, nodeAttrs, drawnOnNodes);
+    // Graphviz draws a node's own name when it is given nothing else to draw.
+    const label = labelled ? cellToId(row[labelColumn]) : null;
+    if (label !== null && label !== id) attrs.set("label", label);
 
     const node = byId.get(id);
     if (node) {
@@ -646,8 +796,8 @@ export function writeDot({
     const source = cellToId(row[doc.mapping.source]);
     const target = cellToId(row[doc.mapping.target]);
     if (source === null || target === null) continue;
-    const attrs = dataAttrs(row, edgeAttrs);
-    if (widthColumn !== null && typeof row[widthColumn] === "number") {
+    const attrs = dataAttrs(row, edgeAttrs, drawnOnEdges);
+    if (weighted && typeof row[widthColumn] === "number") {
       attrs.set("weight", String(row[widthColumn]));
     }
     lines.push(`  ${dotId(source)} ${arrow} ${dotId(target)}${written(attrs)};`);

@@ -113,7 +113,7 @@ access.
 - SVG and PNG of the current view
 - GEXF including positions and colours, so Gephi opens it looking like it did here
 - GraphML with typed attribute keys
-- Graphviz DOT carrying the colours and sizes on screen, and, for a graph that has been laid out, every node pinned where it sits so `neato` draws the same picture
+- Graphviz DOT carrying the colours and sizes on screen, and, for a graph that has been laid out, every node pinned where it sits so `neato` draws the same picture. A column named after something Graphviz draws by, such as `label` or `width`, is written as `column_label` and gets its own name back when the file is opened here
 - A `.ngv.json` workspace holding everything: both tables, the filter chain, styling, layout and node positions
 - CSV of the edge table
 - A link with the whole workspace deflated into its fragment, so sharing the graph is sharing a URL and the data still never reaches a server

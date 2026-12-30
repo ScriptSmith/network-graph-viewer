@@ -78,6 +78,11 @@ export function SourceCard({
   const ends = { table: selection.table, source: selection.source, target: selection.target };
   const endsKey = compoundKey(ends.table, ends.source, ends.target);
 
+  // A count can take minutes over a large file, which is time to change the
+  // selection in, and then its answer is no longer to the question on screen.
+  const latest = useRef({ selection, endsKey });
+  latest.current = { selection, endsKey };
+
   // The endpoint columns changing makes the old node count another table's
   // answer, so it resets; it is only ever fetched on the reader's own click,
   // because it is an aggregate over the whole source.
@@ -91,7 +96,9 @@ export function SourceCard({
     setAuxError(null);
     void source
       .nodeCount(ends)
-      .then(setNodes)
+      .then((counted) => {
+        if (latest.current.endsKey === endsKey) setNodes(counted);
+      })
       .catch(() => setAuxError("The node count failed; the file may not be readable right now."))
       .finally(() => setNodesBusy(false));
     // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -107,7 +114,9 @@ export function SourceCard({
     setAuxError(null);
     void source
       .neighborhood(selection)
-      .then(setCounts)
+      .then((counted) => {
+        if (latest.current.selection === selection) setCounts(counted);
+      })
       .catch(() => {
         setCounts(null);
         setAuxError("Counting failed; the selection was not checked against the file.");

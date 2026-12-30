@@ -5,7 +5,7 @@
  * than in the tables alone. The panels are stood in for by the props they are
  * given, so each test does what a click would and reads what they would show.
  */
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, type ComponentProps, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "./App";
@@ -501,6 +501,54 @@ test("a selection with nothing in it leaves the rows and what they came from", a
   expect(card().selection.seeds).toEqual(["ana"]);
   await redo();
   expect(card().selection).toBe(loaded);
+});
+
+describe("a link to JSON", () => {
+  const SIGNED = "https://example.org/files/clubs.json?X-Amz-Signature=s3cret#s3cret";
+  /** Open a link the server gives this answer to. */
+  async function openLink(url: string, answer: () => Promise<Response>) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(answer);
+    await give(() => sidebar().onOpenUrl(url));
+    const asked = fetch.mock.calls.map(([input]) => input);
+    fetch.mockRestore();
+    return asked;
+  }
+
+  test("opens as an ordinary document, whatever shape it is in", async () => {
+    const records = [
+      { from: "ana", to: "ben" },
+      { from: "ben", to: "cat" },
+    ];
+    const asked = await openLink(SIGNED, async () => Response.json(records));
+    expect(asked).toEqual([SIGNED]);
+    expect(rows()).toEqual(records);
+    expect(sidebar().sourcePanel).toBeNull();
+    expect(sidebar().doc?.name).toBe("clubs.json");
+    expect(JSON.stringify(sidebar().exportInput())).not.toContain("s3cret");
+
+    const lines = records.map((record) => JSON.stringify(record)).join("\n");
+    await openLink("https://example.org/lines.jsonl", async () => new Response(lines));
+    expect(rows()).toEqual(records);
+
+    const graph = { nodes: [{ id: "x" }, { id: "y" }], links: [{ source: "x", target: "y" }] };
+    await openLink("https://example.org/graph.JSON", async () => Response.json(graph));
+    expect(links()).toBe(1);
+  });
+
+  test("that cannot be read says why, and leaves the graph alone", async () => {
+    await open();
+    await openLink(SIGNED, async () => new Response(null, { status: 403 }));
+    expect(message()).toMatch(/refused that link \(403\)/);
+    await openLink(SIGNED, async () => new Response("<p>Sign in</p>"));
+    expect(message()).toMatch(/clubs\.json/);
+    expect(message()).not.toContain("s3cret");
+    const asked = await openLink("https://ana:s3cret@example.org/a.json", async () =>
+      Response.json([]),
+    );
+    expect(asked).toEqual([]);
+    expect(message()).toMatch(/credentials/);
+    expect(rows()).toHaveLength(CLUBS.length);
+  });
 });
 
 test("a second large file has its card in front of the first one's", async () => {

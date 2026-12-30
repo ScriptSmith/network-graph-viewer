@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { plainUrl, remoteError } from "./remote";
+import { checkUrl, fetchFile, isJsonUrl, plainUrl, remoteError } from "./remote";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -51,4 +51,39 @@ test("where the file can be read, the engine's own words stand, without the sign
   expect(said.message).toBe(
     "Failed to load 'https://example.com/edges.parquet': too small to be a Parquet file",
   );
+});
+
+test("a link to JSON is told by its path alone", () => {
+  expect(isJsonUrl("https://example.com/a.json?format=csv")).toBe(true);
+  expect(isJsonUrl("https://example.com/a.NDJSON")).toBe(true);
+  expect(isJsonUrl("https://example.com/a.csv?from=b.json#c.json")).toBe(false);
+  expect(isJsonUrl("not a link.json")).toBe(false);
+});
+
+test("a file is fetched under the name in its link's path", async () => {
+  const fetch = answering(async () => new Response("[]"));
+  const file = await fetchFile("https://example.com/data/a.json?X-Amz-Signature=s3cret");
+  expect([file.name, await file.text()]).toEqual(["a.json", "[]"]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("a fetch that fails says why, in the words a source has for it", async () => {
+  status(404);
+  await expect(fetchFile(SIGNED)).rejects.toThrow(/no file.*404/);
+  answering(async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  await expect(fetchFile(SIGNED)).rejects.toThrow(/CORS/);
+  const halfway = new ReadableStream({ pull: (stream) => stream.error(new TypeError("reset")) });
+  answering(async () => new Response(halfway));
+  await expect(fetchFile(SIGNED)).rejects.toThrow("The download broke off");
+});
+
+test("a link with credentials in it is never asked for", async () => {
+  const fetch = status(200);
+  const link = "https://ana:s3cret@example.com/a.json";
+  expect(checkUrl(link)).toMatch(/credentials/);
+  await expect(fetchFile(link)).rejects.toThrow(/credentials/);
+  await expect(fetchFile("ftp://example.com/a.json")).rejects.toThrow(/http/);
+  expect(fetch).not.toHaveBeenCalled();
 });

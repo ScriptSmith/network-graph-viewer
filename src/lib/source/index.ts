@@ -24,7 +24,7 @@ export type {
 } from "./types";
 
 export { WORKING_SET_LIMIT } from "./limits";
-export { plainUrl } from "./remote";
+export { checkUrl, fetchFile, isJsonUrl, plainUrl } from "./remote";
 
 /**
  * How much of a delimited file to read to find out how long its rows are.

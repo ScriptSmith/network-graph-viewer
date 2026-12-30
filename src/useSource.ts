@@ -1,9 +1,11 @@
 import { useCallback, useRef, useState } from "react";
 import {
+  checkUrl,
+  isJsonUrl,
   plainUrl,
   probeFile,
-  sourceRefOf,
   sourceRefMatches,
+  sourceRefOf,
   WORKING_SET_LIMIT,
 } from "./lib/source";
 import type {
@@ -110,24 +112,16 @@ export interface SourceApi {
   release: () => void;
 }
 
-/** http(s) only, and never credentials: the same rule `validSource` holds. */
+/**
+ * http(s) only, and never credentials: the same rule `validSource` holds. Nor
+ * JSON, which a workspace saved by an older version may still name.
+ */
 export function checkSourceUrl(url: string): string | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return "That does not look like a URL.";
+  const reason = checkUrl(url);
+  if (reason === null && isJsonUrl(url)) {
+    return "JSON is opened whole, so there is no more of it to bring in. Open the link as a file of its own.";
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return "Only http(s) URLs can be opened.";
-  }
-  if (/\.(json|jsonl|ndjson)$/i.test(parsed.pathname)) {
-    return "Only CSV and Parquet files can be opened from a URL. Download the JSON and open it here.";
-  }
-  if (parsed.username !== "" || parsed.password !== "") {
-    return "URLs carrying credentials are not opened: a workspace must never hold a secret.";
-  }
-  return null;
+  return reason;
 }
 
 export function useSource(options: { engineFor?: EngineFactory } = {}): SourceApi {

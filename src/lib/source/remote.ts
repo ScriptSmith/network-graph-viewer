@@ -1,3 +1,5 @@
+import { JSON_EXTENSIONS } from "../io/json";
+
 /**
  * A link without its query and fragment, which is as much of one as is ever
  * kept or shown. A signed link carries its key there, and whoever holds that
@@ -15,24 +17,64 @@ function withPlainUrls(text: string): string {
   return text.replace(/(https?:\/\/[^\s"'?#]+)[?#][^\s"']*/gi, "$1");
 }
 
-/**
- * Why a remote file could not be read, in words the reader can act on.
- *
- * The engine only ever says that it found no file, so the server is asked once
- * more, the same way the engine asks, and the answer dropped once it has begun.
- * If the browser will not even say what it was, that is what CORS looks like.
- */
-export async function remoteError(url: string, error: unknown): Promise<Error> {
-  let status: number;
+/** What the last path segment of a URL calls the file, for the reader choice. */
+export function urlFileName(url: string): string {
   try {
-    const response = await fetch(url);
-    status = response.status;
-    void response.body?.cancel();
+    const tail = new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "";
+    return tail || "remote";
   } catch {
+    return "remote";
+  }
+}
+
+/** Why a link is not opened at all, or null when it may be. */
+export function checkUrl(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "That does not look like a URL.";
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return "Only http(s) URLs can be opened.";
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return "URLs carrying credentials are not opened: a workspace must never hold a secret.";
+  }
+  return null;
+}
+
+/** Whether a link is to JSON, which the app reads itself, as it does a dropped file. */
+export function isJsonUrl(url: string): boolean {
+  const name = urlFileName(url).toLowerCase();
+  return JSON_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
+
+/** The file behind a link, brought here whole. */
+export async function fetchFile(url: string): Promise<File> {
+  const refused = checkUrl(url);
+  if (refused !== null) throw new Error(refused);
+  const response = await fetch(url).catch(() => null);
+  const failure = answerError(response);
+  if (response === null || failure !== null) throw failure;
+  try {
+    return new File([await response.blob()], urlFileName(url));
+  } catch {
+    throw new Error("The download broke off before the whole file was here.");
+  }
+}
+
+/**
+ * What is wrong with a server's answer, or null when nothing is. No answer at
+ * all, with the browser not saying why, is what CORS looks like.
+ */
+function answerError(response: Response | null): Error | null {
+  if (response === null) {
     return new Error(
       "Could not read that URL. Its server may be unreachable, or may not allow other sites to read the file (CORS); the browser does not say which.",
     );
   }
+  const { status } = response;
   if (status === 401 || status === 403) {
     return new Error(
       `The server refused that link (${status}). A signed link may have expired, or may not be complete.`,
@@ -44,7 +86,22 @@ export async function remoteError(url: string, error: unknown): Promise<Error> {
   if (status >= 400) {
     return new Error(`The server answered with an error (${status}) instead of the file.`);
   }
-  return new Error(
-    withPlainUrls(error instanceof Error ? error.message : "The engine could not read that."),
+  return null;
+}
+
+/**
+ * Why a remote file could not be read, in words the reader can act on.
+ *
+ * The engine only ever says that it found no file, so the server is asked once
+ * more, the same way the engine asks, and the answer dropped once it has begun.
+ */
+export async function remoteError(url: string, error: unknown): Promise<Error> {
+  const response = await fetch(url).catch(() => null);
+  void response?.body?.cancel();
+  return (
+    answerError(response) ??
+    new Error(
+      withPlainUrls(error instanceof Error ? error.message : "The engine could not read that."),
+    )
   );
 }

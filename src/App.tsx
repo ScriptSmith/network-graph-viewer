@@ -28,7 +28,7 @@ import type {
 import { OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
-import { clippedNotice, SOURCE_EXTENSIONS } from "./lib/source";
+import { clippedNotice, fetchFile, isJsonUrl, SOURCE_EXTENSIONS } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
 import { useSource } from "./useSource";
 import { DetachedSourceCard, SourceCard } from "./components/SourceCard";
@@ -811,13 +811,21 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   }, [adoptImported, loadSource]);
 
   /**
-   * Open a remote file as a source. Always through the engine, whatever its
-   * size: the point of a URL source is that the file never arrives whole.
+   * Open a remote file: as a source whatever its size, or as a document of its
+   * own where it is JSON, which the engine we ship does not read.
    */
   const handleOpenUrl = useCallback(
     async (url: string) => {
       setError(null);
       try {
+        if (isJsonUrl(url)) {
+          const file = await fetchFile(url);
+          const imported = await parseText(await readText(file), file.name);
+          forgetUrlSource();
+          if (imported.dataset) adoptDataset(imported.dataset);
+          else adoptImported(imported);
+          return;
+        }
         await openSourceUrl(url);
         forgetUrlSource();
         if (docRef.current !== null) revealSidebar();
@@ -825,7 +833,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setError(e instanceof Error ? e.message : "Could not open that URL.");
       }
     },
-    [openSourceUrl, forgetUrlSource, revealSidebar],
+    [adoptDataset, adoptImported, openSourceUrl, forgetUrlSource, revealSidebar],
   );
 
   /**

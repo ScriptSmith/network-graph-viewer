@@ -12,7 +12,7 @@ import { guessMapping, inferColumnRole, textLayout, type TextLayout } from "../p
 import { columnType } from "./cellSql";
 import * as Csv from "./csvSql";
 import { WORKING_SET_LIMIT } from "./limits";
-import { remoteError } from "./remote";
+import { remoteError, urlFileName } from "./remote";
 import * as Sql from "./sql";
 import { asUtf8, encodingOf, openingOf } from "./textFile";
 import type {
@@ -97,16 +97,6 @@ async function start(): Promise<Engine> {
   } catch (e) {
     worker.terminate();
     throw e;
-  }
-}
-
-/** What the last path segment of a URL calls the file, for the reader choice. */
-export function urlFileName(url: string): string {
-  try {
-    const tail = new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "";
-    return tail || "remote";
-  } catch {
-    return "remote";
   }
 }
 

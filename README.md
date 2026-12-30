@@ -23,6 +23,8 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Import Cytoscape networks (`.cyjs`, or Cytoscape.js elements as JSON) with their columns and layout
 - Import GEXF and GraphML, including node and edge attributes and Gephi's saved positions. Where every node has a label of its own the nodes go by those, and the ids from the file stay as a column. A GEXF with dates keeps each start and end, and every value an attribute has had
 - Import Graphviz DOT (`.dot`, `.gv`): defaults, subgraphs and edge chains are flattened onto the tables, clusters arrive as a node column, and a file Graphviz has already laid out keeps its positions
+- Import GML (`.gml`) and Pajek (`.net`), the formats most published example networks come in: the names in the file become the nodes, its own numbering stays in a column, coordinates are kept, and undirected networks open without arrowheads
+- Open plain edge lists as SNAP and KONECT publish them, separated by tabs or spaces and with comment lines at the top
 - Open a `#data=…` link and the graph it carries is already there; nothing is fetched
 - Load from a public GitHub gist by URL or id, or share a `?gist=…` link that opens straight into the graph
 - A workbook with several sheets can use one as the edges and another as node attributes
@@ -209,5 +211,5 @@ uv run pytest --nbmake examples/demo.ipynb
 - [anywidget](https://anywidget.dev/) for the Jupyter widget
 - [TanStack Table](https://tanstack.com/table) and [TanStack Virtual](https://tanstack.com/virtual) for the data grid
 - [quickjs-emscripten](https://github.com/justjake/quickjs-emscripten) for the script sandbox
-- GEXF and GraphML are read and written with the platform's own `DOMParser`; DOT has a hand-written lexer and parser, since it is neither XML nor a table
+- GEXF and GraphML are read and written with the platform's own `DOMParser`; DOT, GML and Pajek have hand-written parsers, since they are neither XML nor a table
 - Deployed with GitHub Pages

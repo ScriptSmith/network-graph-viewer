@@ -184,6 +184,85 @@ describe("delimited text", () => {
   });
 });
 
+describe("plain edge lists", () => {
+  test("comments a download opens with are not edges, and can name the columns", async () => {
+    // The opening of SNAP's p2p-Gnutella08.txt.
+    const { doc, rows, nodes } = await open(
+      "# Directed graph (each unordered pair of nodes is saved once): p2p-Gnutella08.txt \n" +
+        "# Directed Gnutella P2P network from August 8 2002\n" +
+        "# Nodes: 6301 Edges: 20777\n# FromNodeId\tToNodeId\n0\t1\n0\t2\n3\t0\n",
+      "p2p-Gnutella08.txt",
+    );
+    expect(rows).toEqual([
+      [0, 1],
+      [0, 2],
+      [3, 0],
+    ]);
+    expect(nodes).toEqual(["0", "1", "2", "3"]);
+    expect(doc.mapping).toMatchObject({ source: "FromNodeId", target: "ToNodeId" });
+  });
+
+  test("KONECT's percent signs are comments too, over a list separated by spaces", async () => {
+    const { rows } = await open("% sym unweighted\n% 78 34 34\n1 2 \n1 3 \n2 3 \n", "out.txt");
+    expect(rows).toEqual([
+      [1, 2],
+      [1, 3],
+      [2, 3],
+    ]);
+  });
+
+  test("a header that starts with a hash is still the header", async () => {
+    const { doc, rows } = await open("#node1\tnode2\tscore\nTP53\tMDM2\t0.999\n", "string.tsv");
+    expect(doc.edges.columns.map((c) => c.name)).toEqual(["node1", "node2", "score"]);
+    expect(rows).toEqual([["TP53", "MDM2", 0.999]]);
+  });
+
+  test.each([
+    ["all of them", "#cats,#dogs\n#cats,#pets\n#dogs,#pets\n", 2],
+    ["the first few", "#cats,#dogs\n#cats,#pets\nbirds,#pets\n", 2],
+    ["under a header", "source,target\n#cats,#dogs\n#cats,#pets\n", 2],
+  ])("hashtags are rows, not comments: %s", async (_, text, edges) => {
+    expect((await open(text)).rows).toHaveLength(edges);
+  });
+
+  test("runs of spaces separate the cells when nothing else does", async () => {
+    const { types, rows } = await open(
+      'source  target   weight\nann     bob      0.5\n"Jo Li" ann      1.25\n',
+      "links.txt",
+    );
+    expect(types).toEqual({ source: "text", target: "text", weight: "number" });
+    expect(rows).toEqual([
+      ["ann", "bob", 0.5],
+      ["Jo Li", "ann", 1.25],
+    ]);
+  });
+
+  test("a list of names without a header does not lose its first edge", async () => {
+    expect((await open("ann bob\nbob cat\ncat ann\n", "links.txt")).rows).toHaveLength(3);
+    // networkx.write_edgelist puts the data of each edge after it.
+    expect((await open("ann bob {}\nbob cat {}\n", "nx.edgelist")).rows).toHaveLength(2);
+    // Here the first line does show itself to be names: there are numbers under it.
+    expect((await open("a b n\nann bob 3\nbob cat 4\n", "links.txt")).rows).toHaveLength(2);
+  });
+
+  test("spaces inside cells stay inside them", async () => {
+    const pasted = "Person\tManager\nAda Lovelace\tGrace Hopper\nAlan Turing\tAda Lovelace";
+    expect((await open(pasted, "Pasted data")).nodes).toEqual([
+      "Ada Lovelace",
+      "Grace Hopper",
+      "Alan Turing",
+    ]);
+    expect((await open("a b,c d\ne f,g h")).nodes).toEqual(["e f", "g h"]);
+  });
+
+  test.each(["one two", "a sentence of words\nand another one", "word\nword"])(
+    "prose is not an edge list: %j",
+    async (text) => {
+      await expect(open(text, "Pasted data")).rejects.toThrow(/at least two columns/);
+    },
+  );
+});
+
 describe("files whose extension says nothing", () => {
   const text = "source\ttarget\tref\nZoë\tJosé\t007\n";
   const expected = { source: "Zoë", target: "José", ref: "007" };

@@ -204,6 +204,52 @@ function delimiterOf(text: string): string {
 }
 
 /**
+ * A list separated by spaces, rewritten with tabs, or null when the text is not
+ * one. Spaces are also what words are full of, so this is only tried on text
+ * with no other separator in it, and every line has to have the same number of
+ * words: that is what a list looks like and a paragraph does not.
+ */
+function spacesToTabs(text: string): string | null {
+  if (/[,\t;|]/.test(text)) return null;
+  let width = 0;
+  const lines: string[] = [];
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    const words = line.match(/"[^"]*"|\S+/g);
+    if (words === null) continue;
+    if (lines.length === 0) width = words.length;
+    if (words.length !== width) return null;
+    lines.push(words.join("\t"));
+  }
+  return width > 1 && lines.length > 1 ? lines.join("\n") : null;
+}
+
+/** The remarks a published network opens with: `#` at SNAP, `%` at KONECT. */
+const COMMENTS = /^(?:[ \t]*(?:[#%][^\r\n]*)?(?:\r\n|\r|\n))+/;
+
+/**
+ * Text without the comment lines it opens with. Two things that look like one
+ * are kept: the last of them when it names the columns, as STRING's `#node1`
+ * line does, and a list of hashtags, whose lines are rows like any other.
+ */
+function withoutComments(text: string): string {
+  const opening = COMMENTS.exec(text)?.[0] ?? "";
+  const comments = opening.split(/[\r\n]+/).filter((line) => line.trim() !== "");
+  const rest = text.slice(opening.length);
+  if (comments.length === 0 || /^\s*([#%]|$)/.test(rest)) return text;
+
+  const delimiter = delimiterOf(rest);
+  const cellsIn = (line: string) => line.replace(/"[^"]*"/g, "").split(delimiter).length;
+  const width = cellsIn(rest.split(/[\r\n]/, 1)[0]);
+  if (width < 2) return rest;
+  const last = comments[comments.length - 1];
+  const isRow = (line: string) => /^\s*#[^\s#]/.test(line) && cellsIn(line) === width;
+  if (comments.filter(isRow).length > 1) return text;
+  // A remark can have a comma in it by chance, but hardly a tab.
+  const namesColumns = isRow(last) || (delimiter !== "," && cellsIn(last) === width);
+  return namesColumns ? `${last.replace(/^\s*[#%]+\s*/, "")}\n${rest}` : rest;
+}
+
+/**
  * The apostrophe `csvCell` puts in front of a cell that a spreadsheet would
  * otherwise run, which is not part of the value. Only what the exporter guards
  * is unguarded, so any other leading apostrophe is the file's own.
@@ -241,7 +287,7 @@ function couldBeName(value: CellValue): boolean {
 /**
  * Parse text pasted from a spreadsheet into the same Dataset shape as an
  * uploaded file. Excel and Google Sheets put copied cells on the clipboard
- * as tab-separated text, and a CSV reads the same way.
+ * as tab-separated text, and a CSV or a plain edge list reads the same way.
  *
  * SheetJS splits the cells and is told to leave them as they are. Left to
  * itself it turns each one into a number or a date as it meets it, before
@@ -249,7 +295,9 @@ function couldBeName(value: CellValue): boolean {
  */
 export async function parsePastedText(text: string, name = "Pasted data"): Promise<Dataset> {
   const { read, utils } = await import("xlsx");
-  const body = text.replace(/[\r\n]+$/, "");
+  const lines = withoutComments(text).replace(/[\r\n]+$/, "");
+  const spaced = spacesToTabs(lines);
+  const body = spaced ?? lines;
   const delimiter = delimiterOf(body);
   const workbook = read(body, { type: "string", raw: true, FS: delimiter });
   const ws = workbook.Sheets[workbook.SheetNames[0]];
@@ -258,10 +306,15 @@ export async function parsePastedText(text: string, name = "Pasted data"): Promi
 
   // Copied ranges often lack a header row. Real headers are distinct
   // non-empty names, so anything else means the first row is data and
-  // column names get synthesized instead of swallowing an edge.
+  // column names get synthesized instead of swallowing an edge. A list
+  // separated by spaces hardly ever has them, so there they have to show it: by
+  // their own wording, or by a number or a date underneath.
   const first = grid[0] ?? [];
   const hasHeader =
-    first.length > 0 && first.every(couldBeName) && new Set(first).size === first.length;
+    first.length > 0 &&
+    first.every(couldBeName) &&
+    new Set(first).size === first.length &&
+    (spaced === null || first.some(namesAnEnd) || !(grid[1] ?? []).every(couldBeName));
 
   const width = grid.reduce((w, r) => Math.max(w, r.length), 0);
   const names = Array.from({ length: width }, (_, i) => {
@@ -334,14 +387,26 @@ function typedTable(name: string, rows: Row[], names: string[], delimiter?: stri
     !SOURCE_HINTS.test(source) &&
     !SOURCE_SOFT.test(source);
 
-  const columns = names.map((column) => {
-    const id = isIdName(column) || (!listsNodes && (column === source || column === target));
-    const values = rows.map((row) => row[column]);
-    const { type, read } = readColumn(values, { id, delimiter });
-    if (type !== "text") for (const row of rows) row[column] = read(row[column]);
-    return withRole(rows, column, type);
+  const isId = (column: string): boolean =>
+    isIdName(column) || (!listsNodes && (column === source || column === target));
+  return { name, columns: typeColumns(rows, names, { isId, delimiter }), rows };
+}
+
+/**
+ * Type columns of text from their values, reading the cells to match in place.
+ * Exported for the readers whose files declare no types at all.
+ */
+export function typeColumns(
+  rows: Row[],
+  names: string[],
+  { isId = isIdName, delimiter }: { isId?: (column: string) => boolean; delimiter?: string } = {},
+): Column[] {
+  return names.map((name) => {
+    const values = rows.map((row) => row[name]);
+    const { type, read } = readColumn(values, { id: isId(name), delimiter });
+    if (type !== "text") for (const row of rows) row[name] = read(row[name]);
+    return withRole(rows, name, type);
   });
-  return { name, columns, rows };
 }
 
 function withRole(rows: Row[], name: string, type: Column["type"]): Column {
@@ -449,6 +514,8 @@ const SOURCE_HINTS = /^(source|from|supervisor|manager|parent|origin|start|head)
 const TARGET_HINTS = /^(target|to|supervisee|report|child|destination|end|employee)$/i;
 const SOURCE_SOFT = /source|from|supervisor|manager|parent/i;
 const TARGET_SOFT = /target|supervisee|report|child|dest/i;
+const namesAnEnd = (name: CellValue): boolean =>
+  [SOURCE_HINTS, SOURCE_SOFT, TARGET_HINTS, TARGET_SOFT].some((hint) => hint.test(String(name)));
 const GROUP_HINTS = /group|department|dept|team|type|category|role|org|unit/i;
 
 /** Guess the structural columns from the header names. */

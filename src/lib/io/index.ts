@@ -4,9 +4,11 @@ import { buildDoc } from "../doc";
 import { parsePastedText } from "../parse";
 import { parseDot, writeDot } from "./dot";
 import { parseGexf, writeGexf } from "./gexf";
+import { GML_EXTENSIONS, looksLikeGml, parseGml } from "./gml";
 import { parseGraphml, writeGraphml } from "./graphml";
 import { JSON_EXTENSIONS, looksLikeJson, parseJson } from "./json";
 import { looksLikeWorkspace, parseWorkspace, writeWorkspace, type WorkspaceInput } from "./ngv";
+import { looksLikePajek, PAJEK_EXTENSIONS, parsePajek } from "./pajek";
 import type { ImportedGraph } from "./types";
 import { dataLink, encodePayload } from "./url";
 
@@ -35,13 +37,23 @@ export const TEXT_EXTENSIONS = [
   ".dot",
   ".gv",
   ".xml",
+  ...GML_EXTENSIONS,
+  ...PAJEK_EXTENSIONS,
   ...JSON_EXTENSIONS,
   ".csv",
   ".tsv",
   ".txt",
 ];
 
-export type TextFormat = "gexf" | "graphml" | "dot" | "workspace" | "json" | "delimited";
+export type TextFormat =
+  | "gexf"
+  | "graphml"
+  | "dot"
+  | "gml"
+  | "pajek"
+  | "workspace"
+  | "json"
+  | "delimited";
 
 /** A DOT header, once the comments a file can open with are out of the way. */
 const DOT_HEADER = /^\s*(?:strict\s+)?(?:di)?graph\b[^,]*\{/i;
@@ -57,6 +69,8 @@ export function detectFormat(name: string, text: string): TextFormat {
   if (lowered.endsWith(".gexf")) return "gexf";
   if (lowered.endsWith(".graphml")) return "graphml";
   if (lowered.endsWith(".dot") || lowered.endsWith(".gv")) return "dot";
+  if (GML_EXTENSIONS.some((ext) => lowered.endsWith(ext))) return "gml";
+  if (PAJEK_EXTENSIONS.some((ext) => lowered.endsWith(ext))) return "pajek";
   if (lowered.endsWith(".ngv.json")) return "workspace";
 
   const head = text.slice(0, 2000);
@@ -67,6 +81,9 @@ export function detectFormat(name: string, text: string): TextFormat {
   // brace.
   if (looksLikeWorkspace(head)) return "workspace";
   if (JSON_EXTENSIONS.some((ext) => lowered.endsWith(ext))) return "json";
+  if (looksLikePajek(head)) return "pajek";
+  // Before DOT, whose header could be made out of GML's and a later brace.
+  if (looksLikeGml(head)) return "gml";
   if (looksLikeDot(head)) return "dot";
   if (looksLikeJson(head)) return "json";
   return "delimited";
@@ -87,6 +104,10 @@ export async function parseText(
       return parseGraphml(text, name);
     case "dot":
       return parseDot(text, name);
+    case "gml":
+      return parseGml(text, name);
+    case "pajek":
+      return parsePajek(text, name);
     case "json":
       return parseJson(text, name);
     case "workspace":

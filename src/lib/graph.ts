@@ -370,6 +370,7 @@ export function applyStyle(
     groups,
     edgeGroups,
     ranking: rankRange,
+    ...(ranking && nodes.some((n) => n.value === null) ? { unranked: true as const } : {}),
   };
 }
 
@@ -454,7 +455,12 @@ function countValues(values: (string | null)[]): string[] {
 
 /** Whether the styling of a graph produces anything worth putting in a legend. */
 export function hasLegend(graph: Graph): boolean {
-  return graph.ranking !== null || graph.groups.length > 0 || graph.edgeGroups.length > 0;
+  return (
+    graph.ranking !== null ||
+    graph.unranked === true ||
+    graph.groups.length > 0 ||
+    graph.edgeGroups.length > 0
+  );
 }
 
 /**

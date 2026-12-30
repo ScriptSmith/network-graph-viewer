@@ -280,6 +280,8 @@ export interface Graph extends BaseGraph {
    * the curve the ramp reads it through when one was chosen.
    */
   ranking: { min: number; max: number; curve?: StyleCurve } | null;
+  /** Set when some node, or every one, has no value to be ranked by. */
+  unranked?: true;
 }
 
 /**

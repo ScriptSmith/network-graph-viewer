@@ -677,6 +677,17 @@ test("a node with no value is drawn neutral, and the legend says what that means
   const row = workspace.doc.nodes.rows.findIndex((r: { Id: string }) => r.Id === "cat");
   await go(() => table().onEditCell("nodes", row, "Score", 60));
   expect(legend()).not.toContain("No value");
+
+  // With nothing to rank at all, every node is neutral for the same reason.
+  await go(() =>
+    table().onBulkEdit("clear", (d) =>
+      NAMES.reduce((n, _, i) => setCell(n, "nodes", i, "Score", null), d),
+    ),
+  );
+  expect(markOf("ben").getAttribute("fill")).toBe(NEUTRAL);
+  expect(legend()).toContain("No value");
+  await go(() => sidebar().onStyleChange({ nodeColor: "none" }));
+  expect(legend()).toBeUndefined();
 });
 
 /** A ring of nodes, twice that many marks, with the places it is laid out in. */

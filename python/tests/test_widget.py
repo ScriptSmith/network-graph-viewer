@@ -1,3 +1,4 @@
+import datetime
 import json
 
 import pandas as pd
@@ -104,6 +105,26 @@ def typed_frame():
 def test_a_frame_comes_back_with_the_types_it_had():
     frame = typed_frame()
     pd.testing.assert_frame_equal(as_reported(ngv.show(frame)).edges, frame)
+
+
+def test_what_pandas_cannot_read_back_stays_text():
+    frame = pd.DataFrame(
+        {
+            "a": ["x", "y"],
+            "b": ["y", "z"],
+            "day": [datetime.date(2024, 3, 1), datetime.date(2024, 3, 2)],
+            "band": pd.interval_range(0, 2),
+        }
+    )
+    edges = as_reported(ngv.show(frame)).edges
+    assert list(edges["day"]) == ["2024-03-01", "2024-03-02"]
+    assert list(edges["band"]) == ["(0, 1]", "(1, 2]"]
+
+
+def test_ids_convert_back_to_numbers_from_the_column_or_the_index():
+    people = pd.DataFrame({"dept": ["x", "y"]}, index=[10, 20])
+    assert list(as_reported(ngv.show([(10, 20)])).nodes["Id"].astype(int)) == [10, 20]
+    assert list(as_reported(ngv.show([(10, 20)], nodes=people)).nodes.index.astype(int)) == [10, 20]
 
 
 def test_a_column_that_no_longer_fits_its_type_comes_back_as_it_is():

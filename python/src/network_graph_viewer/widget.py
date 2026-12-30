@@ -106,7 +106,7 @@ class GraphWidget(anywidget.AnyWidget):
         If a DataFrame went out, its other columns come back with the dtypes
         they had and a named index comes back as the index. A column that no
         longer fits its dtype, because of an edit in the browser, is left as it
-        arrived.
+        arrived. So are intervals and ``datetime.date`` objects, as text.
         """
         if not self.doc:
             return None

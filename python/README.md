@@ -141,17 +141,20 @@ w.edges.merge(w.nodes, left_on="to", right_on="Id")
 ```
 
 To join them to a frame of your own that has numeric ids, convert one side
-first, as in `w.nodes["Id"].astype(int)`.
+first: `w.nodes["Id"].astype(int)`, or `w.nodes.index.astype(int)` if the nodes
+went in indexed by their ids.
 
 If a DataFrame went in, its other columns come back with the dtypes they had,
-dates and categories included, and a named index comes back as the index. The
-index of a `nodes` frame that had no name comes back called `Id` if it held the
-ids. Other row numbers do not come back, since rows can be added and removed in
-the browser. A
-column that no longer fits its dtype after an edit is left as it is. That
+such as `int64`, `datetime64` or `category`, and a named index comes back as the
+index. Intervals come back as text, and so do `datetime.date` objects, which
+pandas has no dtype for. The index of a `nodes` frame that had no name comes back
+called `Id` if it held the ids. Other row numbers do not come back, since rows can
+be added and removed in the browser.
+
+A column that no longer fits its dtype after an edit is left as it is. That
 includes a date or a length of time that could be read two ways, so write dates
-as `2024-03-01`, with the offset where the column has a time zone, and lengths
-with their unit, as in `5h`.
+as `2024-03-01`, with the time and the offset where the column has a time zone,
+and lengths with their unit, as in `5h`.
 
 ## How it works
 

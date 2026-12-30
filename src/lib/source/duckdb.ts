@@ -28,7 +28,7 @@ import type {
   NodeHit,
   SourceSchema,
 } from "./types";
-import type { Query } from "./sql";
+import type { Query, SqlParam } from "./sql";
 
 /**
  * The query engine, over a file far bigger than the working set.
@@ -62,6 +62,13 @@ const PARQUET_READER = () => new URL(parquetReader, location.href).href;
  * UTF-8. No file has a slash in its name, here or in any name of our own.
  */
 const RECODED = "ngv/text.csv";
+
+/**
+ * How much a statement's parameters may come to, in characters. The engine puts
+ * them on its stack of a megabyte, where it also works, and does not notice
+ * when they don't fit: it writes over its own memory and answers nothing again.
+ */
+const PARAMS_LIMIT = 100_000;
 
 /** Past this many distinct nodes, searching scans instead of using a directory. */
 export const DIRECTORY_LIMIT = 5_000_000;
@@ -326,14 +333,31 @@ export function duckdbSource(
     };
   };
 
+  /** Put the lists where the statement will look for them, and number them. */
+  const bind = async (target: Engine, params: Query["params"]): Promise<SqlParam[]> => {
+    if (params.some(Array.isArray)) await run(target, Sql.createLists());
+    const bound: SqlParam[] = [];
+    for (const [i, param] of params.entries()) {
+      if (Array.isArray(param)) {
+        for (const part of Sql.fillList(i, param)) await run(target, part);
+      }
+      bound.push(Array.isArray(param) ? i : param);
+    }
+    return bound;
+  };
+
   const run = async (target: Engine, query: Query): Promise<Row[]> => {
     if (query.params.length === 0) {
       const result = await target.connection.query(query.sql);
       return rowsOf(result);
     }
+    const params = await bind(target, query.params);
+    if (JSON.stringify(params).length > PARAMS_LIMIT) {
+      throw new Error("That is too long to look for in a file this large.");
+    }
     const statement = await target.connection.prepare(query.sql);
     try {
-      return rowsOf(await statement.query(...query.params));
+      return rowsOf(await statement.query(...params));
     } finally {
       await statement.close();
     }

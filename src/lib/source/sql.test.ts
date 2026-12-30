@@ -11,7 +11,9 @@ import {
   expandHop,
   idOf,
   isParquet,
+  fillList,
   knownIds,
+  seedFromSource,
   searchScan,
   selectRows,
   walkableSql,
@@ -67,6 +69,33 @@ test("values never reach the statement, only placeholders do", () => {
   expect(known.sql).toContain("IN (?, ?, ?)");
   expect(known.sql.trimEnd().endsWith("LIMIT ?")).toBe(true);
   expect(known.params).toEqual(["a", "b", "c", 3]);
+});
+
+test("a long list goes to the engine in small parts, and comes apart into what it was", () => {
+  const marks = [31, 32, 33].map((code) => `a${String.fromCharCode(code)}b`);
+  const wide = "x".repeat(50_000);
+  const values = ["", ...marks, wide, ...Array.from({ length: 5000 }, (_, i) => `n${i}`), ""];
+  const parts = fillList(7, values).map(({ params }) => params as [number, string, string]);
+  expect(parts.flatMap(([, text, between]) => text.split(between))).toEqual(values);
+  expect(parts.every(([list]) => list === 7)).toBe(true);
+  const lengths = parts.map(([, text]) => text.length).sort((a, b) => b - a);
+  expect(lengths[0]).toBe(wide.length);
+  expect(lengths[1]).toBeLessThanOrEqual(10_000);
+});
+
+test("no statement has many parameters, or long ones, whatever it looks for", () => {
+  const many = Array.from({ length: 101 }, (_, i) => `n${i}`);
+  for (const values of [many, ["x".repeat(6000), "y".repeat(6000)]]) {
+    const kinds = { kind: "values" as const, selected: values };
+    const predicates = [{ column: "line", op: kinds }];
+    const where = { column: "line", excluded: values };
+    const both = selection({ seeds: values, where, predicates, direction: "out" });
+    expect(knownIds(ENDS, values).params).toEqual([values, values.length]);
+    expect(seedFromSource(ENDS, values).params).toEqual([values]);
+    const hop = expandHop(both, 1, 1001);
+    expect(hop.params).toEqual([1, 0, values, values, 1001]);
+    expect(hop.sql.split("?").length - 1).toBe(hop.params.length);
+  }
 });
 
 test("a condition is the same question the filter chain asks", () => {

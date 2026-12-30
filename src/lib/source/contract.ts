@@ -157,6 +157,35 @@ export function runContract(name: string, make: () => Promise<DataSource>): void
     });
   });
 
+  test(`${name}: a list can be as long as anything that is pasted`, async () => {
+    // Real ones at the end, past where an engine might have stopped reading.
+    const pasted = (...last: string[]) => [
+      ...Array.from({ length: 200_000 }, (_, i) => `nobody ${i}`),
+      ...last,
+    ];
+    await withSource(async (source) => {
+      expect(await source.lookupIds(ENDS, pasted("x", "a"))).toEqual(["x", "a"]);
+      const seeds = pasted("a");
+      expect(await nodesOf(source, { seeds, depth: 1 })).toEqual(["a", "b", "c"]);
+      const where = { column: "line", values: pasted("bus") };
+      expect(await nodesOf(source, { seeds: ["a"], where })).toEqual(["a", "c"]);
+      const op = { kind: "values" as const, excluded: pasted("bus") };
+      const predicates = [{ column: "line", op }];
+      expect(await nodesOf(source, { seeds: ["a"], predicates })).toEqual(["a", "b"]);
+      // It is still there to answer the next question.
+      expect(await source.lookupIds(ENDS, ["y"])).toEqual(["y"]);
+    });
+  });
+
+  test(`${name}: an id is looked for whole, whatever characters are in it`, async () => {
+    const joined = [31, 32, 33].map((code) => `a${String.fromCharCode(code)}b`);
+    await withSource(async (source) => {
+      expect(await source.lookupIds(ENDS, [...joined, "c"])).toEqual(["c"]);
+      expect(await source.lookupIds(ENDS, joined)).toEqual([]);
+      expect(await source.lookupIds(ENDS, [""])).toEqual([]);
+    });
+  });
+
   test(`${name}: depth 0 is the seeds alone`, async () => {
     await withSource(async (source) => {
       expect(await nodesOf(source, { seeds: ["a"], depth: 0 })).toEqual(["a"]);

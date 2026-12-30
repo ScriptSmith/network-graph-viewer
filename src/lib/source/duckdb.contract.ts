@@ -125,6 +125,14 @@ const parquet = (() => {
   return new File([buffer], "typed.parquet");
 })();
 
+test("a text too long for the engine is refused, and the next question answered", async () => {
+  const source = duckdbSource(new File([csv], `${FIXTURE.name}.csv`));
+  const ends = { table: "Edges", source: "src", target: "dst" };
+  await expect(source.searchNodes(ends, "x".repeat(2_000_000), 5)).rejects.toThrow("too long");
+  expect(await source.lookupIds(ends, ["a", "nobody"])).toEqual(["a"]);
+  source.dispose();
+});
+
 test("a parquet file reads the same as it does when it opens whole", async () => {
   const [small] = (await parseParquet(parquet)).tables;
   const source = duckdbSource(parquet);

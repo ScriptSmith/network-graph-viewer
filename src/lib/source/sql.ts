@@ -29,7 +29,67 @@ export type SqlParam = string | number | boolean | null;
 
 export interface Query {
   sql: string;
-  params: SqlParam[];
+  /**
+   * In the order of the placeholders. A list among them stands where the
+   * statement wants its number in the table of lists, which it is put in first.
+   */
+  params: (SqlParam | string[])[];
+}
+
+/** Lists of values to look for one in. No file is called this either: see `REACHED`. */
+const LISTS = "ngv/lists";
+
+/** How much of a list goes to the engine at a time, in characters. */
+const LIST_PART = 10_000;
+
+/** How many values, and no more than a part of them, are parameters of their own. */
+const FEW = 100;
+
+/**
+ * What to look for a value in. A list of nodes is pasted in at any length, and
+ * a long one can't be parameters: see `PARAMS_LIMIT` in duckdb.ts. A short one
+ * is, since a table to join would leave the order of the rows to the engine.
+ */
+function anyOf(values: string[]): Query {
+  const few =
+    values.length <= FEW && values.reduce((sum, value) => sum + value.length, 0) <= LIST_PART;
+  return few
+    ? { sql: `(${values.map(() => "?").join(", ")})`, params: values }
+    : { sql: `(SELECT value FROM ${ident(LISTS)} WHERE list = ?)`, params: [values] };
+}
+
+export function createLists(): Query {
+  return {
+    sql: `CREATE OR REPLACE TEMP TABLE ${ident(LISTS)} (list INTEGER, value VARCHAR)`,
+    params: [],
+  };
+}
+
+/**
+ * Put a list in the table, some values at a time. They go in as one text, which
+ * the engine takes apart at a character that none of them holds: a placeholder
+ * for each would take it seconds.
+ */
+export function fillList(list: number, values: string[]): Query[] {
+  const parts: string[][] = [];
+  let room = 0;
+  for (const value of values) {
+    if (parts.length === 0 || room < value.length) {
+      parts.push([]);
+      room = LIST_PART;
+    }
+    parts[parts.length - 1].push(value);
+    room -= value.length + 1;
+  }
+  return parts.map((part) => {
+    let mark = 0x1f;
+    while (part.some((value) => value.includes(String.fromCharCode(mark)))) mark++;
+    const between = String.fromCharCode(mark);
+    return {
+      sql: `INSERT INTO ${ident(LISTS)} SELECT ?, unnest(string_split(?, ?))`,
+      params: [list, part.join(between), between],
+    };
+  });
 }
 
 /**
@@ -219,10 +279,10 @@ export function searchScan(ends: Endpoints, query: string, limit: number): Query
 
 /** Ids that actually exist, for validating a pasted list by point lookup. */
 export function knownIds(ends: Endpoints, ids: string[]): Query {
-  const holes = ids.map(() => "?").join(", ");
+  const asked = anyOf(ids);
   return {
-    sql: `SELECT DISTINCT id FROM (${nodesQuery(ends)}) WHERE id IN (${holes}) LIMIT ?`,
-    params: [...ids, ids.length],
+    sql: `SELECT DISTINCT id FROM (${nodesQuery(ends)}) WHERE id IN ${asked.sql} LIMIT ?`,
+    params: [...asked.params, ids.length],
   };
 }
 
@@ -232,7 +292,7 @@ export function conditionSql(column: string, op: ColumnFilter): Query | null {
   const key = `coalesce(${keyOf(col)}, '')`;
   if (op.kind === "range") {
     const parts: string[] = [];
-    const params: SqlParam[] = [];
+    const params: Query["params"] = [];
     const value = amountOf(col);
     if (op.min !== null) {
       parts.push(`(${value}) >= ?`);
@@ -249,15 +309,12 @@ export function conditionSql(column: string, op: ColumnFilter): Query | null {
   }
   if ("excluded" in op) {
     if (op.excluded.length === 0) return null;
-    const holes = op.excluded.map(() => "?").join(", ");
-    return {
-      sql: `${key} NOT IN (${holes})`,
-      params: [...op.excluded],
-    };
+    const excluded = anyOf(op.excluded);
+    return { sql: `${key} NOT IN ${excluded.sql}`, params: excluded.params };
   }
   if (op.selected.length === 0) return { sql: "false", params: [] };
-  const holes = op.selected.map(() => "?").join(", ");
-  return { sql: `${key} IN (${holes})`, params: [...op.selected] };
+  const selected = anyOf(op.selected);
+  return { sql: `${key} IN ${selected.sql}`, params: selected.params };
 }
 
 /** The walk constraint as a fragment, or null when everything is walkable. */
@@ -274,7 +331,7 @@ export function whereSql(where: EgoWhere | undefined): Query | null {
 /** Every pushed-down predicate, joined. */
 export function predicatesSql(predicates: ColumnPredicate[] | undefined): Query | null {
   const parts: string[] = [];
-  const params: SqlParam[] = [];
+  const params: Query["params"] = [];
   for (const predicate of predicates ?? []) {
     const one = conditionSql(predicate.column, predicate.op);
     if (one === null) continue;
@@ -287,7 +344,7 @@ export function predicatesSql(predicates: ColumnPredicate[] | undefined): Query 
 /** What a row must satisfy to be walked at all: the constraint and the predicates. */
 export function walkableSql(selection: EdgeSelection): Query | null {
   const parts: string[] = [];
-  const params: SqlParam[] = [];
+  const params: Query["params"] = [];
   for (const piece of [whereSql(selection.where), predicatesSql(selection.predicates)]) {
     if (piece === null) continue;
     parts.push(`(${piece.sql})`);
@@ -313,12 +370,12 @@ export function seedReached(seeds: string[]): Query {
 
 /** Seeds are only nodes if the source names them; the rest are reported missing. */
 export function seedFromSource(ends: Endpoints, seeds: string[]): Query {
-  const holes = seeds.map(() => "?").join(", ");
+  const asked = anyOf(seeds);
   return {
     sql:
       `INSERT INTO ${ident(REACHED)} ` +
-      `SELECT DISTINCT id, 0 FROM (${nodesQuery(ends)}) WHERE id IN (${holes})`,
-    params: [...seeds],
+      `SELECT DISTINCT id, 0 FROM (${nodesQuery(ends)}) WHERE id IN ${asked.sql}`,
+    params: asked.params,
   };
 }
 
@@ -339,7 +396,7 @@ export function expandHop(selection: EdgeSelection, depth: number, limit: number
   const filter = walk === null ? "" : ` AND ${walk.sql}`;
 
   const arms: string[] = [];
-  const armParams: SqlParam[] = [];
+  const armParams: Query["params"] = [];
   // Following an arrow out means arriving at the target of an edge whose
   // source is in the frontier; "in" is the same sentence backwards.
   if (selection.direction !== "in") {
@@ -394,7 +451,7 @@ export function countReachedAt(depth: number): Query {
 export function selectRows(selection: EdgeSelection, limit: number): Query {
   const table = ident(selection.table);
   const reached = ident(REACHED);
-  const params: SqlParam[] = [];
+  const params: Query["params"] = [];
 
   const conditions: string[] = [];
   if (selection.walkedOnly === true) {

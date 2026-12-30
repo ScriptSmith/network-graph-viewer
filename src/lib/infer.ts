@@ -34,6 +34,10 @@ import type { CellValue, ColumnType } from "../types";
  * clearer in it stays text, and so does one that contradicts itself. Where the
  * numbers without a comma are four in five on their own, though, the column is
  * already settled, and a comma that cannot be read is one more stray.
+ *
+ * Where the comma is the decimal mark, 1.234,56 says that the dots group, and
+ * then 1.234 is over a thousand. Without one to say so, 1.234 beside 0,8
+ * contradicts it: reading it wrong either way is out by a thousand times.
  */
 
 const BOOLEAN = /^(true|false|yes|no)$/i;
@@ -45,6 +49,8 @@ const DIGITS = /^[-+]?\d+$/;
 
 /** The two things a comma inside a number can be, which 1,234 is both of. */
 const DECIMAL_COMMA = /^[-+]?\d+,\d+$/;
+/** 1.234, 1.234.567 and 1.234,56, whose dots group if a comma is the decimal mark. */
+const DOT_GROUPED = /^[-+]?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/;
 const GROUPED = /^[-+]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/;
 
 /** A dollar sign or a percent sign, which copied cells carry with them. */
@@ -119,6 +125,14 @@ export function readColumn(
   // What the column proves a comma in it to be.
   let decimal = false;
   let grouping = delimiter === ",";
+  // And a dot, where 1.234 on its own leaves that open.
+  let dotsGroup = false;
+  let dotsUnclear = false;
+  let longDots = 0;
+  const seeDot = (digits: string): void => {
+    if (DOT_GROUPED.test(digits)) dotsUnclear = true;
+    else if (digits.includes(".")) grouping = true;
+  };
 
   for (const value of values) {
     if (value === null || value === undefined) continue;
@@ -140,7 +154,7 @@ export function readColumn(
       numbers++;
       if (String(number) === text) exact++;
       else if (CODE.test(text) || (DIGITS.test(text) && !Number.isSafeInteger(number))) code = true;
-      if (text.includes(".")) grouping = true;
+      seeDot(text);
       continue;
     }
     if (BOOLEAN.test(text)) {
@@ -150,7 +164,14 @@ export function readColumn(
     const digits = bare(text);
     if (digits !== text && Number.isFinite(Number(digits))) {
       numbers++;
-      if (digits.includes(".")) grouping = true;
+      seeDot(digits);
+      continue;
+    }
+    if (DOT_GROUPED.test(digits)) {
+      if (digits.includes(",")) {
+        decimalCommas++;
+        decimal = dotsGroup = true;
+      } else longDots++;
       continue;
     }
     const isGrouped = GROUPED.test(digits);
@@ -167,20 +188,22 @@ export function readColumn(
   if (code) return TEXT;
 
   const areMost = (count: number): boolean => count / filled >= NUMERIC_SHARE;
-  const readCommas = (form: RegExp, plain: (text: string) => string): ColumnReading => ({
+  const numbersBy = (plain: (digits: string) => string): ColumnReading => ({
     type: "number",
-    read: readNumber((text) => {
-      const digits = bare(text);
-      return form.test(digits) ? plain(digits) : digits;
-    }),
+    read: readNumber((text) => plain(bare(text))),
   });
   if (delimiter !== undefined && decimal !== grouping) {
     if (grouping && groupedCommas > 0 && areMost(numbers + groupedCommas)) {
-      return readCommas(GROUPED, (text) => text.replaceAll(",", ""));
+      return numbersBy((digits) => (GROUPED.test(digits) ? digits.replaceAll(",", "") : digits));
     }
-    if (decimal && areMost(numbers + decimalCommas)) {
-      return readCommas(DECIMAL_COMMA, (text) => text.replace(",", "."));
+    const readable = numbers + decimalCommas + (dotsGroup ? longDots : 0);
+    if (decimal && (dotsGroup || !dotsUnclear) && areMost(readable)) {
+      return numbersBy((digits) =>
+        DECIMAL_COMMA.test(digits) || (dotsGroup && DOT_GROUPED.test(digits))
+          ? digits.replaceAll(".", "").replace(",", ".")
+          : digits,
+      );
     }
   }
-  return areMost(numbers) ? { type: "number", read: readNumber(bare) } : TEXT;
+  return areMost(numbers) ? numbersBy(asIs) : TEXT;
 }

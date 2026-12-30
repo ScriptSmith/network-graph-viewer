@@ -120,6 +120,28 @@ describe("commas", () => {
     });
   });
 
+  test("and dots then group, once a number with both says so", () => {
+    const amounts = ["1.234,56", "99,50", "1.234", "1.234.567", "-12.345,6", "7", "12,5%"];
+    expect(reading(amounts, semicolons)).toEqual({
+      type: "number",
+      cells: [1234.56, 99.5, 1234, 1234567, -12345.6, 7, 0.125],
+    });
+  });
+
+  test.each([
+    ["nothing says that 1.234 is not a little over one", ["0,8", "1.234", "99,5"]],
+    ["0.5 says the dot is the decimal mark", ["1.234,56", "0.5", "99,5"]],
+    ["the comma separates the cells", ["1.234,56", "99,50"], ","],
+  ])("%s, so that column stays text", (_, values, delimiter = ";") => {
+    expect(reading(values, { delimiter })).toEqual({ type: "text", cells: values });
+  });
+
+  test("without a decimal comma a dot is the decimal mark, and an address a word", () => {
+    expect(reading(["1.234", "5.678"], semicolons).cells).toEqual([1.234, 5.678]);
+    const addresses = ["192.168.100.200", "192.168.100.201"];
+    expect(reading(addresses, semicolons)).toEqual({ type: "text", cells: addresses });
+  });
+
   test("but not where the comma separates the cells too", () => {
     expect(reading(["0,8", "0,75"], commas)).toEqual({ type: "text", cells: ["0,8", "0,75"] });
   });

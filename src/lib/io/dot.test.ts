@@ -101,6 +101,14 @@ test("a column that only resembles Graphviz's geometry is data", () => {
   expect(names(doc.edges)).toEqual(["Source", "Target", "Pos"]);
 });
 
+test("an attribute with next to no name is still a column", () => {
+  const { doc } = parseDot(`digraph { a [column_=x, ""=y]; a -> b [column_=z, ""=w]; }`, "x");
+  expect(names(doc.nodes)).toEqual(["Id", "column_", "Attribute"]);
+  expect(values(doc.nodes.rows, "Attribute")).toEqual(["y", null]);
+  expect(names(doc.edges)).toEqual(["Source", "Target", "column_", "Attribute"]);
+  expect(parseDot(write(doc), "x").doc).toEqual(doc);
+});
+
 /** Every name the drawing uses, a name that looks like our way round them, and an edge weight. */
 const CLASHES: GraphDoc = {
   name: "clashes",

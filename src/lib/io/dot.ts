@@ -538,7 +538,7 @@ export function parseDot(text: string, name: string): ImportedGraph {
   const drawnLists = new Map<string, ReadonlySet<string>>();
   const drawnIn = (attrs: Record<string, string>): ReadonlySet<string> => {
     const list = attrs[DRAWN_ATTR] ?? "";
-    const known = drawnLists.get(list) ?? new Set(list.split(" "));
+    const known = drawnLists.get(list) ?? new Set(list.split(" ").filter((name) => name !== ""));
     drawnLists.set(list, known);
     return known;
   };

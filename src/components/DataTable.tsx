@@ -276,7 +276,7 @@ export function DataTable({
     const items: Item[] = hits.map(asItem);
     if (rest.length > 0) {
       items.push({ kind: "split", matched: hits.length, others: rest.length });
-      items.push(...rest.map(asItem));
+      for (const row of rest) items.push(asItem(row));
     }
     return { items, split: hits.length };
   }, [rows, needle, grouped, matches]);

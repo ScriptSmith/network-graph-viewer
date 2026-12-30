@@ -6,7 +6,8 @@
  * `RangeError: Maximum call stack size exceeded`. A node array, a link array
  * and a column of cells all go past that long before anything else here gives
  * out, and `PARQUET_ROW_LIMIT` alone allows 200,000 rows, so the spread is not
- * a shortcut that gets slow, it is one that stops working.
+ * a shortcut that gets slow, it is one that stops working. `push(...values)` is
+ * the same call and stops at the same size; a loop does not.
  *
  * Anything counted per node, per link or per row aggregates through here.
  */

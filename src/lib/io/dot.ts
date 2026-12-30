@@ -393,7 +393,7 @@ function readDot(text: string): DotSource {
       take();
       const right = endpoint(scope);
       pairs.push([left, right]);
-      touched.push(...right);
+      for (const id of right) touched.push(id);
       left = right;
     }
     if (pairs.length === 0) return touched;
@@ -455,7 +455,7 @@ function readDot(text: string): DotSource {
         take();
         continue;
       }
-      touched.push(...statement(scope));
+      for (const id of statement(scope)) touched.push(id);
     }
   }
 

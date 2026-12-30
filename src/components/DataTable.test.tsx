@@ -2,8 +2,9 @@
  * @vitest-environment jsdom
  */
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
+import { WORKING_SET_LIMIT } from "../lib/source/limits";
 import type { Table } from "../types";
 import { DataTable } from "./DataTable";
 
@@ -25,17 +26,10 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-test("a cell missing from its row is grouped with the blank ones", () => {
-  const table: Table = {
-    name: "Nodes",
-    columns: [
-      { name: "Id", type: "text" },
-      { name: "dept", type: "text" },
-    ],
-    // The last is the row a node gets when only the edges name it.
-    rows: [{ Id: "a", dept: "design" }, { Id: "b", dept: null }, { Id: "zed" }],
-  };
-  const nothing = () => {};
+const nothing = () => {};
+
+/** The table on a page, with nothing asked of it beyond `props`. */
+function draw(table: Table, props: Partial<ComponentProps<typeof DataTable>>): HTMLElement {
   const el = document.createElement("div");
   document.body.append(el);
   act(() => {
@@ -47,7 +41,7 @@ test("a cell missing from its row is grouped with the blank ones", () => {
         onlyVisible={false}
         addedIndex={null}
         search=""
-        groupBy="dept"
+        groupBy=""
         aggregation="count"
         columnVisibility={{}}
         onColumnVisibilityChange={nothing}
@@ -67,9 +61,34 @@ test("a cell missing from its row is grouped with the blank ones", () => {
         onBulkEdit={nothing}
         onRenameColumn={nothing}
         onDeleteColumn={nothing}
+        {...props}
       />,
     );
   });
+  return el;
+}
+
+test("a cell missing from its row is grouped with the blank ones", () => {
+  const table: Table = {
+    name: "Nodes",
+    columns: [
+      { name: "Id", type: "text" },
+      { name: "dept", type: "text" },
+    ],
+    // The last is the row a node gets when only the edges name it.
+    rows: [{ Id: "a", dept: "design" }, { Id: "b", dept: null }, { Id: "zed" }],
+  };
+  const el = draw(table, { groupBy: "dept" });
   const groups = [...el.querySelectorAll("tbody strong")].map((group) => group.textContent);
   expect(groups).toEqual(["design (1)", "(blank) (2)"]);
 });
+
+test("a table of the most rows the app opens can be searched", () => {
+  const table: Table = {
+    name: "Nodes",
+    columns: [{ name: "Id", type: "text" }],
+    rows: Array.from({ length: WORKING_SET_LIMIT }, (_, i) => ({ Id: `row ${i}` })),
+  };
+  const el = draw(table, { search: "row 1999" });
+  expect(el.querySelector("tbody")?.textContent).toContain("row 1999");
+}, 30_000);

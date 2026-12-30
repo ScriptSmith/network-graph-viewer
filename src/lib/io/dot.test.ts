@@ -6,6 +6,7 @@ import { expect, test } from "vitest";
 import { groupColorMap } from "../../theme";
 import { DEFAULT_STYLE, type GraphDoc, type GraphStyle, type Row } from "../../types";
 import { applyStyle, buildBaseGraph } from "../graph";
+import { WORKING_SET_LIMIT } from "../source/limits";
 import { parseDot, writeDot } from "./dot";
 
 const names = (table: { columns: { name: string }[] }) => table.columns.map((c) => c.name);
@@ -197,4 +198,10 @@ test("edges between the same two nodes aren't drawn as one for sharing a key", (
 test("positions are written in the unit they are read in", () => {
   // Graphviz takes a pinned position in inches unless it is told otherwise.
   expect(write(CLASHES)).toContain('inputscale="72"');
+});
+
+test("a cluster can hold as many nodes as the app opens", () => {
+  const ids = Array.from({ length: WORKING_SET_LIMIT }, (_, i) => `n${i}`);
+  const { doc } = parseDot(`digraph { hub -> { ${ids.join("; ")} } }`, "x");
+  expect(doc.edges.rows).toHaveLength(ids.length);
 });

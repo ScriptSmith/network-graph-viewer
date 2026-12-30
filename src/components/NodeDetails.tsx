@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { CellValue, Column, Graph, GraphDoc, GraphLink, GraphStyle, Row } from "../types";
+import { isBlank } from "../lib/cells";
 import { edgeDetailColumnsFor, nodeDetailColumnsFor } from "../lib/doc";
 import { endpointId, markColor } from "../lib/graph";
 import { distinctsOf } from "../lib/stats";
@@ -150,7 +151,7 @@ function EdgeCard({
   const other = endpointId(end);
   const otherLabel = typeof end === "string" ? end : end.label;
   const row = link.rows[0] as Row | undefined;
-  const details = row ? attrColumns.filter((c) => row[c] !== null && row[c] !== "") : [];
+  const details = row ? attrColumns.filter((c) => !isBlank(row[c])) : [];
   return (
     <div className="edge-card">
       <button type="button" className="edge-other" onClick={() => onSelect(other)}>
@@ -271,7 +272,7 @@ export function NodeDetails({
   if (!node) return null;
 
   const nodeAttrs = nodeDetailColumnsFor(doc, style, node.row).filter(
-    (c) => node.row[c.name] !== null && node.row[c.name] !== "",
+    (c) => !isBlank(node.row[c.name]),
   );
   const tint = markColor(node, graph.ranking, colors, palette);
 

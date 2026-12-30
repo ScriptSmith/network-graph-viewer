@@ -1,15 +1,24 @@
 import type { CellValue, ColumnType } from "../types";
 
+/**
+ * Whether a cell holds nothing. `Row` promises a value for any column, but a
+ * row made for a node that only the edges name carries its id and no other key,
+ * so a cell can also be undefined, and `String` would make a word of that.
+ */
+export function isBlank(v: CellValue | undefined): boolean {
+  return v === null || v === undefined || v === "";
+}
+
 /** A cell as a node id: trimmed, with blanks becoming null. */
 export function cellToId(v: CellValue): string | null {
-  if (v === null) return null;
+  if (isBlank(v)) return null;
   const s = String(v).trim();
   return s === "" ? null : s;
 }
 
 /** Stable string key for a cell value; blanks collapse to "". */
 export function cellKey(v: CellValue): string {
-  return v === null ? "" : String(v).trim();
+  return isBlank(v) ? "" : String(v).trim();
 }
 
 /**

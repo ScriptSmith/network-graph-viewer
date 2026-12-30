@@ -48,6 +48,7 @@ def test_a_declared_node_table_keeps_its_attributes_and_gains_the_strangers():
     # zoe is in no edge and survives; ben and cleo were named only by edges.
     assert ids == ["ana", "zoe", "ben", "cleo"]
     assert doc["nodes"]["rows"][0]["dept"] == "design"
+    assert doc["nodes"]["rows"][2] == {"Id": "ben", "dept": None}
 
 
 def test_column_types_come_from_a_dataframe_dtype():

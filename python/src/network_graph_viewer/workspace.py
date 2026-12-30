@@ -387,10 +387,12 @@ def _reconcile(nodes: dict[str, Any], node_id: str, endpoints: Iterable[str]) ->
     known = {
         id_ for id_ in (_cell_to_id(row.get(node_id)) for row in nodes["rows"]) if id_ is not None
     }
+    # Every column on every row, so nothing reading the table meets a gap.
+    blank = dict.fromkeys(column["name"] for column in nodes["columns"])
     for end in endpoints:
         if end not in known:
             known.add(end)
-            nodes["rows"].append({node_id: end})
+            nodes["rows"].append({**blank, node_id: end})
 
 
 # The app's own rule for reading an edge table's header, `guessMapping` in

@@ -39,6 +39,7 @@ import {
   type LayoutId,
   type LayoutParams,
 } from "../lib/layouts";
+import { isBlank } from "../lib/cells";
 import { endpointId as endpoint, weightScale } from "../lib/graph";
 import { incidenceOf, nodeIndex } from "../lib/graphIndex";
 import { isRemoteSource } from "../lib/images";
@@ -950,7 +951,7 @@ export function GraphCanvas({
     // The chosen node columns, the way the edge tooltip carries its own.
     const lines = liveRef.current
       .nodeAttrsFor(d)
-      .filter((c) => d.row[c.name] !== null && d.row[c.name] !== "" && d.row[c.name] !== undefined)
+      .filter((c) => !isBlank(d.row[c.name]))
       .map(
         (c) =>
           `<div class="tip-row"><span>${escapeHtml(c.name)}</span>${escapeHtml(
@@ -973,7 +974,7 @@ export function GraphCanvas({
     const row = l.rows[0] as Row | undefined;
     const lines = row
       ? attrs
-          .filter((c) => row[c] !== null && row[c] !== "")
+          .filter((c) => !isBlank(row[c]))
           .map(
             (c) => `<div class="tip-row"><span>${escapeHtml(c)}</span>${escapeHtml(row[c])}</div>`,
           )

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Graph, GraphDoc, GraphStyle, Row } from "../types";
+import { isBlank } from "../lib/cells";
 import { edgeDetailColumnsFor } from "../lib/doc";
 import { endpointId, markColor } from "../lib/graph";
 import { NEUTRAL, nodeColor, type Palette } from "../theme";
@@ -94,7 +95,7 @@ export function EdgeDetails({
         {link.colorValue ? ` · ${link.colorValue}` : ""}
       </p>
       {rows.slice(0, limit).map((row, i) => {
-        const details = attrColumns.filter((c) => row[c] !== null && row[c] !== "");
+        const details = attrColumns.filter((c) => !isBlank(row[c]));
         if (details.length === 0) return null;
         return (
           <div key={i} className="edge-card">

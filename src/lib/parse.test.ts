@@ -471,10 +471,13 @@ describe("dates in a spreadsheet", () => {
       [DAY, "#,##0"],
       [0.25, "h:mm"],
       [1.25, "[hh]:mm:ss"],
+      [1.25, "[h]:mm"],
+      [1.25, "[mm]:ss"],
+      [1.25, "d [h]"],
       [12, '0" days"'],
       [12, "[Red]0.00"],
     ]);
-    expect(met).toEqual([DAY, DAY, 0.25, 1.25, 12, 12]);
+    expect(met).toEqual([DAY, DAY, 0.25, 1.25, 1.25, 1.25, 1.25, 12, 12]);
     expect(table.columns[2].type).toBe("number");
   });
 });

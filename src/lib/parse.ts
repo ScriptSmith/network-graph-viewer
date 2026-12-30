@@ -111,7 +111,10 @@ const LAST_DAY = 2_958_465;
  * a duration. `m` is a month until there is an hour or a second beside it.
  */
 function showsDay(format: string): boolean {
-  const codes = format.replace(/"[^"]*"|\[[^\]]*\]|[\\_*]./g, "");
+  const unquoted = format.replace(/"[^"]*"|[\\_*]./g, "");
+  // Brackets around one of these let it run past a day or an hour: [h]:mm.
+  if (/\[(?:h+|m+|s+)\]/i.test(unquoted)) return false;
+  const codes = unquoted.replace(/\[[^\]]*\]/g, "");
   return /[yd]/i.test(codes) || (/m/i.test(codes) && !/[hs]/i.test(codes));
 }
 

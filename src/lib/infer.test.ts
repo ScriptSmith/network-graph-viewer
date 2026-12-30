@@ -130,13 +130,19 @@ describe("commas", () => {
     expect(reading(["12.5", "1,000"], semicolons).cells).toEqual([12.5, 1000]);
   });
 
+  test("a comma in a quoted cell of a comma-separated file can only be grouping", () => {
+    expect(reading(["1,234", "56,789", "912"], commas).cells).toEqual([1234, 56789, 912]);
+    // Unless the column says otherwise, and then nobody can tell.
+    expect(reading(["1,234", "0,5"], commas).type).toBe("text");
+  });
+
   test.each([
     ["1,234 could be either", ["1,234", "567", "12,500"]],
     ["0,8 and 0.8 contradict each other", ["0,8", "0.8"]],
     ["1,234.50 and 0,8 do too", ["1,234.50", "0,8"]],
     ["a list is not a number", ["1,2,3", "4,5"]],
   ])("%s, so the column stays text", (_, values) => {
-    for (const delimiter of [";", ",", "\t", undefined]) {
+    for (const delimiter of [";", "\t", undefined]) {
       expect(reading(values, { delimiter })).toEqual({ type: "text", cells: values });
     }
   });

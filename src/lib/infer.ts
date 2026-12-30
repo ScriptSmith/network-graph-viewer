@@ -29,9 +29,9 @@ import type { CellValue, ColumnType } from "../types";
  * A comma inside a number means one thing in one country and another in the
  * next, so it is read only when the column settles it. 0,8 can only be a
  * decimal comma; 1,234.50 and 1,234,567 can only be grouping, and so can any
- * comma in a column that uses the dot for decimals. 1,234 alone could be
- * either, so a column with nothing clearer in it stays text, and so does one
- * that contradicts itself.
+ * comma in a column that uses the dot for decimals or in a file that separates
+ * its cells with commas. 1,234 alone could be either, so a column with nothing
+ * clearer in it stays text, and so does one that contradicts itself.
  */
 
 const BOOLEAN = /^(true|false|yes|no)$/i;
@@ -66,8 +66,7 @@ export interface ColumnContext {
   id?: boolean;
   /**
    * What separates the cells of the delimited text the column came from.
-   * Commas and units inside a cell are only read when this is given, and a
-   * comma is never a decimal one when it is the separator too.
+   * Commas and units inside a cell are only read when this is given.
    */
   delimiter?: string;
 }
@@ -119,7 +118,7 @@ export function readColumn(
   let groupedCommas = 0;
   // What the column proves a comma in it to be.
   let decimal = false;
-  let grouping = false;
+  let grouping = delimiter === ",";
 
   for (const value of values) {
     if (value === null || value === undefined) continue;
@@ -176,6 +175,6 @@ export function readColumn(
       GROUPED.test(text) ? text.replaceAll(",", "") : text;
     return { type: "number", read: readNumber((text) => ungroup(bare(text))) };
   }
-  if (decimalCommas < commas || delimiter === ",") return TEXT;
+  if (decimalCommas < commas) return TEXT;
   return { type: "number", read: readNumber((text) => bare(text).replace(",", ".")) };
 }

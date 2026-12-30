@@ -7,7 +7,7 @@
  * change nothing, and undoing it all must give back the file. Seeded, so a
  * failure names a run that can be had again.
  */
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Column, GraphDoc, Row, Table } from "../types";
@@ -34,6 +34,8 @@ import {
   recordEdit,
   validOverlay,
 } from "./overlay";
+import { DEFAULT_METRIC_OPTIONS } from "./metrics";
+import { EMPTY_SETUP, type Setup } from "./setup";
 import { useDocHistory, type DocHistory } from "../useDocHistory";
 
 function randomFrom(seed: number) {
@@ -183,6 +185,7 @@ test("updating with the same file changes nothing, whatever was edited", () => {
 });
 
 test("undoing everything gives back the file, and redoing it the work", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let history!: DocHistory;
   function Probe() {
     history = useDocHistory();
@@ -191,11 +194,34 @@ test("undoing everything gives back the file, and redoing it the work", () => {
   const root = createRoot(document.createElement("div"));
   act(() => root.render(createElement(Probe)));
 
+  // A setup that names most of the columns, for the edits to move about.
+  const chain = (["Kind", "Weight", "Source"] as const).map((column) => ({
+    id: column,
+    enabled: true,
+    kind: "column" as const,
+    table: "edges" as const,
+    column,
+    op: { kind: "values" as const, excluded: ["red"] },
+  }));
+  const setupOver = (team: string): Setup => ({
+    ...EMPTY_SETUP,
+    chain,
+    style: { ...EMPTY_SETUP.style, nodeColor: `column:${team}`, edgeWidth: "column:Weight" },
+    computedRuns: [
+      { metrics: ["pagerank"], options: { ...DEFAULT_METRIC_OPTIONS, weightColumn: "Weight" } },
+    ],
+    paramsByLayout: { forceatlas2: { weightColumn: "Weight" }, circlepack: { groupBy: team } },
+  });
+
   for (let seed = 1; seed <= 40; seed++) {
     const random = randomFrom(seed * 104729);
     const file = fileOf(seed);
-    act(() => history.reset(file));
-    const passed = [{ doc: file, overlay: history.overlay }];
+    act(() => {
+      history.reset(file);
+      history.changeSetup(() => setupOver(file.nodesDeclared ? "Team" : "Id"));
+    });
+    const at = () => ({ doc: history.doc, overlay: history.overlay, setup: history.setup });
+    const passed = [at()];
     for (let step = 0; step < 12; step++) {
       act(() => {
         if (random.below(6) === 0) {
@@ -207,10 +233,8 @@ test("undoing everything gives back the file, and redoing it the work", () => {
           history.edit("an update", () => doc, { overlay });
         } else history.edit("an edit", (doc) => randomEdit(doc, random));
       });
-      const { doc, overlay } = history;
-      if (doc !== null && doc !== passed[passed.length - 1].doc) passed.push({ doc, overlay });
+      if (history.doc !== passed[passed.length - 1].doc) passed.push(at());
     }
-    const at = () => ({ doc: history.doc, overlay: history.overlay });
     for (let i = passed.length - 2; i >= 0; i--) {
       act(() => history.undo());
       expect(at()).toEqual(passed[i]);

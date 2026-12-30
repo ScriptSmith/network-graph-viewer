@@ -13,7 +13,9 @@ import type { Sidebar } from "./components/Sidebar";
 import type { StatsPanel } from "./components/StatsPanel";
 import type { SourceCard } from "./components/SourceCard";
 import type { TableDrawer } from "./components/TableDrawer";
+import type { FilterStep } from "./lib/filter";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
+import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
 
 const panels = vi.hoisted(() => ({
   sidebar: null as unknown,
@@ -204,4 +206,151 @@ test("a source brings no more rows under a projection either", async () => {
   await undo();
   await give(() => stats().onExpandFrom("cat"));
   expect(rows()).toHaveLength(3);
+});
+
+/* ---- What an undo brings back besides the tables ---- */
+
+const colour = (nodeColor: string) => go(() => sidebar().onStyleChange({ nodeColor }));
+const only = (column: string, value: string): FilterStep => ({
+  id: column,
+  enabled: true,
+  kind: "column",
+  table: "edges",
+  column,
+  op: { kind: "values", selected: [value] },
+});
+const filter = (...steps: FilterStep[]) => go(() => sidebar().onChainChange(steps));
+const filtered = () =>
+  sidebar().chain.map((step) => (step.kind === "column" ? step.column : step.kind));
+
+test("undoing a column rename takes the filter and the colour back with it", async () => {
+  await open();
+  await colour("column:Kind");
+  await filter(only("Kind", "a"));
+  expect(links()).toBe(2);
+
+  await go(() => table().onRenameColumn("edges", "Kind", "Sort"));
+  expect([sidebar().style.nodeColor, ...filtered()]).toEqual(["column:Sort", "Sort"]);
+  await undo();
+  expect([sidebar().style.nodeColor, ...filtered()]).toEqual(["column:Kind", "Kind"]);
+  expect(links()).toBe(2);
+  await redo();
+  expect([sidebar().style.nodeColor, ...filtered()]).toEqual(["column:Sort", "Sort"]);
+  expect(links()).toBe(2);
+});
+
+test("undoing a deleted column brings back what named it, and no more", async () => {
+  await open();
+  await colour("column:Kind");
+  await filter(only("Club", "rugby"), only("Kind", "a"));
+  await go(() => table().onDeleteColumn("edges", "Kind"));
+  expect([sidebar().style.nodeColor, ...filtered()]).toEqual(["none", "Club"]);
+
+  // Chosen since, and so no part of what is undone.
+  await go(() => sidebar().onStyleChange({ nodeSize: "metric:in", edgeColor: "column:Weight" }));
+  await filter(only("Club", "chess"), only("Person", "ben"));
+  await undo();
+  expect(sidebar().style).toMatchObject({
+    nodeColor: "column:Kind",
+    nodeSize: "metric:in",
+    edgeColor: "column:Weight",
+  });
+  expect(filtered()).toEqual(["Club", "Kind", "Person"]);
+});
+
+test("undoing a projection brings back the filters and the edge width", async () => {
+  await open();
+  await go(() => sidebar().onStyleChange({ edgeWidth: "column:Weight" }));
+  await filter(only("Kind", "a"));
+  await go(() => sidebar().onProject("source"));
+  expect(sidebar().style.edgeWidth).toBe("column:Shared count");
+  expect(filtered()).toEqual([]);
+
+  await undo();
+  expect(sidebar().style.edgeWidth).toBe("column:Weight");
+  expect(filtered()).toEqual(["Kind"]);
+  expect(links()).toBe(2);
+});
+
+test("undoing a cell edit leaves a colour chosen since alone", async () => {
+  await open();
+  await go(() => table().onEditCell("edges", 0, "Weight", 9));
+  await colour("column:Kind");
+  await undo();
+  expect(rows()?.[0].Weight).toBe(1);
+  expect(sidebar().style.nodeColor).toBe("column:Kind");
+});
+
+const compute = (weightColumn: string | null = null) =>
+  go(() => sidebar().onCompute(["pagerank"], { ...DEFAULT_METRIC_OPTIONS, weightColumn }));
+const nodeColumns = () => sidebar().doc?.nodes.columns.map((c) => c.name);
+const runs = () => (sidebar().exportInput() as WorkspaceInput).computed;
+
+test("undoing a metrics run takes it off the record", async () => {
+  await open();
+  await compute();
+  const name = nodeColumns()?.at(-1) as string;
+  await colour(`column:${name}`);
+  await undo();
+  expect(runs()).toEqual([]);
+  // Coloured by the column the run wrote, which is gone.
+  expect(sidebar().style.nodeColor).toBe("none");
+
+  await redo();
+  expect(runs()).toHaveLength(1);
+  expect(sidebar().style.nodeColor).toBe(`column:${name}`);
+
+  await undo();
+  await update();
+  expect(nodeColumns()).not.toContain(name);
+});
+
+test("a saved run and a layout follow the weight they use to its new name", async () => {
+  await open();
+  await compute("Weight");
+  await go(() => sidebar().onLayoutChange("forceatlas2"));
+  await go(() => sidebar().onLayoutParamChange("weightColumn", "Weight"));
+  const strengths = () => sidebar().doc?.nodes.rows.map((row) => Object.values(row).at(-1));
+  const weighted = strengths();
+  const weight = () => [runs()?.[0].options.weightColumn, sidebar().layoutParams.weightColumn];
+
+  await go(() => table().onRenameColumn("edges", "Weight", "Load"));
+  expect(weight()).toEqual(["Load", "Load"]);
+  await update();
+  expect(strengths()).toEqual(weighted);
+
+  await go(() => table().onDeleteColumn("edges", "Load"));
+  expect(weight()).toEqual([null, ""]);
+  await undo();
+  await undo();
+  await undo();
+  expect(weight()).toEqual(["Weight", "Weight"]);
+});
+
+test("undoing an update goes back to the file before it", async () => {
+  await open();
+  await update([...CLUBS, "dan,rugby,5,a"]);
+  expect(sidebar().dataset?.tables[0].rows).toHaveLength(5);
+  await undo();
+  expect(sidebar().dataset?.tables[0].rows).toHaveLength(4);
+  await redo();
+  expect(sidebar().dataset?.tables[0].rows).toHaveLength(5);
+});
+
+test("undoing an expansion leaves the source as ready to expand again", async () => {
+  await openSource();
+  await give(() => stats().onExpandFrom("ben"));
+  await undo();
+  expect(rows()).toHaveLength(1);
+  expect(card().selection.seeds).toEqual(["ana"]);
+  await give(() => stats().onExpandFrom("ben"));
+  expect(rows()).toHaveLength(2);
+});
+
+test("undoing an added node hides the unconnected ones again", async () => {
+  await open();
+  await go(() => table().onAddRow("nodes"));
+  expect(sidebar().showIsolated).toBe(true);
+  await undo();
+  expect(sidebar().showIsolated).toBe(false);
 });

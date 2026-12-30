@@ -6,6 +6,8 @@ import {
   useState,
   type CSSProperties,
   type DragEvent,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
 import { flushSync } from "react-dom";
 import type {
@@ -23,7 +25,7 @@ import type {
   Overlay,
   Panel,
 } from "./types";
-import { DEFAULT_STYLE, OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
+import { OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
 import { formatNumber } from "./lib/format";
@@ -63,7 +65,6 @@ import {
   nodeDetailColumnsFor,
   presentWeights,
   reconcileNodes,
-  retargetStyle,
 } from "./lib/doc";
 import {
   EMPTY_OVERLAY,
@@ -75,24 +76,12 @@ import {
   type EditsOverlay,
   type MergeReport,
 } from "./lib/overlay";
+import { EMPTY_SETUP, followColumns, type Setup } from "./lib/setup";
 import { deleteColumn, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
 import { isRemoteSource } from "./lib/images";
-import {
-  applyChain,
-  findValueStep,
-  newStepId,
-  retargetChain,
-  type EgoWhere,
-  type FilterStep,
-} from "./lib/filter";
-import {
-  defaultParams,
-  projectGeo,
-  type LayoutId,
-  type LayoutParams,
-  type ParamValue,
-} from "./lib/layouts";
+import { applyChain, findValueStep, newStepId, type EgoWhere } from "./lib/filter";
+import { defaultParams, projectGeo, type LayoutId, type ParamValue } from "./lib/layouts";
 import { addRow, deleteRows, setCell, type EditTarget } from "./lib/edit";
 import {
   hopsColumn,
@@ -214,6 +203,21 @@ function defaultCollapsed(): Set<Panel> {
   return isNarrow() ? new Set(PANELS) : new Set<Panel>();
 }
 
+/** One part of the setup as a state of its own, to set the way React's are. */
+function useSetupPart<K extends keyof Setup>(
+  change: (update: (setup: Setup) => Setup) => void,
+  key: K,
+): Dispatch<SetStateAction<Setup[K]>> {
+  return useCallback(
+    (action) =>
+      change((setup) => {
+        const value = typeof action === "function" ? action(setup[key]) : action;
+        return Object.is(value, setup[key]) ? setup : { ...setup, [key]: value };
+      }),
+    [change, key],
+  );
+}
+
 /**
  * What a host hands the app when it is mounted inside something else rather
  * than served as a page. Its presence is also what keeps the app off the
@@ -252,7 +256,6 @@ export interface EmbedProps {
 }
 
 export default function App({ embed }: { embed?: EmbedProps } = {}) {
-  const [dataset, setDataset] = useState<Dataset | null>(null);
   /**
    * Every source engine's lifetime, owned in one place. `pending` is a file
    * too large to open whole, waiting for the reader's selection; `live` is
@@ -278,15 +281,16 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   } = src;
   // The gist the graph on screen came from, so a save offers to update it.
   const [gistId, setGistId] = useState<string | null>(null);
-  const [edgeTableIndex, setEdgeTableIndex] = useState(0);
-  const [nodeTableIndex, setNodeTableIndex] = useState<number | null>(null);
   // Every change to the document goes through the history, so an undo can
   // never quietly discard one that was recorded nowhere. The edits overlay
   // rides with it: the user's table work, kept apart from the tables, for
-  // saving and for laying back over updated data.
+  // saving and for laying back over updated data. So does the setup, which is
+  // whatever an edit to the tables can change around them.
   const {
     doc,
     overlay,
+    setup,
+    changeSetup,
     canUndoProjection,
     edit: editDoc,
     reset: resetDoc,
@@ -301,15 +305,22 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   useEffect(() => {
     docRef.current = doc;
   });
-  const [style, setStyle] = useState<GraphStyle>(DEFAULT_STYLE);
-  const [chain, setChain] = useState<FilterStep[]>([]);
-  // The compute runs made so far, as instructions rather than values, so
-  // "update data" can run the same metrics against whatever arrives next.
-  const [computedRuns, setComputedRuns] = useState<ComputedRecipe[]>([]);
-  const [showIsolated, setShowIsolated] = useState(false);
+  const {
+    style,
+    chain,
+    computedRuns,
+    paramsByLayout,
+    showIsolated,
+    dataset,
+    edgeTableIndex,
+    nodeTableIndex,
+    sourceSelection,
+  } = setup;
+  const setStyle = useSetupPart(changeSetup, "style");
+  const setChain = useSetupPart(changeSetup, "chain");
+  const setParamsByLayout = useSetupPart(changeSetup, "paramsByLayout");
+  const setShowIsolated = useSetupPart(changeSetup, "showIsolated");
   const [layout, setLayout] = useState<LayoutId>("force");
-  // Parameters are kept per layout so switching away and back is lossless.
-  const [paramsByLayout, setParamsByLayout] = useState<Partial<Record<LayoutId, LayoutParams>>>({});
   const [preventOverlap, setPreventOverlap] = useState(false);
   // Positions from a layout script, used as targets by the "script" layout.
   const [scriptedTargets, setScriptedTargets] = useState<Map<string, Position> | null>(null);
@@ -631,22 +642,31 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const [arrivals, setArrivals] = useState(0);
 
   const adoptDoc = useCallback(
-    (next: GraphDoc, nextStyle: GraphStyle) => {
+    (
+      next: GraphDoc,
+      nextStyle: GraphStyle,
+      from: Pick<Setup, "dataset" | "edgeTableIndex" | "nodeTableIndex">,
+    ) => {
       // A document built from tables in hand is not the working set of any
       // source: whatever engine was open belonged to what it replaces.
       releaseSource();
       resetDoc(next);
-      setStyle(nextStyle);
-      setChain([]);
-      setComputedRuns([]);
-      setShowIsolated(next.nodesDeclared);
+      changeSetup((s) => ({
+        ...s,
+        ...from,
+        style: nextStyle,
+        chain: [],
+        computedRuns: [],
+        showIsolated: next.nodesDeclared,
+        sourceSelection: null,
+      }));
       setSelection(null);
       setPinned(new Set());
       setError(null);
       setNotice(null);
       setAllowRemoteImages(false);
     },
-    [releaseSource, resetDoc],
+    [releaseSource, resetDoc, changeSetup],
   );
 
   const adoptImported = useCallback(
@@ -665,23 +685,27 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         // file (or URL) again. Not embedded, where no engine can exist.
         if (!embedded && workspace?.source) restoreSource(workspace.source);
       }
-      setDataset(null);
-      setEdgeTableIndex(0);
-      setNodeTableIndex(null);
       seedPositionsRef.current = positions ?? null;
+      const source = liveSourceRef.current ?? workspace?.source;
       resetDoc(next, workspace?.edits ? overlayFromJson(workspace.edits, next) : undefined);
-      setStyle(
-        workspace?.style ?? { ...guessStyle(next.edges, next.mapping, next.nodes), ...stated },
-      );
-      setChain(workspace?.chain ?? []);
-      setComputedRuns(workspace?.computed ?? []);
-      setShowIsolated(workspace?.showIsolated ?? next.nodesDeclared);
+      changeSetup((s) => ({
+        style: workspace?.style ?? {
+          ...guessStyle(next.edges, next.mapping, next.nodes),
+          ...stated,
+        },
+        chain: workspace?.chain ?? [],
+        computedRuns: workspace?.computed ?? [],
+        paramsByLayout: workspace
+          ? { ...s.paramsByLayout, [workspace.layout]: workspace.layoutParams }
+          : s.paramsByLayout,
+        showIsolated: workspace?.showIsolated ?? next.nodesDeclared,
+        dataset: null,
+        edgeTableIndex: 0,
+        nodeTableIndex: null,
+        sourceSelection: source?.selection ?? null,
+      }));
       if (workspace) {
         setLayout(workspace.layout);
-        setParamsByLayout((current) => ({
-          ...current,
-          [workspace.layout]: workspace.layoutParams,
-        }));
         setPreventOverlap(workspace.preventOverlap);
       }
       setSelection(null);
@@ -692,7 +716,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       setArrivals((n) => n + 1);
       revealGraph();
     },
-    [releaseSource, restoreSource, embedded, resetDoc, revealGraph],
+    [releaseSource, restoreSource, liveSourceRef, embedded, resetDoc, changeSetup, revealGraph],
   );
 
   const adoptDataset = useCallback(
@@ -704,10 +728,11 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       const nodeIndex = options.nodeTable ?? null;
       const nodes = nodeIndex === null ? undefined : next.tables[nodeIndex];
       const nextDoc = buildDoc(next.fileName, edges, { nodes, nodeAttrs: options.nodeAttrs });
-      setDataset(next);
-      setEdgeTableIndex(0);
-      setNodeTableIndex(nodeIndex);
-      adoptDoc(nextDoc, { ...guessStyle(edges, nextDoc.mapping, nextDoc.nodes), ...options.style });
+      adoptDoc(
+        nextDoc,
+        { ...guessStyle(edges, nextDoc.mapping, nextDoc.nodes), ...options.style },
+        { dataset: next, edgeTableIndex: 0, nodeTableIndex: nodeIndex },
+      );
       setNotice(
         next.truncated
           ? `Read the first ${next.truncated.read.toLocaleString()} of ${next.truncated.total.toLocaleString()} rows.`
@@ -852,7 +877,10 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           );
           final = applyComputedColumns(final, computed.result);
         }
-        editDoc("expanding from the source", () => final, { overlay: merged.overlay });
+        editDoc("expanding from the source", () => final, {
+          overlay: merged.overlay,
+          setup: (s) => ({ ...s, sourceSelection: selection }),
+        });
         if (result.truncated) {
           setNotice(
             `Loaded ${formatNumber(result.truncated.read)} of ${formatNumber(result.truncated.total)} rows; the rest is past the working-set budget.`,
@@ -864,6 +892,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     },
     [computedRuns, doc, editDoc, overlay, refuseProjected, reloadSource],
   );
+
+  // An undo can bring back rows read with another recipe, and the card, which
+  // is also what "Expand from here" adds to, goes back to that one.
+  useEffect(() => {
+    const live = liveSourceRef.current;
+    if (live === null || sourceSelection === null || live.selection === sourceSelection) return;
+    setLiveSelection(sourceSelection);
+  }, [sourceSelection, liveSourceRef, setLiveSelection]);
 
   /**
    * The source behind the graph, as a card in the sidebar's Data step.
@@ -1020,21 +1056,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
         // Steps and tokens naming columns the new data lacks degrade exactly
         // like a deleted column does, and the shortfall is counted.
-        const missingEdgeCols = doc.edges.columns
-          .map((c) => c.name)
-          .filter((name) => !hasColumn(final.edges, name));
-        const missingNodeCols = doc.nodes.columns
-          .map((c) => c.name)
-          .filter((name) => !hasColumn(final.nodes, name));
-        let nextStyle = style;
-        for (const name of [...new Set([...missingEdgeCols, ...missingNodeCols])]) {
-          nextStyle = retargetStyle(nextStyle, final, name, null);
-        }
-        let nextChain = chain;
-        for (const name of missingEdgeCols)
-          nextChain = retargetChain(nextChain, "edges", name, null);
-        for (const name of missingNodeCols)
-          nextChain = retargetChain(nextChain, "nodes", name, null);
+        const { style: nextStyle, chain: nextChain } = followColumns(setup, doc, final);
         const droppedSteps = chain.length - nextChain.length;
         const styleKeys = [
           "nodeColor",
@@ -1065,13 +1087,17 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         releaseSource();
         // The update swaps the data under the edits, which are exactly what
         // must survive it.
-        editDoc("updating the data", () => final, { overlay: merged.overlay });
-        setStyle(nextStyle);
-        setChain(nextChain);
+        const tables = [final.edges, final.nodes];
+        editDoc("updating the data", () => final, {
+          overlay: merged.overlay,
+          setup: (s) => ({
+            ...s,
+            dataset: incomingDataset ?? { fileName: file.name, tables },
+            edgeTableIndex: nextEdgeIndex,
+            nodeTableIndex: incomingDataset === null ? 1 : nextNodeIndex,
+          }),
+        });
         setSelection(null);
-        setDataset(incomingDataset ?? { fileName: file.name, tables: [final.edges, final.nodes] });
-        setEdgeTableIndex(nextEdgeIndex);
-        setNodeTableIndex(incomingDataset === null ? 1 : nextNodeIndex);
 
         const parts = [
           `Updated the data from "${file.name}": ${final.edges.rows.length.toLocaleString()} edge rows, ${final.nodes.rows.length.toLocaleString()} nodes.`,
@@ -1119,6 +1145,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     [
       doc,
       overlay,
+      setup,
       computedRuns,
       style,
       chain,
@@ -1516,7 +1543,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       // not somebody else's choice of who this machine should talk to.
       setAllowRemoteImages(true);
     },
-    [adoptDataset, forgetUrlSource],
+    [adoptDataset, forgetUrlSource, setParamsByLayout],
   );
 
   /** A graph that would not open, told to the page around a kiosk as well as the reader. */
@@ -1793,20 +1820,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     // Clearing the stage clears the source behind it too: a workspace with
     // nothing on stage has nothing the recipe describes.
     releaseSource();
-    setDataset(null);
-    setEdgeTableIndex(0);
-    setNodeTableIndex(null);
     resetDoc(null);
-    setStyle(DEFAULT_STYLE);
-    setChain([]);
-    setComputedRuns([]);
-    setShowIsolated(false);
+    changeSetup(({ paramsByLayout }) => ({ ...EMPTY_SETUP, paramsByLayout }));
     setSelection(null);
     setPinned(new Set());
     setCollapsed(defaultCollapsed());
     setHiddenOverlays(new Set());
     setError(null);
-  }, [resetDoc, forgetUrlSource, releaseSource]);
+  }, [resetDoc, changeSetup, forgetUrlSource, releaseSource]);
 
   /** Rebuild the document from a different pair of imported tables. */
   const handleTableChange = useCallback(
@@ -1815,9 +1836,11 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       const edges = dataset.tables[edgeIndex];
       const nodes = nodeIndex === null ? undefined : dataset.tables[nodeIndex];
       const nextDoc = buildDoc(dataset.fileName, edges, { nodes });
-      setEdgeTableIndex(edgeIndex);
-      setNodeTableIndex(nodeIndex);
-      adoptDoc(nextDoc, guessStyle(edges, nextDoc.mapping, nextDoc.nodes));
+      adoptDoc(nextDoc, guessStyle(edges, nextDoc.mapping, nextDoc.nodes), {
+        dataset,
+        edgeTableIndex: edgeIndex,
+        nodeTableIndex: nodeIndex,
+      });
     },
     [dataset, adoptDoc],
   );
@@ -1827,9 +1850,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       if (!doc) return;
       const mapping = { ...doc.mapping, ...patch };
       mapping.attrs = mapping.attrs.filter((c) => c !== mapping.source && c !== mapping.target);
-      editDoc("the column mapping", (current) => reconcileNodes({ ...current, mapping }));
       // Style choices that now point at a structural column stop making sense.
-      setStyle((s) => {
+      const styleFor = (s: GraphStyle): GraphStyle => {
         const fix = (token: string, fallback: string) => {
           const col = styleColumn(token);
           return col === mapping.source || col === mapping.target ? fallback : token;
@@ -1846,14 +1868,20 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           edgeTypeStyles:
             s.edgeTypeStyles && structural(s.edgeTypeStyles.column) ? undefined : s.edgeTypeStyles,
         };
+      };
+      editDoc("the column mapping", (current) => reconcileNodes({ ...current, mapping }), {
+        setup: (s) => ({ ...s, style: styleFor(s.style) }),
       });
     },
     [doc, editDoc],
   );
 
-  const handleStyleChange = useCallback((patch: Partial<GraphStyle>) => {
-    setStyle((s) => ({ ...s, ...patch }));
-  }, []);
+  const handleStyleChange = useCallback(
+    (patch: Partial<GraphStyle>) => {
+      setStyle((s) => ({ ...s, ...patch }));
+    },
+    [setStyle],
+  );
 
   /**
    * One-mode projection: the bipartite tables are replaced wholesale, as one
@@ -1864,24 +1892,19 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     (keep: ProjectionSide) => {
       if (!doc) return;
       const { doc: next, report } = projectBipartite(doc, keep);
-      editDoc(`the projection onto ${keep}s`, () => next, { overlay: PROJECTED_OVERLAY });
-      // The old edge columns are gone wholesale, so steps and style tokens
-      // naming them go the way they do when a named column is deleted: the
-      // chain empties, and each vanished column folds through retargetStyle,
-      // which spares anything the surviving node table still answers. The
-      // shared count is what a projection is for, so it drives the edge
+      // The old edge columns are gone wholesale, and what names them goes the
+      // way it does when a column is deleted, with the whole chain besides.
+      // The shared count is what a projection is for, so it drives the edge
       // width from the start.
-      setChain([]);
-      setSelection(null);
-      setStyle((s) => {
-        let styled: GraphStyle = { ...s, edgeWidth: `column:${SHARED_COUNT}` };
-        for (const column of doc.edges.columns) {
-          if (!hasColumn(next.edges, column.name)) {
-            styled = retargetStyle(styled, next, column.name, null);
-          }
-        }
-        return styled;
+      editDoc(`the projection onto ${keep}s`, () => next, {
+        overlay: PROJECTED_OVERLAY,
+        setup: (s) => ({
+          ...s,
+          chain: [],
+          style: { ...s.style, edgeWidth: `column:${SHARED_COUNT}` },
+        }),
       });
+      setSelection(null);
       const summary = `Projected ${report.nodes} nodes into ${report.edges} shared-counterpart links.`;
       const { used, total } = report.counterparts;
       const skipped =
@@ -1905,7 +1928,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         [layout]: { ...defaultParams(layout), ...current[layout], [key]: value },
       }));
     },
-    [layout],
+    [layout, setParamsByLayout],
   );
 
   // Switching to the geographic layout with nothing chosen yet: number
@@ -1925,7 +1948,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         geo: { ...defaultParams("geo"), ...existing, latColumn: lat.name, lonColumn: lon.name },
       };
     });
-  }, [layout, doc]);
+  }, [layout, doc, setParamsByLayout]);
 
   // What the map could not place is said, never silently parked: the strip
   // below the extent holds the nodes, this holds the explanation.
@@ -1953,13 +1976,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     async (metrics: string[], options: MetricOptions) => {
       if (!base) throw new Error("Load data before computing metrics.");
       const run = await computeMetrics(toMetricGraph(base, options), metrics, options);
-      editDoc("computing metrics", (current) => applyComputedColumns(current, run.result));
       // Remember the instruction, not just the values: the recipe half of
       // the workspace, replayed by "update data". Identical runs fold.
-      setComputedRuns((current) => {
-        const entry: ComputedRecipe = { metrics, options };
-        const key = JSON.stringify(entry);
-        return [...current.filter((r) => JSON.stringify(r) !== key), entry];
+      const entry: ComputedRecipe = { metrics, options };
+      const key = JSON.stringify(entry);
+      editDoc("computing metrics", (current) => applyComputedColumns(current, run.result), {
+        setup: (s) => ({
+          ...s,
+          computedRuns: [...s.computedRuns.filter((r) => JSON.stringify(r) !== key), entry],
+        }),
       });
       return run;
     },
@@ -1975,8 +2000,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   const handleAddRow = useCallback(
     (target: EditTarget) => {
-      editDoc("adding a row", (current) => addRow(current, target));
-      if (target === "nodes") setShowIsolated(true);
+      editDoc("adding a row", (current) => addRow(current, target), {
+        setup: (s) => (target === "nodes" ? { ...s, showIsolated: true } : s),
+      });
     },
     [editDoc],
   );
@@ -1989,47 +2015,29 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   );
 
   /**
-   * Renaming or deleting a column reaches past the document. Style options and
-   * filter steps name their column by string, so both have to be pointed at the
-   * new name, or off the old one, in the same act that changes it: a rename that
-   * left them behind would silently un-style the graph and drop a filter's
-   * meaning without dropping the filter.
+   * Renaming or deleting a column reaches past the document. Style options,
+   * filter steps, saved runs and layouts name their column by string, and the
+   * history moves them in the same step. It can see that a column is gone, but
+   * has to be told that another is the same one under a new name.
    */
-  const editColumn = useCallback(
-    (
-      label: string,
-      target: EditTarget,
-      column: string,
-      to: string | null,
-      update: (doc: GraphDoc) => GraphDoc,
-    ) => {
-      if (!doc) return;
-      const next = update(doc);
-      // A refused edit changes nothing, and nothing outside it should move.
-      if (next === doc) return;
-      editDoc(label, () => next);
-      setStyle((s) => retargetStyle(s, next, column, to));
-      setChain((c) => retargetChain(c, target, column, to));
-    },
-    [doc, editDoc],
-  );
-
   const handleRenameColumn = useCallback(
     (target: EditTarget, from: string, to: string) => {
-      editColumn(`renaming "${from}" to "${to}"`, target, from, to, (current) =>
-        renameColumn(current, target, from, to),
+      editDoc(
+        `renaming "${from}" to "${to}"`,
+        (current) => renameColumn(current, target, from, to),
+        { renamed: { table: target, from, to } },
       );
     },
-    [editColumn],
+    [editDoc],
   );
 
   const handleDeleteColumn = useCallback(
     (target: EditTarget, column: string) => {
-      editColumn(`deleting the "${column}" column`, target, column, null, (current) =>
+      editDoc(`deleting the "${column}" column`, (current) =>
         deleteColumn(current, target, column),
       );
     },
-    [editColumn],
+    [editDoc],
   );
 
   /**
@@ -2066,8 +2074,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   );
 
   const handleClearComputed = useCallback(() => {
-    editDoc("clearing the computed columns", clearComputedColumns);
-    setComputedRuns([]);
+    editDoc("clearing the computed columns", clearComputedColumns, {
+      setup: (s) => ({ ...s, computedRuns: [] }),
+    });
   }, [editDoc]);
 
   /** Open the data table on whichever tab holds the columns just written. */
@@ -2114,23 +2123,33 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     return null;
   }, [chain]);
 
-  const expandChainFrom = useCallback((id: string) => {
-    setChain((current) => {
-      for (let i = current.length - 1; i >= 0; i--) {
-        const step = current[i];
-        if (step.kind === "ego" && step.enabled) {
-          if (step.centers.includes(id)) return current;
-          return current.map((s) =>
-            s.id === step.id && s.kind === "ego" ? { ...s, centers: [...s.centers, id] } : s,
-          );
+  const expandChainFrom = useCallback(
+    (id: string) => {
+      setChain((current) => {
+        for (let i = current.length - 1; i >= 0; i--) {
+          const step = current[i];
+          if (step.kind === "ego" && step.enabled) {
+            if (step.centers.includes(id)) return current;
+            return current.map((s) =>
+              s.id === step.id && s.kind === "ego" ? { ...s, centers: [...s.centers, id] } : s,
+            );
+          }
         }
-      }
-      return [
-        ...current,
-        { id: newStepId(), enabled: true, kind: "ego", centers: [id], depth: 1, direction: "any" },
-      ];
-    });
-  }, []);
+        return [
+          ...current,
+          {
+            id: newStepId(),
+            enabled: true,
+            kind: "ego",
+            centers: [id],
+            depth: 1,
+            direction: "any",
+          },
+        ];
+      });
+    },
+    [setChain],
+  );
 
   const handleExpandFrom = useCallback(
     (id: string) => {
@@ -2161,7 +2180,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       }
       return current;
     });
-  }, []);
+  }, [setChain]);
 
   /**
    * Whether the selected node already has its distances written, so the
@@ -2174,19 +2193,22 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     return column?.name ?? null;
   }, [doc, selectedId, labelFor]);
 
-  const handleEgoDepthChange = useCallback((depth: number) => {
-    // 0 is a real answer here: the centres alone, with nothing walked to.
-    const clamped = Math.max(0, Math.min(6, depth));
-    setChain((current) => {
-      for (let i = current.length - 1; i >= 0; i--) {
-        const step = current[i];
-        if (step.kind === "ego" && step.enabled) {
-          return current.map((s) => (s.id === step.id ? { ...s, depth: clamped } : s));
+  const handleEgoDepthChange = useCallback(
+    (depth: number) => {
+      // 0 is a real answer here: the centres alone, with nothing walked to.
+      const clamped = Math.max(0, Math.min(6, depth));
+      setChain((current) => {
+        for (let i = current.length - 1; i >= 0; i--) {
+          const step = current[i];
+          if (step.kind === "ego" && step.enabled) {
+            return current.map((s) => (s.id === step.id ? { ...s, depth: clamped } : s));
+          }
         }
-      }
-      return current;
-    });
-  }, []);
+        return current;
+      });
+    },
+    [setChain],
+  );
 
   /**
    * The timeline. Its strip is an editor for one ordinary chain step, kind
@@ -2215,38 +2237,41 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       }
       return current;
     });
-  }, []);
+  }, [setChain]);
 
-  const handleTimeColumn = useCallback((option: TimeColumnOption | null) => {
-    timeDraftRef.current = null;
-    setTimeDraftState(null);
-    setChain((current) => {
-      for (let i = current.length - 1; i >= 0; i--) {
-        const step = current[i];
-        if (step.kind === "timewindow" && step.enabled) {
-          if (option === null) return current.filter((s) => s.id !== step.id);
-          return current.map((s) =>
-            s.id === step.id
-              ? { ...s, table: option.table, column: option.column, min: null, max: null }
-              : s,
-          );
+  const handleTimeColumn = useCallback(
+    (option: TimeColumnOption | null) => {
+      timeDraftRef.current = null;
+      setTimeDraftState(null);
+      setChain((current) => {
+        for (let i = current.length - 1; i >= 0; i--) {
+          const step = current[i];
+          if (step.kind === "timewindow" && step.enabled) {
+            if (option === null) return current.filter((s) => s.id !== step.id);
+            return current.map((s) =>
+              s.id === step.id
+                ? { ...s, table: option.table, column: option.column, min: null, max: null }
+                : s,
+            );
+          }
         }
-      }
-      if (option === null) return current;
-      return [
-        ...current,
-        {
-          id: newStepId(),
-          enabled: true,
-          kind: "timewindow",
-          table: option.table,
-          column: option.column,
-          min: null,
-          max: null,
-        },
-      ];
-    });
-  }, []);
+        if (option === null) return current;
+        return [
+          ...current,
+          {
+            id: newStepId(),
+            enabled: true,
+            kind: "timewindow",
+            table: option.table,
+            column: option.column,
+            min: null,
+            max: null,
+          },
+        ];
+      });
+    },
+    [setChain],
+  );
 
   const timeOptions = useMemo(() => (doc ? timeColumns(doc) : []), [doc]);
 
@@ -2303,24 +2328,27 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * step's own editor writes, on the same ego step, so the two views of the
    * exploration cannot disagree about which edges are walked.
    */
-  const handleEgoWhereChange = useCallback((where: EgoWhere | undefined) => {
-    setChain((current) => {
-      for (let i = current.length - 1; i >= 0; i--) {
-        const step = current[i];
-        if (step.kind === "ego" && step.enabled) {
-          return current.map((s) => {
-            if (s.id !== step.id || s.kind !== "ego") return s;
-            if (where === undefined) {
-              const { where: _dropped, ...rest } = s;
-              return rest;
-            }
-            return { ...s, where };
-          });
+  const handleEgoWhereChange = useCallback(
+    (where: EgoWhere | undefined) => {
+      setChain((current) => {
+        for (let i = current.length - 1; i >= 0; i--) {
+          const step = current[i];
+          if (step.kind === "ego" && step.enabled) {
+            return current.map((s) => {
+              if (s.id !== step.id || s.kind !== "ego") return s;
+              if (where === undefined) {
+                const { where: _dropped, ...rest } = s;
+                return rest;
+              }
+              return { ...s, where };
+            });
+          }
         }
-      }
-      return current;
-    });
-  }, []);
+        return current;
+      });
+    },
+    [setChain],
+  );
 
   /**
    * Clicking a legend entry or a breakdown bar drops a one-value column step
@@ -2344,7 +2372,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         ];
       });
     },
-    [],
+    [setChain],
   );
 
   const exportInput = useCallback(() => {

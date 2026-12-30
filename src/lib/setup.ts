@@ -1,0 +1,182 @@
+import type { Dataset, GraphDoc, GraphStyle } from "../types";
+import { DEFAULT_STYLE } from "../types";
+import { columnNames, hasColumn, retargetStyle } from "./doc";
+import { tableOf, type EditTarget } from "./edit";
+import { retargetChain, type FilterStep } from "./filter";
+import { LAYOUTS, type LayoutId, type LayoutParams } from "./layouts";
+import type { ComputedRecipe } from "./metrics";
+import type { EdgeSelection } from "./source/types";
+
+/**
+ * What stands around the tables and an edit to them can change: everything
+ * that names a column of theirs, and where they came from. The history holds it
+ * beside the document, so a step and its undo move the two together.
+ */
+export interface Setup {
+  style: GraphStyle;
+  chain: FilterStep[];
+  /**
+   * The compute runs made so far, as instructions rather than values, so
+   * "update data" can run the same metrics against whatever arrives next.
+   */
+  computedRuns: ComputedRecipe[];
+  /** Kept per layout, so switching away and back is lossless. */
+  paramsByLayout: Partial<Record<LayoutId, LayoutParams>>;
+  showIsolated: boolean;
+  /** The file the tables are from, and which of its sheets they are. */
+  dataset: Dataset | null;
+  edgeTableIndex: number;
+  nodeTableIndex: number | null;
+  /** The recipe the tables were read with, when they are part of a source. */
+  sourceSelection: EdgeSelection | null;
+}
+
+export const EMPTY_SETUP: Setup = {
+  style: DEFAULT_STYLE,
+  chain: [],
+  computedRuns: [],
+  paramsByLayout: {},
+  showIsolated: false,
+  dataset: null,
+  edgeTableIndex: 0,
+  nodeTableIndex: null,
+  sourceSelection: null,
+};
+
+export interface ColumnRename {
+  table: EditTarget;
+  from: string;
+  to: string;
+}
+
+/* ---- Following the columns ---- */
+
+/** Point everything that names a column at its new name, or off it. */
+function retarget(
+  setup: Setup,
+  next: GraphDoc,
+  table: EditTarget,
+  from: string,
+  to: string | null,
+): Setup {
+  const paramsByLayout = { ...setup.paramsByLayout };
+  for (const { id, params } of LAYOUTS) {
+    for (const param of params) {
+      const held = paramsByLayout[id];
+      if (param.kind !== "column" || param.scope !== table || held?.[param.key] !== from) continue;
+      paramsByLayout[id] = { ...held, [param.key]: to ?? param.default };
+    }
+  }
+  return {
+    ...setup,
+    style: retargetStyle(setup.style, next, from, to),
+    chain: retargetChain(setup.chain, table, from, to),
+    computedRuns:
+      table === "nodes"
+        ? setup.computedRuns
+        : setup.computedRuns.map((run) =>
+            run.options.weightColumn === from
+              ? { ...run, options: { ...run.options, weightColumn: to } }
+              : run,
+          ),
+    paramsByLayout,
+  };
+}
+
+/**
+ * The setup for the tables as they are after a change to them. A style, a
+ * filter, a saved run or a layout that names a column no longer there goes on
+ * to its new name, or lets go of it.
+ */
+export function followColumns(
+  setup: Setup,
+  before: GraphDoc,
+  after: GraphDoc,
+  renamed?: ColumnRename,
+): Setup {
+  let next = setup;
+  for (const table of ["edges", "nodes"] as const) {
+    const now = tableOf(after, table);
+    for (const name of columnNames(tableOf(before, table))) {
+      if (hasColumn(now, name)) continue;
+      const to = renamed?.table === table && renamed.from === name ? renamed.to : null;
+      next = retarget(next, after, table, name, to);
+    }
+  }
+  return next;
+}
+
+/* ---- Going back and forth ---- */
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+
+const same = (a: unknown, b: unknown): boolean =>
+  Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Make the change from one value to another again, on a value that may have
+ * changed since. Whatever has is left as it is, down to the single field.
+ */
+function carry<T>(now: T, from: T, to: T): T {
+  if (same(from, to)) return now;
+  if (same(now, from)) return to;
+  if (!isRecord(now) || !isRecord(from) || !isRecord(to)) return now;
+  // Some of these are keyed by a cell's value, which can be "__proto__".
+  const own = (held: Record<string, unknown>, key: string) =>
+    Object.hasOwn(held, key) ? held[key] : undefined;
+  const out = Object.create(null) as Record<string, unknown>;
+  Object.assign(out, now);
+  for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) {
+    const value = carry(own(now, key), own(from, key), own(to, key));
+    if (value === undefined) delete out[key];
+    else out[key] = value;
+  }
+  return out as T;
+}
+
+/** The same for a list, whose items are known by `key` wherever they stand. */
+function carryList<T>(now: T[], from: T[], to: T[], key: (item: T) => string): T[] {
+  if (same(from, to)) return now;
+  if (same(now, from)) return to;
+  const was = new Map(from.map((item) => [key(item), item]));
+  const will = new Map(to.map((item) => [key(item), item]));
+  const out = now.flatMap((item) => {
+    const before = was.get(key(item));
+    if (before === undefined) return [item];
+    const after = will.get(key(item));
+    return after === undefined ? [] : [carry(item, before, after)];
+  });
+  // What the change brings in goes behind whatever it stood behind there.
+  to.forEach((item, i) => {
+    if (was.has(key(item)) || out.some((held) => key(held) === key(item))) return;
+    const ahead = new Set(to.slice(0, i).map(key));
+    out.splice(out.findLastIndex((held) => ahead.has(key(held))) + 1, 0, item);
+  });
+  return out;
+}
+
+/**
+ * Take a setup over one step of the history, given what the step made of the
+ * setup it found. Only what the step changed moves: a colour chosen before or
+ * since is no part of it.
+ */
+export function carrySetup(now: Setup, from: Setup, to: Setup): Setup {
+  if (from === to) return now;
+  // Nothing but a step changes these, so there is no later choice to keep.
+  const held = <K extends keyof Setup>(key: K): Setup[K] =>
+    Object.is(from[key], to[key]) ? now[key] : to[key];
+  return {
+    style: carry(now.style, from.style, to.style),
+    chain: carryList(now.chain, from.chain, to.chain, (step) => step.id),
+    computedRuns: carryList(now.computedRuns, from.computedRuns, to.computedRuns, (run) =>
+      JSON.stringify(run),
+    ),
+    paramsByLayout: carry(now.paramsByLayout, from.paramsByLayout, to.paramsByLayout),
+    showIsolated: carry(now.showIsolated, from.showIsolated, to.showIsolated),
+    dataset: held("dataset"),
+    edgeTableIndex: held("edgeTableIndex"),
+    nodeTableIndex: held("nodeTableIndex"),
+    sourceSelection: held("sourceSelection"),
+  };
+}

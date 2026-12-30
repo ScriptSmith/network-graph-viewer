@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
-import type { GraphDoc, Table } from "./types";
+import type { Dataset, GraphDoc, Table } from "./types";
 import { EMPTY_OVERLAY, recordEdit, type EditsOverlay } from "./lib/overlay";
+import { carrySetup, EMPTY_SETUP, followColumns, type ColumnRename, type Setup } from "./lib/setup";
 
 /**
  * Undo history over the working document. Every change to the document goes
@@ -24,6 +25,11 @@ import { EMPTY_OVERLAY, recordEdit, type EditsOverlay } from "./lib/overlay";
  * what makes undo rewind the overlay too. A step that replaces the data out
  * from under the edits is not one of them, and hands over the overlay that
  * goes with the new rows instead.
+ *
+ * So does the setup: the style, the filters, the saved compute runs and
+ * whatever else names a column. It can also change with no step at all, so an
+ * undo doesn't put back the setup of the time. It takes back what the step
+ * changed and leaves what was chosen before or since.
  */
 
 /** How many steps back the table remembers, at most. */
@@ -44,6 +50,10 @@ interface Entry {
   overlay: EditsOverlay;
   /** What was done to leave this document, so a button can name it. */
   label: string;
+  /** The setup as it was left, and what the step out of here made of it. */
+  setup: { left: Setup; reached: Setup };
+  /** The column that gets another name on the way back here, if one does. */
+  renames?: ColumnRename;
   /** Row objects this entry keeps alive that its successor does not share. */
   weight: number;
 }
@@ -63,6 +73,15 @@ function rowsNotShared(before: Table, after: Table): number {
  */
 export function entryWeight(before: GraphDoc, after: GraphDoc): number {
   return rowsNotShared(before.edges, after.edges) + rowsNotShared(before.nodes, after.nodes);
+}
+
+/** The same for the file behind the tables, whose other rows only it may hold. */
+export function fileWeight(before: Dataset | null, after: Dataset | null, doc: GraphDoc): number {
+  if (before === null || before === after) return 0;
+  const held = new Set([...doc.edges.rows, ...doc.nodes.rows]);
+  let n = 0;
+  for (const { rows } of before.tables) for (const row of rows) if (!held.has(row)) n++;
+  return n;
 }
 
 /**
@@ -85,23 +104,65 @@ interface State {
   past: Entry[];
   present: GraphDoc | null;
   overlay: EditsOverlay;
+  setup: Setup;
   future: Entry[];
 }
+
+type Loaded = State & { present: GraphDoc };
+
+/** What there is now, as the entry to come back to it by. */
+function leave(
+  s: Loaded,
+  next: { doc: GraphDoc; setup: Setup },
+  label: string,
+  renamed?: ColumnRename,
+): Entry {
+  return {
+    doc: s.present,
+    overlay: s.overlay,
+    label,
+    setup: { left: s.setup, reached: next.setup },
+    renames: renamed && { ...renamed, from: renamed.to, to: renamed.from },
+    weight:
+      entryWeight(s.present, next.doc) + fileWeight(s.setup.dataset, next.setup.dataset, s.present),
+  };
+}
+
+/** The setup to have after going back to an entry, or on to one undone. */
+function setupAt(s: Loaded, { doc, setup, renames }: Entry): Setup {
+  return followColumns(carrySetup(s.setup, setup.reached, setup.left), s.present, doc, renames);
+}
+
+const isLoaded = (s: State): s is Loaded => s.present !== null;
 
 export interface EditOptions {
   /** The overlay to hold from here, for a step that is not itself an edit. */
   overlay?: EditsOverlay;
+  /**
+   * What the step does to the setup, besides moving whatever names a column
+   * that it renames or takes away.
+   */
+  setup?: (setup: Setup) => Setup;
+  /** The column the step renames, which its result alone doesn't say. */
+  renamed?: ColumnRename;
 }
 
 export interface DocHistory {
   doc: GraphDoc | null;
   /** The user's table work so far, for saving and for update-data merges. */
   overlay: EditsOverlay;
+  /** Everything around the tables that an edit to them can change. */
+  setup: Setup;
+  /** Change the setup alone, which is not a step to take back. */
+  changeSetup: (update: (setup: Setup) => Setup) => void;
   /** Whether undo still reaches back to before the projection in force. */
   canUndoProjection: boolean;
   /** Apply a change, recording the document it replaced. */
   edit: (label: string, update: (doc: GraphDoc) => GraphDoc, options?: EditOptions) => void;
-  /** Adopt a document as a fresh start; the history goes with the old one. */
+  /**
+   * Adopt a document as a fresh start; the history goes with the old one. The
+   * setup stays for the caller to change, since parts of it may be wanted.
+   */
   reset: (doc: GraphDoc | null, overlay?: EditsOverlay) => void;
   undo: () => void;
   redo: () => void;
@@ -115,24 +176,24 @@ export function useDocHistory(): DocHistory {
     past: [],
     present: null,
     overlay: EMPTY_OVERLAY,
+    setup: EMPTY_SETUP,
     future: [],
   });
 
   const edit = useCallback(
     (label: string, update: (doc: GraphDoc) => GraphDoc, options: EditOptions = {}) => {
       setState((s) => {
-        if (!s.present) return s;
+        if (!isLoaded(s)) return s;
         const next = update(s.present);
+        const asked = options.setup?.(s.setup) ?? s.setup;
         // Edits that changed nothing leave no step to take back.
-        if (next === s.present) return s;
-        const overlay = options.overlay ?? recordEdit(s.overlay, s.present, next);
+        if (next === s.present) return asked === s.setup ? s : { ...s, setup: asked };
+        const setup = followColumns(asked, s.present, next, options.renamed);
         return {
-          past: trimPast([
-            ...s.past,
-            { doc: s.present, overlay: s.overlay, label, weight: entryWeight(s.present, next) },
-          ]),
+          past: trimPast([...s.past, leave(s, { doc: next, setup }, label, options.renamed)]),
           present: next,
-          overlay,
+          overlay: options.overlay ?? recordEdit(s.overlay, s.present, next),
+          setup,
           future: [],
         };
       });
@@ -140,29 +201,31 @@ export function useDocHistory(): DocHistory {
     [],
   );
 
-  const reset = useCallback((doc: GraphDoc | null, overlay: EditsOverlay = EMPTY_OVERLAY) => {
-    setState({ past: [], present: doc, overlay, future: [] });
+  const changeSetup = useCallback((update: (setup: Setup) => Setup) => {
+    setState((s) => {
+      const setup = update(s.setup);
+      return setup === s.setup ? s : { ...s, setup };
+    });
   }, []);
 
+  const reset = useCallback((doc: GraphDoc | null, overlay: EditsOverlay = EMPTY_OVERLAY) => {
+    setState(({ setup }) => ({ past: [], present: doc, overlay, setup, future: [] }));
+  }, []);
+
+  // Each entry is weighed against where the history then stands, so one moved
+  // from the future back to the past keeps the accounting honest.
   const undo = useCallback(() => {
     setState((s) => {
       const previous = s.past[s.past.length - 1];
-      if (!previous || !s.present) return s;
+      if (!previous || !isLoaded(s)) return s;
+      const { doc, overlay, label, renames } = previous;
+      const setup = setupAt(s, previous);
       return {
         past: s.past.slice(0, -1),
-        present: previous.doc,
-        overlay: previous.overlay,
-        future: [
-          {
-            doc: s.present,
-            overlay: s.overlay,
-            label: previous.label,
-            // Weighed against where the history now stands, so a redo landing
-            // it back in the past keeps the accounting honest.
-            weight: entryWeight(s.present, previous.doc),
-          },
-          ...s.future,
-        ],
+        present: doc,
+        overlay,
+        setup,
+        future: [leave(s, { doc, setup }, label, renames), ...s.future],
       };
     });
   }, []);
@@ -170,19 +233,14 @@ export function useDocHistory(): DocHistory {
   const redo = useCallback(() => {
     setState((s) => {
       const [next, ...rest] = s.future;
-      if (!next || !s.present) return s;
+      if (!next || !isLoaded(s)) return s;
+      const { doc, overlay, label, renames } = next;
+      const setup = setupAt(s, next);
       return {
-        past: trimPast([
-          ...s.past,
-          {
-            doc: s.present,
-            overlay: s.overlay,
-            label: next.label,
-            weight: entryWeight(s.present, next.doc),
-          },
-        ]),
-        present: next.doc,
-        overlay: next.overlay,
+        past: trimPast([...s.past, leave(s, { doc, setup }, label, renames)]),
+        present: doc,
+        overlay,
+        setup,
         future: rest,
       };
     });
@@ -191,6 +249,8 @@ export function useDocHistory(): DocHistory {
   return {
     doc: state.present,
     overlay: state.overlay,
+    setup: state.setup,
+    changeSetup,
     canUndoProjection: state.overlay.projected && state.past.some((e) => !e.overlay.projected),
     edit,
     reset,

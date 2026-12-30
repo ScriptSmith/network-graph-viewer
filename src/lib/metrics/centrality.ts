@@ -154,30 +154,22 @@ export function harmonic(u: Undirected): Float64Array {
   return scores;
 }
 
-/** Power iteration on the undirected adjacency matrix, scaled to max = 1. */
+/**
+ * The leading eigenvector of the undirected adjacency matrix, scaled to
+ * max = 1. In a graph of several parts only the most tightly knit one scores;
+ * the rest are 0.
+ */
 export function eigenvector(u: Undirected): Float64Array {
   const { n, neighbors } = u;
-  let x = new Float64Array(n).fill(1 / n);
-  let next = new Float64Array(n);
-  for (let iter = 0; iter < 100; iter++) {
-    next.fill(0);
+  let entries = n;
+  for (const list of neighbors) entries += list.length;
+  return leadingVector(n, entries, (x, out) => {
     for (let v = 0; v < n; v++) {
-      for (const w of neighbors[v]) next[w] += x[v];
+      let sum = 0;
+      for (const w of neighbors[v]) sum += x[w];
+      out[v] = sum;
     }
-    let norm = 0;
-    for (let i = 0; i < n; i++) norm += next[i] * next[i];
-    norm = Math.sqrt(norm);
-    if (norm === 0) return next;
-    let diff = 0;
-    for (let i = 0; i < n; i++) {
-      next[i] /= norm;
-      diff += Math.abs(next[i] - x[i]);
-    }
-    [x, next] = [next, x];
-    if (diff < 1e-7) break;
-  }
-  scaleToMax(x);
-  return x;
+  });
 }
 
 export const PAGERANK_DAMPING = 0.85;
@@ -271,11 +263,13 @@ const SOLVER_TOLERANCE = 1e-10;
  * for a symmetric matrix with no negative entries. `multiply` writes the matrix
  * times `x` into `out`, and `cost` is roughly how many steps that takes.
  *
- * Multiplying over and over gets there too, but on two clusters of nearly the
- * same strength it takes tens of thousands of passes, and stopping early gives
- * a wrong answer that looks like any other. This is a conjugate gradient climb
- * instead: each pass turns `x` towards the search direction by the angle that
- * the matrix stretches most, and tens of passes do for most graphs.
+ * Multiplying over and over is the usual way, and it has two faults. On a graph
+ * that splits into two sides with edges only between them, every tree included,
+ * it flips between two answers and never settles. On a long path, or two
+ * clusters of nearly the same strength, it takes tens of thousands of passes.
+ * This is a conjugate gradient climb instead: each pass turns `x` towards the
+ * search direction by the angle that the matrix stretches most, and tens of
+ * passes do for most graphs.
  */
 function leadingVector(
   n: number,

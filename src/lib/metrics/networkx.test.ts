@@ -36,6 +36,7 @@ const NODE_COLUMNS = {
   Betweenness: "betweenness",
   Closeness: "closeness",
   "Harmonic closeness": "harmonic",
+  Eigenvector: "eigenvector",
   Coreness: "coreness",
   Triangles: "triangles",
   "Component size": "componentSize",

@@ -79,8 +79,8 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
   ["blank rows, and pandas floats at one end", "source,target\n1,2.0\n,\n2,3.0\n,\n"],
   ["quoted cells", '"source","target","the\nnote"\n"a, b","c ""d""","x\ny"\n"c ""d""",e,5" pipe\n'],
   [
-    "a space before a quote",
-    'source, target, "the kind"\na, "Smith, John", x\n "Smith, John", b,"y, "" z"\nb,5" pipe, "a"\n',
+    "spaces around quoted cells",
+    'source, target, "the kind"\na, "Smith, John", x\n "Smith, John", b,"y, "" z" \nb,5" pipe, "a"\n',
   ],
   ["old Mac line endings", "source,target\ra,b\rb,c\r"],
   [

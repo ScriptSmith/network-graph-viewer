@@ -358,6 +358,34 @@ describe("plain edge lists", () => {
   );
 });
 
+describe("spaces around a quoted cell", () => {
+  const read = async (text: string) =>
+    (await parseFile(new File([text], "x.csv"))).tables[0].rows.map((row) => Object.values(row));
+
+  test("are not part of it, and the quotes still hold it together", async () => {
+    const text = 'from, "to where", w\na, "Smith, John" , 1\n "b ""c""",  "d\n, "" e", 2\n';
+    expect(await read(text)).toEqual([
+      ["a", "Smith, John", 1],
+      ['b "c"', 'd\n, " e', 2],
+    ]);
+    expect(await read('from\tto\na\t "b\tc"\n')).toEqual([["a", "b\tc"]]);
+    expect(await read('sep=^\nfrom^to\na^ "b^c"\n')).toEqual([["a", "b^c"]]);
+  });
+
+  test("stay where the quotes are not around a cell", async () => {
+    expect(await read('from,to\na "b",5" pipe\n"x, ""y"", ",6" pipe\n')).toEqual([
+      ['a "b"', '5" pipe'],
+      ['x, "y", ', '6" pipe'],
+    ]);
+    // Taken for the start of a cell, the first would swallow the rows below.
+    expect(await read('from,to\na, "b\nc, "d" e\nf,g\n')).toEqual([
+      ["a", ' "b'],
+      ["c", ' "d" e'],
+      ["f", "g"],
+    ]);
+  });
+});
+
 describe("how a text is laid out", () => {
   test.each([
     ["source,target\na,b\n", 1],

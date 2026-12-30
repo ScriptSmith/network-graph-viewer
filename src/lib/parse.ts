@@ -381,6 +381,21 @@ function couldBeName(value: CellValue): boolean {
   return !/\d/.test(text) || /\p{L}/u.test(text.replace(DATE_WORDS, ""));
 }
 
+/**
+ * Text without the spaces some files have between a quoted cell and the
+ * separators around it. SheetJS takes a quote for one only at the very start of
+ * a cell, and would cut `a, "Smith, John"` in three. Quoted cells are passed
+ * over whole, so what looks the same inside one stays, and so does a quote that
+ * is never closed, which would take the rest of the text into its cell.
+ */
+function quotesOutermost(text: string, delimiter: string): string {
+  const ends = `${delimiter.replace(/[\]\\^-]/, "\\$&")}\r\n`;
+  if (!new RegExp(`(?:^|[${ends}]) +"|" +(?:[${ends}]|$)`).test(text)) return text;
+  const quoted = `"[^"]*(?:""[^"]*)*"`;
+  const cells = new RegExp(`(^|[${ends}])(?: *(${quoted}) *(?=[${ends}]|$))?`, "g");
+  return text.replace(cells, "$1$2");
+}
+
 /** The cells of a delimited text, and what its first row turned out to be. */
 interface Grid {
   cells: CellValue[][];
@@ -407,7 +422,11 @@ async function readGrid(text: string): Promise<Grid> {
   const spaced = spacesToTabs(lines);
   const body = spaced ?? lines;
   const delimiter = delimiterOf(body);
-  const workbook = read(body, { type: "string", raw: true, FS: delimiter });
+  const workbook = read(quotesOutermost(body, delimiter), {
+    type: "string",
+    raw: true,
+    FS: delimiter,
+  });
   const ws = workbook.Sheets[workbook.SheetNames[0]];
   const cells = ws ? utils.sheet_to_json<CellValue[]>(ws, { header: 1, defval: null }) : [];
   const grid = cells.map((row) => row.map(textCell));

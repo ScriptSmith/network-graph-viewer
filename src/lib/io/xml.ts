@@ -20,6 +20,18 @@ export function parseXml(text: string, what: string): Document {
   return doc;
 }
 
+/**
+ * An element's own children of one name, whatever namespace they are in. A
+ * node can hold other nodes, and what is inside those belongs to them.
+ */
+export function childrenNamed(parent: Element, name: string): Element[] {
+  const found: Element[] = [];
+  for (let child = parent.firstElementChild; child; child = child.nextElementSibling) {
+    if (child.localName === name) found.push(child);
+  }
+  return found;
+}
+
 /** Declared attribute types map onto the three column types we keep. */
 export function columnTypeFrom(declared: string | null): ColumnType {
   switch ((declared ?? "").toLowerCase()) {

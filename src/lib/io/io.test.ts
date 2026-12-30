@@ -28,8 +28,8 @@ function styled(source: GraphDoc): Graph {
   // Positions normally come from the simulation; fake them so the exporter has
   // something to write.
   graph.nodes.forEach((node, i) => {
-    node.x = i * 10;
-    node.y = i * -5;
+    node.x = i * 10 + 1 / 3;
+    node.y = (i + 1) * -5;
   });
   return graph;
 }
@@ -62,8 +62,32 @@ test("GEXF survives a round trip with its attributes intact", () => {
 
   // Positions travel too, with the y axis flipped back the way it came.
   expect(positions?.get("Alex Rivera")).toBeDefined();
-  const alex = graph.nodes.find((n) => n.id === "Alex Rivera");
-  expect(positions?.get("Alex Rivera")?.x).toBeCloseTo(alex?.x ?? 0, 1);
+  for (const node of graph.nodes) {
+    expect(positions?.get(node.id)).toEqual({ x: node.x, y: node.y });
+  }
+});
+
+/**
+ * GEXF counts upwards and the canvas downwards. The elements are found by their
+ * local name because every writer binds the viz prefix to its own address: the
+ * three here are networkx, Gephi 0.9 and Gephi 0.10.
+ */
+test.each([
+  ["http://www.gexf.net/1.2draft", '<viz:position x="1.5" y="100.25" z="0.0" />'],
+  ["http://www.gexf.net/1.3", '<viz:position x="1.5" y="100.25" z="0.0"></viz:position>'],
+  ["http://gexf.net/1.3", '<viz:position x="1.5" y="100.25"/>'],
+])("a GEXF layout from %s opens the right way up", (namespace, position) => {
+  const { positions } = parseGexf(
+    `<gexf xmlns="${namespace}" xmlns:viz="${namespace}/viz"><graph><nodes>
+      <node id="a" label="Top">${position}</node>
+      <node id="b" label="Bottom"><viz:position x="0" y="0" z="0"/></node>
+    </nodes><edges/></graph></gexf>`,
+    "x",
+  );
+  expect([...(positions ?? [])]).toEqual([
+    ["Top", { x: 1.5, y: -100.25 }],
+    ["Bottom", { x: 0, y: 0 }],
+  ]);
 });
 
 test("GEXF numeric attributes come back as numbers, not strings", () => {

@@ -6,6 +6,7 @@ import { DEFAULT_COLORS, NEUTRAL, type Palette } from "../../theme";
 import { markColor } from "../graph";
 import {
   cellToText,
+  childrenNamed,
   coerce,
   columnTypeFrom,
   declaredTypeFor,
@@ -20,9 +21,9 @@ import type { ImportedGraph } from "./types";
  * GEXF, the format Gephi reads and writes. Node ids in the wild are often
  * meaningless counters with the real name in `label`, so labels become our
  * node ids when they are present and distinct, and edge endpoints are mapped
- * through. Positions, sizes and colours in the `viz` namespace are read on
- * import and written on export, so a file opened in Gephi looks like it did
- * here rather than being re-laid-out from scratch.
+ * through. Positions, sizes and colours are written in the `viz` namespace, so
+ * a file opened in Gephi looks like it did here rather than being re-laid-out
+ * from scratch, and the positions are read back.
  */
 
 const VIZ_NS = "http://gexf.net/1.3/viz";
@@ -97,11 +98,14 @@ export function parseGexf(text: string, name: string): ImportedGraph {
     if (labelColumn && labels[i] !== "") row[labelColumn.name] = labels[i];
     readAttValues(element, nodeDefs, row);
 
-    const position = element.getElementsByTagNameNS(VIZ_NS, "position")[0];
+    // Found by local name, since each version of the format, and each writer of
+    // it, gives the viz namespace a different address.
+    const position = childrenNamed(element, "position")[0];
     if (position) {
       const x = Number(position.getAttribute("x"));
       const y = Number(position.getAttribute("y"));
-      if (isFinite(x) && isFinite(y)) positions.set(id, { x, y });
+      // GEXF's y axis points up; SVG's points down.
+      if (isFinite(x) && isFinite(y)) positions.set(id, { x, y: 0 - y });
     }
     nodeRows.push(row);
   });
@@ -263,9 +267,8 @@ export function writeGexf({
     const node = byId.get(id);
     if (node) {
       const position = xml.createElementNS(VIZ_NS, "viz:position");
-      position.setAttribute("x", String(Math.round((node.x ?? 0) * 100) / 100));
-      // GEXF's y axis points up; SVG's points down.
-      position.setAttribute("y", String(Math.round(-(node.y ?? 0) * 100) / 100));
+      position.setAttribute("x", String(node.x ?? 0));
+      position.setAttribute("y", String(0 - (node.y ?? 0)));
       position.setAttribute("z", "0");
       element.appendChild(position);
 

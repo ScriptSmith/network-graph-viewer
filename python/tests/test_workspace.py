@@ -229,6 +229,76 @@ def test_builds_from_networkx_with_attributes():
     }
 
 
+@pytest.mark.parametrize("kind", [nx.Graph, nx.DiGraph, nx.MultiGraph, nx.MultiDiGraph])
+def test_the_ends_of_a_networkx_edge_are_never_its_attributes(kind):
+    graph = kind()
+    graph.add_node("TP53", Id="ENSG00000141510")
+    graph.add_edge("TP53", "MDM2", source="pubmed", target="liver")
+    graph.add_edge("MDM2", "MDM4", **{"source": "biogrid", "source 2": "taken"})
+
+    workspace = build_workspace(graph)
+    doc = workspace["doc"]
+
+    assert doc["mapping"]["source"] == "source"
+    assert doc["mapping"]["target"] == "target"
+    assert doc["edges"]["rows"] == [
+        {
+            "source": "TP53",
+            "target": "MDM2",
+            "source 3": "pubmed",
+            "target 2": "liver",
+            "source 2": None,
+        },
+        {
+            "source": "MDM2",
+            "target": "MDM4",
+            "source 3": "biogrid",
+            "target 2": None,
+            "source 2": "taken",
+        },
+    ]
+    assert doc["nodeIdColumn"] == "Id"
+    assert doc["nodes"]["rows"] == [
+        {"Id": "TP53", "Id 2": "ENSG00000141510"},
+        {"Id": "MDM2", "Id 2": None},
+        {"Id": "MDM4", "Id 2": None},
+    ]
+
+
+@pytest.mark.parametrize("kind", [nx.MultiGraph, nx.MultiDiGraph])
+def test_the_keys_of_a_multigraph_are_a_column_when_somebody_chose_them(kind):
+    graph = kind()
+    graph.add_edge("a", "b", key="road", km=3)
+    graph.add_edge("a", "b", key="rail", km=2)
+    rows = build_workspace(graph)["doc"]["edges"]["rows"]
+    assert [row["key"] for row in rows] == ["road", "rail"]
+    assert [row["km"] for row in rows] == [3, 2]
+
+    # An attribute of the same name gives way, as it does to the ends.
+    graph.edges["a", "b", "road"]["key"] = "A1"
+    rows = build_workspace(graph)["doc"]["edges"]["rows"]
+    assert [(row["key"], row["key 2"]) for row in rows] == [("road", "A1"), ("rail", None)]
+
+    # 0, 1, 2 is only networkx counting.
+    graph = kind([("a", "b"), ("a", "b"), ("b", "c")])
+    columns = build_workspace(graph)["doc"]["edges"]["columns"]
+    assert [c["name"] for c in columns] == ["source", "target"]
+
+
+def test_arrows_follow_the_direction_of_the_graph_unless_asked_for():
+    def arrows(edges, **kwargs):
+        return build_workspace(edges, **kwargs)["style"]["arrows"]
+
+    assert arrows(nx.DiGraph([("a", "b")])) is True
+    assert arrows(nx.MultiDiGraph([("a", "b")])) is True
+    assert arrows(nx.Graph([("a", "b")])) is False
+    assert arrows(nx.MultiGraph([("a", "b")])) is False
+    assert arrows(nx.Graph([("a", "b")]), arrows=True) is True
+    assert arrows(nx.DiGraph([("a", "b")]), arrows=False) is False
+    # Nothing else says which way it was meant.
+    assert arrows([("a", "b")]) is True
+
+
 def test_style_names_a_column_or_takes_a_token_whole():
     workspace = build_workspace(EDGES, source="from", target="to", color="team")
     assert workspace["style"]["nodeColor"] == "column:team"

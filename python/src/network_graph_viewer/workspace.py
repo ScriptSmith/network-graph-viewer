@@ -489,16 +489,62 @@ def _guess_node_id(columns: Sequence[Mapping[str, str]]) -> str:
     return columns[0]["name"] if columns else DEFAULT_NODE_ID_COLUMN
 
 
+def _with_attributes(
+    records: Sequence[tuple[dict[str, Any], Mapping[Any, Any]]],
+) -> list[dict[str, Any]]:
+    """Spread the attributes of a node or an edge out beside what identifies it.
+
+    The columns that hold the graph together win. An attribute with the same
+    name as one is kept under a name of its own, the same on every row.
+    """
+    fixed = dict.fromkeys(name for record, _ in records for name in record)
+    attributes = {str(key) for _, attrs in records for key in attrs}
+    taken = attributes | fixed.keys()
+    renamed = {}
+    for name in fixed:
+        if name in attributes:
+            renamed[name] = _free_name(name, taken)
+            taken.add(renamed[name])
+    return [
+        {**record, **{renamed.get(str(key), str(key)): value for key, value in attrs.items()}}
+        for record, attrs in records
+    ]
+
+
+def _keys_were_chosen(keys: Iterable[tuple[Any, Any, Any]]) -> bool:
+    """Whether a multigraph's edge keys say anything.
+
+    Left to itself networkx counts the edges between two nodes 0, 1, 2, which
+    is how it tells them apart and nothing about them.
+    """
+    by_pair: dict[tuple[Any, Any], set[Any]] = {}
+    for u, v, key in keys:
+        by_pair.setdefault((u, v), set()).add(key)
+    return any(found != set(range(len(found))) for found in by_pair.values())
+
+
 def _from_networkx(graph: Any) -> tuple[Any, Any, str, str]:
     """A networkx graph as edge records and node records, attributes and all."""
-    edges = [
-        {"source": _cell_to_id(to_cell(u)), "target": _cell_to_id(to_cell(v)), **dict(data)}
-        for u, v, data in graph.edges(data=True)
-    ]
-    nodes = [
-        {DEFAULT_NODE_ID_COLUMN: _cell_to_id(to_cell(n)), **dict(data)}
-        for n, data in graph.nodes(data=True)
-    ]
+    keyed = graph.is_multigraph() and _keys_were_chosen(graph.edges(keys=True))
+    edges = _with_attributes(
+        [
+            (
+                {
+                    "source": _cell_to_id(to_cell(u)),
+                    "target": _cell_to_id(to_cell(v)),
+                    **({"key": key[0]} if keyed else {}),
+                },
+                data,
+            )
+            for u, v, *key, data in graph.edges(data=True, **({"keys": True} if keyed else {}))
+        ]
+    )
+    nodes = _with_attributes(
+        [
+            ({DEFAULT_NODE_ID_COLUMN: _cell_to_id(to_cell(n))}, data)
+            for n, data in graph.nodes(data=True)
+        ]
+    )
     return edges, nodes, "source", "target"
 
 
@@ -579,7 +625,7 @@ def build_workspace(
     label: str | None = None,
     edge_color: str | None = None,
     edge_width: str | None = None,
-    arrows: bool = True,
+    arrows: bool | None = None,
     spacing: float = 1.0,
     layout: str = "force",
     show_isolated: bool | None = None,
@@ -598,6 +644,14 @@ def build_workspace(
     and the levels of a ``MultiIndex`` count as columns. ``node_id`` does the
     same for the ``nodes`` table, which may also be a frame indexed by its ids.
 
+    A networkx attribute that shares a name with one of the columns the graph
+    itself needs (``source``, ``target``, ``key`` or ``Id``) is numbered, as in
+    ``source 2``. The keys of a multigraph become the ``key`` column unless they
+    are the ones networkx counts out by itself.
+
+    ``arrows`` draws arrowheads. By default an undirected networkx graph has
+    none and everything else has them.
+
     The style's optional curve fields (``nodeSizeCurve``, ``nodeColorCurve``,
     ``edgeWidthCurve``) are not emitted here; they can be chosen in the app,
     and a workspace without them keeps each channel's default scale.
@@ -608,6 +662,8 @@ def build_workspace(
     if _is_networkx(edges):
         if nodes is not None:
             raise TypeError("A networkx graph already carries its nodes; pass one or the other.")
+        if arrows is None:
+            arrows = edges.is_directed()
         edges, nodes, guessed_source, guessed_target = _from_networkx(edges)
         source = source or guessed_source
         target = target or guessed_target
@@ -682,7 +738,7 @@ def build_workspace(
             "nodeLabel": _style_token(label, default="none"),
             "edgeColor": _style_token(edge_color, default="uniform"),
             "edgeWidth": _style_token(edge_width, default="uniform"),
-            "arrows": arrows,
+            "arrows": True if arrows is None else arrows,
             "spacing": spacing,
             **(
                 {}

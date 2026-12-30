@@ -11,6 +11,7 @@ import type {
 import { DEFAULT_STYLE } from "../types";
 import { parseColor } from "../theme";
 import { imageSource, isRemoteSource } from "./images";
+import { isIdName, readColumn } from "./infer";
 import { PARQUET_EXTENSIONS, parseParquet } from "./parquet";
 
 export const SHEET_EXTENSIONS = [".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls", ".ods"];
@@ -61,15 +62,40 @@ export async function parseFile(file: File): Promise<Dataset> {
   return (sniffed ?? { parse: parseSheet }).parse(file);
 }
 
+/** How much of a file to search for the zero bytes that only a binary format has. */
+const TEXT_SAMPLE = 4096;
+
 /**
- * Parse an Excel or CSV file into plain row objects, entirely in memory.
- * SheetJS handles both formats through the same reader; it is imported
- * lazily so the initial bundle stays small.
+ * A file's bytes as text, or null when they are not text at all. UTF-8 is
+ * assumed until the bytes say otherwise, since nothing in the file states it.
+ */
+function decodeText(bytes: Uint8Array): string | null {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  if (bytes.subarray(0, TEXT_SAMPLE).includes(0)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    // What Excel writes a CSV as on a Western European machine.
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+
+/**
+ * Parse a spreadsheet into plain row objects, entirely in memory. SheetJS is
+ * imported lazily so the initial bundle stays small. Plenty of files that go by
+ * a spreadsheet's extension are text inside, and an unlabelled one often is, so
+ * those are read the way pasted cells are. An HTML or XML table is text too,
+ * but one only SheetJS can take apart.
  */
 async function parseSheet(file: File): Promise<Dataset> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const text = decodeText(bytes);
+  if (text !== null && !/^\s*</.test(text)) return parsePastedText(text, file.name);
+
   const { read, utils } = await import("xlsx");
-  const buffer = await file.arrayBuffer();
-  const workbook = read(buffer, { type: "array" });
+  const workbook =
+    text === null ? read(bytes, { type: "array" }) : read(text, { type: "string", raw: true });
 
   const tables: Table[] = [];
   for (const name of workbook.SheetNames) {
@@ -79,7 +105,8 @@ async function parseSheet(file: File): Promise<Dataset> {
     if (rows.length === 0) continue;
     const names = Object.keys(rows[0]);
     if (names.length < 2) continue;
-    tables.push({ name, columns: inferColumns(rows, names), rows });
+    // Markup separates its own cells, so no comma in one can be a separator.
+    tables.push(typedTable(name, rows, names, text === null ? undefined : "<"));
   }
 
   if (tables.length === 0) {
@@ -90,26 +117,89 @@ async function parseSheet(file: File): Promise<Dataset> {
   return { fileName: file.name, tables };
 }
 
+/** In the order a tie between them is settled. */
+const DELIMITERS = [",", "\t", ";", "|"];
+
+/** How much of the text to count separators in. */
+const DELIMITER_SAMPLE = 1024;
+
+/**
+ * What separates the cells: whichever candidate the text opens with most of,
+ * outside quotes. It is the guess SheetJS makes, made here because what a comma
+ * inside a cell means depends on the answer. `sep=;` on the first line is
+ * Excel's way of saying so outright.
+ */
+function delimiterOf(text: string): string {
+  const stated = /^sep=(.)[\r\n]/.exec(text);
+  if (stated) return stated[1];
+  const counts = DELIMITERS.map(() => 0);
+  let quoted = false;
+  for (const c of text.slice(0, DELIMITER_SAMPLE)) {
+    if (c === '"') quoted = !quoted;
+    else if (!quoted && DELIMITERS.includes(c)) counts[DELIMITERS.indexOf(c)]++;
+  }
+  return DELIMITERS[counts.indexOf(Math.max(...counts))];
+}
+
+/**
+ * The apostrophe `csvCell` puts in front of a cell that a spreadsheet would
+ * otherwise run, which is not part of the value. Only what the exporter guards
+ * is unguarded, so any other leading apostrophe is the file's own.
+ */
+const GUARD = /^'(?=[=+\-@\t\r])/;
+
+/** `="00042"`, which is how a CSV asks Excel to leave the digits alone. */
+const TEXT_FORMULA = /^="([\s\S]*)"$/;
+
+/** What a spreadsheet saves in place of a value it could not work out. */
+const SHEET_ERROR = /^#(NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTING_DATA)$/;
+
+function textCell(value: CellValue): CellValue {
+  if (typeof value !== "string") return value;
+  if (SHEET_ERROR.test(value)) return null;
+  const formula = TEXT_FORMULA.exec(value);
+  return formula ? formula[1].replaceAll('""', '"') : value.replace(GUARD, "");
+}
+
+/** The words a date or a time can have in it. */
+const DATE_WORDS =
+  /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|[ap]m|utc|gmt)\b|(?<=\d)[tz](?=\d|$)/gi;
+
+/**
+ * Whether a cell in the first row could be a column's name, rather than a
+ * number, a date or a truth value, any of which means the row is data.
+ */
+function couldBeName(value: CellValue): boolean {
+  if (typeof value !== "string" || value.trim() === "") return false;
+  const text = value.trim();
+  if (Number.isFinite(Number(text)) || /^(true|false)$/i.test(text)) return false;
+  return !/\d/.test(text) || /\p{L}/u.test(text.replace(DATE_WORDS, ""));
+}
+
 /**
  * Parse text pasted from a spreadsheet into the same Dataset shape as an
  * uploaded file. Excel and Google Sheets put copied cells on the clipboard
- * as tab-separated text; SheetJS guesses the delimiter, so pasted CSV works
- * too.
+ * as tab-separated text, and a CSV reads the same way.
+ *
+ * SheetJS splits the cells and is told to leave them as they are. Left to
+ * itself it turns each one into a number or a date as it meets it, before
+ * anything knows which columns are ids, and the original text is gone.
  */
 export async function parsePastedText(text: string, name = "Pasted data"): Promise<Dataset> {
   const { read, utils } = await import("xlsx");
-  const workbook = read(text.replace(/[\r\n]+$/, ""), { type: "string" });
+  const body = text.replace(/[\r\n]+$/, "");
+  const delimiter = delimiterOf(body);
+  const workbook = read(body, { type: "string", raw: true, FS: delimiter });
   const ws = workbook.Sheets[workbook.SheetNames[0]];
-  const grid = ws ? utils.sheet_to_json<CellValue[]>(ws, { header: 1, defval: null }) : [];
+  const cells = ws ? utils.sheet_to_json<CellValue[]>(ws, { header: 1, defval: null }) : [];
+  const grid = cells.map((row) => row.map(textCell));
 
   // Copied ranges often lack a header row. Real headers are distinct
-  // non-empty strings, so anything else means the first row is data and
+  // non-empty names, so anything else means the first row is data and
   // column names get synthesized instead of swallowing an edge.
   const first = grid[0] ?? [];
   const hasHeader =
-    first.length > 0 &&
-    first.every((v) => typeof v === "string" && v.trim() !== "") &&
-    new Set(first).size === first.length;
+    first.length > 0 && first.every(couldBeName) && new Set(first).size === first.length;
 
   const width = grid.reduce((w, r) => Math.max(w, r.length), 0);
   const names = Array.from({ length: width }, (_, i) => {
@@ -130,13 +220,72 @@ export async function parsePastedText(text: string, name = "Pasted data"): Promi
   if (width < 2 || rows.length === 0) {
     throw new Error("Pasted cells need at least two columns (source and target) and one data row.");
   }
-  return {
-    fileName: name,
-    tables: [{ name: "Pasted", columns: inferColumns(rows, names), rows }],
-  };
+  return { fileName: name, tables: [typedTable("Pasted", rows, names, delimiter)] };
 }
 
-const BOOLEAN_WORDS = new Set(["true", "false", "yes", "no"]);
+/** A whole number, and one written as a float: 2.0. */
+const WHOLE = /^-?(0|[1-9]\d*)$/;
+const WHOLE_FLOAT = /^-?(0|[1-9]\d*)\.0$/;
+
+/**
+ * pandas writes a column of whole numbers as floats once a cell in it is blank,
+ * so an edge list can say 2 at one end and 2.0 at the other and mean one node.
+ * When every id at one end is written the first way and every id at the other
+ * the second, that is what happened, and the ".0" is dropped. A column that
+ * mixes the two, as version numbers do, is left as it is.
+ */
+function matchFloatEnds(rows: Row[], ends: [string, string]): void {
+  const allAre = (column: string, form: RegExp): boolean => {
+    let filled = 0;
+    for (const row of rows) {
+      const value = row[column];
+      if (value === null || String(value).trim() === "") continue;
+      if (!form.test(String(value).trim())) return false;
+      filled++;
+    }
+    return filled > 0;
+  };
+  for (const [whole, float] of [ends, [ends[1], ends[0]]]) {
+    if (!allAre(float, WHOLE_FLOAT) || !allAre(whole, WHOLE)) continue;
+    for (const row of rows) {
+      const value = row[float];
+      if (typeof value === "string") row[float] = value.trim().replace(/\.0$/, "");
+    }
+  }
+}
+
+/**
+ * A table whose columns are typed from their values, with the cells read to
+ * match: numbers in a number column, whatever text they arrived as. The columns
+ * the edges would be guessed to run between are ids, and so is any column named
+ * like one, which is how a second sheet of nodes comes under the same rule.
+ */
+function typedTable(name: string, rows: Row[], names: string[], delimiter?: string): Table {
+  const untyped = names.map((n) => ({ name: n, type: "text" as const }));
+  const { source, target } = guessMapping({ name, columns: untyped, rows: [] });
+  if (delimiter !== undefined) matchFloatEnds(rows, [source, target]);
+  // Nothing in a sheet of nodes is named like an edge's end, so the guess falls
+  // back to its first two columns: the id, and an attribute that is not one.
+  const listsNodes =
+    delimiter === undefined &&
+    isIdName(source) &&
+    !SOURCE_HINTS.test(source) &&
+    !SOURCE_SOFT.test(source);
+
+  const columns = names.map((column) => {
+    const id = isIdName(column) || (!listsNodes && (column === source || column === target));
+    const values = rows.map((row) => row[column]);
+    const { type, read } = readColumn(values, { id, delimiter });
+    if (type !== "text") for (const row of rows) row[column] = read(row[column]);
+    return withRole(rows, column, type);
+  });
+  return { name, columns, rows };
+}
+
+function withRole(rows: Row[], name: string, type: Column["type"]): Column {
+  const role = inferColumnRole(rows, name, type);
+  return role === undefined ? { name, type } : { name, type, role };
+}
 
 /**
  * Classify each column once, at import. Everything downstream (filters, the
@@ -145,9 +294,8 @@ const BOOLEAN_WORDS = new Set(["true", "false", "yes", "no"]);
  */
 export function inferColumns(rows: Row[], names: string[]): Column[] {
   return names.map((name) => {
-    const type = inferColumnType(rows, name);
-    const role = inferColumnRole(rows, name, type);
-    return role === undefined ? { name, type } : { name, type, role };
+    const values = rows.map((row) => row[name]);
+    return withRole(rows, name, readColumn(values, { id: isIdName(name) }).type);
   });
 }
 
@@ -195,31 +343,11 @@ export function inferColumnRole(
   return undefined;
 }
 
-function inferColumnType(rows: Row[], column: string): Column["type"] {
-  let seen = 0;
-  let numeric = 0;
-  let boolean = 0;
-  for (const row of rows.slice(0, 200)) {
-    const v = row[column];
-    if (v === null || v === "") continue;
-    seen++;
-    if (typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)))) {
-      numeric++;
-    }
-    if (typeof v === "boolean" || (typeof v === "string" && BOOLEAN_WORDS.has(v.toLowerCase()))) {
-      boolean++;
-    }
-  }
-  if (seen === 0) return "text";
-  if (boolean === seen) return "bool";
-  return numeric / seen >= 0.8 ? "number" : "text";
-}
-
 export function asNumber(v: CellValue): number | null {
   if (typeof v === "number") return isFinite(v) ? v : null;
   if (typeof v === "string" && v.trim() !== "") {
     const n = Number(v);
-    return isNaN(n) ? null : n;
+    return isFinite(n) ? n : null;
   }
   return null;
 }

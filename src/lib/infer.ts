@@ -1,0 +1,180 @@
+import type { CellValue, ColumnType } from "../types";
+
+/**
+ * What a column of text holds, decided from every value in it.
+ *
+ * Delimited text says nothing about its types, and this is where they are
+ * settled. It matters most for ids: a node is its id, so two ids read as the
+ * same number are one node, and no later step can tell that there were two.
+ *
+ * The rule, in the order it is applied:
+ *
+ * 1. A column holding only true, false, yes and no is boolean, unless it is a
+ *    column of ids.
+ * 2. A column of ids is a number column only when every value in it is exact:
+ *    written the way the number itself would be, so that reading it and
+ *    writing it back gives the same text. Two different exact values are
+ *    always two different numbers, so nothing can merge, and since an id is
+ *    compared as text, 42 is the same node whether its column came out as
+ *    numbers or as text.
+ * 3. A column where any value is a code stays text. A code is made of digits
+ *    but is not a quantity, and reading it as one loses part of it: 007,
+ *    +61400111222, 1e5, 0x1F, or a whole number too long for a double.
+ * 4. Any other column is a number column when at least four in five of its
+ *    values are numbers. The rest stay beside them as the words they are,
+ *    since "NA" in a column of weights is ordinary. Here 0.80 and 0.8 are the
+ *    same amount, and are read as one.
+ *
+ * A comma inside a number means one thing in one country and another in the
+ * next, so it is read only when the column settles it. 0,8 can only be a
+ * decimal comma; 1,234.50 and 1,234,567 can only be grouping, and so can any
+ * comma in a column that uses the dot for decimals. 1,234 alone could be
+ * either, so a column with nothing clearer in it stays text, and so does one
+ * that contradicts itself.
+ */
+
+const BOOLEAN = /^(true|false|yes|no)$/i;
+
+/** Digits that a number would not give back: see the third rule. */
+const CODE = /^[-+]?0\d|^\+\d{7,}$|^[-+]?\d+e\d+$|^[-+]?0[xob]/i;
+
+const DIGITS = /^[-+]?\d+$/;
+
+/** A number with a comma in it, or a list of them, once a comma is known to be there. */
+const COMMA_NUMBER = /^[-+]?\d[\d.,]*$/;
+const DECIMAL_COMMA = /^[-+]?\d+,\d+$/;
+const GROUPED = /^[-+]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/;
+
+/** A dollar sign or a percent sign, which copied cells carry with them. */
+const UNIT = /^([-+]?)\$(?=[\d.])|(?<=\d) ?%$/g;
+
+/** Column names that say the values are identifiers: id, Node, user_id, userId. */
+const ID_NAME = /(?:^|[^A-Za-z])(?:id|key|code|node|name|label)$/i;
+const ID_SUFFIX = /[a-z](?:Id|ID|Key|Code|Node|Name|Label)$/;
+
+export function isIdName(name: string): boolean {
+  const trimmed = name.trim();
+  return ID_NAME.test(trimmed) || ID_SUFFIX.test(trimmed);
+}
+
+/** The share of a column that has to be numbers for the words in it to be strays. */
+const NUMERIC_SHARE = 0.8;
+
+export interface ColumnContext {
+  /** The column names nodes: an edge's end, or the id of a node table. */
+  id?: boolean;
+  /**
+   * What separates the cells of the delimited text the column came from.
+   * Commas and units inside a cell are only read when this is given, and a
+   * comma is never a decimal one when it is the separator too.
+   */
+  delimiter?: string;
+}
+
+export interface ColumnReading {
+  type: ColumnType;
+  /** One of the column's values as a cell of that type. */
+  read: (value: CellValue) => CellValue;
+}
+
+const asIs = <T>(value: T): T => value;
+
+const TEXT: ColumnReading = { type: "text", read: asIs };
+
+const readBoolean = (value: CellValue): CellValue => {
+  if (typeof value !== "string") return value;
+  const word = value.trim().toLowerCase();
+  return word === "" ? null : word === "true" || word === "yes";
+};
+
+/** Reads the numbers and leaves the strays, given how to take one down to its digits. */
+const readNumber =
+  (plain: (text: string) => string) =>
+  (value: CellValue): CellValue => {
+    if (typeof value !== "string") return value;
+    const text = value.trim();
+    if (text === "") return null;
+    const digits = plain(text);
+    const number = digits === "" ? NaN : Number(digits);
+    if (!Number.isFinite(number)) return value;
+    return digits !== text && text.endsWith("%") ? number / 100 : number;
+  };
+
+/** Decide what a column holds, and how to read a cell of it. The rule is above. */
+export function readColumn(
+  values: readonly CellValue[],
+  { id = false, delimiter }: ColumnContext = {},
+): ColumnReading {
+  const bare = (text: string): string =>
+    delimiter === undefined ? text : text.replace(UNIT, "$1");
+
+  let filled = 0;
+  let booleans = 0;
+  let numbers = 0;
+  let exact = 0;
+  let code = false;
+  let commas = 0;
+  let decimalCommas = 0;
+  let groupedCommas = 0;
+  // What the column proves a comma in it to be.
+  let decimal = false;
+  let grouping = false;
+
+  for (const value of values) {
+    if (value === null || value === undefined) continue;
+    if (typeof value !== "string") {
+      filled++;
+      if (typeof value === "boolean") booleans++;
+      else {
+        numbers++;
+        exact++;
+      }
+      continue;
+    }
+    const text = value.trim();
+    if (text === "") continue;
+    filled++;
+
+    const number = Number(text);
+    if (Number.isFinite(number)) {
+      numbers++;
+      if (String(number) === text) exact++;
+      else if (CODE.test(text) || (DIGITS.test(text) && !Number.isSafeInteger(number))) code = true;
+      if (text.includes(".")) grouping = true;
+      continue;
+    }
+    if (BOOLEAN.test(text)) {
+      if (!id) booleans++;
+      continue;
+    }
+    const digits = bare(text);
+    if (digits.includes(",") && COMMA_NUMBER.test(digits)) {
+      commas++;
+      const isGrouped = GROUPED.test(digits);
+      const isDecimal = DECIMAL_COMMA.test(digits);
+      if (isGrouped) groupedCommas++;
+      if (isDecimal) decimalCommas++;
+      if (isGrouped && !isDecimal) grouping = true;
+      if (isDecimal && !isGrouped) decimal = true;
+    } else if (digits !== text && Number.isFinite(Number(digits))) {
+      numbers++;
+      if (digits.includes(".")) grouping = true;
+    }
+  }
+
+  if (filled === 0) return TEXT;
+  if (booleans === filled) return { type: "bool", read: readBoolean };
+  if (id) return exact === filled ? { type: "number", read: readNumber(asIs) } : TEXT;
+  if (code || (numbers + commas) / filled < NUMERIC_SHARE) return TEXT;
+
+  if (commas === 0) return { type: "number", read: readNumber(bare) };
+  if (delimiter === undefined || decimal === grouping) return TEXT;
+  if (grouping) {
+    if (groupedCommas < commas) return TEXT;
+    const ungroup = (text: string): string =>
+      GROUPED.test(text) ? text.replaceAll(",", "") : text;
+    return { type: "number", read: readNumber((text) => ungroup(bare(text))) };
+  }
+  if (decimalCommas < commas || delimiter === ",") return TEXT;
+  return { type: "number", read: readNumber((text) => bare(text).replace(",", ".")) };
+}

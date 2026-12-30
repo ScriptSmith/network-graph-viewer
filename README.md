@@ -17,6 +17,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 
 - Upload Excel (`.xlsx`, `.xls`, `.ods`), CSV or Parquet files; everything is parsed in memory and never leaves the browser
 - Parquet is read column-typed straight from its own schema, so a zero-padded id column stays text instead of being guessed into a number, and only the byte ranges the file actually needs are read
+- Ids in a CSV stay exactly as they were written: zero-padded, twenty digits long or shaped like a date, two different ids are always two nodes. Other columns are typed from every value in them, and semicolon files with decimal commas read as numbers
 - Paste cells straight from Excel or Google Sheets
 - Import JSON and line-delimited JSON (`.json`, `.jsonl`, `.ndjson`): an array of records reads as an edge table, and node-link, the shape d3 and NetworkX write, arrives as nodes and edges at once with the attributes already on the nodes. JSON states its own types, so a zero-padded id stays text here too, and an integer too long for a number keeps all its digits
 - Import Cytoscape networks (`.cyjs`, or Cytoscape.js elements as JSON) with their columns and layout

@@ -424,8 +424,9 @@ def _table_from_pairs(
         ends.append({source: to_cell(values[0]), target: to_cell(values[1])})
         attributes.append(attrs)
     if _keys_were_chosen((ends[i][source], ends[i][target], key) for i, key in keys.items()):
+        key_name = _free_name("key", (source, target))
         for i, key in keys.items():
-            ends[i]["key"] = key
+            ends[i][key_name] = key
     return _table_from_records(_with_attributes(list(zip(ends, attributes, strict=True))), name)
 
 
@@ -778,22 +779,23 @@ def build_workspace(
     if layout not in LAYOUTS:
         raise ValueError(f"Unknown layout {layout!r}; expected one of {', '.join(LAYOUTS)}.")
 
+    # What the ends are called in data that has no names for them.
+    ends = (source or _free_name("source", (target,)), target or _free_name("target", (source,)))
     if _is_networkx(edges):
         if nodes is not None:
             raise TypeError("A networkx graph already carries its nodes; pass one or the other.")
         if arrows is None:
             arrows = edges.is_directed()
         edges, nodes = _from_networkx(edges)
-        source, target = source or "source", target or "target"
+        source, target = ends
 
     if not _is_dataframe(edges):
         edges = list(edges)
     if nodes is not None and _has_no_edges(edges):
-        ends = (source or "source", target or "target")
         columns = [{"name": end, "type": "text"} for end in ends]
         edge_table: dict[str, Any] = {"name": "Edges", "columns": columns, "rows": []}
     else:
-        edge_table = to_table(edges, "Edges", source=source or "source", target=target or "target")
+        edge_table = to_table(edges, "Edges", source=ends[0], target=ends[1])
     edge_columns = [c["name"] for c in edge_table["columns"]]
     if len(edge_columns) < 2:
         raise ValueError("An edge list needs at least two columns: a source and a target.")

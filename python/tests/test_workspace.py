@@ -443,6 +443,25 @@ def test_an_edge_tuple_can_carry_a_key_ahead_of_its_attributes():
     assert doc["edges"]["rows"] == [{"source": "a", "target": "b"}] * 2
 
 
+def test_an_end_can_be_called_what_another_column_would_have_been():
+    def rows(edges, **kwargs):
+        return build_workspace(edges, **kwargs)["doc"]["edges"]["rows"]
+
+    expected = [{"key": "a", "to": "b", "key 2": "road", "km": 1}]
+    assert rows([("a", "b", "road", {"km": 1})], source="key", target="to") == expected
+    graph = nx.MultiGraph()
+    graph.add_edge("a", "b", key="road", km=1)
+    assert rows(graph, source="key", target="to") == expected
+    assert rows([("a", "b", 3)], source="weight") == [{"weight": "a", "target": "b", "weight 2": 3}]
+
+    # One end named after the other's default leaves two ends all the same.
+    for edges in ([("a", "b")], nx.Graph([("a", "b")])):
+        doc = build_workspace(edges, source="target")["doc"]
+        assert doc["edges"]["rows"] == [{"target": "a", "target 2": "b"}]
+        assert (doc["mapping"]["source"], doc["mapping"]["target"]) == ("target", "target 2")
+        assert rows(edges, target="source") == [{"source 2": "a", "source": "b"}]
+
+
 def test_positions_can_be_pairs_and_point_up_the_way_plots_do():
     import numpy as np
 

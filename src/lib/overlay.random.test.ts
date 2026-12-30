@@ -4,9 +4,11 @@
  * The overlay under work nobody planned: random edits, one after another, on
  * small tables made to be awkward (parallel edges, blank ends, ids on two rows
  * and on none). Whatever was done, updating with the same file again must
- * change nothing, and undoing it all must give back the file. Seeded, so a
- * failure names a run that can be had again.
+ * change nothing, updating with a later one must come to the same work done on
+ * that, and undoing it all must give back the file. Seeded, so a failure names
+ * a run that can be had again.
  */
+import { isDeepStrictEqual } from "node:util";
 import { expect, test, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -24,8 +26,8 @@ import {
   setColumnRole,
   structuralColumns,
 } from "./bulk";
-import { cellToId, parseCell } from "./cells";
-import { addRow, deleteRows, setCell, tableOf, type EditTarget } from "./edit";
+import { cellToId, compoundKey, parseCell } from "./cells";
+import { addRow, deleteRows, foldedInto, setCell, tableOf, type EditTarget } from "./edit";
 import {
   EMPTY_OVERLAY,
   mergeWithOverlay,
@@ -33,6 +35,7 @@ import {
   overlayToJson,
   recordEdit,
   validOverlay,
+  type EditsOverlay,
 } from "./overlay";
 import { DEFAULT_METRIC_OPTIONS } from "./metrics";
 import { EMPTY_SETUP, type Setup } from "./setup";
@@ -57,7 +60,7 @@ const VALUES = ["red", "blue", "3", ""];
 const text = (name: string): Column => ({ name, type: "text" });
 
 /** The file, which the same seed gives again, cell for cell. */
-function fileOf(seed: number): GraphDoc {
+function fileOf(seed: number, oneRowPerId = false): GraphDoc {
   const random = randomFrom(seed);
   const end = () => (random.below(12) === 0 ? null : random.pick(IDS));
   const edges: Table = {
@@ -73,8 +76,8 @@ function fileOf(seed: number): GraphDoc {
   const nodes: Table = {
     name: "Nodes",
     columns: [text("Id"), text("Team"), text("Note")],
-    rows: Array.from({ length: 3 + random.below(5) }, (_, i) => ({
-      Id: end(),
+    rows: Array.from({ length: 3 + random.below(oneRowPerId ? 4 : 5) }, (_, i) => ({
+      Id: oneRowPerId ? IDS[i] : end(),
       Team: random.pick(VALUES),
       Note: `n${i}`,
     })),
@@ -85,13 +88,75 @@ function fileOf(seed: number): GraphDoc {
   });
 }
 
+/** The same file later on: other values, wherever it had one. */
+function laterFile(file: GraphDoc): GraphDoc {
+  const words: Record<string, string> = { red: "green", blue: "grey", "3": "4" };
+  const later = (table: Table, fixed: ReadonlySet<string>): Table => ({
+    ...table,
+    rows: table.rows.map((row) => {
+      const next = { ...row };
+      for (const [column, value] of Object.entries(row)) {
+        if (fixed.has(column)) continue;
+        // 0 and 1 stay, being the two numbers that also read as a yes or a no.
+        if (typeof value === "number") next[column] = value > 1 ? value + 100 : value;
+        else if (value !== null) next[column] = words[value as string] ?? `later ${value}`;
+      }
+      return next;
+    }),
+  });
+  return {
+    ...file,
+    nodes: later(file.nodes, structuralColumns(file, "nodes")),
+    edges: later(file.edges, structuralColumns(file, "edges")),
+  };
+}
+
+/**
+ * The edit that turned `before` into `after`, made to the later file with the
+ * same work on it. What was typed, filled or copied there is laid on cell by
+ * cell, since a cell that already held the value was not edited.
+ */
+function alsoOn(
+  twin: GraphDoc,
+  before: GraphDoc,
+  after: GraphDoc,
+  edit: (doc: GraphDoc) => GraphDoc,
+): GraphDoc {
+  const sizeOf = ({ nodes, edges }: GraphDoc) => [nodes.rows.length, edges.rows.length].join();
+  const widthOf = ({ nodes, edges }: GraphDoc) => nodes.columns.length + edges.columns.length;
+  const typed =
+    before.nodes.columns === after.nodes.columns && before.edges.columns === after.edges.columns;
+  const copied = widthOf(after) > widthOf(before);
+  if (sizeOf(before) !== sizeOf(after) || !(typed || copied)) return edit(twin);
+  const lay = (table: Table, was: Table, now: Table): Table => ({
+    ...table,
+    columns: now.columns,
+    rows: table.rows.map((row, i) => {
+      const next = { ...row };
+      for (const { name } of now.columns) {
+        const value = now.rows[i][name] ?? null;
+        if (value !== (was.rows[i][name] ?? null)) next[name] = value;
+      }
+      return next;
+    }),
+  });
+  return {
+    ...twin,
+    nodes: lay(twin.nodes, before.nodes, after.nodes),
+    edges: lay(twin.edges, before.edges, after.edges),
+    nodesDeclared: after.nodesDeclared,
+  };
+}
+
 /** One edit, any of the ones the data table can make. */
 function randomEdit(doc: GraphDoc, random: Random): GraphDoc {
   const target: EditTarget = random.pick(["nodes", "edges"]);
   const table = tableOf(doc, target);
   const structural = structuralColumns(doc, target);
-  const column = random.pick(columnNames(table));
-  const plain = columnNames(table).filter((name) => !structural.has(name));
+  // By name, since an update puts a copied column at the end.
+  const names = columnNames(table).sort();
+  const column = random.pick(names);
+  const plain = names.filter((name) => !structural.has(name));
   const index = random.below(table.rows.length);
   const id = () => cellToId(random.pick(doc.nodes.rows)?.[doc.nodeIdColumn] ?? null) ?? "b";
   // Typed in, so read the way the column reads it.
@@ -182,6 +247,58 @@ test("updating with the same file changes nothing, whatever was edited", () => {
       if (random.below(6) === 0) ({ doc, overlay } = updated);
     }
   }
+});
+
+/** Whether the edit merged a node into one where either has cells typed in. */
+function mergedOverEdits(overlay: EditsOverlay, after: GraphDoc): boolean {
+  const into = foldedInto(after.nodes.rows);
+  if (into === undefined || overlay.rowKeys === null) return false;
+  const edited = (key: string) =>
+    [...overlay.dirtyCells].some((cell) => cell.startsWith(compoundKey(key, "")));
+  const met = new Map<number, number>();
+  for (const row of into) met.set(row, (met.get(row) ?? 0) + 1);
+  return overlay.rowKeys.nodes.some((key, i) => (met.get(into[i]) ?? 0) > 1 && edited(key));
+}
+
+test("cells nobody edited follow a later file, whatever else was edited", () => {
+  let updates = 0;
+  for (let seed = 1; seed <= 400; seed++) {
+    let doc = fileOf(seed, true);
+    const listed = doc.nodesDeclared;
+    let overlay = EMPTY_OVERLAY;
+    let [file, other] = [doc, laterFile(doc)];
+    // The other file with the same work done on it, which an update should give.
+    let twin = other;
+    for (let step = 0; step < 12; step++) {
+      const random = () => randomFrom(seed * 7919 + step * 104729);
+      const next = randomEdit(doc, random());
+      // Which of an edited cell and the file's own a merge takes can turn on
+      // values that only one of the files has, and then the edit is kept.
+      if (next === doc || mergedOverEdits(overlay, next)) continue;
+      twin = alsoOn(twin, doc, next, (onto) => randomEdit(onto, random()));
+      overlay = recordEdit(overlay, doc, next);
+      doc = next;
+      const then = randomFrom(seed * 31 + step * 7919);
+      if (then.below(6) === 0) {
+        const saved = validOverlay(JSON.parse(JSON.stringify(overlayToJson(overlay, doc))));
+        overlay = saved === null ? EMPTY_OVERLAY : overlayFromJson(saved, doc);
+      }
+      const updated = mergeWithOverlay(doc, overlay, other);
+      updates++;
+      expect(tablesOf(updated.doc, listed), `seed ${seed}, step ${step}`).toEqual(
+        tablesOf(twin, listed),
+      );
+      // Go on from the update, unless it put a row in another place, which
+      // makes it another row to the edits that follow.
+      const inPlace = isDeepStrictEqual(tablesOf(updated.doc, false), tablesOf(twin, false));
+      if (then.below(6) === 0 && inPlace) {
+        [file, other] = [other, file];
+        twin = doc;
+        ({ doc, overlay } = updated);
+      }
+    }
+  }
+  expect(updates).toBeGreaterThan(3000);
 });
 
 test("undoing everything gives back the file, and redoing it the work", () => {

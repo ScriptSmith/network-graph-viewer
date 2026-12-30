@@ -588,6 +588,59 @@ test("a merge of two ids keeps merging what the file sends", () => {
   expect(doc.edges.rows.some((r) => r.Source === "B" && r.Target === "A")).toBe(true);
 });
 
+const cities = (...rows: [string, number | null][]) =>
+  docOf(
+    rows.map(([id]) => [id, "Boston"]),
+    rows.map(([Id, Pop]) => ({ Id, Pop })),
+    [
+      { name: "Id", type: "text" },
+      { name: "Pop", type: "number" },
+    ],
+  );
+const named = (doc: GraphDoc, id: string) => doc.nodes.rows.filter((row) => row.Id === id);
+
+test("a node others were merged into follows the file, however many goes it took", () => {
+  const file = work(cities(["New York", 8], ["NYC", 9], ["N.Y.", 7]));
+  const later = () => cities(["New York", 80], ["NYC", 90], ["N.Y.", 70]);
+  const ways = {
+    "one by one": file
+      .then((doc) => mergeNodes(doc, ["NYC"], "New York"))
+      .then((doc) => mergeNodes(doc, ["N.Y."], "New York")),
+    "all at once": file.then((doc) => mergeNodes(doc, ["NYC", "N.Y."], "New York")),
+    "after a rename": file
+      .then((doc) => renameNode(doc, "New York", "NY"))
+      .then((doc) => renameNode(doc, "NY", "New York"))
+      .then((doc) => mergeNodes(doc, ["NYC", "N.Y."], "New York")),
+  };
+  for (const [way, merged] of Object.entries(ways)) {
+    for (const overlay of [merged.overlay, reopen(merged.overlay, merged.doc)]) {
+      const updated = work(merged.doc, overlay).update(later());
+      expect(named(updated.doc, "New York"), way).toEqual([{ Id: "New York", Pop: 80 }]);
+      expect(updated.report.editsKept, way).toBe(0);
+    }
+  }
+});
+
+test("a merge in two goes fills a blank from the same node each time", () => {
+  const file = () => cities(["a", null], ["b", 2], ["c", 3]);
+  const merged = work(file())
+    .then((doc) => mergeNodes(doc, ["c"], "a"))
+    .then((doc) => mergeNodes(doc, ["b"], "a"));
+  expect(named(merged.doc, "a")).toEqual([{ Id: "a", Pop: 3 }]);
+  expect(named(merged.update(file()).doc, "a")).toEqual([{ Id: "a", Pop: 3 }]);
+  const later = merged.update(cities(["a", null], ["b", 20], ["c", 30]));
+  expect(named(later.doc, "a")).toEqual([{ Id: "a", Pop: 30 }]);
+});
+
+test("one of two rows with the same id follows the file under the id it was given", () => {
+  const file = (by: number) => cities(["a", by], ["c", 2 * by], ["c", 3 * by]);
+  const edited = work(file(1)).then((doc) => setCell(doc, "nodes", 2, "Id", "Boston"));
+  expect(named(edited.doc, "Boston")).toEqual([{ Id: "Boston", Pop: 3 }]);
+  const { doc } = edited.update(file(10));
+  expect(named(doc, "c")).toEqual([{ Id: "c", Pop: 20 }]);
+  expect(named(doc, "Boston")).toEqual([{ Id: "Boston", Pop: 30 }]);
+});
+
 test("user columns replay onto the new file, values and all", () => {
   const current = baseDoc();
   let working = addColumn(current, "nodes", "Notes");

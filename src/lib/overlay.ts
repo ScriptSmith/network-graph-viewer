@@ -2,7 +2,7 @@ import type { CellValue, ColumnRole, ColumnType, GraphDoc, Mapping, Row, Table }
 import { isColumnRole } from "../types";
 import { cellToId, compoundKey, splitKey } from "./cells";
 import { hasColumn, reconcileNodes } from "./doc";
-import { coalesceById, foldedInto, tableOf, type EditTarget } from "./edit";
+import { fillHoles, foldedInto, tableOf, type EditTarget } from "./edit";
 import { PROJECTION_TABLE, SHARED_COUNT } from "./project";
 import {
   addColumn,
@@ -37,8 +37,8 @@ import {
 export type ColumnOp = {
   /**
    * How many of the overlay's `idRenames` were made before it, when that is
-   * more than are in the keys. A merge fills holes, and a type changed before
-   * it makes different ones than a type changed after.
+   * more than are in the keys. It matters to a change of type alone: a merge
+   * fills holes, and one made before it leaves different ones than one after.
    */
   after?: number;
 } & (
@@ -49,6 +49,13 @@ export type ColumnOp = {
   /** What the column's values are for; null when that was taken back. */
   | { op: "role"; table: EditTarget; name: string; role: ColumnRole | null }
 );
+
+export interface IdRename {
+  from: string;
+  to: string;
+  /** Made at once with the one before it, in a single edit. */
+  joined?: true;
+}
 
 /** The key of every row, in the order of the tables' own rows. */
 interface RowKeys {
@@ -68,7 +75,7 @@ export interface EditsOverlay {
   /** The key of every row the user created, which no file row can have. */
   addedRows: ReadonlySet<string>;
   /** Node renames and merges, in the order they were made. */
-  idRenames: readonly { from: string; to: string }[];
+  idRenames: readonly IdRename[];
   /** Added, renamed, deleted, retyped and re-purposed columns, in order. */
   columnOps: readonly ColumnOp[];
   /**
@@ -353,8 +360,8 @@ function renamedNodes(before: GraphDoc, after: GraphDoc, match: RowMatch): Map<s
  * one: an id is taken only after the node that had it has left. Where they
  * chase each other round, one steps aside first, under a name no cell can hold.
  */
-function inOrder(renames: ReadonlyMap<string, string>): { from: string; to: string }[] {
-  const out: { from: string; to: string }[] = [];
+function inOrder(renames: ReadonlyMap<string, string>): IdRename[] {
+  const out: IdRename[] = [];
   const done = new Set<string>();
   for (const start of renames.keys()) {
     const chain: string[] = [];
@@ -376,7 +383,7 @@ function inOrder(renames: ReadonlyMap<string, string>): { from: string; to: stri
       });
     }
   }
-  return out;
+  return out.map((rename, i) => (i === 0 ? rename : { ...rename, joined: true }));
 }
 
 /**
@@ -445,8 +452,11 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
     // Nodes that turn up with a new mapping are named by the file's own rows.
     const fromMapping = before.edges.rows === after.edges.rows && before.mapping !== after.mapping;
     const known = fromMapping ? new Set(keys.nodes) : null;
-    const renamedBefore = new Set<string | null>(overlay.idRenames.map(({ to }) => to));
     const renamedNow = new Set<string | null>(renames.values());
+    /** Ids the renames bring a node to, which can have several of the file's rows. */
+    const gathered = new Set<string | null>(
+      match.merged.size > 0 ? idRenames.map(({ to }) => to) : [],
+    );
 
     nodeKeys = after.nodes.rows.map((now, j) => {
       if (match.from[j] === -1) {
@@ -476,33 +486,27 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
         !overlay.dirtyCells.has(compoundKey(keys.nodes[i], before.nodeIdColumn)) &&
         renamedTo(cellToId(before.nodes.rows[i][before.nodeIdColumn])) === id;
       const kept =
-        group.find(comesBack) ?? group.find((i) => !addedRows.has(keys.nodes[i])) ?? group[0];
+        (gathered.has(id) ? group.find(comesBack) : undefined) ??
+        group.find((i) => !addedRows.has(keys.nodes[i])) ??
+        group[0];
       const key = keys.nodes[kept];
       const joins = (i: number) => renamedNow.has(id) && comesBack(i);
-      // Of three rows merged in two goes, the file's order may fill a hole from
-      // another one than the merges did.
-      const again = group.some((i) =>
-        renamedBefore.has(cellToId(before.nodes.rows[i][before.nodeIdColumn])),
-      );
       for (const column of columns) {
         if (isId(column.name)) {
           if (!comesBack(kept) && !addedRows.has(key)) dirty.push(compoundKey(key, column.name));
           continue;
         }
-        let held: CellValue = null;
         for (const i of group) {
           const value = cell(before.nodes.rows[i], column.was);
           const own = i === kept || joins(i);
           if (
             overlay.dirtyCells.has(compoundKey(keys.nodes[i], column.was)) ||
-            (!own && value !== null) ||
-            (held !== null && value !== null && value !== held)
+            (!own && value !== null)
           ) {
             dirty.push(compoundKey(key, column.name));
             break;
           }
-          held ??= value;
-          if (held !== null && !again) break;
+          if (value !== null) break;
         }
       }
       for (const i of group) {
@@ -662,34 +666,89 @@ function dirtyColumns(overlay: EditsOverlay): Map<string, string[]> {
   return byRow;
 }
 
-/** Make every rename at once, merging the nodes that end up sharing an id. */
-function renameNodes(doc: GraphDoc, renames: EditsOverlay["idRenames"]): GraphDoc {
-  if (renames.length === 0) return doc;
-  const final = composeRenames(renames);
-  const rename = (rows: readonly Row[], columns: string[]) =>
-    rows.map((row) => {
-      let next = row;
-      for (const column of columns) {
-        const to = final.get(cellToId(row[column]) ?? "");
-        if (to === undefined) continue;
-        if (next === row) next = { ...row };
-        next[column] = to;
+/**
+ * Make renames again, merging the nodes that end up sharing an id. A merge
+ * fills the holes of the first row from the rest, so of three merged in two
+ * goes it matters which two came first: the rows are gathered edit by edit, and
+ * then rewritten once for them all.
+ *
+ * Returns the keys of the rows left along with the document.
+ */
+function renameNodes(
+  doc: GraphDoc,
+  keys: string[],
+  renames: EditsOverlay["idRenames"],
+): { doc: GraphDoc; keys: string[] } {
+  if (renames.length === 0) return { doc, keys };
+  const { rows } = doc.nodes;
+  /** The rows each id is on, less those merged into another. */
+  const holders = new Map<string, number[]>();
+  const hold = (into: Map<string, number[]>, id: string, i: number) => {
+    const held = into.get(id);
+    if (held === undefined) into.set(id, [i]);
+    else held.push(i);
+  };
+  rows.forEach((row, i) => {
+    const id = cellToId(row[doc.nodeIdColumn]);
+    if (id !== null) hold(holders, id, i);
+  });
+  const named = new Map<number, string>();
+  /** The rows merged into one, itself first, in the order they fill its holes. */
+  const merged = new Map<number, number[]>();
+  const gone = new Set<number>();
+
+  for (let start = 0, end; start < renames.length; start = end) {
+    end = start + 1;
+    while (end < renames.length && renames[end].joined) end++;
+    const step = composeRenames(renames.slice(start, end));
+    const moved = new Map<string, number[]>();
+    for (const [from, to] of step) for (const i of holders.get(from) ?? []) hold(moved, to, i);
+    for (const from of step.keys()) holders.delete(from);
+    for (const to of new Set(step.values())) {
+      const group = [...(holders.get(to) ?? []), ...(moved.get(to) ?? [])].sort((a, b) => a - b);
+      if (group.length === 0) continue;
+      const [first, ...rest] = group;
+      named.set(first, to);
+      holders.set(to, [first]);
+      if (rest.length === 0) continue;
+      const into = merged.get(first) ?? [first];
+      for (const i of rest) {
+        for (const from of merged.get(i) ?? [i]) into.push(from);
+        gone.add(i);
       }
-      return next;
-    });
+      merged.set(first, into);
+    }
+  }
+
+  const nodes: Row[] = [];
+  rows.forEach((row, i) => {
+    if (gone.has(i)) return;
+    const next = named.has(i) ? { ...row } : row;
+    const id = named.get(i) ?? null;
+    if (id !== null && cellToId(row[doc.nodeIdColumn]) !== id) next[doc.nodeIdColumn] = id;
+    for (const from of merged.get(i) ?? []) fillHoles(next, rows[from]);
+    nodes.push(next);
+  });
+  const final = composeRenames(renames);
   const { source, target } = doc.mapping;
+  const edges = doc.edges.rows.map((row) => {
+    let next = row;
+    for (const column of [source, target]) {
+      const to = final.get(cellToId(row[column]) ?? "");
+      if (to === undefined) continue;
+      if (next === row) next = { ...row };
+      next[column] = to;
+    }
+    return next;
+  });
   return {
-    ...doc,
-    nodes: {
-      ...doc.nodes,
-      rows: coalesceById(
-        rename(doc.nodes.rows, [doc.nodeIdColumn]),
-        doc.nodeIdColumn,
-        new Set(final.values()),
-      ),
+    doc: {
+      ...doc,
+      nodes: { ...doc.nodes, rows: nodes },
+      edges: { ...doc.edges, rows: edges },
+      nodesDeclared: true,
     },
-    edges: { ...doc.edges, rows: rename(doc.edges.rows, [source, target]) },
-    nodesDeclared: true,
+    keys: keys.filter((_, i) => !gone.has(i)),
   };
 }
 
@@ -740,7 +799,7 @@ export function mergeWithOverlay(
   const heldEdges = new Map(held.edges.map((key, i) => [key, i]));
 
   // The new file's rows, under the names it has for them.
-  const opened = renameNodes(incoming, overlay.idRenames.slice(0, overlay.folded));
+  const opened = renameNodes(incoming, [], overlay.idRenames.slice(0, overlay.folded)).doc;
   const ends =
     overlay.ends !== null &&
     hasColumn(opened.edges, overlay.ends.source) &&
@@ -790,16 +849,13 @@ export function mergeWithOverlay(
   let made = overlay.folded;
   const renameUpTo = (count: number) => {
     if (count <= made) return;
-    staged = renameNodes(staged, overlay.idRenames.slice(made, count));
+    const { doc, keys } = renameNodes(staged, fileNodes, overlay.idRenames.slice(made, count));
+    staged = doc;
+    fileNodes = keys;
     made = count;
-    const folds = foldedInto(staged.nodes.rows);
-    if (folds === undefined) return;
-    const kept: string[] = [];
-    folds.forEach((j, i) => (kept[j] ??= fileNodes[i]));
-    fileNodes = kept;
   };
   for (const op of overlay.columnOps) {
-    renameUpTo(op.after ?? overlay.folded);
+    if (op.op === "retype") renameUpTo(op.after ?? overlay.folded);
     staged = replayColumn(staged, op);
     // An id column read as numbers puts rows back for the names it can't hold.
     // They are no rows of the file's, and the ones still wanted are kept here.
@@ -933,7 +989,7 @@ export interface OverlayJson {
   dirtyCells: string[];
   tombstones: string[];
   addedRows: string[];
-  idRenames: { from: string; to: string }[];
+  idRenames: IdRename[];
   columnOps: ColumnOp[];
   /** Absent in an overlay saved before the keys were the file's own. */
   folded?: number;
@@ -997,6 +1053,11 @@ function validColumnOp(v: unknown): ColumnOp | null {
   }
 }
 
+const validIdRename = (v: unknown): IdRename | null =>
+  isRecord(v) && typeof v.from === "string" && typeof v.to === "string"
+    ? { from: v.from, to: v.to, ...(v.joined === true ? { joined: true } : {}) }
+    : null;
+
 const validRowKeys = (v: unknown): RowKeyList =>
   Array.isArray(v)
     ? v.filter(
@@ -1013,10 +1074,7 @@ const validRowKeys = (v: unknown): RowKeyList =>
 export function validOverlay(value: unknown): OverlayJson | null {
   if (!isRecord(value)) return null;
   const idRenames = Array.isArray(value.idRenames)
-    ? value.idRenames.filter(
-        (r): r is { from: string; to: string } =>
-          isRecord(r) && typeof r.from === "string" && typeof r.to === "string",
-      )
+    ? value.idRenames.map(validIdRename).filter((r): r is IdRename => r !== null)
     : [];
   const columnOps = Array.isArray(value.columnOps)
     ? value.columnOps.map(validColumnOp).filter((op): op is ColumnOp => op !== null)
@@ -1059,11 +1117,13 @@ const looksProjected = (json: OverlayJson, doc: GraphDoc): boolean =>
 /** The overlay out of a workspace, over the document that came with it. */
 export function overlayFromJson(json: OverlayJson, doc: GraphDoc): EditsOverlay {
   if (json.projected === true || looksProjected(json, doc)) return PROJECTED_OVERLAY;
+  // Version 0.3.0 made all its renames at once, whichever edits they came from.
+  const legacy = json.folded === undefined;
   const overlay: EditsOverlay = {
     dirtyCells: new Set(json.dirtyCells),
     tombstones: new Set(json.tombstones),
     addedRows: new Set(json.addedRows),
-    idRenames: json.idRenames,
+    idRenames: legacy ? json.idRenames.map((r) => ({ ...r, joined: true })) : json.idRenames,
     columnOps: json.columnOps,
     folded: Math.min(json.folded ?? Infinity, json.idRenames.length),
     ends: json.ends ?? null,

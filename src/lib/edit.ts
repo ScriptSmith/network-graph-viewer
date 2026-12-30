@@ -19,6 +19,16 @@ export function withTable(doc: GraphDoc, target: EditTarget, table: Table): Grap
     : { ...doc, edges: table };
 }
 
+/** Give a row what another has in the columns where it has nothing. */
+export function fillHoles(kept: Row, row: Row): void {
+  for (const [key, value] of Object.entries(row)) {
+    // By own property, so a column named after something on the prototype
+    // does not read as already filled on every row it touches.
+    const held = Object.hasOwn(kept, key) ? kept[key] : null;
+    if (held === null && value !== null) kept[key] = value;
+  }
+}
+
 /** Which row each of the rows given went into, by the rows `coalesceById` gave back. */
 const folds = new WeakMap<readonly Row[], Int32Array>();
 
@@ -54,13 +64,7 @@ export function coalesceById(rows: Row[], idColumn: string, given: ReadonlySet<s
       out.push(shared ? { ...row } : row);
       return;
     }
-    const kept = out[at];
-    for (const [key, value] of Object.entries(row)) {
-      // By own property, so a column named after something on the prototype
-      // does not read as already filled on every row it touches.
-      const held = Object.hasOwn(kept, key) ? kept[key] : null;
-      if (held === null && value !== null) kept[key] = value;
-    }
+    fillHoles(out[at], row);
   });
   if (out.length === rows.length) return rows;
   folds.set(out, into);

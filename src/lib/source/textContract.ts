@@ -77,6 +77,10 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
   ["rows of other lengths, and blank ones", "source,target,w\na,b\n\nb,c,1,extra\n,,\nc,a,2\n"],
   ["quoted cells", '"source","target","the\nnote"\n"a, b","c ""d""","x\ny"\n"c ""d""",e,5" pipe\n'],
   ["old Mac line endings", "source,target\ra,b\rb,c\r"],
+  [
+    "columns called what the statements call their own",
+    "from,to,id,depth,c1,n3\na,b,1,0,x,4\nb,c,2,1,y,5\na,c,3,1,x,6\n",
+  ],
   ["colours and links", "source,target,c\na,b,#ff0000\nb,c,steelblue\n"],
   ["a column with nothing in it", "source,target,w\na,b,\nb,c,\n"],
   ["a byte order mark", "\ufeffsource,target\né,b\nb,é\n"],

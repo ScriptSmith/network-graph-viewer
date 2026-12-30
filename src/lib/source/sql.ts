@@ -36,8 +36,8 @@ export interface Query {
  * free to store them as numbers or with spaces around them, and the walk has to
  * go by what the app will call them, or a node it is asked for is not found.
  */
-export function idOf(column: string): string {
-  return keyOf(ident(column));
+export function idOf(column: string, from?: string): string {
+  return keyOf(from === undefined ? ident(column) : `${from}.${ident(column)}`);
 }
 
 /** Whether a file is parquet, by extension. Anything else is taken for delimited text. */
@@ -405,11 +405,14 @@ export function selectRows(selection: EdgeSelection, limit: number): Query {
         : selection.direction === "in"
           ? backward
           : `(${forward} OR ${backward})`;
+    // The constraint goes first, on the rows alone: beside the depths, a column
+    // the file calls `id` or `depth` could be either one.
+    const rows = walk === null ? table : `(SELECT * FROM ${table} WHERE ${walk.sql})`;
     const sql =
-      `SELECT e.* FROM ${table} e ` +
-      `JOIN ${reached} a ON ${idOf(selection.source)} = a.id ` +
-      `JOIN ${reached} b ON ${idOf(selection.target)} = b.id ` +
-      `WHERE ${step}${walk === null ? "" : ` AND ${walk.sql}`} LIMIT ?`;
+      `SELECT e.* FROM ${rows} e ` +
+      `JOIN ${reached} a ON ${idOf(selection.source, "e")} = a.id ` +
+      `JOIN ${reached} b ON ${idOf(selection.target, "e")} = b.id ` +
+      `WHERE ${step} LIMIT ?`;
     return { sql, params: [...(walk?.params ?? []), limit] };
   }
 

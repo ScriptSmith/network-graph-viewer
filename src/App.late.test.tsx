@@ -457,6 +457,22 @@ test("a gist saved from one graph is not where the next one is saved", async () 
   expect(sidebar().gistId).toBe("aa11bb22cc33dd44ee55ff66aa77bb88");
 });
 
+test("a pinned node stays pinned under another name, and under its old one again", async () => {
+  await open(csv(FIRST));
+  await go(() => canvas().onPinNode?.("ben"));
+  await go(() => table().onEditCell("nodes", 1, "Id", "bea"));
+  expect([...(canvas().pinned ?? [])]).toEqual(["bea"]);
+  await go(() => table().onUndo());
+  expect([...(canvas().pinned ?? [])]).toEqual(["ben"]);
+  await go(() => table().onRedo());
+  expect([...(canvas().pinned ?? [])]).toEqual(["bea"]);
+
+  // Rows that move up or down for another reason don't pass their pins around.
+  await go(() => table().onDeleteRow("nodes", 0));
+  await go(() => table().onUndo());
+  expect([...(canvas().pinned ?? [])]).toEqual(["bea"]);
+});
+
 /* ---- The layout ---- */
 
 test("a layout script places the graph it was run on and no other", async () => {

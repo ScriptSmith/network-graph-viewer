@@ -384,6 +384,20 @@ test("adding and deleting nodes and links leaves the rest where they are", async
   expect(camera()).toBe(view);
 });
 
+test("a renamed node keeps its place whatever else had that name", async () => {
+  const before = await openArranged();
+  const { ben, cat: _, ...others } = before;
+  await edit(() => table().onBulkEdit("cat", (d) => deleteRows(d, "nodes", [2])));
+  await edit(() => table().onEditCell("nodes", 1, "Id", "cat"));
+  expectSamePlaces(places(), { ...others, cat: ben }, 9);
+
+  await edit(() => table().onUndo());
+  await edit(() => table().onUndo());
+  const { cat: again, ...rest } = places();
+  expectSamePlaces(rest, { ...others, ben }, 9);
+  expect(Math.hypot(again.x - ben.x, again.y - ben.y)).toBeGreaterThan(20);
+});
+
 test("an edit in the middle of a layout does not stop it", async () => {
   await start(false);
   await open(csv());

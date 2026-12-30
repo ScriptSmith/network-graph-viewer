@@ -137,6 +137,26 @@ export function followColumns(
 
 /* ---- Following the nodes ---- */
 
+export const NO_RENAMES: ReadonlyMap<string, string> = new Map();
+
+/** What an edit renamed or merged nodes to, or what the way back undoes it to. */
+export function renamesMade(
+  before: GraphDoc,
+  after: GraphDoc,
+  way: "on" | "back",
+): ReadonlyMap<string, string> {
+  if (before.nodes.rows === after.nodes.rows) return NO_RENAMES;
+  const renames = renamedNodes(before, after);
+  if (way === "on" || renames.size === 0) return renames;
+  // One that others were merged into had its name all along.
+  const had = new Set(before.nodes.rows.map((row) => cellToId(row[before.nodeIdColumn])));
+  const back = new Map<string, string>();
+  for (const [from, to] of renames) {
+    if (!back.has(to) && (renames.has(to) || !had.has(to))) back.set(to, from);
+  }
+  return back;
+}
+
 /**
  * The setup once the nodes that an edit renamed or merged go by their new
  * names, or on the way back by the ones they had. A filter names the nodes it
@@ -149,19 +169,8 @@ export function followNodes(
   way: "on" | "back",
 ): Setup {
   const names = (step: FilterStep) => (step.kind === "ego" ? step.centers : []);
-  if (before.nodes.rows === after.nodes.rows || !setup.chain.some((s) => names(s).length > 0)) {
-    return setup;
-  }
-  let renames = renamedNodes(before, after);
-  if (way === "back" && renames.size > 0) {
-    // One that others were merged into had its name all along.
-    const had = new Set(before.nodes.rows.map((row) => cellToId(row[before.nodeIdColumn])));
-    const back = new Map<string, string>();
-    for (const [from, to] of renames) {
-      if (!back.has(to) && (renames.has(to) || !had.has(to))) back.set(to, from);
-    }
-    renames = back;
-  }
+  if (!setup.chain.some((s) => names(s).length > 0)) return setup;
+  const renames = renamesMade(before, after, way);
   if (!setup.chain.some((step) => names(step).some((id) => renames.has(id)))) return setup;
   const chain = setup.chain.map((step) =>
     step.kind === "ego"

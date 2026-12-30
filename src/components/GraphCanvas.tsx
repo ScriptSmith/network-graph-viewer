@@ -180,6 +180,8 @@ interface GraphCanvasProps {
    * side of the pin; the set itself lives with the app so it can be saved.
    */
   pinned?: ReadonlySet<string>;
+  /** Nodes that the edit behind this document gave other names, old to new. */
+  renames?: ReadonlyMap<string, string>;
   /** Called when a shift-drag pins a node; plain drags never do. */
   onPinNode?: (id: string) => void;
   /**
@@ -298,6 +300,7 @@ export function GraphCanvas({
   seedPositions,
   allowRemoteImages = false,
   pinned = EMPTY_PINNED,
+  renames,
   onPinNode,
   onRendererFailed,
   onSimulationRunning,
@@ -1145,14 +1148,13 @@ export function GraphCanvas({
     const seeds = seedPositions?.current ?? null;
     if (seedPositions) seedPositions.current = null;
     if (seeds) for (const [id, at] of seeds) places.set(id, at);
-    // A row that was given another id is the same node under a new name.
-    if (edited && built.base.nodes.length === base.nodes.length) {
-      const { index } = nodeIndex(base);
-      base.nodes.forEach(({ id }, i) => {
-        const was = built.base.nodes[i].id;
-        const at = index.has(was) ? undefined : places.get(was);
-        if (at && !places.has(id)) places.set(id, at);
-      });
+    // A row that was given another id is the same node under a new name. One
+    // merged into another is not: that one was here, and stays put.
+    if (edited && renames) {
+      const moved = [...renames].filter(([, id]) => !previous.has(id));
+      const at = moved.map(([was]) => places.get(was));
+      for (const [was] of moved) places.delete(was);
+      moved.forEach(([, id], i) => at[i] && places.set(id, at[i]));
     }
     // An arrangement most of the graph already has is kept: a layout already
     // run somewhere else, in a GEXF with positions or a shared workspace, or

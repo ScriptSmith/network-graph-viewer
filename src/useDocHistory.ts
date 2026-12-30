@@ -6,6 +6,8 @@ import {
   EMPTY_SETUP,
   followColumns,
   followNodes,
+  NO_RENAMES,
+  renamesMade,
   type ColumnRename,
   type Setup,
 } from "./lib/setup";
@@ -119,6 +121,8 @@ interface State {
   setup: Setup;
   /** Stands for the tables, whatever is edited in them, until others replace them. */
   tables: symbol;
+  /** The nodes that the last step gave other names, from the old to the new. */
+  renames: ReadonlyMap<string, string>;
   future: Entry[];
 }
 
@@ -153,6 +157,12 @@ function setupAt(s: Loaded, { doc, setup, renames, replaced }: Entry, way: "on" 
   return followColumns(carrySetup(now, setup.reached, setup.left), s.present, doc, renames);
 }
 
+/** The nodes that go by another name there. */
+function renamesTo(s: Loaded, { doc, replaced }: Entry, way: "on" | "back") {
+  if (replaced) return NO_RENAMES;
+  return way === "on" ? renamesMade(s.present, doc, way) : renamesMade(doc, s.present, way);
+}
+
 const isLoaded = (s: State): s is Loaded => s.present !== null;
 
 export interface EditOptions {
@@ -180,6 +190,8 @@ export interface DocHistory {
    * or not. What was worked out from others doesn't belong to these.
    */
   tables: symbol;
+  /** The nodes that the last step gave other names, from the old to the new. */
+  renames: ReadonlyMap<string, string>;
   /** Whether undo still reaches back to before the projection in force. */
   canUndoProjection: boolean;
   /** Apply a change, recording the document it replaced. */
@@ -203,6 +215,7 @@ export function useDocHistory(): DocHistory {
     overlay: EMPTY_OVERLAY,
     setup: EMPTY_SETUP,
     tables: Symbol(),
+    renames: NO_RENAMES,
     future: [],
   });
 
@@ -227,6 +240,7 @@ export function useDocHistory(): DocHistory {
           overlay,
           setup,
           tables: replaced ? Symbol() : s.tables,
+          renames: replaced ? NO_RENAMES : renamesMade(s.present, next, "on"),
           future: [],
         };
       });
@@ -248,6 +262,7 @@ export function useDocHistory(): DocHistory {
       overlay,
       setup,
       tables: Symbol(),
+      renames: NO_RENAMES,
       future: [],
     }));
   }, []);
@@ -266,6 +281,7 @@ export function useDocHistory(): DocHistory {
         overlay,
         setup,
         tables: previous.tables,
+        renames: renamesTo(s, previous, "back"),
         future: [leave(s, { doc, overlay, setup }, { label, replaced, renamed }), ...s.future],
       };
     });
@@ -286,6 +302,7 @@ export function useDocHistory(): DocHistory {
         overlay,
         setup,
         tables: next.tables,
+        renames: renamesTo(s, next, "on"),
         future: rest,
       };
     });
@@ -297,6 +314,7 @@ export function useDocHistory(): DocHistory {
     setup: state.setup,
     changeSetup,
     tables: state.tables,
+    renames: state.renames,
     canUndoProjection: state.overlay.projected && state.past.some((e) => !e.overlay.projected),
     edit,
     reset,

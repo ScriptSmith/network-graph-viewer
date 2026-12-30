@@ -324,6 +324,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     setup,
     changeSetup,
     tables,
+    renames,
     canUndoProjection,
     edit: editDoc,
     reset: resetDoc,
@@ -364,6 +365,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const [selection, setSelection] = useState<GraphSelection | null>(null);
   // Nodes held where they were put, whatever the layout does around them.
   const [pinned, setPinned] = useState<ReadonlySet<string>>(() => new Set());
+  const [pinnedIn, setPinnedIn] = useState(doc);
+  if (pinnedIn !== doc) {
+    setPinnedIn(doc);
+    // A node under another name is the same node, and is held where it was.
+    if ([...pinned].some((id) => renames.has(id))) {
+      setPinned(new Set([...pinned].map((id) => renames.get(id) ?? id)));
+    }
+  }
   const selectedId = selectedNode(selection);
   // Path tracing: armed with an origin, resolved by the next node picked.
   // The result is kept as a fact beside the paint, so the info panel can say
@@ -3061,6 +3070,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 seedPositions={seedPositionsRef}
                 allowRemoteImages={allowRemoteImages}
                 pinned={pinned}
+                renames={renames}
                 onPinNode={handlePinNode}
                 onRendererFailed={handleRendererFailed}
                 onSimulationRunning={handleSimulationRunning}

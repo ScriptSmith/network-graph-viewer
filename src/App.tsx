@@ -848,6 +848,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     [overlay, canUndoProjection],
   );
 
+  /** The recipe of the rows on stage, for what has waited for others. */
+  const sourceSelectionRef = useRef(sourceSelection);
+
   /**
    * Draw more (or less) out of the live source.
    *
@@ -862,6 +865,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     async (selection: EdgeSelection) => {
       if (!doc || refuseProjected("More rows can't be loaded")) return;
       setError(null);
+      const asked = liveSourceRef.current?.selection;
       const result = await reloadSource(selection);
       if (result === null) return;
       try {
@@ -878,6 +882,21 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           );
           final = applyComputedColumns(final, computed.result);
         }
+        // An edit made in the meantime is not in the merge, nor may it be lost.
+        if (docRef.current !== doc) {
+          setError("The tables changed while more rows were being read. Load them again.");
+          // The rows didn't come, so the recipe goes back to that of the ones
+          // here, unless it was set in the card and can be loaded from there.
+          const held = sourceSelectionRef.current;
+          if (
+            held !== null &&
+            asked !== selection &&
+            liveSourceRef.current?.selection === selection
+          ) {
+            setLiveSelection(held);
+          }
+          return;
+        }
         editDoc("expanding from the source", () => withHoverPicks(final, doc.mapping), {
           overlay: merged.overlay,
           setup: (s) => ({ ...s, sourceSelection: selection }),
@@ -891,12 +910,22 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setError(e instanceof Error ? e.message : "The metrics could not be re-run.");
       }
     },
-    [computedRuns, doc, editDoc, overlay, refuseProjected, reloadSource],
+    [
+      computedRuns,
+      doc,
+      editDoc,
+      liveSourceRef,
+      overlay,
+      refuseProjected,
+      reloadSource,
+      setLiveSelection,
+    ],
   );
 
   // An undo can bring back rows read with another recipe, and the card, which
   // is also what "Expand from here" adds to, goes back to that one.
   useEffect(() => {
+    sourceSelectionRef.current = sourceSelection;
     const live = liveSourceRef.current;
     if (live === null || sourceSelection === null || live.selection === sourceSelection) return;
     setLiveSelection(sourceSelection);

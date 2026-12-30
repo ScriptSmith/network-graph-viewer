@@ -23,6 +23,9 @@ const panels = vi.hoisted(() => ({
   stats: null as unknown,
 }));
 
+/** What the source waits for before it reads anything. */
+const engine = vi.hoisted(() => ({ ready: Promise.resolve() }));
+
 vi.mock("./components/Sidebar", () => ({
   Sidebar: (props: unknown) => {
     panels.sidebar = props;
@@ -56,7 +59,12 @@ vi.mock("#duckdb", async () => {
       { Person: "cat", Friend: "dan", Since: "2003" },
     ],
   };
-  return { duckdbSource: () => nativeSource({ fileName: "far.csv", tables: [edges] }) };
+  const source = nativeSource({ fileName: "far.csv", tables: [edges] });
+  const materialize: typeof source.materialize = async (selection) => {
+    await engine.ready;
+    return source.materialize(selection);
+  };
+  return { duckdbSource: () => ({ ...source, materialize }) };
 });
 
 const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
@@ -345,6 +353,23 @@ test("undoing an expansion leaves the source as ready to expand again", async ()
   expect(card().selection.seeds).toEqual(["ana"]);
   await give(() => stats().onExpandFrom("ben"));
   expect(rows()).toHaveLength(2);
+});
+
+test("an edit made while a source brings more rows is not lost to them", async () => {
+  await openSource();
+  let read = () => {};
+  engine.ready = new Promise((done) => (read = done));
+  await go(() => stats().onExpandFrom("ben"));
+  await go(() => table().onEditCell("edges", 0, "Since", "1999"));
+  read();
+  await until(() => message() !== null);
+  expect(message()).toContain("tables changed");
+  expect(rows()).toEqual([{ Person: "ana", Friend: "ben", Since: "1999" }]);
+
+  // Asked again, they come, and go under the edit.
+  await give(() => stats().onExpandFrom("ben"));
+  expect(card().selection.seeds).toEqual(["ana", "ben"]);
+  expect(rows()?.map((row) => row.Since)).toEqual(["1999", "2002"]);
 });
 
 test("more rows from a source leave the hover details that were picked", async () => {

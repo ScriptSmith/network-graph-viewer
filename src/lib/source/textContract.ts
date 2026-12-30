@@ -75,6 +75,8 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
   ["a list of hashtags", "#cats,#dogs\n#dogs,#birds\nplain,#cats\n"],
   ["no header", "1,2,0.5\n2,3,0.25\n"],
   ["rows of other lengths, and blank ones", "source,target,w\na,b\n\nb,c,1,extra\n,,\nc,a,2\n"],
+  ["blank rows beside a cell to be tidied", "source,target,w\na, b,1\n,,\nb,c,2\n\n,,\n"],
+  ["blank rows, and pandas floats at one end", "source,target\n1,2.0\n,\n2,3.0\n,\n"],
   ["quoted cells", '"source","target","the\nnote"\n"a, b","c ""d""","x\ny"\n"c ""d""",e,5" pipe\n'],
   ["old Mac line endings", "source,target\ra,b\rb,c\r"],
   [

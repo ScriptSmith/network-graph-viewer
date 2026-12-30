@@ -253,7 +253,8 @@ export function duckdbSource(
       const [row] = await run(target, Csv.countKinds(table));
       const blank = numberOf(row.blank);
       rowCount = numberOf(row.n) - blank;
-      table.hasBlankRows = blank > 0;
+      // Once left out they are not there to be counted again.
+      table.hasBlankRows ||= blank > 0;
       return columns.map((_, i) => Csv.readCounts(row[`c${i}`]));
     };
 

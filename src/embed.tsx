@@ -19,7 +19,7 @@ import css from "./index.css?inline";
 import App, { type EmbedProps } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { RootContext } from "./RootContext";
-import { parseWorkspace, type Workspace } from "./lib/io";
+import { parseWorkspace, type Position, type Workspace } from "./lib/io";
 import { isThemePreference, type ThemePreference } from "./lib/hostTheme";
 import { isRendererId, type RendererId } from "./render";
 import { PANELS, type GraphDoc, type Panel } from "./types";
@@ -52,6 +52,8 @@ export interface EmbedOptions {
   appUrl?: string;
   onSelect?: (node: string | null) => void;
   onDocChange?: (doc: GraphDoc) => void;
+  /** Where every node is, each time the layout comes to rest. */
+  onPositions?: (positions: Record<string, Position>) => void;
 }
 
 export interface EmbedHandle {
@@ -104,6 +106,7 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
     renderer: isRendererId(options.renderer) ? options.renderer : undefined,
     onSelect: options.onSelect,
     onDocChange: options.onDocChange,
+    onPositions: options.onPositions,
   };
 
   const root = createRoot(container);

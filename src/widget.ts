@@ -53,12 +53,16 @@ export default {
           model.set("doc", doc);
           model.save_changes();
         },
+        onPositions: (positions) => {
+          model.set("positions", positions);
+          model.save_changes();
+        },
       });
     };
 
-    // Anything that changes what is mounted rebuilds the view. `doc` is
-    // deliberately absent: it is what this end reports, and reopening on it
-    // would restart the app on every edit.
+    // Anything that changes what is mounted rebuilds the view. `doc` and
+    // `positions` are deliberately absent: they are what this end reports, and
+    // reopening on them would restart the app on every edit.
     const watched = ["workspace", "height", "panels", "theme", "renderer"];
     for (const key of watched) model.on(`change:${key}`, open);
     open();

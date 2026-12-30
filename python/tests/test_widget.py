@@ -285,3 +285,16 @@ def test_a_panel_or_theme_that_does_not_exist_is_refused_here_rather_than_ignore
         ngv.show(EDGES, source="from", target="to", theme="dusk")
     with pytest.raises(traitlets.TraitError):
         ngv.show(EDGES, source="from", target="to", renderer="vulkan")
+
+
+def test_a_saved_workspace_has_the_nodes_where_the_browser_left_them(tmp_path):
+    widget = ngv.show(EDGES, source="from", target="to", positions={"ana": {"x": 1, "y": 2}})
+    assert widget.positions is None
+    assert json.loads(widget.to_json())["positions"] == {"ana": {"x": 1, "y": 2}}
+
+    widget.positions = {"ana": {"x": 5, "y": -6}, "ben": {"x": 0.5, "y": 7}}
+    saved = json.loads(widget.save(tmp_path / "graph.ngv.json").read_text())
+    assert saved["positions"] == widget.positions
+    # As show() takes them, so a layout can go back out as it came.
+    again = ngv.show(EDGES, source="from", target="to", positions=widget.positions)
+    assert json.loads(again.workspace)["positions"] == widget.positions

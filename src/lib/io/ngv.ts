@@ -17,6 +17,8 @@ import {
   METRIC_IDS,
   type ComputedRecipe,
 } from "../metrics";
+import { cellToId } from "../cells";
+import { extentOf } from "../numbers";
 import { asNumber, asTime, statesZone } from "../parse";
 import {
   overlayIsEmpty,
@@ -88,6 +90,8 @@ export interface SavedSource {
 export interface WorkspaceInput {
   doc: GraphDoc;
   graph: Graph | null;
+  /** Where every node is, or last was for one a filter is hiding. */
+  positions?: ReadonlyMap<string, Position>;
   style: GraphStyle;
   chain: FilterStep[];
   layout: LayoutId;
@@ -104,15 +108,43 @@ export interface WorkspaceInput {
 export interface WriteWorkspaceOptions {
   /** Off for links, where every byte is one the address bar has to carry. */
   pretty?: boolean;
+  /**
+   * How finely nodes are placed, as steps across the widest side of the layout.
+   * A share of the layout rather than a number of decimals, because the drawing
+   * can be any size: one that arrived a unit wide is still a drawing.
+   */
+  positionSteps?: number;
+}
+
+/** A hundredth of a unit in a layout of the usual size. */
+const FILE_POSITION_STEPS = 100_000;
+
+/** The document's nodes that have a place, by id, rounded to be written down. */
+export function writtenPositions(
+  doc: GraphDoc,
+  positions: ReadonlyMap<string, Position> | undefined,
+  steps = FILE_POSITION_STEPS,
+): Record<string, Position> {
+  const written = Object.create(null) as Record<string, Position>;
+  if (!positions) return written;
+  const placed: [string, Position][] = [];
+  for (const row of doc.nodes.rows) {
+    const id = cellToId(row[doc.nodeIdColumn]);
+    const at = id === null ? undefined : positions.get(id);
+    if (id !== null && at) placed.push([id, at]);
+  }
+  const xs = extentOf(placed.map(([, at]) => at.x));
+  const ys = extentOf(placed.map(([, at]) => at.y));
+  if (xs === null || ys === null) return written;
+  const extent = Math.max(xs.max - xs.min, ys.max - ys.min);
+  const digits = extent > 0 ? Math.ceil(Math.log10(steps / extent)) : 2;
+  const decimals = Math.max(0, Math.min(digits, 15));
+  const round = (value: number) => Number(value.toFixed(decimals));
+  for (const [id, at] of placed) written[id] = { x: round(at.x), y: round(at.y) };
+  return written;
 }
 
 export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOptions = {}): string {
-  const positions: Record<string, Position> = {};
-  for (const node of input.graph?.nodes ?? []) {
-    if (node.x !== undefined && node.y !== undefined) {
-      positions[node.id] = { x: Math.round(node.x * 100) / 100, y: Math.round(node.y * 100) / 100 };
-    }
-  }
   const workspace: Workspace = {
     format: "network-graph-viewer",
     version: NGV_VERSION,
@@ -124,7 +156,7 @@ export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOpt
     layoutParams: input.layoutParams,
     showIsolated: input.showIsolated,
     preventOverlap: input.preventOverlap,
-    positions,
+    positions: writtenPositions(input.doc, input.positions, options.positionSteps),
     ...(input.pinned && input.pinned.length > 0 ? { pinned: input.pinned } : {}),
     scripts: input.scripts,
     ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
@@ -419,7 +451,7 @@ export function validSource(value: unknown): SavedSource | undefined {
 /** Positions that are not two finite numbers would place a node at NaN. */
 function validPositions(value: unknown): Record<string, Position> {
   if (!isRecord(value)) return {};
-  const out: Record<string, Position> = {};
+  const out = Object.create(null) as Record<string, Position>;
   for (const [id, point] of Object.entries(value)) {
     if (!isRecord(point)) continue;
     const { x, y } = point;

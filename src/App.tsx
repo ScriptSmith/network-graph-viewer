@@ -49,6 +49,7 @@ import {
   TEXT_EXTENSIONS,
   withoutUrlSource,
   writeDataLink,
+  writtenPositions,
   type ExportFormat,
   type ImportedGraph,
   type Position,
@@ -253,6 +254,11 @@ export interface EmbedProps {
   onSelect?: (node: string | null) => void;
   /** Called after the tables are edited, so a host can read the changes back. */
   onDocChange?: (doc: GraphDoc) => void;
+  /**
+   * Called with where every node is, once the layout has come to rest and not
+   * while it moves: a host pays for a message each time.
+   */
+  onPositions?: (positions: Record<string, Position>) => void;
 }
 
 export default function App({ embed }: { embed?: EmbedProps } = {}) {
@@ -407,9 +413,11 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   const canvasRef = useRef<GraphCanvasHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  // Positions handed to the canvas on its next rebuild: a node just dropped,
-  // or a whole layout that arrived with an imported file.
+  // Positions handed to the canvas on its next rebuild: the layout an imported
+  // file arrived with.
   const seedPositionsRef = useRef<Map<string, Position> | null>(null);
+  /** Goes up whenever a document arrives or is cleared, and not for an edit. */
+  const [arrivals, setArrivals] = useState(0);
 
   // The timeline's window state lives up here because the chain the canvas
   // sees depends on it. A dim can only veil marks that exist, so while a
@@ -592,11 +600,22 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * cannot simply overwrite it.
    */
   const [layoutActivity, setLayoutActivity] = useState<"idle" | "running" | "paused">("idle");
-  const handleSimulationRunning = useCallback((running: boolean) => {
-    setLayoutActivity((current) =>
-      running ? "running" : current === "paused" ? "paused" : "idle",
-    );
-  }, []);
+  const onPositions = embed?.onPositions;
+  const restTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const handleSimulationRunning = useCallback(
+    (running: boolean) => {
+      setLayoutActivity((current) =>
+        running ? "running" : current === "paused" ? "paused" : "idle",
+      );
+      clearTimeout(restTimerRef.current);
+      if (running || !onPositions) return;
+      restTimerRef.current = setTimeout(() => {
+        const positions = canvasRef.current?.positions();
+        if (docRef.current && positions) onPositions(writtenPositions(docRef.current, positions));
+      }, 250);
+    },
+    [onPositions],
+  );
   const handleLayoutPause = useCallback(() => {
     if (layoutActivity === "paused") {
       canvasRef.current?.resumeLayout();
@@ -638,8 +657,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     if (isNarrow()) setCollapsed(new Set(PANELS));
   }, []);
 
-  /** How many graphs have arrived. Edits to the one on stage do not count. */
-  const [arrivals, setArrivals] = useState(0);
+  /**
+   * One document is making way for another, or for nothing. Only the positions
+   * that came with the new one go to the canvas.
+   */
+  const beginLoad = useCallback((positions?: Map<string, Position>) => {
+    seedPositionsRef.current = positions ?? null;
+    setArrivals((n) => n + 1);
+  }, []);
 
   const adoptDoc = useCallback(
     (
@@ -650,6 +675,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       // A document built from tables in hand is not the working set of any
       // source: whatever engine was open belonged to what it replaces.
       releaseSource();
+      beginLoad();
       resetDoc(next);
       changeSetup((s) => ({
         ...s,
@@ -666,7 +692,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       setNotice(null);
       setAllowRemoteImages(false);
     },
-    [releaseSource, resetDoc, changeSetup],
+    [beginLoad, releaseSource, resetDoc, changeSetup],
   );
 
   const adoptImported = useCallback(
@@ -685,7 +711,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         // file (or URL) again. Not embedded, where no engine can exist.
         if (!embedded && workspace?.source) restoreSource(workspace.source);
       }
-      seedPositionsRef.current = positions ?? null;
+      beginLoad(positions);
       const source = liveSourceRef.current ?? workspace?.source;
       resetDoc(next, workspace?.edits ? overlayFromJson(workspace.edits, next) : undefined);
       changeSetup((s) => ({
@@ -713,10 +739,18 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       setError(null);
       setNotice(null);
       setAllowRemoteImages(false);
-      setArrivals((n) => n + 1);
       revealGraph();
     },
-    [releaseSource, restoreSource, liveSourceRef, embedded, resetDoc, changeSetup, revealGraph],
+    [
+      beginLoad,
+      releaseSource,
+      restoreSource,
+      liveSourceRef,
+      embedded,
+      resetDoc,
+      changeSetup,
+      revealGraph,
+    ],
   );
 
   const adoptDataset = useCallback(
@@ -738,7 +772,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           ? `Read the first ${next.truncated.read.toLocaleString()} of ${next.truncated.total.toLocaleString()} rows.`
           : null,
       );
-      setArrivals((n) => n + 1);
       revealGraph();
     },
     [adoptDoc, revealGraph],
@@ -1849,6 +1882,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     // Clearing the stage clears the source behind it too: a workspace with
     // nothing on stage has nothing the recipe describes.
     releaseSource();
+    beginLoad();
     resetDoc(null);
     changeSetup(({ paramsByLayout }) => ({ ...EMPTY_SETUP, paramsByLayout }));
     setSelection(null);
@@ -1856,7 +1890,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     setCollapsed(defaultCollapsed());
     setHiddenOverlays(new Set());
     setError(null);
-  }, [resetDoc, changeSetup, forgetUrlSource, releaseSource]);
+  }, [beginLoad, resetDoc, changeSetup, forgetUrlSource, releaseSource]);
 
   /** Rebuild the document from a different pair of imported tables. */
   const handleTableChange = useCallback(
@@ -2409,6 +2443,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     return {
       doc,
       graph,
+      // A graph waiting on the renderer question has not been drawn yet, and a
+      // layout that came with it is still waiting to be.
+      positions: canvasRef.current?.positions() ?? seedPositionsRef.current ?? undefined,
       style,
       palette,
       colors,
@@ -2813,6 +2850,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 ref={canvasRef}
                 graph={graph}
                 base={base}
+                load={arrivals}
                 renderer={renderer}
                 layout={layout}
                 layoutParams={layoutParams}

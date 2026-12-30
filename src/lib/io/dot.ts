@@ -693,8 +693,10 @@ const round = (value: number, places = 2): string =>
 
 export interface DotExportOptions {
   doc: GraphDoc;
-  /** The styled graph, which supplies positions, radii and colours. */
+  /** The styled graph, which supplies radii and colours. */
   graph: Graph;
+  /** Where each node is, for the ones that have been placed. */
+  positions?: ReadonlyMap<string, Position>;
   style: GraphStyle;
   /** The palette in force; defaults to the shipped one. */
   palette?: Palette;
@@ -719,6 +721,7 @@ export interface DotExportOptions {
 export function writeDot({
   doc,
   graph,
+  positions,
   style,
   palette = DEFAULT_COLORS,
   colors,
@@ -761,7 +764,7 @@ export function writeDot({
     return ` [${pairs.join(", ")}]`;
   };
 
-  const placed = graph.nodes.some((node) => node.x !== undefined && node.y !== undefined);
+  const placed = positions !== undefined && positions.size > 0;
 
   const lines: string[] = [];
   lines.push(`${directed ? "digraph" : "graph"} ${dotId(doc.name || "G")} {`);
@@ -790,11 +793,10 @@ export function writeDot({
       const inches = round((node.radius * 2) / POINTS_PER_INCH);
       attrs.set("width", inches);
       attrs.set("height", inches);
-      if (placed && node.x !== undefined && node.y !== undefined) {
-        // Pinned, and with the y axis flipped: Graphviz's points up.
-        attrs.set("pos", `${round(node.x)},${round(-node.y)}!`);
-      }
     }
+    // Pinned, and with the y axis flipped: Graphviz's points up.
+    const at = positions?.get(id);
+    if (at) attrs.set("pos", `${round(at.x)},${round(-at.y)}!`);
     lines.push(`  ${dotId(id)}${written(attrs)};`);
   }
 

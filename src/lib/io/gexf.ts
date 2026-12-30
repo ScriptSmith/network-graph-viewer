@@ -25,7 +25,7 @@ import {
   textIn,
   uniqueName,
 } from "./xml";
-import type { ImportedGraph } from "./types";
+import type { ImportedGraph, Position } from "./types";
 
 /**
  * GEXF, the format Gephi reads and writes. Node ids in the wild are often
@@ -304,8 +304,10 @@ function rgbOf(hex: string): { r: number; g: number; b: number } {
 
 export interface GexfExportOptions {
   doc: GraphDoc;
-  /** The styled graph, which supplies positions, radii and colours. */
+  /** The styled graph, which supplies radii and colours. */
   graph: Graph;
+  /** Where each node is, for the ones that have been placed. */
+  positions?: ReadonlyMap<string, Position>;
   style: GraphStyle;
   /** The palette in force; defaults to the shipped one. */
   palette?: Palette;
@@ -315,6 +317,7 @@ export interface GexfExportOptions {
 export function writeGexf({
   doc,
   graph,
+  positions,
   style,
   palette = DEFAULT_COLORS,
   colors,
@@ -406,18 +409,19 @@ export function writeGexf({
     const values = attValues(row, "node", nodeAttrs);
     if (values) element.appendChild(values);
 
+    // A node that was never laid out says nothing about where it goes: at the
+    // origin, every one of them would open in the same spot.
+    const at = positions?.get(id);
+    if (at) {
+      const position = xml.createElementNS(VIZ_NS, "viz:position");
+      position.setAttribute("x", String(at.x));
+      position.setAttribute("y", String(0 - at.y));
+      position.setAttribute("z", "0");
+      element.appendChild(position);
+    }
+
     const node = byId.get(id);
     if (node) {
-      // A node that was never laid out says nothing about where it goes: at the
-      // origin, every one of them would open in the same spot.
-      if (node.x !== undefined && node.y !== undefined) {
-        const position = xml.createElementNS(VIZ_NS, "viz:position");
-        position.setAttribute("x", String(node.x));
-        position.setAttribute("y", String(0 - node.y));
-        position.setAttribute("z", "0");
-        element.appendChild(position);
-      }
-
       const size = xml.createElementNS(VIZ_NS, "viz:size");
       size.setAttribute("value", String(Math.round(node.radius * 100) / 100));
       element.appendChild(size);

@@ -14,11 +14,8 @@ const values = (rows: Row[], name: string) => rows.map((r) => r[name]);
 const write = (doc: GraphDoc, style: Partial<GraphStyle> = {}): string => {
   const full = { ...DEFAULT_STYLE, ...style };
   const graph = applyStyle(buildBaseGraph(doc, { showIsolated: true }), doc, full);
-  graph.nodes.forEach((node, i) => {
-    node.x = i * 10;
-    node.y = i * 5;
-  });
-  return writeDot({ doc, graph, style: full, colors: groupColorMap(graph.groups) });
+  const positions = new Map(graph.nodes.map((node, i) => [node.id, { x: i * 10, y: i * 5 }]));
+  return writeDot({ doc, graph, positions, style: full, colors: groupColorMap(graph.groups) });
 };
 
 /** What `dot -Tdot` made of two edges and one label. */

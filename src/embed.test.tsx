@@ -6,10 +6,11 @@
  * graph that opens, and that destroying gives the element back empty. The
  * graph itself is `graph.test.ts`'s business.
  */
-import { beforeAll, expect, test } from "vitest";
+import { beforeAll, expect, test, vi } from "vitest";
 import { act } from "react";
 import fixture from "../python/tests/fixtures/workspace.json?raw";
 import { mount } from "./embed";
+import widget from "./widget";
 
 // jsdom implements neither, and the canvas asks for both the moment it draws.
 // Enough of each to get past the mount; measuring is a browser's job.
@@ -189,3 +190,36 @@ test("a closed tab names its panel beside the arrow, not in place of it", async 
     expect(tab?.querySelector(".panel-toggle-label")?.textContent).toBe(name);
   }
 });
+
+test("a notebook hears where the nodes are when they come to rest, and not before", async () => {
+  const state: Record<string, unknown> = { workspace: fixture };
+  const sent: string[] = [];
+  const watched = new Set<string>();
+  const model = {
+    get: (key: string) => state[key],
+    set: (key: string, value: unknown) => {
+      state[key] = value;
+      sent.push(key);
+    },
+    save_changes() {},
+    on: (event: string) => watched.add(event),
+    off() {},
+  };
+  let close!: () => void;
+  await act(async () => {
+    close = widget.render({ model, el: host() });
+  });
+  await vi.waitFor(
+    async () => {
+      await act(async () => new Promise((done) => setTimeout(done, 50)));
+      expect(sent).toContain("positions");
+    },
+    { timeout: 15_000 },
+  );
+
+  expect(Object.keys(state.positions as object).sort()).toEqual(["ana", "ben", "cleo"]);
+  expect(sent.filter((key) => key === "positions")).toHaveLength(1);
+  // Heard by nobody on this end, or it would open the graph again each time.
+  expect(watched).not.toContain("change:positions");
+  await act(async () => close());
+}, 20_000);

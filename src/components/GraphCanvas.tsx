@@ -38,6 +38,7 @@ import {
   noverlap,
   type LayoutId,
   type LayoutParams,
+  type Point,
 } from "../lib/layouts";
 import { isBlank } from "../lib/cells";
 import { endpointId as endpoint, weightScale } from "../lib/graph";
@@ -76,6 +77,12 @@ export interface GraphCanvasHandle {
   center: (id: string) => void;
   /** The scene as a standalone SVG, or null under a renderer that cannot say. */
   buildExport: () => { svgText: string; box: ExportBox } | null;
+  /**
+   * Where every node of the document is, or last was for one that is not on
+   * stage. These objects are the only ones that ever hold coordinates: the
+   * simulation moves its own copies of the nodes the app has.
+   */
+  positions: () => Map<string, Point>;
   /** The scene painted afresh at export scale, under any renderer. */
   exportPng: () => Promise<Blob | null>;
   /** Hold the layout simulation where it stands, whoever is running it. */
@@ -101,6 +108,11 @@ interface GraphCanvasProps {
    * visibly flew apart to arrive at the same layout in different colours.
    */
   base: BaseGraph;
+  /**
+   * Counts the documents opened so far, so what is remembered about one is not
+   * taken for another that happens to use the same names.
+   */
+  load?: number;
   /**
    * Which painter draws the marks. The scene, the simulation and the keyboard
    * live here whichever is chosen; switching repaints the same layout through
@@ -213,6 +225,7 @@ const NO_NODE_ATTRS = (): Column[] => [];
 export function GraphCanvas({
   graph,
   base,
+  load = 0,
   renderer = "svg",
   layout,
   layoutParams,
@@ -271,6 +284,11 @@ export function GraphCanvas({
    * arrangement the seeds carried.
    */
   const seededBaseRef = useRef<BaseGraph | null>(null);
+  /**
+   * Where the document's nodes last were, for the ones a filter takes off the
+   * stage: they come back to it, and they are saved with the rest.
+   */
+  const placesRef = useRef({ load, at: new Map<string, Point>() });
   /**
    * Set for the commit that rebuilds the scene, cleared by the last effect of
    * that same commit. Loading a document changes the pinned set, the layout
@@ -632,6 +650,10 @@ export function GraphCanvas({
    * only moment the layout's true extent is known. It is one-shot and belongs
    * to the layout run that asked for it: a drag ending or a pin releasing also
    * runs the simulation out, and neither is a reason to move the camera.
+   *
+   * A `kick` of zero is a layout that has already been run: the forces are
+   * hooked up and nothing moves. Not even one step is taken, since the collide
+   * force pushes by distance alone and would move nodes at any temperature.
    */
   const applyLayoutForces = (kick: number, fitOnSettle = false) => {
     const sim = simRef.current;
@@ -654,7 +676,13 @@ export function GraphCanvas({
     if (!amb && owner?.runsSimulation?.(current)) {
       sim.stop();
       rendererOwnedSimRef.current = true;
-      owner.startSimulation?.(kick, fitOnSettle);
+      if (kick > 0) {
+        owner.startSimulation?.(kick, fitOnSettle);
+        return;
+      }
+      owner.stopSimulation?.();
+      if (fitOnSettle) fitRef.current(0);
+      notifyRunning(false);
       return;
     }
     owner?.stopSimulation?.();
@@ -729,6 +757,13 @@ export function GraphCanvas({
       sim.force("collide", forceCollide<GraphNode>((d) => d.radius + 4).strength(0.9));
     }
 
+    if (kick === 0) {
+      sim.alpha(0).stop();
+      if (fitOnSettle) fitRef.current(0);
+      notifyRunning(false);
+      return;
+    }
+
     /*
      * Asked for less movement, the layout is run out here instead of over the
      * next few seconds of frames, so it arrives already arranged. The result is
@@ -754,6 +789,16 @@ export function GraphCanvas({
         sim.on("end.fit", null);
         fitRef.current(500);
       });
+    }
+  };
+
+  /** Note where everything on stage is, before some of it leaves. */
+  const rememberPlaces = () => {
+    const places = placesRef.current.at;
+    for (const { id, x, y } of shared.scene.nodes) {
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        places.set(id, { x: x as number, y: y as number });
+      }
     }
   };
 
@@ -993,12 +1038,17 @@ export function GraphCanvas({
    * look is the effect below, which does not throw the simulation away.
    */
   useLayoutEffect(() => {
+    // A simulation on the graphics card only tells the nodes where they are when
+    // it stops, and these are the last ones it could tell.
+    rendererRef.current?.stopSimulation?.();
     const previous = new Map(shared.scene.nodes.map((n) => [n.id, n]));
-    // A node the user just placed starts where they dropped it rather than on
-    // the seeding spiral, so it does not appear to jump away from the cursor;
-    // an imported layout arrives the same way.
+    if (placesRef.current.load !== load) placesRef.current = { load, at: new Map() };
+    else rememberPlaces();
+    const places = placesRef.current.at;
+    // An imported layout, or a saved one.
     const seeds = seedPositions?.current ?? null;
     if (seedPositions) seedPositions.current = null;
+    if (seeds) for (const [id, at] of seeds) places.set(id, at);
     const nodes: GraphNode[] = graph.nodes.map((n, i) => {
       const old = previous.get(n.id);
       // Golden-angle spiral seeding: deterministic and roughly circular.
@@ -1006,12 +1056,12 @@ export function GraphCanvas({
       const r = 24 * Math.sqrt(i + 1);
       // A seeded position wins outright; otherwise keep where the node already
       // was, and fall back to a golden-angle spiral for anything brand new.
-      const seed = seeds?.get(n.id);
+      const at = places.get(n.id) ?? old;
       const spiral = { x: r * Math.cos(angle), y: r * Math.sin(angle) };
       return {
         ...n,
-        x: seed?.x ?? old?.x ?? spiral.x,
-        y: seed?.y ?? old?.y ?? spiral.y,
+        x: at?.x ?? spiral.x,
+        y: at?.y ?? spiral.y,
         vx: old?.vx ?? 0,
         vy: old?.vy ?? 0,
       };
@@ -1078,9 +1128,8 @@ export function GraphCanvas({
     // Seeds covering most of the graph are a layout already run somewhere
     // else: a GEXF with positions, a shared workspace. The forces are hooked
     // up but given no heat at all, because any heat lets the links pull an
-    // arrangement that is not their equilibrium toward it; the simulation
-    // ends on its first step, which is also what fires the settle fit. The
-    // Layout button is still there for whoever wants it re-run.
+    // arrangement that is not their equilibrium toward it. The Layout button
+    // is still there for whoever wants it re-run.
     const seededCount = seeds === null ? 0 : nodes.filter((n) => seeds.has(n.id)).length;
     const seeded =
       (seededCount > 0 && seededCount * 2 >= nodes.length) || seededBaseRef.current === base;
@@ -1090,8 +1139,9 @@ export function GraphCanvas({
     restyle();
 
     // Early feedback while the layout is still spreading; the settle fit
-    // armed above re-frames whatever it ends as.
-    const timer = window.setTimeout(() => fit(650), 700);
+    // armed above re-frames whatever it ends as. One that is not spreading has
+    // been fitted already, and the camera is the reader's from there.
+    const timer = seeded ? 0 : window.setTimeout(() => fit(650), 700);
     return () => {
       window.clearTimeout(timer);
       sim.stop();
@@ -1260,6 +1310,11 @@ export function GraphCanvas({
       if (!r?.exportSvg || nodes.length === 0) return null;
       const box = contentBounds(nodes, 70);
       return { svgText: r.exportSvg(box, liveRef.current.theme.surface), box };
+    },
+    positions: () => {
+      rendererRef.current?.syncPositions?.();
+      rememberPlaces();
+      return new Map(placesRef.current.at);
     },
     pauseLayout: () => {
       const r = rendererRef.current;

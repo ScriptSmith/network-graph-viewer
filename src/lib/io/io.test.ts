@@ -30,16 +30,11 @@ const table = SAMPLE_DATASET.tables[0];
 const doc = buildDoc("sample", table);
 const style = guessStyle(table, doc.mapping);
 
-function styled(source: GraphDoc): Graph {
-  const graph = applyStyle(buildBaseGraph(source), source, style);
-  // Positions normally come from the simulation; fake them so the exporter has
-  // something to write.
-  graph.nodes.forEach((node, i) => {
-    node.x = i * 10 + 1 / 3;
-    node.y = (i + 1) * -5;
-  });
-  return graph;
-}
+const styled = (source: GraphDoc): Graph => applyStyle(buildBaseGraph(source), source, style);
+
+/** Positions come from the canvas; fake them so the exporter has some to write. */
+const placed = (graph: Graph) =>
+  new Map(graph.nodes.map((node, i) => [node.id, { x: i * 10 + 1 / 3, y: (i + 1) * -5 }]));
 
 const summarize = (source: GraphDoc) => {
   const graph = buildBaseGraph(source, { showIsolated: true });
@@ -51,7 +46,14 @@ const summarize = (source: GraphDoc) => {
 
 test("GEXF survives a round trip with its attributes intact", () => {
   const graph = styled(doc);
-  const text = writeGexf({ doc, graph, style, colors: groupColorMap(graph.groups) });
+  const at = placed(graph);
+  const text = writeGexf({
+    doc,
+    graph,
+    positions: at,
+    style,
+    colors: groupColorMap(graph.groups),
+  });
   const { doc: back, positions } = parseGexf(text, "round-trip");
 
   expect(summarize(back)).toEqual(summarize(doc));
@@ -69,9 +71,7 @@ test("GEXF survives a round trip with its attributes intact", () => {
 
   // Positions travel too, with the y axis flipped back the way it came.
   expect(positions?.get("Alex Rivera")).toBeDefined();
-  for (const node of graph.nodes) {
-    expect(positions?.get(node.id)).toEqual({ x: node.x, y: node.y });
-  }
+  expect(positions).toEqual(at);
 });
 
 /**
@@ -99,11 +99,16 @@ test.each([
 
 test("GEXF gives no position to a node that has none", () => {
   const graph = applyStyle(buildBaseGraph(doc), doc, style);
-  graph.nodes[0].x = 3;
-  graph.nodes[0].y = 4;
-  const text = writeGexf({ doc, graph, style, colors: groupColorMap(graph.groups) });
+  const at = new Map([[graph.nodes[0].id, { x: 3, y: 4 }]]);
+  const text = writeGexf({
+    doc,
+    graph,
+    positions: at,
+    style,
+    colors: groupColorMap(graph.groups),
+  });
   const { positions } = parseGexf(text, "x");
-  expect([...(positions ?? [])]).toEqual([[graph.nodes[0].id, { x: 3, y: 4 }]]);
+  expect(positions).toEqual(at);
 });
 
 test("GEXF numeric attributes come back as numbers, not strings", () => {
@@ -125,7 +130,14 @@ test("GraphML survives a round trip", () => {
 
 test("DOT survives a round trip, positions and all", () => {
   const graph = styled(doc);
-  const text = writeDot({ doc, graph, style, colors: groupColorMap(graph.groups) });
+  const at = placed(graph);
+  const text = writeDot({
+    doc,
+    graph,
+    positions: at,
+    style,
+    colors: groupColorMap(graph.groups),
+  });
   const { doc: back, positions } = parseDot(text, "round-trip");
 
   expect(text.startsWith("digraph ")).toBe(true);
@@ -139,7 +151,7 @@ test("DOT survives a round trip, positions and all", () => {
   expect(roundTripped?.Department).toBe(original.Department);
   expect(roundTripped?.["Meetings per month"]).toBe(original["Meetings per month"]);
 
-  const alex = graph.nodes.find((n) => n.id === "Alex Rivera");
+  const alex = at.get("Alex Rivera");
   expect(positions?.get("Alex Rivera")?.x).toBeCloseTo(alex?.x ?? 0, 1);
   expect(positions?.get("Alex Rivera")?.y).toBeCloseTo(alex?.y ?? 0, 1);
 });
@@ -276,6 +288,7 @@ test("a workspace round trip restores the whole session", () => {
   const text = writeWorkspace({
     doc,
     graph,
+    positions: placed(graph),
     style: { ...DEFAULT_STYLE, nodeColor: "metric:degree" },
     chain: [
       {

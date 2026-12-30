@@ -109,20 +109,20 @@ function opened({ doc, style }: Omit<ImportedGraph, "positions">): Open {
   return { doc, style: { ...guessStyle(doc.edges, doc.mapping, doc.nodes), ...style } };
 }
 
-function placed({ doc, style }: Open): Graph {
-  const graph = applyStyle(buildBaseGraph(doc, { showIsolated: true }), doc, style);
-  graph.nodes.forEach((node, i) => {
-    node.x = Math.sqrt(i) * 37.77 - 100;
-    node.y = 250 - i / 3;
-  });
-  return graph;
-}
+const styled = ({ doc, style }: Open): Graph =>
+  applyStyle(buildBaseGraph(doc, { showIsolated: true }), doc, style);
+
+const placed = (graph: Graph) =>
+  new Map(
+    graph.nodes.map((node, i) => [node.id, { x: Math.sqrt(i) * 37.77 - 100, y: 250 - i / 3 }]),
+  );
 
 function send(format: ExportFormat, open: Open): string {
-  const graph = placed(open);
+  const graph = styled(open);
   return exportAs(format, {
     ...open,
     graph,
+    positions: placed(graph),
     colors: groupColorMap(graph.groups),
     chain: [],
     layout: "force",
@@ -206,11 +206,11 @@ describe.each(documents)("%s", (_, original) => {
     }
     expect(opened(first).style.nodeLabel).toBe(original.style.nodeLabel);
     if (format !== "graphml") {
-      for (const node of placed(original).nodes) {
-        const back = first.positions?.get(node.id);
+      for (const [id, at] of placed(styled(original))) {
+        const back = first.positions?.get(id);
         const digits = format === "gexf" ? 12 : 1;
-        expect(back?.x).toBeCloseTo(node.x as number, digits);
-        expect(back?.y).toBeCloseTo(node.y as number, digits);
+        expect(back?.x).toBeCloseTo(at.x, digits);
+        expect(back?.y).toBeCloseTo(at.y, digits);
       }
     }
 

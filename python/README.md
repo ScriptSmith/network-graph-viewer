@@ -5,7 +5,8 @@ Interactive network graphs in a Jupyter notebook, from the
 
 The whole app runs in the cell output: the sidebar, the filters, the metrics,
 the data table. Nothing is sent anywhere. The graph goes out to the browser as
-the app's own workspace format, and the selection and any edits come back.
+the app's own workspace format, and the selection, the positions and any edits
+come back.
 
 ## Install
 
@@ -126,11 +127,14 @@ sees it:
 w.selected_node  # 'ana', or None
 w.edges  # the edge table as a DataFrame, edits included
 w.nodes  # likewise, with any computed columns
-w.save("graph.ngv.json")
+w.positions  # where each node sits, as positions= takes them
+w.save("graph.ngv.json")  # the graph as it now stands, for the app to open
 ```
 
 `w.edges` and `w.nodes` are `None` until the browser has reported something,
-which it does shortly after the widget first draws.
+which it does shortly after the widget first draws. `w.positions` is reported
+each time the layout comes to rest, so a graph saved while it is still moving
+has the last places the nodes settled in, if they ever have.
 
 Ids are always text, in `w.edges`, `w.nodes` and `w.selected_node` alike, even
 where the data that went in had numbers. That way they can be compared and
@@ -161,8 +165,8 @@ and lengths with their unit, as in `5h`.
 
 The graph is handed to the browser as the app's own `.ngv.json` workspace, so a
 notebook goes in through the same door as a dropped file or a shared link, and
-meets the same reader on the other side. What comes back is the selection and
-the edited tables. Nothing is uploaded: the kernel and the browser are talking
+meets the same reader on the other side. What comes back is the selection, the
+edited tables and the nodes' positions. Nothing is uploaded: the kernel and the browser are talking
 over the notebook's own connection.
 
 `build_workspace` is that translation on its own, if you want the dictionary

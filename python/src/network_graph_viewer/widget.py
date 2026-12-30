@@ -8,9 +8,9 @@ checkout does not, and installing straight from the repository means building
 it first.
 
 What crosses the wire is deliberately lopsided. The graph goes out as workspace
-text, which is the app's own format. What comes back is the selection and the
-edited tables, and nothing that comes back is ever sent out again, or the two
-ends would talk past each other forever.
+text, which is the app's own format. What comes back is the selection, the
+edited tables and where the nodes came to rest, and nothing that comes back is
+ever sent out again, or the two ends would talk past each other forever.
 """
 
 from __future__ import annotations
@@ -79,6 +79,9 @@ class GraphWidget(anywidget.AnyWidget):
     #: None until the browser has reported one, which it does shortly after
     #: the widget first draws.
     doc = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
+    #: Where each node sits in the browser, by id, as ``{"x": ..., "y": ...}``.
+    #: Reported each time the layout comes to rest, so it is None until then.
+    positions = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
 
     def __init__(self, workspace: dict[str, Any] | str, **kwargs: Any) -> None:
         if not BUNDLE.exists():  # pragma: no cover - only in a half-built tree
@@ -125,10 +128,15 @@ class GraphWidget(anywidget.AnyWidget):
         return _as_frame(self.doc["nodes"], (self.doc["nodeIdColumn"],), self._sent.get("nodes"))
 
     def to_json(self, *, indent: int | None = 2) -> str:
-        """The workspace as ``.ngv.json`` text, with any edits folded back in."""
+        """The workspace as ``.ngv.json`` text, with any edits folded back in.
+
+        The nodes are where they last came to rest in the browser.
+        """
         workspace = json.loads(self.workspace) if self.workspace else {}
         if self.doc:
             workspace["doc"] = self.doc
+        if self.positions:
+            workspace["positions"] = self.positions
         return json.dumps(workspace, indent=indent)
 
     def save(self, path: str | pathlib.Path) -> pathlib.Path:

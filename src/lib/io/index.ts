@@ -15,7 +15,7 @@ import { dataLink, encodePayload } from "./url";
 
 export type { ImportedGraph, Position } from "./types";
 export type { SavedSource, Workspace, WorkspaceInput } from "./ngv";
-export { NGV_EXTENSION, writeWorkspace } from "./ngv";
+export { NGV_EXTENSION, writeWorkspace, writtenPositions } from "./ngv";
 export { parseWorkspace, looksLikeWorkspace } from "./ngv";
 export { writeGexf } from "./gexf";
 export { writeGraphml } from "./graphml";
@@ -25,11 +25,19 @@ export * from "./gist";
 export * from "./url";
 
 /**
+ * About a pixel's worth of a layout filling the window. Positions are digits
+ * with no pattern in them, so they are the part of a link that deflate does
+ * least for.
+ */
+const LINK_POSITION_STEPS = 1_000;
+
+/**
  * The whole session packed into a link. Compact JSON rather than the file
  * writer's indented form: an address bar has to carry every byte of this.
  */
 export async function writeDataLink(input: WorkspaceInput, href?: string): Promise<string> {
-  return dataLink(await encodePayload(writeWorkspace(input, { pretty: false })), href);
+  const text = writeWorkspace(input, { pretty: false, positionSteps: LINK_POSITION_STEPS });
+  return dataLink(await encodePayload(text), href);
 }
 
 export const TEXT_EXTENSIONS = [
@@ -227,6 +235,7 @@ export function exportAs(format: ExportFormat, input: ExportInput): ExportedFile
           ? writeGexf({
               doc: input.doc,
               graph: input.graph,
+              positions: input.positions,
               style: input.style,
               palette: input.palette,
               colors: input.colors,
@@ -247,6 +256,7 @@ export function exportAs(format: ExportFormat, input: ExportInput): ExportedFile
           ? writeDot({
               doc: input.doc,
               graph: input.graph,
+              positions: input.positions,
               style: input.style,
               palette: input.palette,
               colors: input.colors,

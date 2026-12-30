@@ -90,6 +90,15 @@ test.each([
   ]);
 });
 
+test("GEXF gives no position to a node that has none", () => {
+  const graph = applyStyle(buildBaseGraph(doc), doc, style);
+  graph.nodes[0].x = 3;
+  graph.nodes[0].y = 4;
+  const text = writeGexf({ doc, graph, style, colors: groupColorMap(graph.groups) });
+  const { positions } = parseGexf(text, "x");
+  expect([...(positions ?? [])]).toEqual([[graph.nodes[0].id, { x: 3, y: 4 }]]);
+});
+
 test("GEXF numeric attributes come back as numbers, not strings", () => {
   const graph = styled(doc);
   const text = writeGexf({ doc, graph, style, colors: groupColorMap(graph.groups) });

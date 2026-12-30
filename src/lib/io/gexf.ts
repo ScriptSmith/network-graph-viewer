@@ -266,11 +266,15 @@ export function writeGexf({
 
     const node = byId.get(id);
     if (node) {
-      const position = xml.createElementNS(VIZ_NS, "viz:position");
-      position.setAttribute("x", String(node.x ?? 0));
-      position.setAttribute("y", String(0 - (node.y ?? 0)));
-      position.setAttribute("z", "0");
-      element.appendChild(position);
+      // A node that was never laid out says nothing about where it goes: at the
+      // origin, every one of them would open in the same spot.
+      if (node.x !== undefined && node.y !== undefined) {
+        const position = xml.createElementNS(VIZ_NS, "viz:position");
+        position.setAttribute("x", String(node.x));
+        position.setAttribute("y", String(0 - node.y));
+        position.setAttribute("z", "0");
+        element.appendChild(position);
+      }
 
       const size = xml.createElementNS(VIZ_NS, "viz:size");
       size.setAttribute("value", String(Math.round(node.radius * 100) / 100));

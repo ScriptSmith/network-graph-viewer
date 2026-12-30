@@ -9,13 +9,13 @@ import {
   countRowsSelected,
   createView,
   expandHop,
-  ident,
   knownIds,
   readerFor,
   searchScan,
   selectRows,
   walkableSql,
 } from "./sql";
+import { ident } from "./quote";
 
 /**
  * The SQL is generated rather than run here. An engine that only starts inside
@@ -47,6 +47,15 @@ test("a file's reader is chosen by its extension, and its name is bound", () => 
   expect(view.sql).toContain("read_parquet('graph.parquet')");
   expect(view.params).toEqual([]);
   expect(createView("Edges", "it's.csv").sql).toContain("read_csv_auto('it''s.csv')");
+
+  // Given the file's columns it holds their values as cells, under the same names.
+  const typed = createView("Edges", "graph.parquet", [
+    { name: "source", type: "VARCHAR" },
+    { name: 'a "b"', type: "DECIMAL(9,2)" },
+  ]);
+  expect(typed.sql).toContain(
+    'SELECT "source" AS "source", CAST("a ""b""" AS DOUBLE) AS "a ""b""" FROM read_parquet(',
+  );
 });
 
 test("values never reach the statement, only placeholders do", () => {
@@ -77,7 +86,8 @@ test("a condition is the same question the filter chain asks", () => {
   // An unbounded range still drops cells that are not numbers, matching what
   // the compiled condition does in memory.
   const open = conditionSql("w", { kind: "range", min: null, max: null });
-  expect(open?.sql).toBe('TRY_CAST("w" AS DOUBLE) IS NOT NULL');
+  expect(open?.sql.endsWith("IS NOT NULL")).toBe(true);
+  expect(open?.params).toEqual([]);
   const bounded = conditionSql("w", { kind: "range", min: 3, max: 9 });
   expect(bounded?.params).toEqual([3, 9]);
 });

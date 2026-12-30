@@ -1,9 +1,11 @@
 import type { AsyncDuckDB, AsyncDuckDBConnection } from "@duckdb/duckdb-wasm";
 import ehWasm from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
 import ehWorker from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
-import type { CellValue, Column, ColumnType, Row, Table } from "../../types";
+import type { CellValue, Column, Row, Table } from "../../types";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
 import type { Bins } from "../histogram";
+import { toCell } from "../parquet";
+import { columnType } from "./cellSql";
 import { WORKING_SET_LIMIT } from "./limits";
 import * as Sql from "./sql";
 import type {
@@ -41,6 +43,9 @@ const BUNDLE = { mainModule: ehWasm, mainWorker: ehWorker };
 /** Past this many distinct nodes, searching scans instead of using a directory. */
 export const DIRECTORY_LIMIT = 5_000_000;
 
+/** More columns of nothing than this in one file, and the rest read as numbers. */
+const MAX_NULL_COLUMNS = 10_000;
+
 interface Engine {
   db: AsyncDuckDB;
   connection: AsyncDuckDBConnection;
@@ -55,45 +60,6 @@ async function start(): Promise<Engine> {
   await db.instantiate(BUNDLE.mainModule);
   const connection = await db.connect();
   return { db, connection, worker };
-}
-
-/** A duckdb value as a cell. The same shapes parquet holds, the same answers. */
-export function toCell(value: unknown): CellValue {
-  if (value === null || value === undefined) return null;
-  switch (typeof value) {
-    case "string":
-    case "boolean":
-      return value;
-    case "number":
-      return isFinite(value) ? value : null;
-    case "bigint":
-      return value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(-Number.MAX_SAFE_INTEGER)
-        ? Number(value)
-        : value.toString();
-  }
-  if (value instanceof Date) return isNaN(value.getTime()) ? null : value.toISOString();
-  try {
-    return JSON.stringify(value) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * A duckdb type name as a column type. The engine states its schema the way
- * parquet does, so nothing here is a guess off a sample.
- */
-export function columnType(sqlType: string): ColumnType {
-  const type = sqlType.toUpperCase();
-  if (type === "BOOLEAN") return "bool";
-  if (
-    /^(TINY|SMALL|BIG|HUGE)?INT|^INTEGER|^U?INTEGER|^UINT|^DECIMAL|^NUMERIC|^FLOAT|^DOUBLE|^REAL/.test(
-      type,
-    )
-  ) {
-    return "number";
-  }
-  return "text";
 }
 
 /** What the last path segment of a URL calls the file, for the reader choice. */
@@ -163,6 +129,13 @@ export function duckdbSource(
           );
         }
         await run(started, Sql.createView(view, fileName));
+        const columns = await describe(started);
+        if (Sql.readerFor(fileName) === "read_parquet") {
+          const nulls = await run(started, Sql.nullColumns(fileName, MAX_NULL_COLUMNS));
+          const empty = new Set(nulls.map((row) => row.name));
+          for (const column of columns) if (empty.has(column.name)) column.type = "NULL";
+        }
+        await run(started, Sql.createView(view, fileName, columns));
         // Disposal can arrive while the start was in flight; an engine with no
         // owner left must take itself down rather than hold a worker forever.
         if (disposed) {
@@ -193,6 +166,12 @@ export function duckdbSource(
       await statement.close();
     }
   };
+
+  const describe = async (target: Engine): Promise<Sql.FileColumn[]> =>
+    (await run(target, Sql.describeTable(view))).map((row) => ({
+      name: String(row.column_name ?? ""),
+      type: String(row.column_type ?? ""),
+    }));
 
   const ask = async (query: Query): Promise<Row[]> => run(await open(), query);
 
@@ -253,10 +232,9 @@ export function duckdbSource(
     kind: "duckdb",
 
     async schema(): Promise<SourceSchema> {
-      const described = await ask(Sql.describeTable(view));
-      const columns: Column[] = described.map((row) => ({
-        name: String(row.column_name ?? ""),
-        type: columnType(String(row.column_type ?? "")),
+      const columns: Column[] = (await describe(await open())).map(({ name, type }) => ({
+        name,
+        type: columnType(type),
       }));
       const rowCount = numberOf(await scalar(Sql.countRows(view), "n"));
       return { tables: [{ name: view, columns, rowCount }] };
@@ -432,6 +410,14 @@ export function duckdbSource(
 }
 
 /**
+ * A value of the view as a cell, which all but the widest whole numbers are
+ * already. Those come as an Arrow decimal, an array that prints as its digits.
+ */
+function cellOf(value: unknown): CellValue {
+  return toCell(value instanceof Uint32Array ? BigInt(String(value)) : value);
+}
+
+/**
  * Arrow's own row objects are proxies over the columnar buffers, and reading
  * one field goes through a getter per access. Copied out once here into plain
  * rows, which is what the whole app is built on.
@@ -441,7 +427,7 @@ function rowsOf(result: { toArray(): unknown[] }): Row[] {
   for (const record of result.toArray()) {
     const row: Row = {};
     for (const [key, value] of Object.entries(record as Record<string, unknown>)) {
-      row[key] = toCell(value);
+      row[key] = cellOf(value);
     }
     out.push(row);
   }

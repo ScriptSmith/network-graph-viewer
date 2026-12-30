@@ -1,5 +1,7 @@
 import type { ColumnFilter } from "../../types";
 import type { EgoWhere } from "../filter";
+import { amountOf, cellSql, keyOf, parseType } from "./cellSql";
+import { ident, literal } from "./quote";
 import type { ColumnPredicate, EdgeSelection, Endpoints } from "./types";
 
 /**
@@ -28,11 +30,6 @@ export interface Query {
   params: SqlParam[];
 }
 
-/** An identifier, quoted so that any name a file can hold survives. */
-export function ident(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`;
-}
-
 /**
  * An endpoint column read as text. Ids are compared as strings everywhere in
  * the app, and a file is free to store them as integers; casting once here is
@@ -52,15 +49,10 @@ export function readerFor(fileName: string): string {
   return "read_csv_auto";
 }
 
-/**
- * A string literal, quoted by doubling.
- *
- * Used in exactly one place, and only because the engine will not take it any
- * other way: DDL cannot be prepared, so `CREATE VIEW ... read_csv_auto(?)` is
- * refused outright. Everything that can bind, binds.
- */
-export function literal(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+/** A column of the file as the engine describes it. */
+export interface FileColumn {
+  name: string;
+  type: string;
 }
 
 /**
@@ -68,16 +60,33 @@ export function literal(value: string): string {
  * statement then names the view, so nothing else has to know whether the
  * source was parquet, CSV or a URL.
  *
+ * Created twice: once to find out what columns the file has, then again with
+ * those, so that the view holds the app's cells rather than the file's values.
+ *
  * The file name is inlined rather than bound, which is what a statement that
  * cannot be prepared leaves as the only option. It is the name the app itself
  * registered the handle under, and it is escaped either way.
  */
-export function createView(view: string, fileName: string): Query {
+export function createView(view: string, fileName: string, columns?: FileColumn[]): Query {
+  const cells = columns?.map(
+    ({ name, type }) => `${cellSql(ident(name), parseType(type))} AS ${ident(name)}`,
+  );
   return {
     sql:
       `CREATE OR REPLACE VIEW ${ident(view)} AS ` +
-      `SELECT * FROM ${readerFor(fileName)}(${literal(fileName)})`,
+      `SELECT ${cells?.join(", ") ?? "*"} FROM ${readerFor(fileName)}(${literal(fileName)})`,
     params: [],
+  };
+}
+
+/**
+ * The columns a parquet file declares as holding nothing at all, which the
+ * engine describes as integers.
+ */
+export function nullColumns(fileName: string, limit: number): Query {
+  return {
+    sql: "SELECT name FROM parquet_schema(?) WHERE logical_type = 'NullType()' LIMIT ?",
+    params: [fileName, limit],
   };
 }
 
@@ -90,18 +99,19 @@ export function countRows(view: string): Query {
 }
 
 export function distinctValues(view: string, column: string, limit: number): Query {
+  // Grouped as stored before it is grouped by key: there are few different
+  // values, and only those have to be worked out rather than every row.
   return {
     sql:
-      `SELECT ${ident(column)} AS value, count(*) AS n FROM ${ident(view)} ` +
-      `GROUP BY 1 ORDER BY n DESC, 1 LIMIT ?`,
+      `SELECT coalesce(${keyOf("value")}, '') AS value, CAST(sum(n) AS BIGINT) AS n FROM (` +
+      `SELECT ${ident(column)} AS value, count(*) AS n FROM ${ident(view)} GROUP BY 1` +
+      `) GROUP BY 1 ORDER BY n DESC, 1 LIMIT ?`,
     params: [limit],
   };
 }
 
 export function columnRange(view: string, column: string): Query {
-  // TRY_CAST rather than CAST: a text column asked for its range answers with
-  // nulls instead of failing the query, which is what the native source does.
-  const value = `TRY_CAST(${ident(column)} AS DOUBLE)`;
+  const value = amountOf(ident(column));
   return {
     sql: `SELECT min(${value}) AS lo, max(${value}) AS hi FROM ${ident(view)}`,
     params: [],
@@ -113,7 +123,7 @@ export function countNumeric(view: string, column: string): Query {
   return {
     sql:
       `SELECT count(*) AS n FROM ${ident(view)} ` +
-      `WHERE TRY_CAST(${ident(column)} AS DOUBLE) IS NOT NULL`,
+      `WHERE (${amountOf(ident(column))}) IS NOT NULL`,
     params: [],
   };
 }
@@ -126,12 +136,12 @@ export function binCounts(
   max: number,
   count: number,
 ): Query {
-  const value = `TRY_CAST(${ident(column)} AS DOUBLE)`;
+  const value = amountOf(ident(column));
   // The top of the range would land one past the last bucket, so it is pinned.
   return {
     sql:
-      `SELECT least(CAST(floor((${value} - ?) / ?) AS INTEGER), ?) AS bin, count(*) AS n ` +
-      `FROM ${ident(view)} WHERE ${value} IS NOT NULL GROUP BY 1 ORDER BY 1`,
+      `SELECT least(CAST(floor(((${value}) - ?) / ?) AS INTEGER), ?) AS bin, count(*) AS n ` +
+      `FROM ${ident(view)} WHERE (${value}) IS NOT NULL GROUP BY 1 ORDER BY 1`,
     params: [min, (max - min) / count, count - 1],
   };
 }
@@ -204,34 +214,35 @@ export function knownIds(ends: Endpoints, ids: string[]): Query {
 /** One column condition as a SQL fragment, in the two forms the app has. */
 export function conditionSql(column: string, op: ColumnFilter): Query | null {
   const col = ident(column);
+  const key = `coalesce(${keyOf(col)}, '')`;
   if (op.kind === "range") {
     const parts: string[] = [];
     const params: SqlParam[] = [];
-    const value = `TRY_CAST(${col} AS DOUBLE)`;
+    const value = amountOf(col);
     if (op.min !== null) {
-      parts.push(`${value} >= ?`);
+      parts.push(`(${value}) >= ?`);
       params.push(op.min);
     }
     if (op.max !== null) {
-      parts.push(`${value} <= ?`);
+      parts.push(`(${value}) <= ?`);
       params.push(op.max);
     }
     // An unbounded range still drops rows whose cell is not a number, which is
     // what the compiled condition does in memory.
-    parts.push(`${value} IS NOT NULL`);
+    parts.push(`(${value}) IS NOT NULL`);
     return { sql: parts.join(" AND "), params };
   }
   if ("excluded" in op) {
     if (op.excluded.length === 0) return null;
     const holes = op.excluded.map(() => "?").join(", ");
     return {
-      sql: `COALESCE(CAST(${col} AS VARCHAR), '') NOT IN (${holes})`,
+      sql: `${key} NOT IN (${holes})`,
       params: [...op.excluded],
     };
   }
   if (op.selected.length === 0) return { sql: "false", params: [] };
   const holes = op.selected.map(() => "?").join(", ");
-  return { sql: `COALESCE(CAST(${col} AS VARCHAR), '') IN (${holes})`, params: [...op.selected] };
+  return { sql: `${key} IN (${holes})`, params: [...op.selected] };
 }
 
 /** The walk constraint as a fragment, or null when everything is walkable. */

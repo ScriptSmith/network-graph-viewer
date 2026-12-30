@@ -173,6 +173,22 @@ test("the drawing's attributes say what is on screen, whatever the columns are c
   expect(text).toMatch(/n1 -> n2 \[.*[[ ]weight="3"/);
 });
 
+test("edges between the same two nodes aren't drawn as one for sharing a key", () => {
+  // To Graphviz, two edges with the same ends and the same `key` are one edge.
+  const links = `
+    a -> b [key=cites, n=1];
+    a -> b [key=cites, n=2];
+    a -> b [key=funds, n=3];`;
+  const { doc } = parseDot(`digraph {${links}}`, "x");
+  expect(names(doc.edges)).toEqual(["Source", "Target", "key", "n"]);
+  for (const style of [{}, { edgeWidth: "column:n" }]) {
+    const text = write(doc, style);
+    expect(text).not.toMatch(/[[ ]key=/);
+    expect(text.match(/column_key=/g)).toHaveLength(3);
+    expect(parseDot(text, "x").doc).toEqual(doc);
+  }
+});
+
 test("positions are written in the unit they are read in", () => {
   // Graphviz takes a pinned position in inches unless it is told otherwise.
   expect(write(CLASHES)).toContain('inputscale="72"');

@@ -737,7 +737,9 @@ export function writeDot({
   const widthColumn = styleColumn(style.edgeWidth);
   const weighted = widthColumn !== null && widthColumn !== "weight";
   const drawnOnNodes = new Set(DRAWN_NODE_ATTRS);
-  const drawnOnEdges = new Set(weighted ? ["weight"] : []);
+  // Two edges that share their ends and a `key` are one edge to Graphviz.
+  const keyed = edgeAttrs.some((c) => c.name === "key");
+  const drawnOnEdges = new Set([...(weighted ? ["weight"] : []), ...(keyed ? ["key"] : [])]);
 
   const dataAttrs = (
     row: Row,
@@ -768,9 +770,9 @@ export function writeDot({
   if (placed) {
     lines.push(`  graph [layout="neato", overlap="true", inputscale="${POINTS_PER_INCH}"];`);
   }
-  const drawn = `${DRAWN_ATTR}="${DRAWN_NODE_ATTRS.join(" ")}"`;
-  lines.push(`  node [shape="circle", style="filled", fixedsize="true", ${drawn}];`);
-  if (weighted) lines.push(`  edge [${DRAWN_ATTR}="weight"];`);
+  const listed = (drawn: ReadonlySet<string>) => `${DRAWN_ATTR}="${[...drawn].join(" ")}"`;
+  lines.push(`  node [shape="circle", style="filled", fixedsize="true", ${listed(drawnOnNodes)}];`);
+  if (drawnOnEdges.size > 0) lines.push(`  edge [${listed(drawnOnEdges)}];`);
 
   for (const row of doc.nodes.rows) {
     const id = cellToId(row[doc.nodeIdColumn]);

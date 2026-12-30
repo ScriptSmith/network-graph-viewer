@@ -64,7 +64,10 @@ export function SourceCard({
   const table = schema.tables.find((t) => t.name === selection.table) ?? schema.tables[0];
   const [nodes, setNodes] = useState<{ value: number; approximate: boolean } | null>(null);
   const [nodesBusy, setNodesBusy] = useState(false);
-  const [counts, setCounts] = useState<NeighborhoodCounts | null>(null);
+  const [counted, setCounted] = useState<{
+    of: EdgeSelection;
+    counts: NeighborhoodCounts;
+  } | null>(null);
   const [counting, setCounting] = useState(false);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<string[]>([]);
@@ -79,8 +82,10 @@ export function SourceCard({
   const ends = { table: selection.table, source: selection.source, target: selection.target };
   const endsKey = compoundKey(ends.table, ends.source, ends.target);
 
-  // A count can take minutes over a large file, which is time to change the
-  // selection in, and then its answer is no longer to the question on screen.
+  // An answer can take minutes over a large file, which is time to change the
+  // selection in, and so can an undo, or an expansion from the graph. A count
+  // is only shown beside the selection it is of.
+  const counts = counted?.of === selection ? counted.counts : null;
   const latest = useRef({ selection, endsKey });
   latest.current = { selection, endsKey };
 
@@ -115,11 +120,9 @@ export function SourceCard({
     setAuxError(null);
     void source
       .neighborhood(selection)
-      .then((counted) => {
-        if (latest.current.selection === selection) setCounts(counted);
-      })
+      .then((answer) => setCounted({ of: selection, counts: answer }))
       .catch(() => {
-        setCounts(null);
+        setCounted(null);
         setAuxError("Counting failed; the selection was not checked against the file.");
       })
       .finally(() => setCounting(false));
@@ -207,8 +210,7 @@ export function SourceCard({
   };
 
   const update = (patch: Partial<EdgeSelection>) => {
-    setCounts(null);
-    onSelectionChange({ ...selection, ...patch });
+    onSelectionChange({ ...latest.current.selection, ...patch });
   };
 
   const addSeed = (id: string) => {
@@ -233,8 +235,13 @@ export function SourceCard({
     void source
       .lookupIds(ends, distinct)
       .then((found) => {
-        const fresh = found.filter((id) => !selection.seeds.includes(id));
-        if (fresh.length > 0) update({ seeds: [...selection.seeds, ...fresh] });
+        if (latest.current.endsKey !== endsKey) {
+          setPasteNote(null);
+          return;
+        }
+        const { seeds } = latest.current.selection;
+        const fresh = found.filter((id) => !seeds.includes(id));
+        if (fresh.length > 0) update({ seeds: [...seeds, ...fresh] });
         const missing = distinct.length - found.length;
         setPasteNote(
           missing === 0

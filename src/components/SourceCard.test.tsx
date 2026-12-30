@@ -21,6 +21,7 @@ function heldSource(): { source: DataSource; letGo: () => Promise<void> } {
     source: {
       ...native,
       neighborhood: (asked) => held(native.neighborhood(asked)),
+      lookupIds: (...asked) => held(native.lookupIds(...asked)),
       nodeCount: (ends) => held(native.nodeCount(ends)),
     },
     letGo: () => act(async () => waiting.shift()?.()),
@@ -29,8 +30,10 @@ function heldSource(): { source: DataSource; letGo: () => Promise<void> } {
 
 async function mounted(source: DataSource) {
   const { tables } = await source.schema();
+  let chosen = selection({ seeds: ["a"], depth: 1 });
+  let setChosen: (next: EdgeSelection) => void = () => {};
   function Card() {
-    const [chosen, setChosen] = useState<EdgeSelection>(selection({ seeds: ["a"], depth: 1 }));
+    [chosen, setChosen] = useState(chosen);
     return (
       <SourceCard
         mode="open"
@@ -59,7 +62,22 @@ async function mounted(source: DataSource) {
       select.value = value;
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-  return { el, press, choose, unmount: () => act(() => root.unmount()) };
+  const paste = (text: string) =>
+    act(async () => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.assign(event, { clipboardData: { getData: () => text } });
+      el.querySelector("input[type=text]")!.dispatchEvent(event);
+    });
+  return {
+    el,
+    press,
+    choose,
+    paste,
+    chosen: () => chosen,
+    /** The selection changed by something other than the card, as an undo does. */
+    change: (next: EdgeSelection) => act(async () => setChosen(next)),
+    unmount: () => act(() => root.unmount()),
+  };
 }
 
 test("a count is dropped when the selection it was of has changed", async () => {
@@ -79,6 +97,36 @@ test("a count is dropped when the selection it was of has changed", async () => 
   await choose(0, "line");
   await letGo();
   expect(el.textContent).not.toContain("7 nodes");
+  unmount();
+});
+
+test("a count goes when something else changes the selection, as an undo does", async () => {
+  const { source, letGo } = heldSource();
+  const { el, press, chosen, change, unmount } = await mounted(source);
+  const counted = chosen();
+  await press("Count what this brings in");
+  await letGo();
+  expect(el.textContent).toContain("3 nodes · 3 edges");
+  await change({ ...counted, depth: 0 });
+  expect(el.textContent).not.toContain("3 edges");
+  unmount();
+});
+
+test("pasted ids join the selection as it is once they are found", async () => {
+  const { source, letGo } = heldSource();
+  const { el, paste, choose, chosen, unmount } = await mounted(source);
+  await paste("b\nc\nnobody");
+  await choose(2, "out");
+  await letGo();
+  expect(chosen()).toMatchObject({ seeds: ["a", "b", "c"], direction: "out" });
+  expect(el.textContent).toContain("Added 2; 1 of 3 not in this file.");
+
+  // Found among the ends of before, which says nothing about these.
+  await paste("d\ne");
+  await choose(0, "line");
+  await letGo();
+  expect(chosen().seeds).toEqual(["a", "b", "c"]);
+  expect(el.textContent).not.toContain("Checking");
   unmount();
 });
 

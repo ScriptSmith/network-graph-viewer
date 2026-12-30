@@ -1,7 +1,7 @@
 import type { CellValue, ColumnType, GraphDoc, Row, Table } from "../types";
 import { cellToId, compoundKey, splitKey } from "./cells";
 import { reconcileNodes } from "./doc";
-import { renameNode, type EditTarget } from "./edit";
+import { coalesceById, type EditTarget } from "./edit";
 import { addColumn, coerceCell, deleteColumn, renameColumn, retypeColumn } from "./bulk";
 
 /**
@@ -312,23 +312,38 @@ export function diffDocs(before: GraphDoc, after: GraphDoc): EditsOverlay {
 
 /* ---- Accumulation ---- */
 
-/** Rewrite one overlay key's node id through a rename. */
-function renameInKey(key: string, from: string, to: string): string {
-  const parts = splitKey(key);
-  if (parts[0] === "nodes") {
-    if (parts[1] === from) parts[1] = to;
-  } else {
-    if (parts[1] === from) parts[1] = to;
-    if (parts[2] === from) parts[2] = to;
+/**
+ * Where each id ends up once every rename has been made, so that one pass over
+ * a table does for all of them. Read from the last rename to the first: by the
+ * time one is reached, the map already says where its new name went on to.
+ */
+function composeRenames(renames: EditsOverlay["idRenames"]): Map<string, string> {
+  const final = new Map<string, string>();
+  for (let i = renames.length - 1; i >= 0; i--) {
+    const { from, to } = renames[i];
+    final.set(from, final.get(to) ?? to);
   }
-  return compoundKey(...parts);
+  return final;
 }
 
-const renameKeys = (keys: ReadonlySet<string>, from: string, to: string): Set<string> => {
+/** Rewrite the node ids in every overlay key through the renames. */
+function renameKeys(keys: ReadonlySet<string>, final: ReadonlyMap<string, string>): Set<string> {
   const out = new Set<string>();
-  for (const key of keys) out.add(renameInKey(key, from, to));
+  for (const key of keys) {
+    const parts = splitKey(key);
+    const ids = parts[0] === "nodes" ? 1 : 2;
+    for (let i = 1; i <= ids; i++) parts[i] = final.get(parts[i]) ?? parts[i];
+    out.add(compoundKey(...parts));
+  }
   return out;
-};
+}
+
+/** A cell key's two halves. A column name cannot contain the separator. */
+function splitCellKey(key: string): { row: string; column: string } {
+  const parts = splitKey(key);
+  const column = parts.pop() as string;
+  return { row: compoundKey(...parts), column };
+}
 
 /**
  * Fold one edit's delta into the running overlay. Renames rewrite the keys
@@ -342,19 +357,21 @@ export function extendOverlay(current: EditsOverlay, delta: EditsOverlay): Edits
   let tombstones = new Set(current.tombstones);
   let addedRows = new Set(current.addedRows);
 
-  for (const { from, to } of delta.idRenames) {
-    dirtyCells = renameKeys(dirtyCells, from, to);
-    tombstones = renameKeys(tombstones, from, to);
-    addedRows = renameKeys(addedRows, from, to);
+  if (delta.idRenames.length > 0) {
+    const final = composeRenames(delta.idRenames);
+    dirtyCells = renameKeys(dirtyCells, final);
+    tombstones = renameKeys(tombstones, final);
+    addedRows = renameKeys(addedRows, final);
   }
 
   for (const key of delta.dirtyCells) dirtyCells.add(key);
   for (const key of delta.addedRows) addedRows.add(key);
-  for (const key of delta.tombstones) {
-    const prefix = compoundKey(key, "");
+  if (delta.tombstones.size > 0) {
     for (const dirty of dirtyCells) {
-      if (dirty.startsWith(prefix)) dirtyCells.delete(dirty);
+      if (delta.tombstones.has(splitCellKey(dirty).row)) dirtyCells.delete(dirty);
     }
+  }
+  for (const key of delta.tombstones) {
     if (addedRows.has(key)) {
       addedRows.delete(key);
       continue;
@@ -386,19 +403,43 @@ export interface MergeReport {
   keptExtras: number;
 }
 
-/** The dirty columns of one row, from the flat cell keys. */
-function dirtyColumnsOf(overlay: EditsOverlay, rowKey: string): string[] {
-  const prefix = compoundKey(rowKey, "");
-  const out: string[] = [];
+/** The edited columns of every row that has any, by row key. */
+function dirtyColumns(overlay: EditsOverlay): Map<string, string[]> {
+  const byRow = new Map<string, string[]>();
   for (const key of overlay.dirtyCells) {
-    if (key.startsWith(prefix)) {
-      const rest = key.slice(prefix.length);
-      // The column is the last part, and a column name cannot contain the
-      // separator, so anything with more parts belongs to a longer row key.
-      if (splitKey(rest).length === 1) out.push(rest);
-    }
+    const { row, column } = splitCellKey(key);
+    const columns = byRow.get(row);
+    if (columns === undefined) byRow.set(row, [column]);
+    else columns.push(column);
   }
-  return out;
+  return byRow;
+}
+
+/** Make every rename at once, merging the nodes that end up sharing an id. */
+function renameNodes(doc: GraphDoc, renames: EditsOverlay["idRenames"]): GraphDoc {
+  if (renames.length === 0) return doc;
+  const final = composeRenames(renames);
+  const rename = (rows: readonly Row[], columns: string[]) =>
+    rows.map((row) => {
+      let next = row;
+      for (const column of columns) {
+        const to = final.get(cellToId(row[column]) ?? "");
+        if (to === undefined) continue;
+        if (next === row) next = { ...row };
+        next[column] = to;
+      }
+      return next;
+    });
+  const { source, target } = doc.mapping;
+  return {
+    ...doc,
+    nodes: {
+      ...doc.nodes,
+      rows: coalesceById(rename(doc.nodes.rows, [doc.nodeIdColumn]), doc.nodeIdColumn),
+    },
+    edges: { ...doc.edges, rows: rename(doc.edges.rows, [source, target]) },
+    nodesDeclared: true,
+  };
 }
 
 /** A row cut down to the given columns, so stray cells do not ride along. */
@@ -423,8 +464,7 @@ export function mergeWithOverlay(
 
   // Renames replay first, so a row the user renamed or merged arrives under
   // the name it has here rather than resurrecting the old id.
-  let staged = incoming;
-  for (const { from, to } of overlay.idRenames) staged = renameNode(staged, from, to);
+  let staged = renameNodes(incoming, overlay.idRenames);
 
   // Then the column journal, through the same transforms the edits used.
   for (const op of overlay.columnOps) {
@@ -444,6 +484,7 @@ export function mergeWithOverlay(
     }
   }
 
+  const dirty = dirtyColumns(overlay);
   const nodeColumns = staged.nodes.columns.map((c) => c.name);
   const edgeColumns = staged.edges.columns.map((c) => c.name);
 
@@ -476,7 +517,7 @@ export function mergeWithOverlay(
     }
     report.updated++;
     const merged = { ...row };
-    for (const column of dirtyColumnsOf(overlay, nodeRowKey(id))) {
+    for (const column of dirty.get(nodeRowKey(id)) ?? []) {
       if (nodeColumns.includes(column)) {
         merged[column] = held[column] ?? null;
         report.editsKept++;
@@ -487,7 +528,7 @@ export function mergeWithOverlay(
   for (const [id, row] of currentNodeById) {
     if (seenNodeIds.has(id)) continue;
     const key = nodeRowKey(id);
-    const edited = overlay.addedRows.has(key) || dirtyColumnsOf(overlay, key).length > 0;
+    const edited = overlay.addedRows.has(key) || dirty.has(key);
     if (!edited) continue;
     report.keptExtras++;
     nodeRows.push(restrict(row, nodeColumns));
@@ -534,7 +575,7 @@ export function mergeWithOverlay(
     }
     report.updated++;
     const merged = { ...row };
-    for (const column of dirtyColumnsOf(overlay, key)) {
+    for (const column of dirty.get(key) ?? []) {
       if (edgeColumns.includes(column)) {
         merged[column] = held[column] ?? null;
         report.editsKept++;
@@ -544,7 +585,7 @@ export function mergeWithOverlay(
   });
   for (const [key, row] of currentEdgeByKey) {
     if (seenEdgeKeys.has(key)) continue;
-    const edited = overlay.addedRows.has(key) || dirtyColumnsOf(overlay, key).length > 0;
+    const edited = overlay.addedRows.has(key) || dirty.has(key);
     if (!edited) continue;
     report.keptExtras++;
     edgeRows.push(restrict(row, edgeColumns));

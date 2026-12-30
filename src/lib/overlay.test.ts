@@ -7,6 +7,7 @@ import {
   fillColumn,
   mergeNodes,
   renameColumn,
+  replaceInColumn,
   retypeColumn,
 } from "./bulk";
 import { addRow, deleteRows, renameNode, setCell } from "./edit";
@@ -357,6 +358,46 @@ test("edge edits ride occurrence keys, best effort when the counts drift", () =>
   expect(doc.edges.rows).toHaveLength(2);
   expect(doc.edges.rows[0].Weight).toBe(7);
   expect(doc.edges.rows[1].Weight).toBe(99);
+});
+
+/**
+ * At this size a pass over every edit for each row runs for the best part of a
+ * minute, so the test's own time limit is what notices one coming back.
+ */
+test("many edits, renames and deletions replay on a large table", () => {
+  const size = 30_000;
+  const file = (bump: number) =>
+    docOf(
+      Array.from({ length: size }, (_, i): [string, string, Row] => [
+        `a${i}`,
+        `b${i % 1000}`,
+        { Weight: i + bump },
+      ]),
+    );
+  const loaded = file(0);
+  const steps = [
+    (doc: GraphDoc) => fillColumn(doc, "edges", "Weight", -1, false, null),
+    (doc: GraphDoc) => retypeColumn(doc, "edges", "Weight", "text"),
+    (doc: GraphDoc) => replaceInColumn(doc, "nodes", "Id", null, (id) => `n-${id}`),
+    (doc: GraphDoc) =>
+      deleteRows(
+        doc,
+        "edges",
+        doc.edges.rows.flatMap((_, i) => (i % 2 === 0 ? [i] : [])),
+      ),
+  ];
+  let doc = loaded;
+  let overlay = EMPTY_OVERLAY;
+  for (const step of steps) {
+    const next = step(doc);
+    overlay = record(overlay, doc, next);
+    doc = next;
+  }
+
+  const merged = mergeWithOverlay(doc, overlay, file(1));
+  expect(merged.report.deletionsHeld).toBe(size / 2);
+  expect(merged.report.editsKept).toBe(size / 2);
+  expect(merged.doc.edges.rows[0]).toMatchObject({ Source: "n-a1", Target: "n-b1", Weight: "-1" });
 });
 
 test("the overlay survives its trip through JSON, and junk does not", () => {

@@ -10,7 +10,7 @@ import type {
 import { DEFAULT_STYLE, isColumnRole, isStyleCurve, type ColumnFilter } from "../../types";
 import { isColumnFilter, isEgoWhere, isFilterStep, type FilterStep } from "../filter";
 import { isLayoutId, type LayoutId, type LayoutParams } from "../layouts";
-import { DEFAULT_METRIC_OPTIONS, METRIC_IDS, type ComputedRecipe } from "../metrics";
+import { DEFAULT_METRIC_OPTIONS, isWeightMerge, METRIC_IDS, type ComputedRecipe } from "../metrics";
 import { overlayFromJson, overlayIsEmpty, overlayToJson, type EditsOverlay } from "../overlay";
 import { WORKING_SET_LIMIT } from "../source/limits";
 import type { ColumnPredicate, EdgeSelection, SourceRef } from "../source/types";
@@ -275,6 +275,8 @@ function validComputed(value: unknown): ComputedRecipe[] | undefined {
       metrics,
       options: {
         weightColumn: typeof raw.weightColumn === "string" ? raw.weightColumn : null,
+        // Left off when a run names none: that is what says it averaged.
+        ...(isWeightMerge(raw.weightMerge) ? { weightMerge: raw.weightMerge } : {}),
         resolution:
           typeof raw.resolution === "number" && isFinite(raw.resolution)
             ? raw.resolution

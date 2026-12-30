@@ -11,20 +11,49 @@ export interface MetricGraph {
   ids: string[];
   source: Int32Array;
   target: Int32Array;
+  /**
+   * NaN on an edge with no usable weight. The measures that go by weight work
+   * on `weighted(graph)`, which has none of those.
+   */
   weight: Float64Array;
+}
+
+/** What the rows behind one edge come to when there are several. */
+export type WeightMerge = "sum" | "mean" | "max";
+
+export const WEIGHT_MERGES: { id: WeightMerge; name: string }[] = [
+  { id: "sum", name: "Add up" },
+  { id: "mean", name: "Average" },
+  { id: "max", name: "Take the largest" },
+];
+
+export const isWeightMerge = (value: unknown): value is WeightMerge =>
+  WEIGHT_MERGES.some((m) => m.id === value);
+
+export interface EdgeWeights {
+  /** Numeric edge column used as the weight, or null for unweighted. */
+  weightColumn: string | null;
+  /**
+   * Absent means the mean, which is what everything saved before there was a
+   * choice was made with. Anything new writes its choice down.
+   */
+  weightMerge?: WeightMerge;
 }
 
 const endpoint = (e: string | GraphNode): string => (typeof e === "string" ? e : e.id);
 
 /**
- * Project a built graph into the metric form. Weights come from the mean of a
- * numeric column over the rows behind each link, defaulting to 1.
+ * Project a built graph into the metric form. Without a weight column every
+ * edge weighs 1. With one, an edge whose number is missing or negative has no
+ * weight, since neither says how strong it is. Zero is a weight like any other:
+ * it says the edge carries nothing.
  */
-export function toMetricGraph(graph: BaseGraph, weightColumn: string | null = null): MetricGraph {
+export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = null): MetricGraph {
   // The ids and their lookup come from the graph's own index rather than being
   // derived again here; this is the same interning the ego walk and the
   // component count use, and only the weights depend on the column asked for.
   const { ids, index } = nodeIndex(graph);
+  const column = weights?.weightColumn ?? null;
 
   const source = new Int32Array(graph.links.length);
   const target = new Int32Array(graph.links.length);
@@ -37,7 +66,9 @@ export function toMetricGraph(graph: BaseGraph, weightColumn: string | null = nu
     if (s === undefined || t === undefined) continue;
     source[kept] = s;
     target[kept] = t;
-    weight[kept] = linkWeight(link.rows, weightColumn);
+    const merged =
+      column === null ? 1 : mergedWeight(link.rows, column, weights?.weightMerge ?? "mean");
+    weight[kept] = merged !== null && isFinite(merged) && merged >= 0 ? merged : NaN;
     kept++;
   }
 
@@ -49,19 +80,43 @@ export function toMetricGraph(graph: BaseGraph, weightColumn: string | null = nu
   };
 }
 
-function linkWeight(rows: Row[], column: string | null): number {
-  if (column === null) return 1;
+/** The one number a column gives for several rows, or null if none holds one. */
+export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): number | null {
   let sum = 0;
+  let max = -Infinity;
   let seen = 0;
   for (const row of rows) {
     const v = asNumber(row[column]);
-    if (v !== null) {
-      sum += v;
-      seen++;
-    }
+    if (v === null) continue;
+    sum += v;
+    if (v > max) max = v;
+    seen++;
   }
-  // A link whose rows carry no usable number still exists, so it weighs 1.
-  return seen === 0 ? 1 : Math.max(0, sum / seen);
+  if (seen === 0) return null;
+  if (merge === "sum") return sum;
+  return merge === "max" ? max : sum / seen;
+}
+
+/**
+ * The graph as the weighted measures see it: every node, and the edges that
+ * have a weight. The same object back when they all do.
+ */
+export function weighted(graph: MetricGraph): MetricGraph {
+  const cached = weightedGraphs.get(graph);
+  if (cached !== undefined) return cached;
+  const kept: number[] = [];
+  for (let e = 0; e < graph.weight.length; e++) if (!isNaN(graph.weight[e])) kept.push(e);
+  const built =
+    kept.length === graph.weight.length
+      ? graph
+      : {
+          ids: graph.ids,
+          source: Int32Array.from(kept, (e) => graph.source[e]),
+          target: Int32Array.from(kept, (e) => graph.target[e]),
+          weight: Float64Array.from(kept, (e) => graph.weight[e]),
+        };
+  weightedGraphs.set(graph, built);
+  return built;
 }
 
 /**
@@ -92,6 +147,7 @@ export interface Undirected {
  */
 const undirectedViews = new WeakMap<MetricGraph, Undirected>();
 const directedViews = new WeakMap<MetricGraph, Directed>();
+const weightedGraphs = new WeakMap<MetricGraph, MetricGraph>();
 const idIndexes = new WeakMap<MetricGraph, Map<string, number>>();
 
 /** Where an id sits in `graph.ids`, or -1. Was a linear scan at every call. */

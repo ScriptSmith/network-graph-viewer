@@ -1,4 +1,4 @@
-import { undirected, type MetricGraph } from "./model";
+import { undirected, weighted, type MetricGraph } from "./model";
 
 /**
  * Per-edge measures. Each returns one value per entry in the metric graph's
@@ -10,7 +10,10 @@ export interface EdgeMetrics {
   embeddedness: Float64Array;
   /** Common neighbours forming a fully reciprocated triad. */
   simmelian: Float64Array;
-  /** Disparity-filter significance; lower means harder to explain by chance. */
+  /**
+   * Disparity-filter significance; lower means harder to explain by chance.
+   * NaN on an edge with no weight, which gives the test nothing to go on.
+   */
   disparity: Float64Array;
 }
 
@@ -90,7 +93,7 @@ export function simmelian(graph: MetricGraph): Float64Array {
  * like that the edge is all either of them has, and it is kept.
  */
 export function disparity(graph: MetricGraph): Float64Array {
-  const u = undirected(graph);
+  const u = undirected(weighted(graph));
   const out = new Float64Array(graph.source.length);
 
   // Neighbour weights by id, so each edge is a lookup rather than a scan.
@@ -110,7 +113,8 @@ export function disparity(graph: MetricGraph): Float64Array {
   for (let e = 0; e < graph.source.length; e++) {
     const s = graph.source[e];
     const t = graph.target[e];
-    out[e] = s === t ? 1 : Math.min(alphaFrom(s, t), alphaFrom(t, s));
+    if (isNaN(graph.weight[e])) out[e] = NaN;
+    else out[e] = s === t ? 1 : Math.min(alphaFrom(s, t), alphaFrom(t, s));
   }
   return out;
 }

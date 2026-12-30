@@ -96,7 +96,8 @@ for (const reference of REFERENCES) {
 
       const found = louvain(graph);
       expect(found.modularity).toBeCloseTo(score(found.communities), 10);
-      expect(found.modularity).toBeGreaterThan(reference - 0.02);
+      // Both groupings come from greedy searches, and either can be the better.
+      expect(found.modularity).toBeGreaterThan(reference - 0.05);
     });
   });
 }

@@ -10,6 +10,7 @@ import type { MetricRun } from "../lib/metrics/runner";
 import { edgeStyleColumns } from "../lib/doc";
 import type { EditTarget } from "../lib/edit";
 import { formatMetric } from "../lib/format";
+import { WeightMergeSelect } from "./WeightMergeSelect";
 
 interface ComputePanelProps {
   doc: GraphDoc;
@@ -23,6 +24,11 @@ interface ComputePanelProps {
 
 /** Above this many nodes the all-pairs measures are worth warning about. */
 const HEAVY_NODE_WARNING = 2000;
+
+/** Named beside the weight, since nothing else shows which measures use it. */
+const WEIGHTED_COLUMNS = new Intl.ListFormat("en-GB").format(
+  METRICS.flatMap((m) => m.weighted ?? []),
+);
 
 interface LastRun {
   nodeColumns: string[];
@@ -41,7 +47,7 @@ export function ComputePanel({
   onShowColumns,
 }: ComputePanelProps) {
   const [selected, setSelected] = useState<string[]>(["degree", "pagerank", "louvain"]);
-  const [options, setOptions] = useState<MetricOptions>(DEFAULT_METRIC_OPTIONS);
+  const [chosen, setOptions] = useState<MetricOptions>(DEFAULT_METRIC_OPTIONS);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastRun, setLastRun] = useState<LastRun | null>(null);
@@ -50,6 +56,11 @@ export function ComputePanel({
     () => edgeStyleColumns(doc).filter((c) => c.type === "number"),
     [doc],
   );
+
+  // The choice outlives the document it was made on, and its column may not.
+  const options = weightColumns.some((c) => c.name === chosen.weightColumn)
+    ? chosen
+    : { ...chosen, weightColumn: null };
 
   const computedColumns = useMemo(
     () => [...doc.nodes.columns, ...doc.edges.columns].filter((c) => c.computed),
@@ -123,6 +134,17 @@ export function ComputePanel({
             ))}
           </select>
         </label>
+      )}
+      {options.weightColumn !== null && (
+        <>
+          <WeightMergeSelect
+            value={options.weightMerge}
+            onChange={(weightMerge) => setOptions((o) => ({ ...o, weightMerge }))}
+          />
+          <p className="note">
+            Used by {WEIGHTED_COLUMNS}. The other measures ignore it and count every edge once.
+          </p>
+        </>
       )}
 
       {selected.includes("louvain") && (
@@ -202,6 +224,14 @@ export function ComputePanel({
                 <span className="metric-value">{lastRun.summary.communityCount}</span>
               </div>
             </div>
+          )}
+          {lastRun.summary.edgesLeftOut !== undefined && (
+            <p className="warn">
+              {lastRun.summary.edgesLeftOut === 1
+                ? "1 edge has a missing or negative weight and was"
+                : `${lastRun.summary.edgesLeftOut} edges have a missing or negative weight and were`}{" "}
+              left out of the measures that use it.
+            </p>
           )}
           {/* Saying "18 columns" is useless without saying where they went. */}
           {(

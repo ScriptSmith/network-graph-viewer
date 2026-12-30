@@ -11,7 +11,7 @@ import type {
   TypeStyles,
 } from "../types";
 import { styleColumn } from "../types";
-import type { MetricRunResult } from "./metrics";
+import type { EdgeWeights, MetricRunResult } from "./metrics";
 import { cellToId, edgeKey } from "./cells";
 import { guessMapping } from "./parse";
 import { parseColor } from "../theme";
@@ -238,6 +238,16 @@ export function edgeStyleColumns(doc: GraphDoc): Column[] {
   return doc.edges.columns.filter(
     (c) => c.name !== doc.mapping.source && c.name !== doc.mapping.target,
   );
+}
+
+/**
+ * The weights a saved run or step asks for, less a column the edges no longer
+ * have. Every edge would be without a weight then, which is a different thing
+ * from asking for none.
+ */
+export function presentWeights(doc: GraphDoc, weights: EdgeWeights): EdgeWeights {
+  if (weights.weightColumn === null || hasColumn(doc.edges, weights.weightColumn)) return weights;
+  return { ...weights, weightColumn: null };
 }
 
 /** What each style option falls back to when the column driving it goes away. */

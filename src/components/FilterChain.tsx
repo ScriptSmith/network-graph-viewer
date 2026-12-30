@@ -20,6 +20,7 @@ import { distinctsOf, timeBinsOf } from "../lib/stats";
 import { formatTime, timeColumns } from "../lib/timeline";
 import { ColumnCondition } from "./ColumnCondition";
 import { Histogram } from "./Histogram";
+import { WeightMergeSelect } from "./WeightMergeSelect";
 
 interface FilterChainProps {
   doc: GraphDoc;
@@ -946,6 +947,10 @@ function BackboneStep({
     () => edgeStyleColumns(doc).filter((c) => c.type === "number"),
     [doc],
   );
+  // A saved step can name a column this document does not have.
+  const weightColumn = weightColumns.some((c) => c.name === step.weightColumn)
+    ? step.weightColumn
+    : null;
   return (
     <div className="chain-body">
       <p className="note">
@@ -967,7 +972,7 @@ function BackboneStep({
       {weightColumns.length > 0 && (
         <select
           className="control"
-          value={step.weightColumn ?? ""}
+          value={weightColumn ?? ""}
           onChange={(e) => onChange({ weightColumn: e.target.value || null })}
           aria-label="Weight column"
         >
@@ -977,7 +982,16 @@ function BackboneStep({
           ))}
         </select>
       )}
-      {step.weightColumn === null && (
+      {weightColumn !== null && (
+        <>
+          <WeightMergeSelect
+            value={step.weightMerge}
+            onChange={(weightMerge) => onChange({ weightMerge })}
+          />
+          <p className="note">Edges with a missing or negative weight are dropped.</p>
+        </>
+      )}
+      {weightColumn === null && (
         <p className="warn">
           {weightColumns.length > 0
             ? "Choose a weight column."

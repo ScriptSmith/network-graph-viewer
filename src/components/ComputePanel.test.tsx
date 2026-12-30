@@ -1,0 +1,118 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * What the compute panel says around a run: which measures go by the weight,
+ * and how many edges had none.
+ */
+import { afterEach, expect, test } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { buildDoc } from "../lib/doc";
+import { buildBaseGraph } from "../lib/graph";
+import { runMetrics, toMetricGraph, type MetricOptions } from "../lib/metrics";
+import type { GraphDoc, Row } from "../types";
+import { ComputePanel } from "./ComputePanel";
+
+let el: HTMLElement;
+let root: Root;
+let asked: MetricOptions[];
+
+function docOf(rows: Row[], weightColumn: string): GraphDoc {
+  const table = {
+    name: "Edges",
+    columns: [
+      { name: "From", type: "text" as const },
+      { name: "To", type: "text" as const },
+      { name: weightColumn, type: "number" as const },
+    ],
+    rows,
+  };
+  return buildDoc("test", table, { mapping: { source: "From", target: "To", attrs: [] } });
+}
+
+function show(doc: GraphDoc): void {
+  const base = buildBaseGraph(doc);
+  act(() => {
+    root.render(
+      <ComputePanel
+        doc={doc}
+        nodeCount={base.nodes.length}
+        edgeCount={base.links.length}
+        onCompute={(metrics, options) => {
+          asked.push(options);
+          const result = runMetrics(toMetricGraph(base, options), metrics, options);
+          return Promise.resolve({ result, elapsedMs: 1, offMainThread: true });
+        }}
+        onClearComputed={() => {}}
+        onShowColumns={() => {}}
+      />,
+    );
+  });
+}
+
+function mount(doc: GraphDoc): void {
+  asked = [];
+  el = document.createElement("div");
+  document.body.appendChild(el);
+  root = createRoot(el);
+  show(doc);
+}
+
+/** The control whose label starts with the given text. */
+const field = (label: string) =>
+  [...el.querySelectorAll("label")]
+    .find((l) => l.textContent?.startsWith(label))
+    ?.querySelector("select") ?? null;
+
+function pick(label: string, value: string): void {
+  act(() => {
+    const select = field(label) as HTMLSelectElement;
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+const run = () =>
+  act(async () => {
+    [...el.querySelectorAll("button")].find((b) => b.textContent === "Run")?.click();
+  });
+
+afterEach(() => {
+  act(() => root.unmount());
+  el.remove();
+});
+
+const PAYMENTS: Row[] = [
+  { From: "a", To: "b", Amount: 5 },
+  { From: "a", To: "b", Amount: 5 },
+  { From: "b", To: "c", Amount: null },
+  { From: "c", To: "a", Amount: -1 },
+];
+
+test("choosing a weight says which measures use it and how repeated rows combine", async () => {
+  mount(docOf(PAYMENTS, "Amount"));
+  expect(field("Rows joining")).toBeNull();
+
+  pick("Edge weight", "Amount");
+  expect(field("Rows joining")?.value).toBe("sum");
+  expect(el.textContent).toContain(
+    "Used by PageRank, Hub, Authority, Modularity class and Disparity alpha. The other measures ignore it",
+  );
+
+  await run();
+  expect(asked[0]).toMatchObject({ weightColumn: "Amount", weightMerge: "sum" });
+  expect(el.textContent).toContain("2 edges have a missing or negative weight and were left out");
+
+  pick("Rows joining", "max");
+  await run();
+  expect(asked[1].weightMerge).toBe("max");
+});
+
+test("a weight chosen on one document is not asked of the next", async () => {
+  mount(docOf(PAYMENTS, "Amount"));
+  pick("Edge weight", "Amount");
+  show(docOf([{ From: "a", To: "b", Hours: 1 }], "Hours"));
+  await run();
+  expect(asked[0].weightColumn).toBeNull();
+  expect(el.textContent).not.toContain("left out");
+});

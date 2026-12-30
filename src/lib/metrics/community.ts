@@ -1,4 +1,4 @@
-import { undirected, type MetricGraph } from "./model";
+import { undirected, weighted, type MetricGraph } from "./model";
 
 /**
  * Louvain modularity maximization: repeatedly move nodes to whichever
@@ -174,7 +174,7 @@ function permutation(n: number, random: () => number): Int32Array {
 }
 
 function toLevel(graph: MetricGraph): Level {
-  const u = undirected(graph);
+  const u = undirected(weighted(graph));
   const k = new Float64Array(u.n);
   let m2 = 0;
   for (let v = 0; v < u.n; v++) {

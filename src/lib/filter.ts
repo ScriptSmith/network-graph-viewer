@@ -1,14 +1,14 @@
 import type { BaseGraph, ColumnFilter, GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey } from "./cells";
-import { edgeStyleColumns } from "./doc";
+import { edgeStyleColumns, presentWeights } from "./doc";
 import { buildBaseGraph, endpointId } from "./graph";
 import { incidenceOf, nodeIndex } from "./graphIndex";
 import { distinctsOf } from "./stats";
 import { asNumber, asTime } from "./parse";
 import { timeColumns } from "./timeline";
-import { toMetricGraph } from "./metrics";
+import { isWeightMerge, toMetricGraph } from "./metrics";
 import { disparity } from "./metrics/edges";
-import { undirected } from "./metrics/model";
+import { undirected, type EdgeWeights } from "./metrics/model";
 import { components, coreness } from "./metrics/structure";
 
 /**
@@ -56,7 +56,7 @@ export type FilterSpec =
       walkedOnly?: boolean;
     }
   | { kind: "mutual" }
-  | { kind: "backbone"; alpha: number; weightColumn: string | null }
+  | ({ kind: "backbone"; alpha: number } & EdgeWeights)
   /**
    * A window over a time column, bounds inclusive, read through `asTime` so
    * dates and plain numbers both work. An ordinary step: it sits in the
@@ -280,7 +280,8 @@ export function isFilterStep(value: unknown): value is FilterStep {
     case "backbone":
       return (
         typeof value.alpha === "number" &&
-        (value.weightColumn === null || typeof value.weightColumn === "string")
+        (value.weightColumn === null || typeof value.weightColumn === "string") &&
+        (value.weightMerge === undefined || isWeightMerge(value.weightMerge))
       );
     case "timewindow":
       return (
@@ -451,7 +452,14 @@ export function defaultStep(kind: FilterSpec["kind"], doc: GraphDoc): FilterStep
     case "mutual":
       return { id, enabled: true, kind: "mutual" };
     case "backbone":
-      return { id, enabled: true, kind: "backbone", alpha: 0.3, weightColumn: weightColumnOf(doc) };
+      return {
+        id,
+        enabled: true,
+        kind: "backbone",
+        alpha: 0.3,
+        weightColumn: weightColumnOf(doc),
+        weightMerge: "sum",
+      };
     case "timewindow": {
       // Unbounded to start, so adding the step never blanks the canvas, and
       // aimed at a column that actually reads as a time axis when one exists.
@@ -707,10 +715,11 @@ function applyStep(
     }
 
     case "backbone": {
-      const metric = toMetricGraph(graph, step.weightColumn);
+      const metric = toMetricGraph(graph, presentWeights(doc, step));
       const alpha = disparity(metric);
       const keep = new Set<string>();
       for (let e = 0; e < metric.source.length; e++) {
+        // An edge with no weight has no alpha either, and is not kept.
         if (alpha[e] <= step.alpha) {
           keep.add(edgeKey(metric.ids[metric.source[e]], metric.ids[metric.target[e]]));
         }

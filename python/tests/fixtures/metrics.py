@@ -70,6 +70,11 @@ JOINED_CLIQUES = [
     (17, 8, 1.0),
     (3, 18, 1.0),
 ]
+# A zero says the edge carries nothing, which is not the same as saying nothing.
+WITH_ZEROS = [
+    (a, b, 0.0 if i % 4 == 0 else weight)
+    for i, (a, b, weight) in enumerate(scattered(16, 0.2, seed=5))
+]
 # A clique, a triangle with a tail, a pair, and a node with no edges.
 ISLANDS = [
     *clique(range(5)),
@@ -87,6 +92,7 @@ GRAPHS: list[tuple[str, int, list[Edge]]] = [
     ("joined cliques", 19, JOINED_CLIQUES),
     ("weighted sparse", 30, scattered(30, 0.07, seed=3)),
     ("weighted dense", 18, scattered(18, 0.35, seed=4)),
+    ("zero weights", 16, WITH_ZEROS),
 ]
 
 

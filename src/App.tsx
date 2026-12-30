@@ -60,6 +60,7 @@ import {
   edgeDetailColumnsFor,
   hasColumn,
   nodeDetailColumnsFor,
+  presentWeights,
   reconcileNodes,
   retargetStyle,
 } from "./lib/doc";
@@ -809,7 +810,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         for (const run of computedRuns) {
           const graphNow = buildBaseGraph(final, { showIsolated: true });
           const computed = await computeMetrics(
-            toMetricGraph(graphNow, run.options.weightColumn),
+            toMetricGraph(graphNow, presentWeights(final, run.options)),
             run.metrics,
             run.options,
           );
@@ -962,7 +963,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         for (const run of computedRuns) {
           const graphNow = buildBaseGraph(final, { showIsolated: true });
           const computed = await computeMetrics(
-            toMetricGraph(graphNow, run.options.weightColumn),
+            toMetricGraph(graphNow, presentWeights(final, run.options)),
             run.metrics,
             run.options,
           );
@@ -1879,7 +1880,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const handleCompute = useCallback(
     async (metrics: string[], options: MetricOptions) => {
       if (!base) throw new Error("Load data before computing metrics.");
-      const run = await computeMetrics(toMetricGraph(base, options.weightColumn), metrics, options);
+      const run = await computeMetrics(toMetricGraph(base, options), metrics, options);
       editDoc("computing metrics", (current) => applyComputedColumns(current, run.result));
       // Remember the instruction, not just the values: the recipe half of
       // the workspace, replayed by "update data". Identical runs fold.

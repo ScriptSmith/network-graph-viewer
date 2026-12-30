@@ -3,18 +3,30 @@ import { centrality, hits, type CentralityKind } from "./centrality";
 import { DEFAULT_RESOLUTION, louvain, louvainStability } from "./community";
 import { edgeMetrics } from "./edges";
 import { components, coreness, networkMetrics, triangles } from "./structure";
-import { bfsDistances, indexOfId, toMetricGraph, undirected, type MetricGraph } from "./model";
+import {
+  bfsDistances,
+  indexOfId,
+  toMetricGraph,
+  undirected,
+  weighted,
+  type EdgeWeights,
+  type MetricGraph,
+} from "./model";
 import { edgeKey } from "../cells";
 
 export { CENTRALITY_NAMES, type CentralityKind } from "./centrality";
 export { DEFAULT_RESOLUTION } from "./community";
 export type { NetworkMetrics } from "./structure";
 export {
+  isWeightMerge,
   shortestPath,
   shortestPathInfo,
   shortestRoutes,
   toMetricGraph,
+  WEIGHT_MERGES,
+  type EdgeWeights,
   type MetricGraph,
+  type WeightMerge,
 } from "./model";
 
 /** Scores by node id, for callers holding a projected graph already. */
@@ -41,6 +53,8 @@ export interface MetricDefinition {
   target: MetricTarget;
   /** Columns this metric writes, in order. */
   columns: string[];
+  /** Which of those go by the chosen edge weight. The rest count an edge as 1. */
+  weighted?: string[];
   cost: MetricCost;
   blurb: string;
 }
@@ -64,6 +78,7 @@ export const METRICS: MetricDefinition[] = [
     name: "PageRank",
     target: "nodes",
     columns: ["PageRank"],
+    weighted: ["PageRank"],
     cost: "moderate",
     blurb: "Influence that flows along the arrows; scores sum to 1.",
   },
@@ -72,6 +87,7 @@ export const METRICS: MetricDefinition[] = [
     name: "HITS hub and authority",
     target: "nodes",
     columns: ["Hub", "Authority"],
+    weighted: ["Hub", "Authority"],
     cost: "moderate",
     blurb: "Hubs point at good authorities; authorities are pointed at by good hubs.",
   },
@@ -104,6 +120,7 @@ export const METRICS: MetricDefinition[] = [
     name: "Modularity class",
     target: "nodes",
     columns: ["Modularity class"],
+    weighted: ["Modularity class"],
     cost: "moderate",
     blurb: "Louvain communities: densely connected groups, largest numbered 0.",
   },
@@ -136,6 +153,7 @@ export const METRICS: MetricDefinition[] = [
     name: "Edge structure",
     target: "edges",
     columns: ["Embeddedness", "Simmelian strength", "Disparity alpha"],
+    weighted: ["Disparity alpha"],
     cost: "moderate",
     blurb: "Shared neighbours, reciprocated triads, and disparity-filter significance.",
   },
@@ -143,9 +161,7 @@ export const METRICS: MetricDefinition[] = [
 
 export const METRIC_IDS = METRICS.map((m) => m.id);
 
-export interface MetricOptions {
-  /** Numeric edge column used as the weight, or null for unweighted. */
-  weightColumn: string | null;
+export interface MetricOptions extends EdgeWeights {
   /** Louvain resolution: higher finds more, smaller communities. */
   resolution: number;
   /**
@@ -157,6 +173,7 @@ export interface MetricOptions {
 
 export const DEFAULT_METRIC_OPTIONS: MetricOptions = {
   weightColumn: null,
+  weightMerge: "sum",
   resolution: DEFAULT_RESOLUTION,
 };
 
@@ -194,7 +211,12 @@ export interface MetricRunResult {
   nodeColumns: ComputedColumn[];
   edgeColumns: ComputedColumn[];
   /** Findings that are about the whole graph rather than one row. */
-  summary: { modularity?: number; communityCount?: number };
+  summary: {
+    modularity?: number;
+    communityCount?: number;
+    /** Edges the weighted measures did without, for want of a usable weight. */
+    edgesLeftOut?: number;
+  };
 }
 
 /**
@@ -321,7 +343,12 @@ export function runMetrics(
     const { embeddedness, simmelian, disparity } = edgeMetrics(graph);
     edgeColumn("Embeddedness", "number", (e) => embeddedness[e]);
     edgeColumn("Simmelian strength", "number", (e) => simmelian[e]);
-    edgeColumn("Disparity alpha", "number", (e) => disparity[e]);
+    edgeColumn("Disparity alpha", "number", (e) => (isNaN(disparity[e]) ? null : disparity[e]));
+  }
+
+  const leftOut = graph.source.length - weighted(graph).source.length;
+  if (leftOut > 0 && METRICS.some((m) => m.weighted !== undefined && wanted.has(m.id))) {
+    summary.edgesLeftOut = leftOut;
   }
 
   return { nodeColumns, edgeColumns, summary };

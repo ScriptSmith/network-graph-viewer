@@ -3,6 +3,7 @@ import {
   directed,
   sampleSources,
   undirected,
+  weighted,
   type MetricGraph,
   type Undirected,
 } from "./model";
@@ -10,8 +11,8 @@ import {
 /**
  * Per-node importance measures. The four classic ones treat edges as
  * undirected and unweighted, which is how they are normally reported;
- * PageRank and HITS are directed, because direction is the whole point of
- * both.
+ * PageRank and HITS are directed and weighted, because direction is the whole
+ * point of both.
  *
  * Betweenness and closeness sample their BFS sources above `SAMPLE_LIMIT`,
  * because both are means over pairs and a sample estimates a mean well.
@@ -186,7 +187,7 @@ export const PAGERANK_DAMPING = 0.85;
  * uniformly each iteration; the result sums to 1.
  */
 export function pagerank(graph: MetricGraph, damping = PAGERANK_DAMPING): Float64Array {
-  const d = directed(graph);
+  const d = directed(weighted(graph));
   const n = d.n;
   if (n === 0) return new Float64Array(0);
 
@@ -233,7 +234,7 @@ export interface Hits {
  * fully reciprocal graph both collapse to eigenvector centrality.
  */
 export function hits(graph: MetricGraph): Hits {
-  const d = directed(graph);
+  const d = directed(weighted(graph));
   const authorities = new Float64Array(d.n);
   const pointFrom = (hubs: Float64Array) => {
     authorities.fill(0);

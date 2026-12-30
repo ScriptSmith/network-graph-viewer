@@ -1,6 +1,6 @@
 import { quadtree, type Quadtree } from "d3-quadtree";
 import type { GraphLink, GraphNode } from "../../types";
-import { asNumber } from "../parse";
+import { mergedWeight } from "../metrics/model";
 
 /**
  * ForceAtlas2 as a d3 force, so it shares the one simulation the canvas
@@ -115,17 +115,9 @@ export function forceAtlas2(
     for (let i = 0; i < links.length; i++) {
       let weight = 1;
       if (weightColumn) {
-        let sum = 0;
-        let seen = 0;
-        for (const row of links[i].rows) {
-          const v = asNumber(row[weightColumn]);
-          if (v !== null) {
-            sum += v;
-            seen++;
-          }
-        }
-        // A link whose rows carry no usable number still exists, so it weighs 1.
-        weight = seen === 0 ? 1 : Math.max(0, sum / seen);
+        // A picture rather than a measure: a link whose rows carry no usable
+        // number is still drawn, so it pulls like any other.
+        weight = Math.max(0, mergedWeight(links[i].rows, weightColumn, "mean") ?? 1);
       }
       linkWeights[i] = weight ** params.edgeWeightInfluence;
     }

@@ -24,7 +24,7 @@ import type {
 } from "./types";
 import { DEFAULT_STYLE, OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
-import { ACCEPTED_EXTENSIONS, parseFile, guessStyle } from "./lib/parse";
+import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
 import { formatNumber } from "./lib/format";
 import { SOURCE_EXTENSIONS } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
@@ -733,8 +733,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         }
 
         if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-          const text = await file.text();
-          const imported = await parseText(text, file.name);
+          const imported = await parseText(await readText(file), file.name);
           // Only once the file has actually read: a link is worth keeping
           // until something has arrived to replace what it points at.
           forgetUrlSource();
@@ -894,7 +893,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         let incoming: GraphDoc;
         const lowered = file.name.toLowerCase();
         if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-          const imported = await parseText(await file.text(), file.name);
+          const imported = await parseText(await readText(file), file.name);
           incomingDataset = imported.dataset ?? null;
           incoming = imported.doc;
         } else {

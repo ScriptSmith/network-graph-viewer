@@ -9,7 +9,7 @@ import type { CellValue, Row } from "../types";
 import { buildDoc } from "./doc";
 import { buildBaseGraph } from "./graph";
 import { parseText, toCsv } from "./io";
-import { inferColumns, parseFile } from "./parse";
+import { inferColumns, parseFile, readText } from "./parse";
 import { timeColumns } from "./timeline";
 
 const rows: Row[] = [
@@ -199,14 +199,14 @@ describe("files whose extension says nothing", () => {
   });
 
   test("text in Excel's two other encodings is recognised", async () => {
-    const utf16 = new Uint8Array([
-      0xff,
-      0xfe,
-      ...new Uint8Array(Uint16Array.from(text, (c) => c.charCodeAt(0)).buffer),
-    ]);
-    expect((await parseFile(new File([utf16], "a.tab"))).tables[0].rows).toEqual([expected]);
-    const latin = Uint8Array.from(text, (c) => c.charCodeAt(0));
-    expect((await parseFile(new File([latin], "b.tab"))).tables[0].rows).toEqual([expected]);
+    const codes = Uint16Array.from(text, (c) => c.charCodeAt(0));
+    const utf16 = new File([Uint8Array.of(0xff, 0xfe), codes], "a.tab");
+    expect((await parseFile(utf16)).tables[0].rows).toEqual([expected]);
+    const latin = new File([Uint8Array.from(codes)], "b.tab");
+    expect((await parseFile(latin)).tables[0].rows).toEqual([expected]);
+    // The same bytes under a name the app opens as text.
+    expect(await readText(utf16)).toBe(text);
+    expect(await readText(latin)).toBe(text);
   });
 
   test("an HTML table saved as a spreadsheet keeps its ids", async () => {

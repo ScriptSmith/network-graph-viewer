@@ -81,6 +81,12 @@ function decodeText(bytes: Uint8Array): string | null {
   }
 }
 
+/** A file read as text, in whichever encoding it was saved. */
+export async function readText(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  return decodeText(bytes) ?? new TextDecoder().decode(bytes);
+}
+
 /**
  * Parse a spreadsheet into plain row objects, entirely in memory. SheetJS is
  * imported lazily so the initial bundle stays small. Plenty of files that go by

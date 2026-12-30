@@ -45,6 +45,12 @@ function textFor(numberColumns: string[], weightColumn: string | null): string {
   return text;
 }
 
+test("a backbone step says the two directions of a pair add up", () => {
+  expect(textFor(["Trips"], "Trips")).toContain(
+    "they then add the two directions of a pair together",
+  );
+});
+
 test("a backbone step with no weight says what is missing", () => {
   expect(textFor(["Year"], null)).toContain("Choose a weight column.");
   expect(textFor([], null)).toContain("The edges have no number column to use as a weight.");

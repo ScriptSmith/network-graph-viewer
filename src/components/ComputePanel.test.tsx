@@ -104,19 +104,21 @@ const PAYMENTS: Row[] = [
 
 test("choosing a weight says which measures use it and how repeated rows combine", async () => {
   mount(docOf(PAYMENTS, "Amount"));
-  expect(field("Rows joining")).toBeNull();
+  expect(field("Rows from one node")).toBeNull();
 
   pick("Edge weight", "Amount");
-  expect(field("Rows joining")?.value).toBe("sum");
+  expect(field("Rows from one node")?.value).toBe("sum");
   expect(el.textContent).toContain(
     "Used by PageRank, Hub, Authority, Modularity class and Disparity alpha. The other measures ignore it",
   );
+  expect(el.textContent).toContain("Rows from one node to the same other node");
+  expect(el.textContent).toContain("they then add the two directions of a pair together");
 
   await run();
   expect(asked[0]).toMatchObject({ weightColumn: "Amount", weightMerge: "sum" });
   expect(el.textContent).toContain("2 edges have a missing or negative weight and were left out");
 
-  pick("Rows joining", "max");
+  pick("Rows from one node", "max");
   await run();
   expect(asked[1].weightMerge).toBe("max");
 });

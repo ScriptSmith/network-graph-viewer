@@ -1,5 +1,5 @@
 /**
- * What an edge weighs: several rows between the same two nodes come to one
+ * What an edge weighs: several rows from one node to the same other come to one
  * number, and an edge with no usable number stays out of the weighted measures.
  */
 import { expect, test } from "vitest";
@@ -10,7 +10,7 @@ import { applyChain, defaultStep, isFilterStep, type FilterStep } from "../filte
 import { buildBaseGraph } from "../graph";
 import { parseWorkspace, writeWorkspace } from "../io/ngv";
 import { METRIC_IDS, runMetrics, toMetricGraph, type MetricOptions } from "./index";
-import { weighted } from "./model";
+import { undirected, weighted } from "./model";
 
 function docOf(edges: [string, string, CellValue][]): GraphDoc {
   const table = {
@@ -34,7 +34,7 @@ const weightsOf = (
   ...toMetricGraph(buildBaseGraph(docOf(edges)), { weightColumn: "Amount", weightMerge }).weight,
 ];
 
-test("rows joining the same two nodes add up, average or take the largest", () => {
+test("rows from one node to the same other add up, average or take the largest", () => {
   const rows: [string, string, CellValue][] = [
     ["a", "b", 5],
     ["a", "b", "3"],
@@ -46,6 +46,17 @@ test("rows joining the same two nodes add up, average or take the largest", () =
   expect(weightsOf(rows, "mean")).toEqual([4, 1]);
   // Naming no choice is what everything saved before there was one does.
   expect(weightsOf(rows)).toEqual([4, 1]);
+});
+
+test("measures that ignore direction add the two directions whatever the choice", () => {
+  const pair = docOf([
+    ["a", "b", 10],
+    ["b", "a", 2],
+  ]);
+  for (const weightMerge of ["sum", "mean", "max"] as const) {
+    const graph = toMetricGraph(buildBaseGraph(pair), { weightColumn: "Amount", weightMerge });
+    expect(undirected(graph).weights).toEqual([[12], [12]]);
+  }
 });
 
 test("a missing or negative weight is no weight, and zero is one", () => {

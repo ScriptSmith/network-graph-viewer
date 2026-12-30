@@ -77,8 +77,19 @@ function decodeText(bytes: Uint8Array): string | null {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
+    // Either another encoding or damage, such as a last character cut in half.
+    // Text in another encoding hardly ever makes a valid character of more than
+    // one byte, so more of those than of failures means damage.
+    const text = new TextDecoder().decode(bytes);
+    let read = 0;
+    let failed = 0;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code === 0xfffd) failed++;
+      else if (code > 0x7f) read++;
+    }
     // What Excel writes a CSV as on a Western European machine.
-    return new TextDecoder("windows-1252").decode(bytes);
+    return read > failed ? text : new TextDecoder("windows-1252").decode(bytes);
   }
 }
 

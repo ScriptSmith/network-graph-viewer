@@ -288,6 +288,19 @@ describe("files whose extension says nothing", () => {
     expect(await readText(latin)).toBe(text);
   });
 
+  test("a bad byte or a cut off end does not make UTF-8 something else", async () => {
+    const utf8 = new TextEncoder().encode("Müller,José\nZoë,Søren\n");
+    expect(await readText(new File([utf8, Uint8Array.of(0x61, 0xe9, 0x62)], "a.csv"))).toBe(
+      "Müller,José\nZoë,Søren\na\ufffdb",
+    );
+    expect(await readText(new File([utf8, Uint8Array.of(0xc3)], "a.csv"))).toBe(
+      "Müller,José\nZoë,Søren\n\ufffd",
+    );
+    // “CAFÉ” in windows-1252, whose last two characters are one in UTF-8.
+    const cafe = Uint8Array.of(0x93, 0x43, 0x41, 0x46, 0xc9, 0x94);
+    expect(await readText(new File([cafe], "a.csv"))).toBe("\u201cCAFÉ\u201d");
+  });
+
   test("an HTML table saved as a spreadsheet keeps its ids", async () => {
     const html =
       "<html><body><table><tr><td>source</td><td>target</td><td>n</td></tr>" +

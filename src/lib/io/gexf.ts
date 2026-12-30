@@ -31,9 +31,10 @@ import type { ImportedGraph } from "./types";
  * GEXF, the format Gephi reads and writes. Node ids in the wild are often
  * meaningless counters with the real name in `label`, so labels become our
  * node ids when they are present and distinct, edge endpoints are mapped
- * through, and the id the file used is kept as a column. Positions, sizes and colours are written in the `viz` namespace, so
- * a file opened in Gephi looks like it did here rather than being re-laid-out
- * from scratch, and the positions are read back.
+ * through, and the id the file used is kept as a column. Positions, sizes and
+ * colours are written in the `viz` namespace, so a file opened in Gephi looks
+ * like it did here rather than being re-laid-out from scratch, and the
+ * positions are read back.
  */
 
 const VIZ_NS = "http://gexf.net/1.3/viz";

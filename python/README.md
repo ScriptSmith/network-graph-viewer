@@ -199,5 +199,6 @@ uv run pytest --nbmake examples/demo.ipynb
 uv run ruff check && uv run ruff format
 ```
 
-The release workflow builds the bundle from the source at the tag, so what
-gets published is never taken on trust from anybody's working tree.
+The release workflow runs every check on the tag first, then builds the bundle
+from the source at the tag, so what gets published is never taken on trust from
+anybody's working tree.

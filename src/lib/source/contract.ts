@@ -11,11 +11,10 @@ import type { DataSource, EdgeSelection } from "./types";
  * pass over rows and a SQL engine's semi-joins have to come back with the same
  * neighbourhood or the app is two apps.
  *
- * Under vitest it runs against the native source only: the engine starts
- * inside a browser and cannot be spun up here. The engine is held to the same
- * answers by the SQL tests, which pin the statements it would run, and by
- * headed browser sessions; a divergence between the two implementations is a
- * bug in whichever one the chain's own semantics disagree with.
+ * `native.test.ts` runs it with the rest of the suite and `duckdb.contract.ts`
+ * runs it against the real engine, on its own because starting one per test is
+ * slow. A divergence between the two implementations is a bug in whichever one
+ * the chain's own semantics disagree with.
  */
 
 /** The fixture: a small directed graph with a type column and a weight. */

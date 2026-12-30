@@ -187,8 +187,10 @@ pnpm install
 pnpm dev            # start the dev server
 pnpm build          # type-check and build to dist/
 pnpm build:widget   # rebuild the notebook bundle (generated, not committed)
+pnpm build:kiosk    # a build for embedding as a kiosk, to dist-kiosk/
 pnpm lint           # oxlint
 pnpm test           # vitest
+pnpm test:engine    # the DuckDB engine against the source contract
 pnpm format         # oxfmt
 ```
 

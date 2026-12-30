@@ -9,6 +9,7 @@
     "build:widget": "tsc -b && pnpm widget",
     "lint": "oxlint --deny-warnings --ignore-pattern 'python/**'",
     "test": "pnpm widget && pnpm standalone && vitest run",
+    "test:engine": "vitest run --config vitest.engine.config.ts",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "build:kiosk": "tsc -b && pnpm standalone && vite build --config vite.kiosk.config.ts",

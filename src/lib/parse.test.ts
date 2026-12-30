@@ -218,9 +218,46 @@ describe("plain edge lists", () => {
   });
 
   test.each([
+    ["# of calls,from,to\n5,Ann,Bob\n", ["# of calls", "from", "to"]],
+    ["# of calls\tfrom\tto\n5\tAnn\tBob\n", ["# of calls", "from", "to"]],
+    ["#calls,from,to\n5,Ann,Bob\n", ["#calls", "from", "to"]],
+    ["% owned,owner,company\nAnn,Bob,Cy\n", ["% owned", "owner", "company"]],
+    ["#,source,target\n1,Ann,Bob\n", ["#", "source", "target"]],
+    ["#\tsource\ttarget\n1\tAnn\tBob\n", ["#", "source", "target"]],
+    // What numpy.savetxt writes, with commas and with its usual spaces.
+    ["# source,target\n1,2\n", ["source", "target"]],
+    ["# u v w\n1 2 0.5\n", ["u", "v", "w"]],
+    ["# Two people\n# FromName ToName\nann bob\n", ["FromName", "ToName"]],
+  ])("a mark in front of the header does not cost the file its header: %j", async (text, names) => {
+    const { doc, rows } = await open(text, "calls.txt");
+    expect(doc.edges.columns.map((c) => c.name)).toEqual(names);
+    expect(rows).toHaveLength(1);
+  });
+
+  test("a remark with as many commas as the data is still one above a header", async () => {
+    const { rows, nodes } = await open("# By Smith, John\nsource,target\nann,bob\n");
+    expect(rows).toHaveLength(1);
+    expect(nodes).toEqual(["ann", "bob"]);
+  });
+
+  test.each(["% sym unweighted\n1 2\n2 3\n", "% sym\n% 78 34\n1 2\n2 3\n", "# 78 34\n1 2\n2 3\n"])(
+    "what a list separated by spaces says about itself is not an edge: %j",
+    async (text) => {
+      const { doc, rows } = await open(text, "out.txt");
+      expect(doc.edges.columns.map((c) => c.name)).toEqual(["Column A", "Column B"]);
+      expect(rows).toEqual([
+        [1, 2],
+        [2, 3],
+      ]);
+    },
+  );
+
+  test.each([
     ["all of them", "#cats,#dogs\n#cats,#pets\n#dogs,#pets\n", 2],
     ["the first few", "#cats,#dogs\n#cats,#pets\nbirds,#pets\n", 2],
     ["under a header", "source,target\n#cats,#dogs\n#cats,#pets\n", 2],
+    ["between spaces", "#cats #dogs\n#cats #pets\nbirds #pets\n", 3],
+    ["with numbers", "# 1,ann,bob\n# 2,bob,cat\n3,cat,ann\n", 3],
   ])("hashtags are rows, not comments: %s", async (_, text, edges) => {
     expect((await open(text)).rows).toHaveLength(edges);
   });

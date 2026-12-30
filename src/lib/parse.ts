@@ -214,6 +214,12 @@ function delimiterOf(text: string): string {
   return DELIMITERS[counts.indexOf(Math.max(...counts))];
 }
 
+/** Any character that separates cells, apart from a space. */
+const SEPARATOR = /[,\t;|]/;
+
+/** The cells of a line that separates them with spaces. */
+const WORDS = /"[^"]*"|\S+/g;
+
 /**
  * A list separated by spaces, rewritten with tabs, or null when the text is not
  * one. Spaces are also what words are full of, so this is only tried on text
@@ -221,11 +227,11 @@ function delimiterOf(text: string): string {
  * words: that is what a list looks like and a paragraph does not.
  */
 function spacesToTabs(text: string): string | null {
-  if (/[,\t;|]/.test(text)) return null;
+  if (SEPARATOR.test(text)) return null;
   let width = 0;
   const lines: string[] = [];
   for (const line of text.split(/\r\n|\r|\n/)) {
-    const words = line.match(/"[^"]*"|\S+/g);
+    const words = line.match(WORDS);
     if (words === null) continue;
     if (lines.length === 0) width = words.length;
     if (words.length !== width) return null;
@@ -238,26 +244,64 @@ function spacesToTabs(text: string): string | null {
 const COMMENTS = /^(?:[ \t]*(?:[#%][^\r\n]*)?(?:\r\n|\r|\n))+/;
 
 /**
- * Text without the comment lines it opens with. Two things that look like one
- * are kept: the last of them when it names the columns, as STRING's `#node1`
- * line does, and a list of hashtags, whose lines are rows like any other.
+ * Text without the remarks it opens with, and whether the last of them turned
+ * out to name the columns.
+ *
+ * `# of calls,from,to` opens with the same mark, and so does a list of
+ * hashtags. So a line with as many cells as the data has columns is never
+ * dropped, unless there is a header under it. A remark that looks like that by
+ * chance becomes a header or a row, which can be seen and taken out, where a
+ * header or a row that was dropped cannot.
  */
-function withoutComments(text: string): string {
+function withoutComments(text: string): { body: string; named: boolean } {
   const opening = COMMENTS.exec(text)?.[0] ?? "";
   const comments = opening.split(/[\r\n]+/).filter((line) => line.trim() !== "");
   const rest = text.slice(opening.length);
-  if (comments.length === 0 || /^\s*([#%]|$)/.test(rest)) return text;
+  if (comments.length === 0 || /^\s*([#%]|$)/.test(rest)) return { body: text, named: false };
 
-  const delimiter = delimiterOf(rest);
-  const cellsIn = (line: string) => line.replace(/"[^"]*"/g, "").split(delimiter).length;
-  const width = cellsIn(rest.split(/[\r\n]/, 1)[0]);
-  if (width < 2) return rest;
-  const last = comments[comments.length - 1];
-  const isRow = (line: string) => /^\s*#[^\s#]/.test(line) && cellsIn(line) === width;
-  if (comments.filter(isRow).length > 1) return text;
-  // A remark can have a comma in it by chance, but hardly a tab.
-  const namesColumns = isRow(last) || (delimiter !== "," && cellsIn(last) === width);
-  return namesColumns ? `${last.replace(/^\s*[#%]+\s*/, "")}\n${rest}` : rest;
+  const delimiter = SEPARATOR.test(rest) ? delimiterOf(rest) : null;
+  const cellsIn = (line: string): string[] => {
+    const cells =
+      delimiter === null
+        ? (line.match(WORDS) ?? [])
+        : line.replace(/"[^"]*"/g, (cell) => cell.replaceAll(delimiter, " ")).split(delimiter);
+    return cells.map((cell) => cell.replaceAll('"', "").trim());
+  };
+  const data = cellsIn(rest.split(/[\r\n]/, 1)[0]);
+  const hasHeader =
+    data.every(couldBeName) &&
+    data.some((name) => SOURCE_HINTS.test(name)) &&
+    data.some((name) => TARGET_HINTS.test(name));
+  if (hasHeader || data.length < 2) return { body: rest, named: false };
+
+  // Between spaces every remark is a row of cells, so there a mark has to be
+  // part of the first word before its line can be data.
+  const isTag = (line: string) => /^\s*#[^\s#]/.test(line);
+  const isRow = (line: string) =>
+    cellsIn(line).length === data.length &&
+    (delimiter === null ? isTag(line) : !/^\s*(##|%%)/.test(line));
+  let kept = comments.length;
+  while (kept > 0 && isRow(comments[kept - 1])) kept--;
+  const rows = comments.slice(kept);
+
+  const last = comments[comments.length - 1].trim();
+  const bare = last.replace(/^[#%]\s*/, "");
+  const names = cellsIn(bare);
+  if (rows.length < 2 && names.length === data.length && names.every(couldBeName)) {
+    const columns = names.map((name) => ({ name, type: "text" as const }));
+    const { source, target } = guessMapping({ name: "", columns, rows: [] });
+    // The mark is dropped from the name of an edge's end, as in `#node1`. In
+    // front of anything else it could well mean a number or a share of them.
+    const marksHeader =
+      delimiter === null && !isTag(last)
+        ? last.startsWith("#") || names.some(namesAnEnd)
+        : last.startsWith("#") &&
+          !names.some((name) => name.startsWith("#")) &&
+          (names[0] === source || names[0] === target) &&
+          (isTag(last) || (namesAnEnd(names[0]) && !/\s/.test(names[0])));
+    if (marksHeader) return { body: `${bare}\n${rest}`, named: true };
+  }
+  return { body: [...rows, rest].join("\n"), named: false };
 }
 
 /**
@@ -306,7 +350,8 @@ function couldBeName(value: CellValue): boolean {
  */
 export async function parsePastedText(text: string, name = "Pasted data"): Promise<Dataset> {
   const { read, utils } = await import("xlsx");
-  const lines = withoutComments(text).replace(/[\r\n]+$/, "");
+  const { body: uncommented, named } = withoutComments(text);
+  const lines = uncommented.replace(/[\r\n]+$/, "");
   const spaced = spacesToTabs(lines);
   const body = spaced ?? lines;
   const delimiter = delimiterOf(body);
@@ -325,7 +370,7 @@ export async function parsePastedText(text: string, name = "Pasted data"): Promi
     first.length > 0 &&
     first.every(couldBeName) &&
     new Set(first).size === first.length &&
-    (spaced === null || first.some(namesAnEnd) || !(grid[1] ?? []).every(couldBeName));
+    (spaced === null || named || first.some(namesAnEnd) || !(grid[1] ?? []).every(couldBeName));
 
   const width = grid.reduce((w, r) => Math.max(w, r.length), 0);
   const names = Array.from({ length: width }, (_, i) => {

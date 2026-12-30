@@ -24,7 +24,7 @@ import {
 } from "./lib/io";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
 import { DEFAULT_COLORS, NEUTRAL } from "./theme";
-import type { GraphNode, GraphStyle } from "./types";
+import type { GraphDoc, GraphNode, GraphStyle } from "./types";
 import type { WorkerRequest } from "./workers/compute.worker";
 
 const panels = vi.hoisted(() => ({ sidebar: null as unknown, table: null as unknown }));
@@ -736,6 +736,39 @@ test("the renderer question is asked once for a graph, however much it is edited
   await click(button("Keep Canvas"));
   await go(() => table().onEditCell("edges", 3, "Note", "seen"));
   expect(drawnBy()).toBe("canvas");
+});
+
+test("a graph that grows past the question is asked about where it stands", async () => {
+  gpu.available = true;
+  await start(true);
+  await open(ring(10_500));
+  await click(button("Use Canvas"));
+  await open(ring(9_999));
+  const where = async () => JSON.parse(await saved("workspace").text()).positions as Places;
+  const before = await where();
+  expect(drawnBy()).toBe("canvas");
+  expect(host.querySelector(".toast")).toBeNull();
+
+  const longer = (d: GraphDoc) => {
+    let next = d;
+    for (const id of ["one", "two"]) {
+      next = setCell(addRow(next, "edges"), "edges", next.edges.rows.length, "From", "n5");
+      next = setCell(next, "edges", next.edges.rows.length - 1, "To", id);
+    }
+    return next;
+  };
+  await go(() => table().onBulkEdit("two links", longer));
+  expect(drawnBy()).toBe("canvas");
+  expect(host.querySelector(".toast")?.textContent).toContain("20,002 nodes and edges");
+  const { one: _one, two: _two, ...rest } = await where();
+  expectSamePlaces(rest, before, 6);
+
+  await click(host.querySelector<HTMLButtonElement>("[aria-label='Keep the current renderer']"));
+  expect(host.querySelector(".toast")).toBeNull();
+  expect(drawnBy()).toBe("canvas");
+  // The next one to arrive is asked about before it is drawn, as ever.
+  await open(ring(10_500));
+  expect(drawnBy()).toBeNull();
 });
 
 /** A kiosk at an address, and a way for the page around it to send a graph. */

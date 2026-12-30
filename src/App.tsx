@@ -2834,8 +2834,11 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * scene of hundreds of thousands of marks locks the page before any toast
    * could be read, let alone clicked. So at that size the question is asked
    * in place of the graph, and the scene is not built until it is answered.
+   * One already on stage is left there, since where its nodes are goes with it.
    */
-  const rendererGate = rendererPrompt !== null && marks > WEBGL_SUGGESTION;
+  const [drawn, setDrawn] = useState<number | null>(null);
+  const rendererGate = rendererPrompt !== null && marks > WEBGL_SUGGESTION && drawn !== arrivals;
+  if (base !== null && doc !== null && !rendererGate && drawn !== arrivals) setDrawn(arrivals);
 
   const chooseRenderer = useCallback(
     (next: RendererId | null) => {

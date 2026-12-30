@@ -3,7 +3,7 @@
  *
  * What the information panel says about figures worked out from a sample.
  */
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { buildDoc } from "../lib/doc";
@@ -30,6 +30,7 @@ async function textFor(n: number, rankBy: string): Promise<string> {
     graph: applyStyle(base, doc, DEFAULT_STYLE),
     style: DEFAULT_STYLE,
     base,
+    visible: true,
     colorColumn: null,
     palette: resolvePalette(DEFAULT_STYLE),
     colors: new Map(),
@@ -68,6 +69,10 @@ async function textFor(n: number, rankBy: string): Promise<string> {
       ?.parentElement as HTMLSelectElement;
     select.value = rankBy;
     select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(el.textContent).not.toMatch(/Ranking by|Density–/);
   });
   const text = el.textContent ?? "";
   act(() => root.unmount());

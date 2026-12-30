@@ -349,6 +349,8 @@ export function GraphCanvas({
    * that arrived with positions destroy, what was just built.
    */
   const justBuiltRef = useRef(false);
+  /** The style the marks were last painted with. */
+  const styledRef = useRef(style);
   /** What the scene on stage was built from. */
   const builtRef = useRef<{ base: BaseGraph; doc: GraphDoc | null; load: number } | null>(null);
   /**
@@ -1293,7 +1295,9 @@ export function GraphCanvas({
    * initialized, so a resize has to rebuild the forces and nudge the simulation
    * to settle into the room the new sizes need. A recolour does not, and that
    * is the whole difference between this and a rebuild. An edited cell doesn't
-   * either: the reader is at work in the table and has asked for no layout.
+   * either: the reader is at work in the table and has asked for no layout. Nor
+   * do sizes that only come in after the graph does, when the graph arrived
+   * already laid out: the style is then the one it was built with.
    */
   useLayoutEffect(() => {
     let resized = false;
@@ -1324,8 +1328,10 @@ export function GraphCanvas({
     rendererRef.current?.graphChanged?.();
     restyle();
     drawRef.current();
+    const restyled = styledRef.current !== style;
+    styledRef.current = style;
     if (editRef.current) applyLayoutForces(editRef.current.kick);
-    else if (resized) applyLayoutForces(0.3);
+    else if (resized) applyLayoutForces(restyled || seededBaseRef.current === null ? 0.3 : null);
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [graph]);
 

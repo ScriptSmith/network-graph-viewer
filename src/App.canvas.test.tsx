@@ -17,7 +17,8 @@ import { addRow, deleteRows, setCell } from "./lib/edit";
 import { exportAs, parseText, readUrlSource, decodePayload, type ExportFormat } from "./lib/io";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
 import { DEFAULT_COLORS, NEUTRAL } from "./theme";
-import type { GraphNode } from "./types";
+import type { GraphNode, GraphStyle } from "./types";
+import type { WorkerRequest } from "./workers/compute.worker";
 
 const panels = vi.hoisted(() => ({ sidebar: null as unknown, table: null as unknown }));
 
@@ -60,6 +61,50 @@ vi.mock("@cosmos.gl/graph", () => ({
     }
   },
 }));
+
+/**
+ * The worker: what it was asked, and the rankings it is holding back when a
+ * test wants to see the app wait for one.
+ */
+const worker = vi.hoisted(() => ({
+  waits: false,
+  asked: [] as string[],
+  todo: [] as (() => void)[],
+  settles: true,
+}));
+
+vi.mock("#worker", async () => {
+  const { rank, networkMetrics, runMetrics } = await import("./lib/metrics");
+  return {
+    spawnComputeWorker: () => {
+      let hear: (event: { data: unknown }) => void = () => {};
+      return {
+        addEventListener: (type: string, handler: typeof hear) => {
+          if (type === "message") hear = handler;
+        },
+        terminate() {},
+        postMessage(request: WorkerRequest) {
+          const { id, kind } = request;
+          const answer = () => {
+            if (kind === "centrality") {
+              const ranked = rank(request.graph, request.centrality);
+              return { ranked: { ...ranked, settled: worker.settles } };
+            }
+            if (kind === "figures") return { figures: networkMetrics(request.graph) };
+            if (kind === "metrics") {
+              return { result: runMetrics(request.graph, request.metrics, request.options) };
+            }
+            throw new Error("No scripts here.");
+          };
+          worker.asked.push(kind === "centrality" ? request.centrality : kind);
+          const reply = () => hear({ data: { id, ok: true, kind, elapsedMs: 0, ...answer() } });
+          if (worker.waits && kind === "centrality") worker.todo.push(reply);
+          else queueMicrotask(reply);
+        },
+      };
+    },
+  };
+});
 
 const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
 const table = () => panels.table as ComponentProps<typeof TableDrawer>;
@@ -118,6 +163,7 @@ afterEach(async () => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   Object.assign(gpu, { available: false, starts: true });
+  Object.assign(worker, { waits: false, asked: [], todo: [], settles: true });
 });
 
 /** One thing done to the app, as a click would do it. */
@@ -635,4 +681,131 @@ test("a kiosk whose WebGL will not start stays with what does", async () => {
   expect(drawnBy()).toBe("canvas");
   await send(ring(10_501));
   expect(drawnBy()).toBe("canvas");
+});
+
+const sizes = () =>
+  Object.fromEntries(NAMES.map((id) => [id, Number(markOf(id).getAttribute("r"))]));
+const restyle = (patch: Partial<GraphStyle>) => go(() => sidebar().onStyleChange(patch));
+/** Let the worker finish the ranking it is holding. */
+const finish = () => go(() => worker.todo.shift()?.());
+const says = () => [...host.querySelectorAll("[role=status]")].map((n) => n.textContent).join(" ");
+const ranked = () => worker.asked.filter((question) => question !== "figures");
+
+test("the picture stays as it was until a centrality has been worked out, and keeps it", async () => {
+  await open(csv());
+  const before = sizes();
+  worker.waits = true;
+
+  await restyle({ nodeSize: "metric:betweenness" });
+  expect(sizes()).toEqual(before);
+  await wait(450);
+  expect(says()).toContain("Working out betweenness…");
+  await finish();
+  const after = sizes();
+  // Dan holds the ring to its tail, so he is on the most ways through.
+  expect(Math.max(...Object.values(after))).toBe(after.dan);
+  expect(after).not.toEqual(before);
+  expect(says()).not.toContain("Working out");
+
+  // A restyle, an edited cell and an undo all leave the network as it was.
+  await restyle({ nodeSizeCurve: "linear" });
+  await go(() => table().onEditCell("edges", 0, "Weight", 9));
+  await restyle({ nodeColor: "metric:betweenness" });
+  expect(ranked()).toEqual(["betweenness"]);
+  expect(sizes().dan).toBe(after.dan);
+
+  // Another network is another answer. The old one stands in for it, and of
+  // the questions a quick run of changes raises only the last one is asked.
+  const linear = sizes();
+  await go(() => sidebar().onChainChange([EXTREMES]));
+  await go(() =>
+    sidebar().onChainChange([{ ...EXTREMES, op: { kind: "range", min: 2, max: null } }]),
+  );
+  await go(() =>
+    sidebar().onChainChange([{ ...EXTREMES, op: { kind: "range", min: 4, max: null } }]),
+  );
+  expect(Number(markOf("dan").getAttribute("r"))).toBe(linear.dan);
+  await finish();
+  await finish();
+  expect(worker.todo).toEqual([]);
+  expect(ranked()).toHaveLength(3);
+});
+
+test("sizes that come in late do not move a layout that was saved with the graph", async () => {
+  await open(csv());
+  await restyle({ nodeSize: "metric:betweenness" });
+  const file = saved("workspace");
+  const before = places();
+  await go(() => sidebar().onClear());
+
+  worker.waits = true;
+  await open(file);
+  expect(new Set(Object.values(sizes())).size).toBe(1);
+  expectSamePlaces(places(), before);
+  await finish();
+  expect(new Set(Object.values(sizes())).size).toBeGreaterThan(1);
+  await wait(50);
+  expectSamePlaces(places(), before);
+});
+
+test("a file with the picture in it waits for the centrality it is drawn by", async () => {
+  await open(csv());
+  const files: string[] = [];
+  const written = vi.spyOn(URL, "createObjectURL");
+  written.mockImplementation((blob) => {
+    void (blob as Blob).text().then((text) => files.push(text));
+    return "blob:";
+  });
+  const link = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  onTestFinished(() => [written, link].forEach((spy) => spy.mockRestore()));
+
+  worker.waits = true;
+  await restyle({ nodeSize: "metric:betweenness" });
+  await go(() => sidebar().onExportData("gexf"));
+  await go(() => sidebar().onExport("svg"));
+  expect(link).not.toHaveBeenCalled();
+  expect(says()).toContain("The file is saved once that is done.");
+  // One that holds the tables and the style has nothing to wait for.
+  await go(() => sidebar().onExportData("workspace"));
+  expect(link).toHaveBeenCalledTimes(1);
+
+  await finish();
+  await vi.waitFor(() => expect(files).toHaveLength(3));
+  const dan = String(sizes().dan);
+  expect(files.find((text) => text.includes("<gexf"))).toContain(`viz:size value="${dan}"`);
+  expect(files.find((text) => text.includes("<svg"))).toContain(`r="${dan}"`);
+
+  // Unless another graph takes its place first.
+  await restyle({ nodeSize: "metric:closeness" });
+  await go(() => sidebar().onExportData("gexf"));
+  await open(csv(["ana,ben,1", "ben,cat,2"]));
+  await finish();
+  await wait(20);
+  expect(files).toHaveLength(3);
+});
+
+test("a ranking that ran out of time says so where its colours are explained", async () => {
+  await open(csv());
+  worker.settles = false;
+  await restyle({ nodeColor: "metric:eigenvector" });
+  expect(host.querySelector(".legend")?.textContent).toContain("(did not settle)");
+  expect(host.querySelector(".toast-stack")?.textContent).toContain(
+    "Eigenvector did not settle in the time allowed, so its ranking may be off.",
+  );
+});
+
+test("the network figures are only worked out for a panel that is open", async () => {
+  const figures = () => worker.asked.filter((question) => question === "figures").length;
+  const toggle = () => go(() => (host.querySelector(".stats-toggle") as HTMLElement).click());
+  await open(csv());
+  expect(app().className).not.toContain("app-stats-collapsed");
+  expect(figures()).toBe(1);
+
+  await go(() => table().onEditCell("edges", 0, "Weight", 9));
+  expect(figures()).toBe(1);
+  await toggle();
+  await go(() => sidebar().onChainChange([EXTREMES]));
+  expect(figures()).toBe(1);
+  await toggle();
+  expect(figures()).toBe(2);
 });

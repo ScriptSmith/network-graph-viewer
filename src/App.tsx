@@ -11,6 +11,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type {
+  BaseGraph,
   CellValue,
   Column,
   Dataset,
@@ -28,6 +29,7 @@ import type {
 import { OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
+import { listed } from "./lib/format";
 import { clippedNotice, fetchFile, isJsonUrl, SOURCE_EXTENSIONS } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
 import { useSource } from "./useSource";
@@ -85,9 +87,11 @@ import { applyChain, findValueStep, newStepId, type EgoWhere } from "./lib/filte
 import { defaultParams, projectGeo, type LayoutId, type ParamValue } from "./lib/layouts";
 import { addRow, deleteRows, setCell, type EditTarget } from "./lib/edit";
 import {
+  CENTRALITY_NAMES,
   hopsColumn,
   shortestRoutes,
   toMetricGraph,
+  type CentralityKind,
   type ComputedRecipe,
   type MetricOptions,
 } from "./lib/metrics";
@@ -101,6 +105,7 @@ import {
 import { timeColumns, type TimeColumnOption } from "./lib/timeline";
 import { asTime } from "./lib/parse";
 import { endpointId } from "./lib/graph";
+import { carryAnswers } from "./lib/metrics/answers";
 import { computeMetrics, runScriptInWorker } from "./lib/metrics/runner";
 import { interpretResult, normalizeEdgeKeys, toScriptGraph } from "./lib/script/payload";
 import type { ScriptRunRequest } from "./components/ScriptPanel";
@@ -121,6 +126,8 @@ import { usePreference } from "./usePreference";
 import { useCornerDrag } from "./useCornerDrag";
 import { isNarrow } from "./narrow";
 import { useDocHistory } from "./useDocHistory";
+import { useSlow } from "./useAnswer";
+import { useShownStyle } from "./useShownStyle";
 import {
   GraphCanvas,
   type GraphCanvasHandle,
@@ -187,6 +194,8 @@ function sourceKey(source: UrlSource): string {
  */
 const CANVAS_SUGGESTION = 2_000;
 const WEBGL_SUGGESTION = 20_000;
+
+const namesOf = (kinds: CentralityKind[]) => listed(kinds.map((kind) => CENTRALITY_NAMES[kind]));
 
 /** The renderer to suggest over the one in force, or null when that one will do. */
 function lighterRenderer(marks: number, renderer: RendererId, webgl: boolean): RendererId | null {
@@ -459,9 +468,19 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   );
   const base = chained?.graph ?? null;
   const filteredRows = base?.rows ?? [];
+  // Rankings and figures come from the nodes and links, so an edit that left
+  // those alone leaves what was worked out from them standing.
+  const lastBaseRef = useRef<BaseGraph | null>(null);
+  useMemo(() => {
+    if (lastBaseRef.current && base) carryAnswers(lastBaseRef.current, base);
+    lastBaseRef.current = base;
+  }, [base]);
+  // `style` is what was asked for and `shown.style` what is on stage, which
+  // stays as it was while a centrality is being worked out.
+  const shown = useShownStyle(base, arrivals, style);
   const graph = useMemo(
-    () => (base && doc ? applyStyle(base, doc, style) : null),
-    [base, doc, style],
+    () => (base && doc ? applyStyle(base, doc, shown.style, shown.scores) : null),
+    [base, doc, shown.style, shown.scores],
   );
   // Everything that draws in colour reads these two: the palette in force, and
   // the group-to-slot map it produced for the graph on screen. Type overrides
@@ -471,14 +490,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const colors = useMemo(() => {
     if (!graph) return new Map<string, string>();
     const map = groupColorMap(graph.groups, palette.categorical);
-    const typeStyles = style.typeStyles;
-    if (typeStyles && styleColumn(style.nodeColor) === typeStyles.column) {
+    const typeStyles = shown.style.typeStyles;
+    if (typeStyles && styleColumn(shown.style.nodeColor) === typeStyles.column) {
       for (const [value, override] of Object.entries(typeStyles.styles)) {
         if (override.color !== undefined && map.has(value)) map.set(value, override.color);
       }
     }
     return map;
-  }, [graph, palette, style.typeStyles, style.nodeColor]);
+  }, [graph, palette, shown.style.typeStyles, shown.style.nodeColor]);
   const edgeColors = useMemo(() => {
     if (!graph) return new Map<string, string>();
     const map = groupColorMap(graph.edgeGroups, palette.categorical);
@@ -678,14 +697,26 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     if (isNarrow()) setCollapsed(new Set(PANELS));
   }, []);
 
+  /** Exports waiting for a ranking, each with the way to tell it to go or not. */
+  const heldExportsRef = useRef<((go: boolean) => void)[]>([]);
+  const [exportHeld, setExportHeld] = useState(false);
+  const releaseExports = useCallback((go: boolean) => {
+    for (const release of heldExportsRef.current.splice(0)) release(go);
+    setExportHeld(false);
+  }, []);
+
   /**
    * One document is making way for another, or for nothing. Only the positions
    * that came with the new one go to the canvas.
    */
-  const beginLoad = useCallback((positions?: Map<string, Position>) => {
-    seedPositionsRef.current = positions ?? null;
-    setArrivals((n) => n + 1);
-  }, []);
+  const beginLoad = useCallback(
+    (positions?: Map<string, Position>) => {
+      seedPositionsRef.current = positions ?? null;
+      setArrivals((n) => n + 1);
+      releaseExports(false);
+    },
+    [releaseExports],
+  );
 
   const adoptDoc = useCallback(
     (
@@ -2533,6 +2564,35 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     overlay,
   ]);
 
+  /**
+   * What a file that holds the picture waits for: the rankings its sizes and
+   * colours go by. The answer is false when another graph has arrived in the
+   * meantime, since that isn't the one that was to be saved.
+   */
+  const ranking = shown.working.length > 0;
+  const slowRanking = useSlow(ranking) || exportHeld;
+  const rankingFault =
+    shown.failed.length > 0
+      ? `${namesOf(shown.failed)} could not be worked out for this graph.`
+      : shown.unsettled.length > 0
+        ? `${namesOf(shown.unsettled)} did not settle in the time allowed, so its ranking may be off.`
+        : null;
+  useEffect(() => {
+    if (rankingFault !== null) setNotice(rankingFault);
+  }, [rankingFault]);
+  const rankingRef = useRef({ ranking, exportInput });
+  rankingRef.current = { ranking, exportInput };
+  const onceRanked = useCallback(() => {
+    if (!rankingRef.current.ranking) return Promise.resolve(true);
+    setExportHeld(true);
+    return new Promise<boolean>((go) => heldExportsRef.current.push(go));
+  }, []);
+  useEffect(() => {
+    if (!ranking) releaseExports(true);
+  }, [ranking, releaseExports]);
+  /** Whatever render it is called from, the document as it is by then. */
+  const exportInputNow = useCallback(() => rankingRef.current.exportInput(), []);
+
   /** The current session as a link, built on demand because packing costs. */
   const buildLink = useCallback(async () => {
     const input = exportInput();
@@ -2550,8 +2610,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   );
 
   const handleExportData = useCallback(
-    (format: ExportFormat) => {
-      const input = exportInput();
+    async (format: ExportFormat) => {
+      if ((format === "gexf" || format === "dot") && !(await onceRanked())) return;
+      const input = exportInputNow();
       if (!input) return;
       try {
         downloadText(exportAs(format, input));
@@ -2559,7 +2620,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setError(e instanceof Error ? e.message : "Export failed.");
       }
     },
-    [exportInput],
+    [exportInputNow, onceRanked],
   );
 
   const appUrl = embed?.appUrl;
@@ -2589,7 +2650,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    */
   const handleExport = useCallback(
     async (format: "svg" | "png") => {
-      if (!doc) return;
+      if (!doc || !(await onceRanked())) return;
       const base = `${doc.name.replace(/\.[^.]+$/, "")}-graph`;
       try {
         if (format === "svg") {
@@ -2603,7 +2664,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setError(e instanceof Error ? e.message : "Export failed.");
       }
     },
-    [doc],
+    [doc, onceRanked],
   );
 
   const handleDrop = useCallback(
@@ -2631,7 +2692,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const visibleRows = useMemo(() => new Set(base?.rows ?? []), [base]);
   const visibleNodeIds = useMemo(() => new Set((base?.nodes ?? []).map((n) => n.id)), [base]);
 
-  const colorColumn = styleColumn(style.nodeColor);
+  const colorColumn = styleColumn(shown.style.nodeColor);
   const showLegend = graph !== null && hasLegend(graph);
 
   /**
@@ -2782,7 +2843,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         onExport={(f) => void handleExport(f)}
         renderer={renderer}
         svgExport={renderer === "svg"}
-        onExportData={handleExportData}
+        onExportData={(format) => void handleExportData(format)}
         onExportHtml={() => void handleExportHtml()}
         onGist={(reference) => void handleGist(reference)}
         onOpenUrl={(url) => void handleOpenUrl(url)}
@@ -2791,7 +2852,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         buildLink={buildLink}
         appUrl={embed?.appUrl}
         embedded={embedded || kiosk !== null}
-        exportInput={exportInput}
+        exportInput={exportInputNow}
+        onceRanked={onceRanked}
       />
 
       <div className="resizer" aria-label="Sidebar width" {...sidebar.handleProps} />
@@ -2896,7 +2958,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 scriptedTargets={scriptedTargets}
                 preventOverlap={preventOverlap}
                 labelMode={labelMode}
-                style={style}
+                style={shown.style}
                 palette={palette}
                 colors={colors}
                 theme={graphTheme}
@@ -2996,7 +3058,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 <Legend
                   doc={doc}
                   graph={graph}
-                  style={style}
+                  style={shown.style}
+                  unsettled={shown.unsettled}
                   palette={palette}
                   colors={colors}
                   edgeColors={edgeColors}
@@ -3179,6 +3242,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           )}
           {(error ||
             notice ||
+            slowRanking ||
             heldBackImages > 0 ||
             (src.opening && doc !== null) ||
             (rendererPrompt !== null && !rendererGate)) && (
@@ -3213,6 +3277,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                   >
                     ×
                   </button>
+                </div>
+              )}
+              {slowRanking && (
+                <div className="toast" role="status">
+                  <span>
+                    Working out {namesOf(shown.working).toLowerCase()}…
+                    {exportHeld && " The file is saved once that is done."}
+                  </span>
                 </div>
               )}
               {heldBackImages > 0 && (
@@ -3302,6 +3374,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
             graph={graph}
             style={style}
             base={base}
+            visible={!statsCollapsed}
             colorColumn={graph.ranking ? null : colorColumn}
             palette={palette}
             colors={colors}

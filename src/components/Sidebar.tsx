@@ -98,6 +98,8 @@ interface SidebarProps {
   /** Inside a host, which drops the product title and the file-loading step. */
   embedded?: boolean;
   exportInput: () => ExportInput | null;
+  /** Waits for the rankings the picture goes by; false if there is no going on. */
+  onceRanked: () => Promise<boolean>;
 }
 
 // The browse dialog offers everything `handleFile` can open, tabular and
@@ -167,6 +169,7 @@ export function Sidebar({
   appUrl,
   embedded = false,
   exportInput,
+  onceRanked,
 }: SidebarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const updateInputRef = useRef<HTMLInputElement>(null);
@@ -772,7 +775,8 @@ export function Sidebar({
           <SharePanel
             ready={doc !== null}
             buildLink={buildLink}
-            buildFiles={() => {
+            buildFiles={async () => {
+              if (!(await onceRanked())) return null;
               const input = exportInput();
               if (!input) return null;
               const workspace = exportAs("workspace", input);

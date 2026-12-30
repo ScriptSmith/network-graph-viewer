@@ -22,3 +22,6 @@ export function formatMetric(v: number | null): string {
   if (Math.abs(v) < 1) return Number(v.toPrecision(2)).toString();
   return v.toFixed(1);
 }
+
+/** Names as they read in a sentence: "a, b and c". */
+export const listed = (names: string[]): string => new Intl.ListFormat("en-GB").format(names);

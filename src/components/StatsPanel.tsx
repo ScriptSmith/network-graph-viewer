@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { BaseGraph, Graph, GraphDoc, GraphSelection, GraphStyle, Row } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
 import { edgeKey } from "../lib/cells";
@@ -7,13 +7,12 @@ import type { EgoWhere } from "../lib/filter";
 import { groupable as isGroupable } from "../lib/stats";
 import {
   CENTRALITY_NAMES,
-  graphMetrics,
   isEstimate,
   SAMPLE_LIMIT,
-  toMetricGraph,
   type CentralityKind,
+  type NetworkMetrics,
 } from "../lib/metrics";
-import { computeCentrality } from "../lib/metrics/runner";
+import { useAnswer, useSlow } from "../useAnswer";
 import { maxOf } from "../lib/numbers";
 import { pivot } from "../lib/pivot";
 import { parseColor, type Palette } from "../theme";
@@ -73,6 +72,8 @@ interface StatsPanelProps {
    * make the panel recount a network that did not change.
    */
   base: BaseGraph;
+  /** Whether it is open. Closed, nothing is worked out for it. */
+  visible: boolean;
   /** The partition column currently coloring nodes, if any. */
   colorColumn: string | null;
   palette: Palette;
@@ -122,6 +123,15 @@ interface StatsPanelProps {
 
 const MAX_BARS = 12;
 
+const NO_FIGURES: NetworkMetrics = {
+  density: null,
+  diameter: null,
+  avgPathLength: null,
+  clustering: null,
+  approximate: false,
+};
+const NO_SCORES = new Map<string, number>();
+
 const RANK_OPTION_LABELS: Record<CentralityKind, string> = {
   degree: "Degree (connections)",
   betweenness: "Betweenness centrality",
@@ -138,6 +148,7 @@ export function StatsPanel({
   graph,
   style,
   base,
+  visible,
   colorColumn,
   palette,
   colors,
@@ -212,43 +223,40 @@ export function StatsPanel({
     1e-9,
   );
   const components = useMemo(() => componentCount(base), [base]);
-  const metrics = useMemo(() => graphMetrics(base), [base]);
 
   /**
-   * Rankings are computed in the worker, because two of the six cost a
-   * breadth-first search per node and this panel renders on every change to the
-   * graph. Degree is the exception: it is already counted on the node, so it
-   * answers instantly and the panel opens with a ranking rather than a wait.
+   * The figures and the rankings are worked out in the worker, because most of
+   * them cost a breadth-first search per node and this panel renders on every
+   * change to the graph. The last ones stay up while new ones are on the way,
+   * and give way to a note if that takes long enough to notice.
    */
-  const [centralityKind, setCentralityKind] = useState<CentralityKind>("degree");
-  const [centrality, setCentrality] = useState<Map<string, number>>(() => new Map());
-  const [ranking, setRanking] = useState<"ready" | "working" | "failed">("ready");
+  const asked = visible ? base : null;
+  const figures = useAnswer(asked, "figures");
+  const figuresLate = useSlow(visible && figures === null);
+  const lastFigures = useRef<NetworkMetrics>(NO_FIGURES);
+  if (figures !== null) lastFigures.current = figures === "failed" ? NO_FIGURES : figures;
+  const metrics = figuresLate ? NO_FIGURES : lastFigures.current;
 
-  useEffect(() => {
-    if (centralityKind === "degree") {
-      setCentrality(new Map(base.nodes.map((n) => [n.id, n.degree])));
-      setRanking("ready");
-      return;
-    }
-    let live = true;
-    setRanking("working");
-    void computeCentrality(toMetricGraph(base), centralityKind)
-      .then((scores) => {
-        if (!live) return;
-        setCentrality(scores);
-        setRanking("ready");
-      })
-      .catch(() => {
-        if (!live) return;
-        setCentrality(new Map());
-        setRanking("failed");
-      });
-    // A ranking that is still running when the graph changes under it is an
-    // answer to a question nobody is asking any more.
-    return () => {
-      live = false;
-    };
-  }, [base, centralityKind]);
+  // Degree is the exception: it is already counted on the node, so the panel
+  // opens with a ranking rather than a wait.
+  const [centralityKind, setCentralityKind] = useState<CentralityKind>("degree");
+  const ranked = useAnswer(asked, centralityKind === "degree" ? null : centralityKind);
+  const degrees = useMemo(() => new Map(base.nodes.map((n) => [n.id, n.degree])), [base]);
+  const lastRanked = useRef(degrees);
+  if (centralityKind === "degree") lastRanked.current = degrees;
+  else if (ranked === "failed") lastRanked.current = NO_SCORES;
+  else if (ranked !== null) lastRanked.current = ranked.scores;
+  const centrality = lastRanked.current;
+  const ranking =
+    centralityKind === "degree"
+      ? "ready"
+      : ranked === null
+        ? "working"
+        : ranked === "failed"
+          ? "failed"
+          : ranked.settled
+            ? "ready"
+            : "unsettled";
 
   const topNodes = useMemo(() => {
     if (centrality.size === 0) return [];
@@ -492,6 +500,14 @@ export function StatsPanel({
               <span className="metric-value">{formatMetric(metrics.clustering)}</span>
             </div>
           </div>
+          {figuresLate && (
+            <p className="note" role="status">
+              Working out the network metrics…
+            </p>
+          )}
+          {figures === "failed" && (
+            <p className="note">Those could not be computed for this graph.</p>
+          )}
           {metrics.approximate && (
             <p className="note">
               Diameter and average path length are estimates from a sample of {SAMPLE_LIMIT} nodes.
@@ -610,6 +626,12 @@ export function StatsPanel({
             )}
             {ranking === "ready" && isEstimate(centralityKind, base.nodes.length) && (
               <p className="note">Estimated from a sample of {SAMPLE_LIMIT} nodes.</p>
+            )}
+            {ranking === "unsettled" && (
+              <p className="note">
+                {CENTRALITY_NAMES[centralityKind]} did not settle in the time allowed, so its
+                ranking may be off.
+              </p>
             )}
             {ranking === "failed" && (
               <p className="note">That ranking could not be computed for this graph.</p>

@@ -1,12 +1,16 @@
 import type { WorkerRequest, WorkerResponse } from "../../workers/compute.worker";
 import { spawnComputeWorker } from "#worker";
 import {
-  centralityScores,
+  asCentrality,
+  networkMetrics,
+  rank,
   runMetrics,
+  type Centrality,
   type CentralityKind,
   type MetricGraph,
   type MetricOptions,
   type MetricRunResult,
+  type NetworkMetrics,
 } from "./index";
 
 export interface MetricRun {
@@ -101,12 +105,8 @@ export async function computeMetrics(
 }
 
 /**
- * One ranking, off the main thread.
- *
- * The statistics panel offers every centrality it knows, and two of them cost
- * a breadth-first search per node. Computed where the panel renders, picking
- * "Harmonic closeness" on a graph of any size would stop the page rather than
- * rank it, so the work goes to the worker and the panel waits.
+ * One ranking, off the main thread. `answers.ts` is the way to ask for one: it
+ * keeps what comes back.
  *
  * Unlike `computeMetrics` this only falls back to the main thread when there is
  * no worker to be had. A worker that ran and threw has already told us the
@@ -116,17 +116,30 @@ export async function computeMetrics(
 export async function computeCentrality(
   graph: MetricGraph,
   kind: CentralityKind,
-): Promise<Map<string, number>> {
-  const request: WorkerRequest = { kind: "centrality", id: nextId++, graph, centrality: kind };
+): Promise<Centrality> {
   try {
-    const message = await send(request);
+    const message = await send({ kind: "centrality", id: nextId++, graph, centrality: kind });
     if (message.kind !== "centrality") throw new Error("Unexpected reply from the compute worker.");
-    return new Map(message.scores);
+    return asCentrality(graph, message.ranked);
   } catch (e) {
-    if (e instanceof Error && e.message === "no-worker") return centralityScores(graph, kind);
-    throw e;
+    if (!hasNoWorker(e)) throw e;
+    return asCentrality(graph, rank(graph, kind));
   }
 }
+
+/** The network figures, on the same terms. */
+export async function computeFigures(graph: MetricGraph): Promise<NetworkMetrics> {
+  try {
+    const message = await send({ kind: "figures", id: nextId++, graph });
+    if (message.kind !== "figures") throw new Error("Unexpected reply from the compute worker.");
+    return message.figures;
+  } catch (e) {
+    if (!hasNoWorker(e)) throw e;
+    return networkMetrics(graph);
+  }
+}
+
+const hasNoWorker = (e: unknown): boolean => e instanceof Error && e.message === "no-worker";
 
 export interface RunScriptOptions {
   deadlineMs?: number;
@@ -155,7 +168,7 @@ export async function runScriptInWorker(
   try {
     message = await send(request);
   } catch (e) {
-    if (e instanceof Error && e.message === "no-worker") {
+    if (hasNoWorker(e)) {
       throw new Error(
         "Scripts need a Web Worker, which this browser did not provide. Without one there is no way to stop a runaway script.",
       );

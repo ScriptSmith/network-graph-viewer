@@ -4,7 +4,7 @@ import { styleColumn } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
 import { formatMetric } from "../lib/format";
 import { CENTRALITY_TOKENS } from "../lib/graph";
-import { isEstimate } from "../lib/metrics";
+import { isEstimate, type CentralityKind } from "../lib/metrics";
 import { useCornerDrag } from "../useCornerDrag";
 import { NEUTRAL, OTHER_GROUP, type Palette } from "../theme";
 
@@ -26,6 +26,8 @@ interface LegendProps {
   doc: GraphDoc;
   graph: Graph;
   style: GraphStyle;
+  /** The rankings that ran out of time before they settled. */
+  unsettled: CentralityKind[];
   palette: Palette;
   colors: Map<string, string>;
   edgeColors: Map<string, string>;
@@ -49,6 +51,7 @@ export function Legend({
   doc,
   graph,
   style,
+  unsettled,
   palette,
   colors,
   edgeColors,
@@ -161,6 +164,7 @@ export function Legend({
           <span>
             {rankingLabel} {formatMetric(graph.ranking.min)} to {formatMetric(graph.ranking.max)}
             {estimated && " (estimated)"}
+            {rankedBy !== undefined && unsettled.includes(rankedBy) && " (did not settle)"}
           </span>
         </span>
       )}

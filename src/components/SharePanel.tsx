@@ -19,7 +19,7 @@ interface SharePanelProps {
   ready: boolean;
   /** Built fresh on each click, so a link always holds the current session. */
   buildLink: () => Promise<string | null>;
-  buildFiles: () => ExportedFile[] | null;
+  buildFiles: () => Promise<ExportedFile[] | null>;
   description: string;
   /** The gist this graph came from, if any, so saving offers to update it. */
   loadedGistId: string | null;
@@ -100,11 +100,12 @@ export function SharePanel({
   };
 
   const save = async () => {
-    const files = buildFiles();
-    if (!files || token.trim() === "") return;
+    if (token.trim() === "") return;
     setSaving(true);
     setError(null);
     try {
+      const files = await buildFiles();
+      if (!files) return;
       writeToken(token.trim(), remember);
       const gist = await saveGist({
         id: gistId.trim() || undefined,

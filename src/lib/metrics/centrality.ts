@@ -159,11 +159,11 @@ export function harmonic(u: Undirected): Float64Array {
  * max = 1. In a graph of several parts only the most tightly knit one scores;
  * the rest are 0.
  */
-export function eigenvector(u: Undirected): Settling {
+export function eigenvector(u: Undirected, budget = PAGE_BUDGET): Settling {
   const { n, neighbors } = u;
   let entries = n;
   for (const list of neighbors) entries += list.length;
-  return leadingVector(n, entries, (x, out) => {
+  return leadingVector(n, entries, budget, (x, out) => {
     for (let v = 0; v < n; v++) {
       let sum = 0;
       for (const w of neighbors[v]) sum += x[w];
@@ -227,7 +227,7 @@ export interface Hits {
  * them readable next to each other. Only meaningful on directed data; on a
  * fully reciprocal graph both collapse to eigenvector centrality.
  */
-export function hits(graph: MetricGraph): Hits {
+export function hits(graph: MetricGraph, budget = PAGE_BUDGET): Hits {
   const d = directed(weighted(graph));
   const authorities = new Float64Array(d.n);
   const pointFrom = (hubs: Float64Array) => {
@@ -239,7 +239,8 @@ export function hits(graph: MetricGraph): Hits {
     }
   };
 
-  const { scores: hubs, settled } = leadingVector(d.n, d.n + 2 * graph.source.length, (x, out) => {
+  const cost = d.n + 2 * graph.source.length;
+  const { scores: hubs, settled } = leadingVector(d.n, cost, budget, (x, out) => {
     pointFrom(x);
     for (let v = 0; v < d.n; v++) {
       const targets = d.out[v];
@@ -254,8 +255,13 @@ export function hits(graph: MetricGraph): Hits {
   return { hubs, authorities, settled };
 }
 
-/** Steps `leadingVector` may spend, about half a second's worth. */
-const SOLVER_BUDGET = 5e7;
+/** Steps `leadingVector` may spend on the page's own thread, about half a second's worth. */
+export const PAGE_BUDGET = 5e7;
+/**
+ * And in the worker, where nobody is held up: some ten seconds. Sparse graphs
+ * of 200,000 edges mostly settle in under five.
+ */
+export const WORKER_BUDGET = 1e9;
 /** How far off an eigenvector the answer may be, as a share of its eigenvalue. */
 const SOLVER_TOLERANCE = 1e-10;
 
@@ -284,6 +290,7 @@ export interface Settling {
 function leadingVector(
   n: number,
   cost: number,
+  budget: number,
   multiply: (x: Float64Array, out: Float64Array) => void,
 ): Settling {
   const x = new Float64Array(n).fill(1 / Math.sqrt(n));
@@ -292,7 +299,7 @@ function leadingVector(
   const aStep = new Float64Array(n);
   multiply(x, ax);
 
-  const passes = Math.max(100, Math.floor(SOLVER_BUDGET / cost));
+  const passes = Math.max(100, Math.floor(budget / cost));
   let settled = false;
   let lastError = 0;
   for (let pass = 0; pass < passes; pass++) {
@@ -385,4 +392,11 @@ export function centrality(graph: MetricGraph, kind: CentralityKind): Float64Arr
     case "eigenvector":
       return eigenvector(u).scores;
   }
+}
+
+/** The same, with a time limit on the one that has to settle and whether it did. */
+export function rank(graph: MetricGraph, kind: CentralityKind, budget = PAGE_BUDGET): Settling {
+  return kind === "eigenvector"
+    ? eigenvector(undirected(graph), budget)
+    : { scores: centrality(graph, kind), settled: true };
 }

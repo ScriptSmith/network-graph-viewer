@@ -5,11 +5,13 @@ import {
   eigenvector,
   hits,
   isEstimate,
+  rank,
   type CentralityKind,
+  type Settling,
 } from "./centrality";
 import { DEFAULT_RESOLUTION, louvain, louvainStability } from "./community";
 import { edgeMetrics } from "./edges";
-import { components, coreness, networkMetrics, triangles } from "./structure";
+import { components, coreness, triangles } from "./structure";
 import {
   bfsDistances,
   indexOfId,
@@ -21,9 +23,16 @@ import {
 } from "./model";
 import { edgeKey } from "../cells";
 
-export { CENTRALITY_NAMES, isEstimate, type CentralityKind } from "./centrality";
+export {
+  CENTRALITY_NAMES,
+  isEstimate,
+  rank,
+  WORKER_BUDGET,
+  type CentralityKind,
+  type Settling,
+} from "./centrality";
 export { DEFAULT_RESOLUTION } from "./community";
-export type { NetworkMetrics } from "./structure";
+export { networkMetrics, type NetworkMetrics } from "./structure";
 export {
   isWeightMerge,
   SAMPLE_LIMIT,
@@ -37,19 +46,28 @@ export {
   type WeightMerge,
 } from "./model";
 
-/** Scores by node id, for callers holding a projected graph already. */
-export function centralityScores(graph: MetricGraph, kind: CentralityKind): Map<string, number> {
-  const scores = centrality(graph, kind);
-  return new Map(graph.ids.map((id, i) => [id, scores[i]]));
+/** One ranking of a graph's nodes. */
+export interface Centrality {
+  scores: Map<string, number>;
+  /** False when the working ran out of time first, so the order may be off. */
+  settled: boolean;
 }
 
-/** Adapter for the live styling path, which still speaks in node ids. */
+/** Scores in node order as the ranking they are, by node id. */
+export function asCentrality(graph: MetricGraph, ranked: Settling): Centrality {
+  return {
+    scores: new Map(graph.ids.map((id, i) => [id, ranked.scores[i]])),
+    settled: ranked.settled,
+  };
+}
+
+/**
+ * A ranking worked out on the spot, which on a large graph takes seconds. The
+ * app asks for its own through `answers.ts` instead.
+ */
 export function centralityValues(graph: BaseGraph, kind: CentralityKind): Map<string, number> {
-  return centralityScores(toMetricGraph(graph), kind);
-}
-
-export function graphMetrics(graph: BaseGraph) {
-  return networkMetrics(toMetricGraph(graph));
+  const metric = toMetricGraph(graph);
+  return asCentrality(metric, rank(metric, kind)).scores;
 }
 
 export type MetricTarget = "nodes" | "edges";
@@ -267,12 +285,14 @@ export function hopsColumn(graph: MetricGraph, from: string, name: string): Comp
 
 /**
  * Run the selected metrics over an already-projected graph. Pure and
- * synchronous, so it works identically on the main thread and in the worker.
+ * synchronous, so it works on the main thread as in the worker, which can give
+ * the ones that have to settle a larger `budget` to do it in.
  */
 export function runMetrics(
   graph: MetricGraph,
   selected: string[],
   options: MetricOptions = DEFAULT_METRIC_OPTIONS,
+  budget?: number,
 ): MetricRunResult {
   const wanted = new Set(selected);
   const nodeColumns: ComputedColumn[] = [];
@@ -318,7 +338,7 @@ export function runMetrics(
   }
 
   if (wanted.has("hits")) {
-    const { hubs, authorities, settled } = hits(graph);
+    const { hubs, authorities, settled } = hits(graph, budget);
     nodeColumn("Hub", "number", (i) => hubs[i]);
     nodeColumn("Authority", "number", (i) => authorities[i]);
     if (!settled) unsettled.push("Hub", "Authority");
@@ -342,7 +362,7 @@ export function runMetrics(
   if (estimated.length > 0) summary.estimated = estimated;
 
   if (wanted.has("eigenvector")) {
-    const { scores, settled } = eigenvector(shared());
+    const { scores, settled } = eigenvector(shared(), budget);
     nodeColumn("Eigenvector", "number", (i) => scores[i]);
     if (!settled) unsettled.push("Eigenvector");
   }

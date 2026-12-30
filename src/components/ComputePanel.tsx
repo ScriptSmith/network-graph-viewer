@@ -10,7 +10,7 @@ import {
 import type { MetricRun } from "../lib/metrics/runner";
 import { edgeStyleColumns } from "../lib/doc";
 import type { EditTarget } from "../lib/edit";
-import { formatMetric } from "../lib/format";
+import { formatMetric, listed } from "../lib/format";
 import { WeightMergeSelect } from "./WeightMergeSelect";
 
 interface ComputePanelProps {
@@ -25,8 +25,6 @@ interface ComputePanelProps {
 
 /** Above this many nodes the all-pairs measures take long enough to say so. */
 const HEAVY_NODE_WARNING = 2000;
-
-const listed = (names: string[]) => new Intl.ListFormat("en-GB").format(names);
 
 /** Named beside the weight, since nothing else shows which measures use it. */
 const WEIGHTED_COLUMNS = listed(METRICS.flatMap((m) => m.weighted ?? []));

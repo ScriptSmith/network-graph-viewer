@@ -157,6 +157,12 @@ export function curveFn(curve: StyleCurve): (t: number) => number {
   return (t) => t;
 }
 
+/** Rankings by node id, for the two channels that can go by one. */
+export interface StyleScores {
+  color?: Map<string, number> | null;
+  size?: Map<string, number> | null;
+}
+
 const clamp = (v: number, { min, max }: { min: number; max: number }) =>
   Math.max(min, Math.min(max, v));
 
@@ -171,8 +177,16 @@ const clamp = (v: number, { min, max }: { min: number; max: number }) =>
  * A "cell:" token means the column is not a value to encode but the answer
  * itself, a color to paint or a size in pixels, so it skips the palettes and
  * the scales and lands on the mark as it was written.
+ *
+ * A ranking can come as `scores` worked out beforehand. Left out it is worked
+ * out here, which on a large graph takes far too long to do while rendering.
  */
-export function applyStyle(base: BaseGraph, doc: GraphDoc, style: GraphStyle): Graph {
+export function applyStyle(
+  base: BaseGraph,
+  doc: GraphDoc,
+  style: GraphStyle,
+  scores: StyleScores = {},
+): Graph {
   const colorCol = styleColumn(style.nodeColor);
   const sizeCol = styleColumn(style.nodeSize);
   const widthCol = styleColumn(style.edgeWidth);
@@ -212,7 +226,7 @@ export function applyStyle(base: BaseGraph, doc: GraphDoc, style: GraphStyle): G
   }
   if (ranking) {
     const values = colorCentrality
-      ? getCentrality(colorCentrality)
+      ? (scores.color ?? getCentrality(colorCentrality))
       : numericAttr(base, doc, colorCol as string);
     // A node the column says nothing about has no place on the ramp.
     for (const node of nodes) {
@@ -255,7 +269,7 @@ export function applyStyle(base: BaseGraph, doc: GraphDoc, style: GraphStyle): G
       sizeCol !== null
         ? numericAttr(base, doc, sizeCol)
         : sizeCentrality && sizeCentrality !== "degree"
-          ? getCentrality(sizeCentrality)
+          ? (scores.size ?? getCentrality(sizeCentrality))
           : null;
     const sizeMetric = (n: GraphNode): number | null => {
       if (style.nodeSize === "metric:in") return n.inDegree;

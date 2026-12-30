@@ -148,12 +148,13 @@ export function reconcileNodes(doc: GraphDoc): GraphDoc {
     if (id !== null) known.add(id);
   }
 
+  const blank: Row = Object.fromEntries(doc.nodes.columns.map((c) => [c.name, null]));
   const added: Row[] = [];
   for (const row of doc.edges.rows) {
     for (const end of [cellToId(row[doc.mapping.source]), cellToId(row[doc.mapping.target])]) {
       if (end !== null && !known.has(end)) {
         known.add(end);
-        added.push({ [doc.nodeIdColumn]: end });
+        added.push({ ...blank, [doc.nodeIdColumn]: end });
       }
     }
   }

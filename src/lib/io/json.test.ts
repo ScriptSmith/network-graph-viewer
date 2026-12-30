@@ -158,7 +158,22 @@ test("an edge naming a node the nodes array left out still gets one", () => {
     JSON.stringify({ nodes: [{ id: "a", team: "x" }], links: [{ source: "a", target: "z" }] }),
     "partial.json",
   );
-  expect(doc.nodes.rows).toEqual([{ id: "a", team: "x" }, { id: "z" }]);
+  expect(doc.nodes.rows).toEqual([
+    { id: "a", team: "x" },
+    { id: "z", team: null },
+  ]);
+});
+
+test("a node only an edge names is blank in every column", () => {
+  // The rows that lack a column called this would find a function in it.
+  const { doc } = parseJson(
+    '{"nodes":[{"id":"a","constructor":"x"}],"links":[{"source":"a","target":"b"}]}',
+    "graph.json",
+  );
+  expect(doc.nodes.rows).toEqual([
+    { id: "a", constructor: "x" },
+    { id: "b", constructor: null },
+  ]);
 });
 
 test("nodes can be bare ids rather than records", () => {

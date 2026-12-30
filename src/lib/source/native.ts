@@ -24,10 +24,10 @@ import type {
  * It ships first and it is deliberately unremarkable: every answer is a pass
  * over rows the app could have walked itself. Its job is to keep the interface
  * honest. A vocabulary with one implementation is a description of that
- * implementation, and this is the implementation the contract suite runs
- * against under vitest (the engine is exercised by the SQL tests and by headed
- * sessions instead), so a question the native source cannot answer plainly is
- * a question the interface should not be asking.
+ * implementation, and this is the second one: the contract suite runs against
+ * it on every test run and against the engine under `pnpm test:engine`, so a
+ * question the native source cannot answer plainly is a question the interface
+ * should not be asking.
  *
  * Nothing in the app constructs one today: a file small enough to hold opens
  * straight into a document. It stays because it is the reference the contract

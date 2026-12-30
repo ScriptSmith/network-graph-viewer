@@ -6,7 +6,8 @@ import { ident, literal } from "./quote";
 import type { ColumnPredicate, EdgeSelection, Endpoints } from "./types";
 
 /**
- * Every statement the engine runs, built here and nowhere else.
+ * Every statement the engine runs, built here and, for what reading delimited
+ * text takes, in csvSql.ts.
  *
  * These are pure functions from a selection to SQL, which is the whole point:
  * an engine that only starts inside a browser with a wasm heap is awkward to

@@ -7,9 +7,10 @@ export function ident(name: string): string {
  * A string literal, quoted by doubling.
  *
  * For fixed text, for the address of our own extension, and for what a file
- * calls itself and the fields inside its columns in the statement that creates
- * the view. That one is DDL, which the engine will not prepare, so `CREATE VIEW
- * ... read_parquet(?)` is refused outright. Everything that can bind, binds.
+ * brings to the statement that creates the view: its name, the fields inside
+ * its columns, and what separates its cells. That one is DDL, which the engine
+ * will not prepare, so `CREATE VIEW ... read_parquet(?)` is refused outright.
+ * Everything that can bind, binds.
  */
 export function literal(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;

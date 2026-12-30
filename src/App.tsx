@@ -347,6 +347,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     computedRuns,
     paramsByLayout,
     showIsolated,
+    pinned: pinnedIds,
     dataset,
     edgeTableIndex,
     nodeTableIndex,
@@ -356,6 +357,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const setChain = useSetupPart(changeSetup, "chain");
   const setParamsByLayout = useSetupPart(changeSetup, "paramsByLayout");
   const setShowIsolated = useSetupPart(changeSetup, "showIsolated");
+  const setPinned = useSetupPart(changeSetup, "pinned");
+  const pinned = useMemo<ReadonlySet<string>>(() => new Set(pinnedIds), [pinnedIds]);
   const [layout, setLayout] = useState<LayoutId>("force");
   const [preventOverlap, setPreventOverlap] = useState(false);
   // Positions from a layout script, used as targets by the "script" layout.
@@ -363,16 +366,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const [labelMode, setLabelMode] = useState<LabelMode>("auto");
   // One selection covers both marks: a node, or an edge between two of them.
   const [selection, setSelection] = useState<GraphSelection | null>(null);
-  // Nodes held where they were put, whatever the layout does around them.
-  const [pinned, setPinned] = useState<ReadonlySet<string>>(() => new Set());
-  const [pinnedIn, setPinnedIn] = useState(doc);
-  if (pinnedIn !== doc) {
-    setPinnedIn(doc);
-    // A node under another name is the same node, and is held where it was.
-    if ([...pinned].some((id) => renames.has(id))) {
-      setPinned(new Set([...pinned].map((id) => renames.get(id) ?? id)));
-    }
-  }
   const selectedId = selectedNode(selection);
   // Path tracing: armed with an origin, resolved by the next node picked.
   // The result is kept as a fact beside the paint, so the info panel can say
@@ -790,10 +783,10 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         chain: [],
         computedRuns: [],
         showIsolated: next.nodesDeclared,
+        pinned: [],
         sourceSelection: null,
       }));
       setSelection(null);
-      setPinned(new Set());
       setError(null);
       setNotice(null);
       setAllowRemoteImages(false);
@@ -831,6 +824,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           ? { ...s.paramsByLayout, [workspace.layout]: workspace.layoutParams }
           : s.paramsByLayout,
         showIsolated: workspace?.showIsolated ?? next.nodesDeclared,
+        pinned: workspace?.pinned ?? [],
         dataset: null,
         edgeTableIndex: 0,
         nodeTableIndex: null,
@@ -841,7 +835,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setPreventOverlap(workspace.preventOverlap);
       }
       setSelection(null);
-      setPinned(new Set(workspace?.pinned ?? []));
       setError(null);
       setNotice(null);
       setAllowRemoteImages(false);
@@ -1628,19 +1621,17 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     [handleSelect],
   );
 
-  const handleTogglePin = useCallback((id: string) => {
-    setPinned((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
+  const handleTogglePin = useCallback(
+    (id: string) =>
+      setPinned((held) => (held.includes(id) ? held.filter((p) => p !== id) : [...held, id])),
+    [setPinned],
+  );
 
   /** Shift-dragging only ever pins; letting go is the panel's affordance. */
-  const handlePinNode = useCallback((id: string) => {
-    setPinned((current) => (current.has(id) ? current : new Set(current).add(id)));
-  }, []);
+  const handlePinNode = useCallback(
+    (id: string) => setPinned((held) => (held.includes(id) ? held : [...held, id])),
+    [setPinned],
+  );
 
   const anythingHidden = hiddenOverlays.size > 0 || collapsed.size > 0;
   const panelsHidden = collapsed.size === PANELS.length;
@@ -2053,7 +2044,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     resetDoc(null);
     changeSetup(({ paramsByLayout }) => ({ ...EMPTY_SETUP, paramsByLayout }));
     setSelection(null);
-    setPinned(new Set());
     setCollapsed(defaultCollapsed());
     setHiddenOverlays(new Set());
     setError(null);
@@ -2619,7 +2609,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       layoutParams,
       showIsolated,
       preventOverlap,
-      pinned: [...pinned],
+      pinned: pinnedIds,
       computed: computedRuns,
       edits: overlay,
       // Where this working set came from, when it came out of a source. The
@@ -2651,7 +2641,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     layoutParams,
     showIsolated,
     preventOverlap,
-    pinned,
+    pinnedIds,
     computedRuns,
     overlay,
   ]);

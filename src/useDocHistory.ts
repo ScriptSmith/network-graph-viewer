@@ -153,8 +153,11 @@ function leave(
 /** The setup to have after going back to an entry, or on to one undone. */
 function setupAt(s: Loaded, { doc, setup, renames, replaced }: Entry, way: "on" | "back"): Setup {
   const [before, after] = way === "on" ? [s.present, doc] : [doc, s.present];
-  const now = replaced ? s.setup : followNodes(s.setup, before, after, way);
-  return followColumns(carrySetup(now, setup.reached, setup.left), s.present, doc, renames);
+  // What the step left is put in the same names, or a rename would look like a
+  // node let go and another taken up.
+  const follow = (held: Setup) => (replaced ? held : followNodes(held, before, after, way));
+  const carried = carrySetup(follow(s.setup), follow(setup.reached), setup.left);
+  return followColumns(carried, s.present, doc, renames);
 }
 
 /** The nodes that go by another name there. */

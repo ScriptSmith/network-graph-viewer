@@ -25,6 +25,8 @@ export interface Setup {
   /** Kept per layout, so switching away and back is lossless. */
   paramsByLayout: Partial<Record<LayoutId, LayoutParams>>;
   showIsolated: boolean;
+  /** The nodes held where they were put, whatever the layout does around them. */
+  pinned: string[];
   /** The file the tables are from, and which of its sheets they are. */
   dataset: Dataset | null;
   edgeTableIndex: number;
@@ -39,6 +41,7 @@ export const EMPTY_SETUP: Setup = {
   computedRuns: [],
   paramsByLayout: {},
   showIsolated: false,
+  pinned: [],
   dataset: null,
   edgeTableIndex: 0,
   nodeTableIndex: null,
@@ -160,7 +163,7 @@ export function renamesMade(
 /**
  * The setup once the nodes that an edit renamed or merged go by their new
  * names, or on the way back by the ones they had. A filter names the nodes it
- * is drawn around.
+ * is drawn around, and a pin the node it holds.
  */
 export function followNodes(
   setup: Setup,
@@ -169,15 +172,15 @@ export function followNodes(
   way: "on" | "back",
 ): Setup {
   const names = (step: FilterStep) => (step.kind === "ego" ? step.centers : []);
-  if (!setup.chain.some((s) => names(s).length > 0)) return setup;
+  const named = [...setup.pinned, ...setup.chain.flatMap(names)];
+  if (named.length === 0) return setup;
   const renames = renamesMade(before, after, way);
-  if (!setup.chain.some((step) => names(step).some((id) => renames.has(id)))) return setup;
+  if (!named.some((id) => renames.has(id))) return setup;
+  const renamed = (ids: string[]) => [...new Set(ids.map((id) => renames.get(id) ?? id))];
   const chain = setup.chain.map((step) =>
-    step.kind === "ego"
-      ? { ...step, centers: [...new Set(step.centers.map((id) => renames.get(id) ?? id))] }
-      : step,
+    step.kind === "ego" ? { ...step, centers: renamed(step.centers) } : step,
   );
-  return { ...setup, chain };
+  return { ...setup, chain, pinned: renamed(setup.pinned) };
 }
 
 /* ---- Going back and forth ---- */
@@ -248,6 +251,7 @@ export function carrySetup(now: Setup, from: Setup, to: Setup): Setup {
     ),
     paramsByLayout: carry(now.paramsByLayout, from.paramsByLayout, to.paramsByLayout),
     showIsolated: carry(now.showIsolated, from.showIsolated, to.showIsolated),
+    pinned: carryList(now.pinned, from.pinned, to.pinned, (id) => id),
     dataset: held("dataset"),
     edgeTableIndex: held("edgeTableIndex"),
     nodeTableIndex: held("nodeTableIndex"),

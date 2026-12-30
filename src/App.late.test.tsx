@@ -12,6 +12,7 @@ import App from "./App";
 import type { GraphCanvas } from "./components/GraphCanvas";
 import type { Sidebar } from "./components/Sidebar";
 import type { SourceCard } from "./components/SourceCard";
+import type { StatsPanel } from "./components/StatsPanel";
 import type { TableDrawer } from "./components/TableDrawer";
 import { encodePayload } from "./lib/io";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
@@ -23,6 +24,7 @@ const panels = vi.hoisted(() => ({
   sidebar: null as unknown,
   table: null as unknown,
   canvas: null as unknown,
+  stats: null as unknown,
 }));
 
 vi.mock("./components/Sidebar", () => ({
@@ -34,6 +36,12 @@ vi.mock("./components/Sidebar", () => ({
 vi.mock("./components/TableDrawer", () => ({
   TableDrawer: (props: unknown) => {
     panels.table = props;
+    return null;
+  },
+}));
+vi.mock("./components/StatsPanel", () => ({
+  StatsPanel: (props: unknown) => {
+    panels.stats = props;
     return null;
   },
 }));
@@ -98,6 +106,7 @@ vi.mock("#duckdb", async () => {
 const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
 const table = () => panels.table as ComponentProps<typeof TableDrawer>;
 const canvas = () => panels.canvas as ComponentProps<typeof GraphCanvas>;
+const stats = () => panels.stats as ComponentProps<typeof StatsPanel>;
 const card = () => (sidebar().sourcePanel as ReactElement<ComponentProps<typeof SourceCard>>).props;
 
 beforeAll(() => {
@@ -471,6 +480,28 @@ test("a pinned node stays pinned under another name, and under its old one again
   await go(() => table().onDeleteRow("nodes", 0));
   await go(() => table().onUndo());
   expect([...(canvas().pinned ?? [])]).toEqual(["bea"]);
+});
+
+test("undoing a merge gives the pin back to the node that had it", async () => {
+  const pins = () => [...(canvas().pinned ?? [])].sort();
+  await open(csv(FIRST));
+  await go(() => canvas().onPinNode?.("ana"));
+  await go(() => table().onEditCell("nodes", 0, "Id", "ben"));
+  expect(pins()).toEqual(["ben"]);
+  await go(() => canvas().onPinNode?.("cat"));
+  await go(() => table().onUndo());
+  expect(pins()).toEqual(["ana", "cat"]);
+  await go(() => table().onRedo());
+  expect(pins()).toEqual(["ben", "cat"]);
+});
+
+test("undoing a rename leaves a node unpinned that was let go since", async () => {
+  await open(csv(FIRST));
+  await go(() => canvas().onPinNode?.("ben"));
+  await go(() => table().onEditCell("nodes", 1, "Id", "bea"));
+  await go(() => stats().onTogglePin("bea"));
+  await go(() => table().onUndo());
+  expect([...(canvas().pinned ?? [])]).toEqual([]);
 });
 
 /* ---- The layout ---- */

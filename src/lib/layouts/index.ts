@@ -283,5 +283,6 @@ export function computeTargets(
 
 export { forceAtlas2, type ForceAtlas2Params } from "./forceatlas2";
 export { mercator, projectGeo, MERCATOR_LAT_LIMIT } from "./geo";
+export { placeNewcomers } from "./newcomers";
 export { labelNoverlap, noverlap, NOVERLAP_DEFAULTS, type NoverlapOptions } from "./noverlap";
 export { nodeDepths } from "./static";

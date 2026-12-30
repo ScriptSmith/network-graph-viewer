@@ -544,6 +544,43 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const startSimulation = (alpha: number, fitOnSettle: boolean) => {
+    run(() => {
+      const graph = graphRef.current;
+      if (!graph) return;
+      simulatingRef.current = true;
+      fitOnSettleRef.current = fitOnSettle;
+      const pinned = shared.view().pinned;
+      const indices: number[] = [];
+      for (const [id, index] of indexOfRef.current) {
+        if (pinned.has(id)) indices.push(index);
+      }
+      // The run starts already mapped to where it is going. cosmos settles
+      // at close to a constant spacing per node whatever the graph, so the
+      // settle scale is predictable at handover; starting there means the
+      // marks are sized for the destination rather than the departure, and
+      // the end-of-run correction is a few percent instead of a lurch. The
+      // camera is held exactly still across the change.
+      const bounds = worldBounds();
+      if (bounds) {
+        const count = Math.max(shared.scene.nodes.length, 1);
+        const targetExtent = Math.max(600, 120 * Math.sqrt(count));
+        const before = { ...mapRef.current };
+        mapRef.current = {
+          cx: bounds.cx,
+          cy: bounds.cy,
+          scale: (GPU_NODE_SPACING * Math.sqrt(count)) / targetExtent,
+        };
+        holdCamera(before);
+      }
+      graph.setPointPositions(positionsArray(), true);
+      restyle();
+      graph.setConfigPartial({ enableSimulation: true });
+      graph.setPinnedPoints(indices.length > 0 ? indices : null);
+      graph.start(alpha);
+    });
+  };
+
   useImperativeHandle(ref, () => ({
     build,
     draw,
@@ -597,42 +634,7 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
     runsSimulation(layout: LayoutId) {
       return layout === "gpu";
     },
-    startSimulation(alpha: number, fitOnSettle: boolean) {
-      run(() => {
-        const graph = graphRef.current;
-        if (!graph) return;
-        simulatingRef.current = true;
-        fitOnSettleRef.current = fitOnSettle;
-        const pinned = shared.view().pinned;
-        const indices: number[] = [];
-        for (const [id, index] of indexOfRef.current) {
-          if (pinned.has(id)) indices.push(index);
-        }
-        // The run starts already mapped to where it is going. cosmos settles
-        // at close to a constant spacing per node whatever the graph, so the
-        // settle scale is predictable at handover; starting there means the
-        // marks are sized for the destination rather than the departure, and
-        // the end-of-run correction is a few percent instead of a lurch. The
-        // camera is held exactly still across the change.
-        const bounds = worldBounds();
-        if (bounds) {
-          const count = Math.max(shared.scene.nodes.length, 1);
-          const targetExtent = Math.max(600, 120 * Math.sqrt(count));
-          const before = { ...mapRef.current };
-          mapRef.current = {
-            cx: bounds.cx,
-            cy: bounds.cy,
-            scale: (GPU_NODE_SPACING * Math.sqrt(count)) / targetExtent,
-          };
-          holdCamera(before);
-        }
-        graph.setPointPositions(positionsArray(), true);
-        restyle();
-        graph.setConfigPartial({ enableSimulation: true });
-        graph.setPinnedPoints(indices.length > 0 ? indices : null);
-        graph.start(alpha);
-      });
-    },
+    startSimulation,
     stopSimulation() {
       run(() => {
         const graph = graphRef.current;
@@ -650,8 +652,10 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
     },
     resumeSimulation() {
       // start() rather than unpause(): it resumes a paused run and reheats a
-      // settled one, which is what "resume" should mean in both states.
-      run(() => graphRef.current?.start(0.3));
+      // settled one, which is what "resume" should mean in both states. One
+      // that was let go of, as an edit does to a paused run, is taken up again.
+      if (simulatingRef.current) run(() => graphRef.current?.start(0.3));
+      else startSimulation(0.3, false);
     },
     syncPositions() {
       if (simulatingRef.current) syncPositions();

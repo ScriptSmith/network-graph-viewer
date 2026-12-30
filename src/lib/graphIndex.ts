@@ -89,6 +89,24 @@ export function nodeIndex(base: BaseGraph): Interner {
   return entryOf(base).interner;
 }
 
+/**
+ * Whether two graphs have the same nodes joined by the same links, in the same
+ * order, whatever their cells say. What is worked out from the structure alone
+ * holds for both.
+ */
+export function sameStructure(a: BaseGraph, b: BaseGraph): boolean {
+  if (a === b) return true;
+  if (a.nodes.length !== b.nodes.length || a.links.length !== b.links.length) return false;
+  return (
+    a.nodes.every((n, i) => n.id === b.nodes[i].id) &&
+    a.links.every(
+      (l, i) =>
+        endpointId(l.source) === endpointId(b.links[i].source) &&
+        endpointId(l.target) === endpointId(b.links[i].target),
+    )
+  );
+}
+
 /** The graph's incidence, built the first time something asks for it. */
 export function incidenceOf(base: BaseGraph): Incidence {
   const entry = entryOf(base);

@@ -11,10 +11,14 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "./App";
 import type { Sidebar } from "./components/Sidebar";
+import type { TableDrawer } from "./components/TableDrawer";
+import { duplicateColumn } from "./lib/bulk";
+import { addRow, deleteRows, setCell } from "./lib/edit";
 import { exportAs, parseText, readUrlSource, decodePayload, type ExportFormat } from "./lib/io";
+import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
 import type { GraphNode } from "./types";
 
-const panels = vi.hoisted(() => ({ sidebar: null as unknown }));
+const panels = vi.hoisted(() => ({ sidebar: null as unknown, table: null as unknown }));
 
 vi.mock("./components/Sidebar", () => ({
   Sidebar: (props: unknown) => {
@@ -23,9 +27,20 @@ vi.mock("./components/Sidebar", () => ({
   },
 }));
 
-const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
+vi.mock("./components/TableDrawer", () => ({
+  TableDrawer: (props: unknown) => {
+    panels.table = props;
+    return null;
+  },
+}));
 
-/** Whether the reader asked for less movement, which runs a layout out at once. */
+const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
+const table = () => panels.table as ComponentProps<typeof TableDrawer>;
+
+/**
+ * Whether the reader asked for less movement. A layout is then run out at once
+ * instead of over some seconds, so one that should not have run shows at once.
+ */
 let reduced = true;
 
 beforeAll(() => {
@@ -55,20 +70,24 @@ beforeAll(() => {
 let root: Root | null = null;
 let host: HTMLElement;
 
-beforeEach(async () => {
-  reduced = true;
-  window.history.replaceState(null, "", "/");
+/** The app on an empty page, for a reader who does or doesn't want movement. */
+async function start(still: boolean) {
+  await act(async () => root?.unmount());
+  reduced = still;
+  document.body.replaceChildren();
   host = document.createElement("div");
   document.body.append(host);
   await act(async () => {
     root = createRoot(host);
     root.render(<App />);
   });
-});
+}
+
+beforeEach(() => start(true));
 
 afterEach(async () => {
   await act(async () => root?.unmount());
-  host.remove();
+  root = null;
   localStorage.clear();
 });
 
@@ -154,8 +173,7 @@ test("a saved layout is not run again when it opens, however long it is watched"
   const file = new File([JSON.stringify(workspace)], "stacked.ngv.json");
 
   for (const still of [true, false]) {
-    reduced = still;
-    await go(() => sidebar().onClear());
+    await start(still);
     await open(file);
     await wait(120);
     expectSamePlaces(places(), workspace.positions, 6);
@@ -163,12 +181,7 @@ test("a saved layout is not run again when it opens, however long it is watched"
 });
 
 test("a layout saved half way through is saved where it had got to", async () => {
-  reduced = false;
-  await go(() => root?.unmount());
-  await go(() => {
-    root = createRoot(host);
-    root.render(<App />);
-  });
+  await start(false);
   await open(csv());
   await wait(60);
   const file = saved("workspace");
@@ -218,4 +231,125 @@ test("a node one file hides does not get the place of its namesake in the last",
 
   const { positions } = JSON.parse(await saved("workspace").text());
   expect(Object.keys(positions).sort()).toEqual(["ana", "cat", "dan", "eve", "fay"]);
+});
+
+/** The view's own transform, as it stands on the drawing. */
+const camera = () =>
+  host.querySelector(".graph-canvas:not(.ambient) svg > g")?.getAttribute("transform");
+
+/** Do something, and give whatever waits on it a moment. */
+async function edit(what: () => unknown) {
+  await go(what);
+  await wait(20);
+}
+
+/** Everything put where a reader might have dragged it, with nothing running. */
+async function openArranged(rows = EDGES, change: (workspace: any) => void = () => {}) {
+  await open(csv(rows));
+  const workspace = JSON.parse(await saved("workspace").text());
+  Object.keys(workspace.positions).forEach((id, i) => {
+    workspace.positions[id] = { x: i * 90, y: (i % 2) * 70 };
+  });
+  change(workspace);
+  await open(new File([JSON.stringify(workspace)], "arranged.ngv.json"));
+  return places();
+}
+
+test.each([
+  [
+    "duplicating a column",
+    () => table().onBulkEdit("x", (d) => duplicateColumn(d, "edges", "Weight")),
+  ],
+  ["a cell that changes no node or link", () => table().onEditCell("edges", 0, "Weight", 50)],
+  ["computing a metric", () => sidebar().onCompute(["degree"], DEFAULT_METRIC_OPTIONS)],
+])("%s moves neither the nodes nor the view", async (_what, act) => {
+  const before = await openArranged();
+  const view = camera();
+  await edit(act);
+  expectSamePlaces(places(), before, 9);
+  expect(camera()).toBe(view);
+});
+
+test("a cell the sizes are read from resizes its node where it stands", async () => {
+  const before = await openArranged(EDGES, (w) => (w.style.nodeSize = "column:Weight"));
+  const radius = () =>
+    [...host.querySelectorAll("[data-nodes] circle")].map((c) => Number(c.getAttribute("r")));
+  const was = radius();
+  await edit(() => table().onEditCell("edges", 5, "Weight", 500));
+  expect(radius()).not.toEqual(was);
+  expectSamePlaces(places(), before, 9);
+});
+
+test("adding and deleting nodes and links leaves the rest where they are", async () => {
+  const before = await openArranged();
+  const view = camera();
+  const { ben: _ben, ...others } = before;
+
+  await edit(() =>
+    table().onBulkEdit("a link", (d) => setCell(addRow(d, "edges"), "edges", 6, "Person", "ana")),
+  );
+  await edit(() => table().onEditCell("edges", 6, "Friend", "gus"));
+  const { gus, ...rest } = places();
+  expectSamePlaces(rest, before, 9);
+  // Beside the only one it is joined to, and on top of nobody.
+  expect(Math.hypot(gus.x - before.ana.x, gus.y - before.ana.y)).toBeLessThan(120);
+  for (const at of Object.values(rest)) {
+    expect(Math.hypot(gus.x - at.x, gus.y - at.y)).toBeGreaterThan(20);
+  }
+
+  await edit(() => table().onUndo());
+  await edit(() => table().onUndo());
+  await edit(() => table().onBulkEdit("ben", (d) => deleteRows(d, "nodes", [1])));
+  expectSamePlaces(places(), others, 9);
+  await edit(() => table().onUndo());
+  expectSamePlaces(places(), before, 9);
+
+  await edit(() => table().onEditCell("nodes", 1, "Id", "bea"));
+  expectSamePlaces(places(), { ...others, bea: before.ben }, 9);
+  expect(camera()).toBe(view);
+});
+
+test("an edit in the middle of a layout does not stop it", async () => {
+  await start(false);
+  await open(csv());
+  await wait(100);
+  await go(() => table().onEditCell("edges", 0, "Weight", 50));
+  const then = places();
+  await wait(100);
+  expect(places().ana).not.toEqual(then.ana);
+});
+
+test("a filter still lays out what it leaves, and so does a projection", async () => {
+  const before = await openArranged();
+  await edit(() => sidebar().onChainChange([EXTREMES]));
+  expect(places().cat).not.toEqual(before.cat);
+
+  await openArranged(["ana,chess,1", "ben,chess,2", "ben,rugby,3", "cat,rugby,4", "ana,rugby,5"]);
+  const arranged = places();
+  await edit(() => sidebar().onProject("source"));
+  expect(Object.keys(places()).sort()).toEqual(["ana", "ben", "cat"]);
+  expect(places().ana).not.toEqual(arranged.ana);
+});
+
+test("a node goes to its new coordinates on the map", async () => {
+  await openArranged();
+  await edit(async () => {
+    table().onBulkEdit("coordinates", (d) => ({
+      ...d,
+      nodes: {
+        ...d.nodes,
+        columns: [
+          ...d.nodes.columns,
+          { name: "Lat", type: "number" },
+          { name: "Lon", type: "number" },
+        ],
+        rows: d.nodes.rows.map((r, i) => ({ ...r, Lat: i * 5, Lon: i * i })),
+      },
+    }));
+  });
+  await edit(() => sidebar().onLayoutChange("geo"));
+  const before = places();
+  await edit(() => table().onEditCell("nodes", 2, "Lat", 24));
+  expect(places().cat.y).not.toBeCloseTo(before.cat.y, 0);
+  expect(places().fay.x).toBeCloseTo(before.fay.x, 0);
 });

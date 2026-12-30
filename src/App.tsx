@@ -2850,6 +2850,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 ref={canvasRef}
                 graph={graph}
                 base={base}
+                doc={doc}
                 load={arrivals}
                 renderer={renderer}
                 layout={layout}

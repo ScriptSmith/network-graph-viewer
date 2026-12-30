@@ -21,6 +21,7 @@ import type {
   BaseGraph,
   Column,
   Graph,
+  GraphDoc,
   GraphLink,
   GraphNode,
   GraphStyle,
@@ -35,14 +36,16 @@ import {
   forceAtlas2Params,
   labelNoverlap,
   layoutWeightColumn,
+  LAYOUTS,
   noverlap,
+  placeNewcomers,
   type LayoutId,
   type LayoutParams,
   type Point,
 } from "../lib/layouts";
-import { isBlank } from "../lib/cells";
+import { edgeKey, isBlank } from "../lib/cells";
 import { endpointId as endpoint, weightScale } from "../lib/graph";
-import { incidenceOf, nodeIndex } from "../lib/graphIndex";
+import { incidenceOf, nodeIndex, sameStructure } from "../lib/graphIndex";
 import { isRemoteSource } from "../lib/images";
 import { contentBounds, type ExportBox } from "../lib/export";
 import { displayCell, formatMetric } from "../lib/format";
@@ -109,9 +112,13 @@ interface GraphCanvasProps {
    */
   base: BaseGraph;
   /**
-   * Counts the documents opened so far, so what is remembered about one is not
-   * taken for another that happens to use the same names.
+   * The tables `base` was built from, and how many documents had been opened
+   * when they arrived. Between them they say what a new `base` is: another
+   * document, laid out from the start; the same tables through another filter,
+   * laid out again; or the same document edited, whose nodes stay where they
+   * are.
    */
+  doc?: GraphDoc | null;
   load?: number;
   /**
    * Which painter draws the marks. The scene, the simulation and the keyboard
@@ -218,13 +225,55 @@ const SETTLE_TICKS = 200;
 /** The widest a PNG export will paint, whatever the scene's extent asks for. */
 const PNG_MAX_PIXELS = 8192;
 
+/** Layouts that are a simulation left to run, rather than places worked out. */
+const SIMULATED: ReadonlySet<LayoutId> = new Set(
+  LAYOUTS.filter((l) => l.positions === "physics" || l.positions === "renderer").map((l) => l.id),
+);
+
 const EMPTY_PINNED: ReadonlySet<string> = new Set();
 const NO_EDGE_ATTRS = (): string[] => [];
 const NO_NODE_ATTRS = (): Column[] => [];
 
+/**
+ * Whether an edit put other links in place of the ones there were, as a
+ * projection or a change of endpoint columns does. The nodes may be the same
+ * ones, but where the old links put them says nothing about the new graph.
+ */
+function linksReplaced(
+  before: GraphLink[],
+  after: GraphLink[],
+  wasPlaced: (id: string) => boolean,
+): boolean {
+  if (before.length === 0) return false;
+  const was = new Set<string>();
+  for (const l of before)
+    was.add(linkKeyOf(l)).add(edgeKey(endpoint(l.target), endpoint(l.source)));
+  let replaced = 0;
+  for (const l of after) {
+    if (was.has(linkKeyOf(l))) return false;
+    if (wasPlaced(endpoint(l.source)) && wasPlaced(endpoint(l.target))) replaced++;
+  }
+  return replaced > 1;
+}
+
+/**
+ * Whether an edit changed where a map puts anything: a coordinate cell, or a
+ * node that was not there before. On the geographic layout the cells are the
+ * places, so this is the one edit that moves nodes.
+ */
+function coordinatesEdited(before: BaseGraph, after: BaseGraph, params: LayoutParams): boolean {
+  const columns = [params.latColumn, params.lonColumn].filter((c) => typeof c === "string");
+  const rows = new Map(before.nodes.map((n) => [n.id, n.row]));
+  return after.nodes.some((n) => {
+    const row = rows.get(n.id);
+    return row === undefined || columns.some((c) => row[c] !== n.row[c]);
+  });
+}
+
 export function GraphCanvas({
   graph,
   base,
+  doc = null,
   load = 0,
   renderer = "svg",
   layout,
@@ -298,6 +347,14 @@ export function GraphCanvas({
    * that arrived with positions destroy, what was just built.
    */
   const justBuiltRef = useRef(false);
+  /** What the scene on stage was built from. */
+  const builtRef = useRef<{ base: BaseGraph; doc: GraphDoc | null; load: number } | null>(null);
+  /**
+   * Set for the commit that edited the tables under the scene, with the heat
+   * the edit calls for: none, short of a node on the map being sent elsewhere.
+   */
+  const editRef = useRef<{ kick: number | null } | null>(null);
+  const earlyFitRef = useRef(0);
   const baseLabelsRef = useRef<Set<string>>(new Set());
   const hoverNodeRef = useRef<string | null>(null);
   const hoverLinkRef = useRef<GraphLink | null>(null);
@@ -499,8 +556,10 @@ export function GraphCanvas({
    * lifecycle. The ambient backdrop never speaks; its drifting is decoration,
    * not a layout anyone would pause.
    */
+  const runningRef = useRef(false);
   const notifyRunning = (running: boolean) => {
     if (liveRef.current.ambient) return;
+    runningRef.current = running;
     liveRef.current.onSimulationRunning?.(running);
   };
 
@@ -654,8 +713,10 @@ export function GraphCanvas({
    * A `kick` of zero is a layout that has already been run: the forces are
    * hooked up and nothing moves. Not even one step is taken, since the collide
    * force pushes by distance alone and would move nodes at any temperature.
+   * `null` hooks them up to the scene as it now is and leaves the motion alone,
+   * be it running, paused or over.
    */
-  const applyLayoutForces = (kick: number, fitOnSettle = false) => {
+  const applyLayoutForces = (kick: number | null, fitOnSettle = false) => {
     const sim = simRef.current;
     if (!sim) return;
     const { nodes, links } = shared.scene;
@@ -674,6 +735,7 @@ export function GraphCanvas({
     // layout, or the renderer, changes back.
     const owner = rendererRef.current;
     if (!amb && owner?.runsSimulation?.(current)) {
+      if (kick === null) return;
       sim.stop();
       rendererOwnedSimRef.current = true;
       if (kick > 0) {
@@ -704,17 +766,26 @@ export function GraphCanvas({
       }
     };
 
-    const targets = amb
-      ? null
-      : current === "script"
-        ? (scripted ?? null)
-        : computeTargets(current, params, graphRef.current);
-    if (targets) {
+    // Once a worked-out layout is over, its nodes belong where they are: where
+    // they were dragged to, or where an edit found them, rather than where the
+    // layout would put them if it were asked again.
+    const over = kick === 0 || (kick === null && sim.alpha() < sim.alphaMin());
+    const stay = over && !amb && !SIMULATED.has(current);
+    const targets =
+      amb || stay
+        ? null
+        : current === "script"
+          ? (scripted ?? null)
+          : computeTargets(current, params, graphRef.current);
+    if (stay || targets) {
       for (const n of nodes) {
-        const t = targets.get(n.id);
+        const t = targets?.get(n.id);
         if (t) {
           n.tx = t.x * spacing;
           n.ty = t.y * spacing;
+        } else if (stay) {
+          n.tx = n.x;
+          n.ty = n.y;
         }
         release(n);
       }
@@ -757,6 +828,7 @@ export function GraphCanvas({
       sim.force("collide", forceCollide<GraphNode>((d) => d.radius + 4).strength(0.9));
     }
 
+    if (kick === null) return;
     if (kick === 0) {
       sim.alpha(0).stop();
       if (fitOnSettle) fitRef.current(0);
@@ -777,6 +849,7 @@ export function GraphCanvas({
     if (reducedMotion.current && !amb && nodes.length <= SETTLE_LIMIT) {
       sim.alpha(kick).stop();
       sim.tick(SETTLE_TICKS);
+      sim.alpha(0);
       drawRef.current();
       if (fitOnSettle) fitRef.current(0);
       notifyRunning(false);
@@ -1035,11 +1108,28 @@ export function GraphCanvas({
   /**
    * Build the scene. Only the network itself brings us back here: new nodes,
    * new links, or the same ones filtered differently. Everything about how they
-   * look is the effect below, which does not throw the simulation away.
+   * look is the effect below, which does not throw the simulation away, and
+   * neither does an edit that leaves the same nodes joined by the same links.
    */
   useLayoutEffect(() => {
+    const built = builtRef.current;
+    builtRef.current = { base, doc, load };
+    const edited =
+      built !== null && built.base !== base && built.load === load && built.doc !== doc;
+    const mapEdited =
+      edited &&
+      liveRef.current.layout === "geo" &&
+      coordinatesEdited(built.base, base, liveRef.current.layoutParams);
+    if (edited && sameStructure(built.base, base)) {
+      shared.scene.nodes.forEach((n, i) => (n.row = base.nodes[i].row));
+      shared.scene.links.forEach((l, i) => (l.rows = base.links[i].rows));
+      editRef.current = { kick: mapEdited ? 0.9 : null };
+      return;
+    }
+
     // A simulation on the graphics card only tells the nodes where they are when
     // it stops, and these are the last ones it could tell.
+    const ownerWasRunning = rendererOwnedSimRef.current && runningRef.current;
     rendererRef.current?.stopSimulation?.();
     const previous = new Map(shared.scene.nodes.map((n) => [n.id, n]));
     if (placesRef.current.load !== load) placesRef.current = { load, at: new Map() };
@@ -1049,6 +1139,30 @@ export function GraphCanvas({
     const seeds = seedPositions?.current ?? null;
     if (seedPositions) seedPositions.current = null;
     if (seeds) for (const [id, at] of seeds) places.set(id, at);
+    // A row that was given another id is the same node under a new name.
+    if (edited && built.base.nodes.length === base.nodes.length) {
+      const { index } = nodeIndex(base);
+      base.nodes.forEach(({ id }, i) => {
+        const was = built.base.nodes[i].id;
+        const at = index.has(was) ? undefined : places.get(was);
+        if (at && !places.has(id)) places.set(id, at);
+      });
+    }
+    // An arrangement most of the graph already has is kept: a layout already
+    // run somewhere else, in a GEXF with positions or a shared workspace, or
+    // the one on stage before an edit. Any heat at all would let the links pull
+    // it toward what would be their equilibrium, so the forces are hooked up
+    // and given none. The Layout button is there for whoever wants it re-run.
+    const missing = new Set<string>();
+    for (const { id } of base.nodes) if (!places.has(id)) missing.add(id);
+    const kept =
+      seededBaseRef.current === base ||
+      (missing.size * 2 <= base.nodes.length &&
+        missing.size < base.nodes.length &&
+        (seeds !== null ||
+          (edited && !linksReplaced(shared.scene.links, graph.links, (id) => places.has(id)))));
+    seededBaseRef.current = kept ? base : null;
+
     const nodes: GraphNode[] = graph.nodes.map((n, i) => {
       const old = previous.get(n.id);
       // Golden-angle spiral seeding: deterministic and roughly circular.
@@ -1072,6 +1186,7 @@ export function GraphCanvas({
       source: byId.get(endpoint(l.source)) as GraphNode,
       target: byId.get(endpoint(l.target)) as GraphNode,
     }));
+    if (kept) placeNewcomers(nodes, links, missing);
     shared.scene.nodes = nodes;
     shared.scene.links = links;
     hoverLinkRef.current = null;
@@ -1114,6 +1229,17 @@ export function GraphCanvas({
 
     const draw = () => rendererRef.current?.draw();
     drawRef.current = draw;
+    justBuiltRef.current = true;
+
+    // After an edit the simulation takes the new nodes over in whatever state
+    // it was in, and the camera is not touched.
+    if (edited && kept && simRef.current) {
+      simRef.current.nodes(nodes);
+      if (ownerWasRunning) applyLayoutForces(0.3, true);
+      else applyLayoutForces(mapEdited ? 0.9 : null);
+      restyle();
+      return;
+    }
 
     const sim = forceSimulation<GraphNode, GraphLink>(nodes)
       .velocityDecay(ambient ? 0.35 : 0.45)
@@ -1125,31 +1251,28 @@ export function GraphCanvas({
     simRef.current?.stop();
     simRef.current = sim;
 
-    // Seeds covering most of the graph are a layout already run somewhere
-    // else: a GEXF with positions, a shared workspace. The forces are hooked
-    // up but given no heat at all, because any heat lets the links pull an
-    // arrangement that is not their equilibrium toward it. The Layout button
-    // is still there for whoever wants it re-run.
-    const seededCount = seeds === null ? 0 : nodes.filter((n) => seeds.has(n.id)).length;
-    const seeded =
-      (seededCount > 0 && seededCount * 2 >= nodes.length) || seededBaseRef.current === base;
-    seededBaseRef.current = seeded ? base : null;
-    justBuiltRef.current = true;
-    applyLayoutForces(seeded ? 0 : 1, true);
+    applyLayoutForces(kept ? 0 : 1, true);
     restyle();
 
     // Early feedback while the layout is still spreading; the settle fit
     // armed above re-frames whatever it ends as. One that is not spreading has
     // been fitted already, and the camera is the reader's from there.
-    const timer = seeded ? 0 : window.setTimeout(() => fit(650), 700);
-    return () => {
-      window.clearTimeout(timer);
-      sim.stop();
-    };
+    window.clearTimeout(earlyFitRef.current);
+    if (!kept) earlyFitRef.current = window.setTimeout(() => fit(650), 700);
     // Keyed on the structure alone. `graph` is read here for the appearance the
     // first paint needs, but a change to it on its own is the next effect's.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [base]);
+
+  // On the way out only, since an edit goes on with the same simulation.
+  useLayoutEffect(
+    () => () => {
+      window.clearTimeout(earlyFitRef.current);
+      simRef.current?.stop();
+      builtRef.current = null;
+    },
+    [],
+  );
 
   /**
    * Appearance, written onto the nodes the simulation is already running.
@@ -1163,7 +1286,8 @@ export function GraphCanvas({
    * distance are both read off it, and d3 caches those when a force is
    * initialized, so a resize has to rebuild the forces and nudge the simulation
    * to settle into the room the new sizes need. A recolour does not, and that
-   * is the whole difference between this and a rebuild.
+   * is the whole difference between this and a rebuild. An edited cell doesn't
+   * either: the reader is at work in the table and has asked for no layout.
    */
   useLayoutEffect(() => {
     let resized = false;
@@ -1194,7 +1318,8 @@ export function GraphCanvas({
     rendererRef.current?.graphChanged?.();
     restyle();
     drawRef.current();
-    if (resized) applyLayoutForces(0.3);
+    if (editRef.current) applyLayoutForces(editRef.current.kick);
+    else if (resized) applyLayoutForces(0.3);
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [graph]);
 
@@ -1271,6 +1396,7 @@ export function GraphCanvas({
   // commit and the rebuild's stand-down lasts exactly that one commit.
   useEffect(() => {
     justBuiltRef.current = false;
+    editRef.current = null;
   });
 
   useImperativeHandle(ref, () => ({

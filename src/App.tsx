@@ -611,6 +611,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     if (isNarrow()) setCollapsed(new Set(PANELS));
   }, []);
 
+  /** How many graphs have arrived. Edits to the one on stage do not count. */
+  const [arrivals, setArrivals] = useState(0);
+
   const adoptDoc = useCallback(
     (next: GraphDoc, nextStyle: GraphStyle) => {
       // A document built from tables in hand is not the working set of any
@@ -670,6 +673,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       setError(null);
       setNotice(null);
       setAllowRemoteImages(false);
+      setArrivals((n) => n + 1);
       revealGraph();
     },
     [releaseSource, restoreSource, embedded, resetDoc, revealGraph],
@@ -693,6 +697,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           ? `Read the first ${next.truncated.read.toLocaleString()} of ${next.truncated.total.toLocaleString()} rows.`
           : null,
       );
+      setArrivals((n) => n + 1);
       revealGraph();
     },
     [adoptDoc, revealGraph],
@@ -1544,8 +1549,12 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       try {
         const text = await decodePayload(source.payload);
         const imported = await parseText(text, "Shared graph");
-        if (imported.dataset) adoptDataset(imported.dataset);
-        else adoptImported(imported);
+        // Rendered at once, or two links a host sent together would be drawn as
+        // one and the host told of one.
+        flushSync(() => {
+          if (imported.dataset) adoptDataset(imported.dataset);
+          else adoptImported(imported);
+        });
       } catch (e) {
         reportUnopened(e instanceof Error ? e.message : "Could not read the graph in that link.");
       }
@@ -1641,11 +1650,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           try {
             const { workspace } = parseWorkspace(command.workspace, "Graph");
             const positions = new Map(Object.entries(workspace.positions ?? {}));
-            bridge.adoptImported({
-              doc: workspace.doc,
-              positions: positions.size > 0 ? positions : undefined,
-              workspace,
-            });
+            // Rendered at once for the same reason as a link, and so is a sample.
+            flushSync(() =>
+              bridge.adoptImported({
+                doc: workspace.doc,
+                positions: positions.size > 0 ? positions : undefined,
+                workspace,
+              }),
+            );
           } catch (err) {
             fail(err, "That workspace could not be read.");
           }
@@ -1656,7 +1668,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           break;
         case "sample": {
           const network = SAMPLES.find((n) => n.id === command.id);
-          if (network) bridge.handleSample(network);
+          if (network) flushSync(() => bridge.handleSample(network));
           else sendToHost({ type: "error", message: `No sample called ${command.id}.` });
           break;
         }
@@ -1706,14 +1718,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     };
   }, [kiosk, setThemePref]);
 
-  // What the host hears back: that a graph arrived, and what is picked.
+  // What the host hears back: that a graph arrived, even one the size of the
+  // last, or changed size, and what is picked.
   const kioskNodes = graph?.nodes.length ?? null;
   const kioskEdges = graph?.links.length ?? 0;
   useEffect(() => {
     if (kiosk && kioskNodes !== null) {
       sendToHost({ type: "loaded", nodes: kioskNodes, edges: kioskEdges });
     }
-  }, [kiosk, kioskNodes, kioskEdges]);
+  }, [kiosk, arrivals, kioskNodes, kioskEdges]);
 
   const picked = useMemo(() => {
     if (!kiosk || !graph || selectedId === null) return null;

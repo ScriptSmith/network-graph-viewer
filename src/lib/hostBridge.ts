@@ -17,7 +17,8 @@
  *
  * From the app:
  *   { type: "ready", samples }   once, and again on `ping`
- *   { type: "loaded", nodes, edges }
+ *   { type: "loaded", nodes, edges }  for each graph that opens, and when a filter or an edit
+ *                                changes the counts
  *   { type: "select", id, label, degree, neighbors }  id null when cleared
  *   { type: "activity" }         a pointer is down or moving here, at most four a second, so
  *                                a host can tell the page is in use (its own listeners cannot

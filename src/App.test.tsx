@@ -271,6 +271,48 @@ test("a select is answered about the graph it followed, not the one before", asy
   });
 });
 
+test("each graph that arrives is announced, however like the last one it is", async () => {
+  const host = hostPage();
+  await openAt("/?kiosk=display");
+  await host.post({ type: "load", workspace: fixture });
+  expect(host.loads()).toBe(1);
+  await host.post({ type: "load", workspace: fixture });
+  expect(host.loads()).toBe(2);
+  // Two at once are two graphs, and a host may be counting.
+  await host.post({ type: "load", workspace: fixture }, { type: "load", workspace: fixture });
+  expect(host.loads()).toBe(4);
+  await host.post({ type: "sample", id: "supervision" });
+  await host.post({ type: "sample", id: "supervision" });
+  expect(host.loads()).toBe(6);
+  for (const names of ["x,y", "p,q"]) {
+    const before = host.loads();
+    await host.post({ type: "link", payload: await encodePayload(`Source,Target\n${names}`) });
+    await vi.waitFor(() => expect(host.loads()).toBe(before + 1));
+  }
+
+  const payload = await encodePayload(JSON.stringify(fixture));
+  await host.post({ type: "link", payload }, { type: "link", payload });
+  await vi.waitFor(() => expect(host.loads()).toBe(10));
+
+  // What changes nothing on stage but its looks is not an arrival.
+  await host.post({ type: "select", id: "ana" }, { type: "layout", id: "circle" });
+  await host.post({ type: "theme", theme: "light" }, { type: "fit" });
+  expect(host.loads()).toBe(10);
+});
+
+test("an edit that leaves the counts alone is not announced as a graph", async () => {
+  const host = hostPage();
+  const el = await openAt("/?kiosk=app");
+  await host.post({ type: "load", workspace: fixture });
+  expect(host.loads()).toBe(1);
+  await act(async () => el.querySelector<HTMLButtonElement>(".swap")?.click());
+  // It took: there is now something to undo.
+  const undo = el.querySelector<HTMLButtonElement>('button[aria-label^="Undo"]');
+  expect(undo).not.toBeNull();
+  await act(async () => undo?.click());
+  expect(host.loads()).toBe(1);
+});
+
 test("a message that is not a command is left alone", async () => {
   const host = hostPage();
   await openAt("/?kiosk=display");

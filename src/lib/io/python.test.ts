@@ -8,8 +8,10 @@
  */
 import { expect, test } from "vitest";
 import text from "../../../python/tests/fixtures/workspace.json?raw";
+import endpointColumns from "../../../python/tests/fixtures/endpoint_columns.json";
 import { parseWorkspace } from "./ngv";
 import { applyStyle, buildBaseGraph } from "../graph";
+import { guessMapping } from "../parse";
 
 test("a workspace written by the Python package opens as a document", () => {
   const { doc } = parseWorkspace(text, "fallback");
@@ -45,4 +47,15 @@ test("the fixture carries nothing a cell cannot hold", () => {
       }
     }
   }
+});
+
+test.each(endpointColumns)("the same ends are found in $columns", ({ columns, source, target }) => {
+  // Python guesses the ends of a DataFrame by the rule `guessMapping` uses, and
+  // reads this same file to prove it. A name added to either rule needs a case.
+  const table = {
+    name: "Edges",
+    columns: columns.map((name) => ({ name, type: "text" as const })),
+    rows: [],
+  };
+  expect(guessMapping(table)).toMatchObject({ source, target });
 });

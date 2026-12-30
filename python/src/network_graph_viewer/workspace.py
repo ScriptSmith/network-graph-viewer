@@ -21,7 +21,7 @@ import decimal
 import math
 import re
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Iterator, Mapping, Sequence, Set
 from typing import Any
 
 FORMAT = "network-graph-viewer"
@@ -230,18 +230,73 @@ def _object_column_type(cells: Sequence[Cell]) -> str:
     return infer_column_type(cells)
 
 
-def _table_from_dataframe(frame: Any, name: str) -> dict[str, Any]:
+def _free_name(base: str, taken: Container[str]) -> str:
+    """A column name not already taken, numbered the way the app numbers one."""
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base} {n}" in taken:
+        n += 1
+    return f"{base} {n}"
+
+
+def _add_column(table: dict[str, Any], name: str, values: Any, at: int) -> None:
+    cells = [to_cell(value) for value in values]
+    for row, cell in zip(table["rows"], cells, strict=True):
+        row[name] = cell
+    kind = _dtype_type(values.dtype) or _object_column_type(cells)
+    table["columns"].insert(at, {"name": name, "type": kind})
+
+
+def _add_index(table: dict[str, Any], index: Any) -> list[str]:
+    """Bring a frame's index into its table, and name the columns that hold it.
+
+    An index somebody named, or built out of several levels, is data that
+    happens to be stored to one side. One with neither is row numbers, or what
+    a filter left of them, and stays out.
+
+    ``reset_index`` is this in one call, except that it raises where a level
+    shares its name with a column.
+    """
+    if index.nlevels == 1 and index.name is None:
+        return []
+    # Where no name says which columns are the ends it is the first two, so the
+    # order matters. The levels of a grouped frame are its ends. One index on
+    # its own is a key or a date far more often, unless the frame is short of
+    # an end without it.
+    own = len(table["columns"])
+    first = 0 if index.nlevels > 1 or own < 2 else own
+    names: list[str] = []
+    for level, label in enumerate(index.names):
+        values = index.get_level_values(level)
+        name = f"level_{level}" if label is None else str(label)
+        taken = {column["name"] for column in table["columns"]}
+        if name in taken and [to_cell(v) for v in values] == [r[name] for r in table["rows"]]:
+            names.append(name)  # Already a column, as ``set_index(drop=False)`` leaves it.
+            continue
+        name = _free_name(name, taken)
+        _add_column(table, name, values, first)
+        names.append(name)
+        first += 1
+    return names
+
+
+def _read_dataframe(frame: Any, name: str) -> tuple[dict[str, Any], list[str]]:
+    """A frame as a table, and the names of the columns its index went into."""
     names = [str(c) for c in frame.columns]
     rows: list[Row] = [
         {str(key): to_cell(value) for key, value in record.items()}
         for record in frame.to_dict(orient="records")
     ]
+    if not names:
+        rows = [{} for _ in range(len(frame))]  # pandas gives such a frame no records.
     columns = []
     for original, display in zip(frame.columns, names, strict=True):
         cells = [row.get(display) for row in rows]
         kind = _dtype_type(frame.dtypes[original]) or _object_column_type(cells)
         columns.append({"name": display, "type": kind})
-    return {"name": name, "columns": columns, "rows": rows}
+    table = {"name": name, "columns": columns, "rows": rows}
+    return table, _add_index(table, frame.index)
 
 
 def _table_from_records(records: Iterable[Mapping[str, Any]], name: str) -> dict[str, Any]:
@@ -285,7 +340,7 @@ def _table_from_pairs(
 def to_table(data: Any, name: str, *, source: str = "source", target: str = "target") -> dict:
     """Any of the shapes an edge list arrives in, as one table."""
     if _is_dataframe(data):
-        return _apply_roles(_table_from_dataframe(data, name))
+        return _apply_roles(_read_dataframe(data, name)[0])
     items = list(data)
     if not items:
         raise ValueError("There are no rows to draw.")
@@ -309,45 +364,129 @@ def _cell_to_id(value: Cell) -> str | None:
     return str(value)
 
 
-def derive_nodes(edge_rows: Sequence[Row], source: str, target: str) -> dict[str, Any]:
-    """The node table an edge list implies: one row per endpoint, in first-seen order."""
-    seen: set[str] = set()
-    rows: list[Row] = []
+def _endpoints(edge_rows: Iterable[Row], source: str, target: str) -> Iterator[str]:
+    """Every id the ends of the edges name, in order and as often as they do."""
     for row in edge_rows:
         for end in (_cell_to_id(row.get(source)), _cell_to_id(row.get(target))):
-            if end is not None and end not in seen:
-                seen.add(end)
-                rows.append({DEFAULT_NODE_ID_COLUMN: end})
+            if end is not None:
+                yield end
+
+
+def derive_nodes(edge_rows: Sequence[Row], source: str, target: str) -> dict[str, Any]:
+    """The node table an edge list implies: one row per endpoint, in first-seen order."""
+    ends = dict.fromkeys(_endpoints(edge_rows, source, target))
     return {
         "name": "Nodes",
         "columns": [{"name": DEFAULT_NODE_ID_COLUMN, "type": "text"}],
-        "rows": rows,
+        "rows": [{DEFAULT_NODE_ID_COLUMN: end} for end in ends],
     }
 
 
-def _reconcile(
-    nodes: dict[str, Any], edge_rows: Sequence[Row], node_id: str, source: str, target: str
-) -> None:
+def _reconcile(nodes: dict[str, Any], node_id: str, endpoints: Iterable[str]) -> None:
     """Give every endpoint a node row, so the canvas and the table agree on who exists."""
     known = {
         id_ for id_ in (_cell_to_id(row.get(node_id)) for row in nodes["rows"]) if id_ is not None
     }
-    for row in edge_rows:
-        for end in (_cell_to_id(row.get(source)), _cell_to_id(row.get(target))):
-            if end is not None and end not in known:
-                known.add(end)
-                nodes["rows"].append({node_id: end})
+    for end in endpoints:
+        if end not in known:
+            known.add(end)
+            nodes["rows"].append({node_id: end})
 
 
-def _guess_node_id(table: dict[str, Any]) -> str:
+# The app's own rule for reading an edge table's header, `guessMapping` in
+# src/lib/parse.ts. Both sides are held to tests/fixtures/endpoint_columns.json.
+_SOURCE_HINTS = re.compile(
+    r"source|from|supervisor|manager|parent|origin|start|head", re.IGNORECASE
+)
+_TARGET_HINTS = re.compile(
+    r"target|to|supervisee|report|child|destination|end|employee", re.IGNORECASE
+)
+_SOURCE_SOFT = re.compile(r"source|from|supervisor|manager|parent", re.IGNORECASE)
+_TARGET_SOFT = re.compile(r"target|supervisee|report|child|dest", re.IGNORECASE)
+
+
+def _guess_ends(names: Sequence[str], source: str | None, target: str | None) -> tuple[str, str]:
+    """The columns holding the ends of each edge, going by what they are called.
+
+    An end the caller named stands, and only the other one is looked for. With
+    neither named, both have to be found or the first two columns are taken: one
+    match on its own is as likely to be a coincidence.
+    """
+
+    def find(exact: re.Pattern[str], soft: re.Pattern[str], taken: str | None) -> str | None:
+        free = [name for name in names if name != taken]
+        for matches in (exact.fullmatch, soft.search):
+            for name in free:
+                if matches(name):
+                    return name
+        return None
+
+    def other(taken: str) -> str:
+        return next((name for name in names if name != taken), names[0])
+
+    if source is not None and target is not None:
+        return source, target
+    if source is not None:
+        return source, find(_TARGET_HINTS, _TARGET_SOFT, source) or other(source)
+    if target is not None:
+        return find(_SOURCE_HINTS, _SOURCE_SOFT, target) or other(target), target
+    source = find(_SOURCE_HINTS, _SOURCE_SOFT, None)
+    target = None if source is None else find(_TARGET_HINTS, _TARGET_SOFT, source)
+    if source is None or target is None:
+        return names[0], other(names[0])
+    return source, target
+
+
+def _index_holds_ids(
+    index: Any, own: Sequence[str], rows: Sequence[Row], endpoints: Set[str]
+) -> bool:
+    """Whether the index of a node frame is what holds the ids.
+
+    It usually is: an index is a key, and one made of names was put there by
+    hand. The edges are asked anyway, because a column that names more of their
+    ends is the better answer. Numbers with no name over them have to earn it,
+    since that is also what a filter leaves behind.
+    """
+    if not own:
+        return True
+    row_numbers = index.name is None and index.dtype.kind in "iuf"
+    if row_numbers and list(index) == list(range(len(index))):
+        return False
+    by_index = len(endpoints & {_cell_to_id(to_cell(value)) for value in index})
+    by_column = max(len(endpoints & {_cell_to_id(row[name]) for row in rows}) for name in own)
+    if row_numbers:
+        return by_index > 0 and by_column == 0
+    return by_index > by_column or (by_index == by_column and index.is_unique)
+
+
+def _read_nodes(nodes: Any, node_id: str | None, endpoints: Set[str]) -> tuple[dict[str, Any], str]:
+    """A node table, and the column of it that holds the ids."""
+    if not _is_dataframe(nodes):
+        table = to_table(nodes, "Nodes")
+        return table, node_id or _guess_node_id(table["columns"])
+    table, levels = _read_dataframe(nodes, "Nodes")
+    candidates = table["columns"]
+    if node_id is None and nodes.index.nlevels == 1 and len(nodes) > 0:
+        own = [str(c) for c in nodes.columns]
+        if _index_holds_ids(nodes.index, own, table["rows"], endpoints):
+            if not levels:
+                levels = [_free_name(DEFAULT_NODE_ID_COLUMN, own)]
+                _add_column(table, levels[0], nodes.index, 0)
+            node_id = levels[0]
+        else:
+            candidates = [c for c in candidates if c["name"] not in levels]
+    return _apply_roles(table), node_id or _guess_node_id(candidates)
+
+
+def _guess_node_id(columns: Sequence[Mapping[str, str]]) -> str:
     hints = {"id", "name", "label", "node", "node id", "key"}
-    for column in table["columns"]:
+    for column in columns:
         if column["name"].lower() in hints:
             return column["name"]
-    for column in table["columns"]:
+    for column in columns:
         if column["type"] == "text":
             return column["name"]
-    return table["columns"][0]["name"] if table["columns"] else DEFAULT_NODE_ID_COLUMN
+    return columns[0]["name"] if columns else DEFAULT_NODE_ID_COLUMN
 
 
 def _from_networkx(graph: Any) -> tuple[Any, Any, str, str]:
@@ -453,6 +592,12 @@ def build_workspace(
     ``(source, target)`` pairs, or a networkx graph, in which case the node
     attributes come along with it.
 
+    ``source`` and ``target`` name the columns holding the ends of each edge.
+    Left out, they are found by name the way the app finds them, or are the
+    first two columns where nothing is named like an end. A frame's named index
+    and the levels of a ``MultiIndex`` count as columns. ``node_id`` does the
+    same for the ``nodes`` table, which may also be a frame indexed by its ids.
+
     The style's optional curve fields (``nodeSizeCurve``, ``nodeColorCurve``,
     ``edgeWidthCurve``) are not emitted here; they can be chosen in the app,
     and a workspace without them keeps each channel's default scale.
@@ -472,8 +617,7 @@ def build_workspace(
     if len(edge_columns) < 2:
         raise ValueError("An edge list needs at least two columns: a source and a target.")
 
-    source = source or edge_columns[0]
-    target = target or next((c for c in edge_columns if c != source), edge_columns[0])
+    source, target = _guess_ends(edge_columns, source, target)
     for role, column in (("source", source), ("target", target)):
         if column not in edge_columns:
             raise ValueError(
@@ -483,11 +627,11 @@ def build_workspace(
 
     declared = nodes is not None
     if declared:
-        node_table = to_table(nodes, "Nodes")
-        node_id = node_id or _guess_node_id(node_table)
+        endpoints = dict.fromkeys(_endpoints(edge_table["rows"], source, target))
+        node_table, node_id = _read_nodes(nodes, node_id, endpoints.keys())
         if node_id not in [c["name"] for c in node_table["columns"]]:
             raise ValueError(f"No node id column named {node_id!r} in the node table.")
-        _reconcile(node_table, edge_table["rows"], node_id, source, target)
+        _reconcile(node_table, node_id, endpoints)
     else:
         node_table = derive_nodes(edge_table["rows"], source, target)
         node_id = DEFAULT_NODE_ID_COLUMN

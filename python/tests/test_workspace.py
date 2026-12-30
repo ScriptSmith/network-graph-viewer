@@ -9,7 +9,8 @@ import pytest
 
 from network_graph_viewer import build_workspace, to_cell, to_table
 
-FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "workspace.json"
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+FIXTURE = FIXTURES / "workspace.json"
 
 EDGES = [
     {"from": "ana", "to": "ben", "weight": 3, "team": "design"},
@@ -72,6 +73,137 @@ def test_column_types_come_from_a_dataframe_dtype():
         "seen": "text",
     }
     assert doc["edges"]["rows"][0]["seen"].startswith("2024-03-01")
+
+
+def ends(edges, **kwargs):
+    mapping = build_workspace(edges, **kwargs)["doc"]["mapping"]
+    return mapping["source"], mapping["target"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads((FIXTURES / "endpoint_columns.json").read_text()),
+    ids=lambda case: ", ".join(case["columns"]),
+)
+def test_the_ends_are_found_by_the_names_the_app_looks_for(case):
+    """The JavaScript side reads this same file and asks the app's own rule."""
+    frame = pd.DataFrame([["x"] * len(case["columns"])], columns=case["columns"])
+    assert ends(frame) == (case["source"], case["target"])
+
+
+def test_an_end_that_was_named_always_stands():
+    frame = pd.DataFrame({"id": [1], "source": ["a"], "target": ["b"], "via": ["c"]})
+    assert ends(frame, source="id") == ("id", "target")
+    assert ends(frame, target="via") == ("source", "via")
+    assert ends(frame, source="target") == ("target", "id")
+    assert ends(frame, target="source") == ("id", "source")
+    assert ends(frame, source="via", target="id") == ("via", "id")
+
+
+def test_a_grouped_frame_keeps_the_columns_it_was_grouped_by():
+    frame = pd.DataFrame({"s": ["a", "a"], "t": ["b", "b"], "w": [1, 2]})
+    doc = build_workspace(frame.groupby(["s", "t"]).agg(total=("w", "sum"), n=("w", "size")))["doc"]
+
+    assert doc["mapping"] == {"source": "s", "target": "t", "attrs": ["total", "n"]}
+    assert doc["edges"]["rows"] == [{"s": "a", "t": "b", "total": 3, "n": 2}]
+    assert [c["type"] for c in doc["edges"]["columns"]] == ["text", "text", "number", "number"]
+
+
+def test_an_index_naming_one_end_joins_a_frame_holding_the_other():
+    frame = pd.DataFrame({"t": ["b"]}, index=pd.Index(["a"], name="s"))
+    assert ends(frame) == ("s", "t")
+
+
+def test_a_named_index_beside_two_columns_is_an_attribute_of_the_edge():
+    frame = pd.DataFrame(
+        {"u": ["a", "b"], "v": ["b", "c"]},
+        index=pd.Index(pd.to_datetime(["2024-03-01", "2024-03-02"]), name="date"),
+    )
+    doc = build_workspace(frame)["doc"]
+    assert doc["mapping"] == {"source": "u", "target": "v", "attrs": ["date"]}
+    assert doc["edges"]["rows"][0]["date"] == "2024-03-01T00:00:00"
+
+
+def test_an_index_level_with_no_name_is_numbered():
+    index = pd.MultiIndex.from_tuples([("a", "b"), ("b", "c")])
+    doc = build_workspace(pd.DataFrame({"w": [1, 2]}, index=index))["doc"]
+    assert doc["mapping"] == {"source": "level_0", "target": "level_1", "attrs": ["w"]}
+    # An index and nothing else is still an edge list.
+    assert ends(pd.DataFrame(index=index)) == ("level_0", "level_1")
+
+
+def test_row_numbers_stay_out_of_the_edge_table():
+    frame = pd.DataFrame({"a": ["x", "y", "z"], "b": ["y", "z", "x"], "w": [1, 2, 3]})
+    for edges in (frame, frame[frame["w"] > 1], frame.sort_values("w", ascending=False)):
+        table = to_table(edges, "Edges")
+        assert [c["name"] for c in table["columns"]] == ["a", "b", "w"]
+
+
+def test_an_index_named_after_a_column_does_not_collide_with_it():
+    frame = pd.DataFrame({"a": ["x", "y"], "b": ["y", "z"]})
+
+    # The same values twice over, which is what `drop=False` leaves behind.
+    table = to_table(frame.set_index("a", drop=False), "Edges")
+    assert [c["name"] for c in table["columns"]] == ["a", "b"]
+
+    table = to_table(frame.rename_axis(index="a"), "Edges")
+    assert [c["name"] for c in table["columns"]] == ["a", "b", "a 2"]
+    assert table["rows"][1] == {"a": "y", "b": "z", "a 2": 1}
+
+
+def node_ids(nodes, edges=(("ana", "ben"), ("ben", "cleo"))):
+    doc = build_workspace(list(edges), nodes=nodes)["doc"]
+    return doc["nodeIdColumn"], [row[doc["nodeIdColumn"]] for row in doc["nodes"]["rows"]]
+
+
+def test_a_node_frame_indexed_by_its_ids_is_keyed_by_them():
+    people = pd.DataFrame({"name": ["ana", "ben", "cleo"], "dept": ["x", "y", "x"]})
+
+    assert node_ids(people.set_index("name")) == ("name", ["ana", "ben", "cleo"])
+    # Named after nothing the app would recognise, and there by hand.
+    indexed = people.set_index("name").rename_axis(index="who")
+    assert node_ids(indexed) == ("who", ["ana", "ben", "cleo"])
+    assert node_ids(indexed.rename_axis(index=None)) == ("Id", ["ana", "ben", "cleo"])
+    # Beside a column of display names, which reads like an id and is not one.
+    titled = indexed.rename_axis(index=None).assign(name=["Ana", "Ben", "Cleo"])
+    assert node_ids(titled) == ("Id", ["ana", "ben", "cleo"])
+    # Nothing but the names.
+    assert node_ids(pd.DataFrame(index=["ana", "ben", "cleo"])) == ("Id", ["ana", "ben", "cleo"])
+
+
+def test_an_index_of_ids_does_not_displace_a_column_of_them():
+    people = pd.DataFrame({"Id": ["ana", "ben", "cleo"], "email": ["a@x", "b@x", "c@x"]})
+    assert node_ids(people.set_index("email")) == ("Id", ["ana", "ben", "cleo"])
+    assert node_ids(people.set_index("Id", drop=False)) == ("Id", ["ana", "ben", "cleo"])
+    # Whatever the two are called.
+    people = people.rename(columns={"Id": "person", "email": "key"})
+    assert node_ids(people.set_index("key")) == ("person", ["ana", "ben", "cleo"])
+
+
+def test_an_index_that_repeats_is_not_a_key_unless_it_names_the_edges():
+    staff = pd.DataFrame({"person": ["ana", "ben", "cleo"], "team": ["x", "x", "y"]})
+    assert node_ids(staff.set_index("team"), [("p", "q")])[0] == "person"
+    assert (
+        node_ids(staff.assign(name=["ana", "ana", "ben"]).set_index("name")[["team"]])[0] == "name"
+    )
+
+
+def test_numbers_in_a_node_index_are_ids_only_when_the_edges_say_so():
+    people = pd.DataFrame({"person": ["zoe", "ana", "ben", "cleo"], "age": [1, 2, 3, 4]})
+    # What a filter leaves behind is where the rows used to be.
+    assert node_ids(people[people["age"] > 1]) == ("person", ["ana", "ben", "cleo"])
+
+    towns = pd.DataFrame({"region": ["north", "south"]}, index=[10, 20])
+    assert node_ids(towns, [(10, 20)]) == ("Id", [10, 20])
+    # Row numbers that happen to be ids too lose to a column that holds them.
+    towns = pd.DataFrame({"region": ["n", "s"], "code": [1, 2]}, index=[2, 3])
+    assert node_ids(towns, [(1, 2)])[0] == "region"
+
+
+def test_a_node_id_that_was_named_always_stands():
+    people = pd.DataFrame({"mail": ["a@x", "b@x"]}, index=pd.Index(["ana", "ben"], name="name"))
+    doc = build_workspace([("a@x", "b@x")], nodes=people, node_id="mail")["doc"]
+    assert doc["nodeIdColumn"] == "mail"
 
 
 def test_builds_from_pairs():

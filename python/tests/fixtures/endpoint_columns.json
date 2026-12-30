@@ -1,0 +1,20 @@
+[
+  { "columns": ["id", "source", "target", "w"], "source": "source", "target": "target" },
+  { "columns": ["weight", "To", "From"], "source": "From", "target": "To" },
+  { "columns": ["w", "supervisee", "supervisor"], "source": "supervisor", "target": "supervisee" },
+  { "columns": ["w", "report", "manager"], "source": "manager", "target": "report" },
+  { "columns": ["w", "child", "parent"], "source": "parent", "target": "child" },
+  { "columns": ["w", "destination", "origin"], "source": "origin", "target": "destination" },
+  { "columns": ["w", "end", "start"], "source": "start", "target": "end" },
+  { "columns": ["w", "employee", "head"], "source": "head", "target": "employee" },
+  { "columns": ["w", "target_id", "source_id"], "source": "source_id", "target": "target_id" },
+  { "columns": ["w", "dest_ip", "from_ip"], "source": "from_ip", "target": "dest_ip" },
+  { "columns": ["w", "supervisees", "supervisors"], "source": "supervisors", "target": "supervisees" },
+  { "columns": ["w", "reports", "manager name"], "source": "manager name", "target": "reports" },
+  { "columns": ["w", "child id", "parent id"], "source": "parent id", "target": "child id" },
+  { "columns": ["source_kind", "target_kind", "source", "target"], "source": "source", "target": "target" },
+  { "columns": ["a", "b", "source"], "source": "a", "target": "b" },
+  { "columns": ["a", "b", "target"], "source": "a", "target": "b" },
+  { "columns": ["a", "b", "heading", "ending"], "source": "a", "target": "b" },
+  { "columns": ["s", "t", "total"], "source": "s", "target": "t" }
+]

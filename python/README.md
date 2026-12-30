@@ -39,6 +39,18 @@ w = ngv.show(edges, source="from", target="to", color="team")
 w
 ```
 
+`source` and `target` can be left out where the columns say it themselves. The
+widget looks for the names the app looks for, such as `source` and `target`,
+`from` and `to`, or `parent` and `child`, and takes the first two columns where
+it finds no such pair.
+
+A named index is a column too, and so is each level of a `MultiIndex`, so a
+grouped frame can go straight in:
+
+```python
+ngv.show(calls.groupby(["caller", "callee"]).agg(total=("minutes", "sum")))
+```
+
 `edges` can also be a list of dicts, a list of `(source, target)` pairs, or a
 networkx graph, in which case the node attributes come with it:
 
@@ -54,6 +66,11 @@ edge names but the table does not gets a row anyway:
 ```python
 ngv.show(edges, source="from", target="to", nodes=people, node_id="Id")
 ```
+
+Without `node_id`, a `nodes` frame indexed by its ids is read that way, whether
+or not the index has a name. If one of its columns matches more of the edges
+than the index does, or the index is only row numbers, the id is a column: the
+first one with a name like `id` or `name`, or else the first one holding text.
 
 ### What the cell shows
 

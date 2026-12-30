@@ -13,7 +13,8 @@ import type { GraphDoc, Row, Table } from "./types";
 import { buildDoc } from "./lib/doc";
 import { setCell } from "./lib/edit";
 import { compoundKey } from "./lib/cells";
-import { useDocHistory, type DocHistory } from "./useDocHistory";
+import { EMPTY_OVERLAY } from "./lib/overlay";
+import { MIN_DEPTH, ROW_BUDGET, useDocHistory, type DocHistory } from "./useDocHistory";
 
 let root: Root | null = null;
 
@@ -69,6 +70,24 @@ test("undo rewinds the overlay with the document, and redo brings both back", ()
   act(() => probe.current().redo());
   expect(probe.current().doc?.edges.rows[0].Weight).toBe(9);
   expect(probe.current().overlay.dirtyCells.has(dirty)).toBe(true);
+});
+
+test("the edited cells each step has a list of its own of count against the budget", () => {
+  const probe = mount();
+  const dirtyCells = new Set(Array.from({ length: ROW_BUDGET / 4 }, (_, i) => `cell ${i}`));
+  act(() => probe.current().reset(docOf(), { ...EMPTY_OVERLAY, dirtyCells }));
+  const steps = MIN_DEPTH + 2;
+  for (let i = 0; i < steps; i++) {
+    act(() =>
+      probe.current().edit("the cell edit", (d) => setCell(d, "edges", 0, "Weight", 9 + i)),
+    );
+  }
+  let undone = 0;
+  while (probe.current().undoLabel !== null) {
+    act(() => probe.current().undo());
+    undone++;
+  }
+  expect(undone).toBe(MIN_DEPTH);
 });
 
 test("a step that brings its own overlay is not recorded as an edit", () => {

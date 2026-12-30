@@ -21,10 +21,11 @@ import {
  * everything with the one before it, but column renames, retypes and computed
  * columns rebuild every row object, and fifty snapshots of a large table that
  * each own their rows is how an undo history becomes the biggest thing on the
- * heap. So each entry carries a weight, the row objects it holds that its
- * successor does not share, and the oldest entries are let go once the total
- * passes a budget. A minimum number of steps is always kept whatever they
- * weigh: undo never vanishes, it only stops reaching back so far.
+ * heap. So each entry carries a weight, the row objects and the list of edited
+ * cells it holds that its successor does not share, and the oldest entries are
+ * let go once the total passes a budget. A minimum number of steps is always
+ * kept whatever they weigh: undo never vanishes, it only stops reaching back so
+ * far.
  *
  * The edits overlay rides alongside: each step compares its before and after
  * documents and folds the difference in, so "update data" can replay the
@@ -46,7 +47,8 @@ const DEPTH = 50;
 export const MIN_DEPTH = 5;
 
 /**
- * Row objects the history may hold beyond what the present document shares.
+ * Row objects, and edited cells with them, that the history may hold beyond
+ * what the present document shares.
  * At the current 200k working-set ceiling this is about fifteen whole-table
  * rebuilds; raising the working set is the conversation that would retune it.
  */
@@ -63,7 +65,7 @@ interface Entry {
   renames?: ColumnRename;
   /** Whether other rows took the place of these, rather than these edited. */
   replaced: boolean;
-  /** Row objects this entry keeps alive that its successor does not share. */
+  /** Row objects and edited cells kept for this entry alone, not its successor. */
   weight: number;
 }
 
@@ -122,9 +124,10 @@ type Loaded = State & { present: GraphDoc };
 /** What there is now, as the entry to come back to it by. */
 function leave(
   s: Loaded,
-  next: { doc: GraphDoc; setup: Setup },
+  next: { doc: GraphDoc; overlay: EditsOverlay; setup: Setup },
   { label, replaced, renamed }: { label: string; replaced: boolean; renamed?: ColumnRename },
 ): Entry {
+  const { dirtyCells } = s.overlay;
   return {
     doc: s.present,
     overlay: s.overlay,
@@ -133,7 +136,9 @@ function leave(
     renames: renamed && { ...renamed, from: renamed.to, to: renamed.from },
     replaced,
     weight:
-      entryWeight(s.present, next.doc) + fileWeight(s.setup.dataset, next.setup.dataset, s.present),
+      entryWeight(s.present, next.doc) +
+      fileWeight(s.setup.dataset, next.setup.dataset, s.present) +
+      (dirtyCells === next.overlay.dirtyCells ? 0 : dirtyCells.size),
   };
 }
 
@@ -204,11 +209,12 @@ export function useDocHistory(): DocHistory {
         const named = replaced ? asked : followNodes(asked, s.present, next, "on");
         const { renamed } = options;
         const setup = followColumns(named, s.present, next, renamed);
-        const left = leave(s, { doc: next, setup }, { label, replaced, renamed });
+        const overlay = options.overlay ?? recordEdit(s.overlay, s.present, next);
+        const left = leave(s, { doc: next, overlay, setup }, { label, replaced, renamed });
         return {
           past: trimPast([...s.past, left]),
           present: next,
-          overlay: options.overlay ?? recordEdit(s.overlay, s.present, next),
+          overlay,
           setup,
           future: [],
         };
@@ -241,7 +247,7 @@ export function useDocHistory(): DocHistory {
         present: doc,
         overlay,
         setup,
-        future: [leave(s, { doc, setup }, { label, replaced, renamed }), ...s.future],
+        future: [leave(s, { doc, overlay, setup }, { label, replaced, renamed }), ...s.future],
       };
     });
   }, []);
@@ -253,7 +259,10 @@ export function useDocHistory(): DocHistory {
       const { doc, overlay, label, replaced, renames: renamed } = next;
       const setup = setupAt(s, next, "on");
       return {
-        past: trimPast([...s.past, leave(s, { doc, setup }, { label, replaced, renamed })]),
+        past: trimPast([
+          ...s.past,
+          leave(s, { doc, overlay, setup }, { label, replaced, renamed }),
+        ]),
         present: doc,
         overlay,
         setup,

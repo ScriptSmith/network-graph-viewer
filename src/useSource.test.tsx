@@ -74,6 +74,9 @@ function fakeSource(options: { rows?: Record<string, string>[] } = {}): Fake {
   return { source, disposed: () => disposed };
 }
 
+/** For an opening that nothing asked for later has overtaken. */
+const wanted = () => true;
+
 /** Rows enough to blow the working-set limit when extrapolated. */
 function hugeCsv(name = "big.csv"): File {
   return new File(["a,b\n".repeat(250_000)], name);
@@ -102,7 +105,7 @@ test("a file under the limit is declined without starting an engine", async () =
   });
   let claimed = true;
   await act(async () => {
-    claimed = await api().open(new File(["a,b\n".repeat(10)], "small.csv"));
+    claimed = await api().open(new File(["a,b\n".repeat(10)], "small.csv"), wanted);
   });
   expect(claimed).toBe(false);
   expect(asked).toBe(0);
@@ -115,7 +118,7 @@ test("an over-limit file opens pending, endpoints defaulted off the schema", asy
   const { api, root } = mount(async () => fake.source);
   let claimed = false;
   await act(async () => {
-    claimed = await api().open(hugeCsv());
+    claimed = await api().open(hugeCsv(), wanted);
   });
   expect(claimed).toBe(true);
   expect(api().opening).toBe(false);
@@ -135,7 +138,7 @@ test("load promotes the pending engine to live and hands back the working set", 
   const fake = fakeSource();
   const { api, root } = mount(async () => fake.source);
   await act(async () => {
-    await api().open(hugeCsv());
+    await api().open(hugeCsv(), wanted);
   });
   const out: { result: MaterializeResult | null } = { result: null };
   await act(async () => {
@@ -159,7 +162,7 @@ test("an empty selection reports instead of promoting", async () => {
   const fake = fakeSource({ rows: [] });
   const { api, root } = mount(async () => fake.source);
   await act(async () => {
-    await api().open(hugeCsv());
+    await api().open(hugeCsv(), wanted);
   });
   let result: MaterializeResult | null = null;
   await act(async () => {
@@ -187,7 +190,7 @@ test("cancel during engine startup disposes the engine when it arrives", async (
 
   let claimed: Promise<boolean> | null = null;
   await act(async () => {
-    claimed = api().open(hugeCsv());
+    claimed = api().open(hugeCsv(), wanted);
     // The probe resolves before the engine; give it a beat, then cancel
     // while the start is still in flight.
     await Promise.resolve();
@@ -202,6 +205,102 @@ test("cancel during engine startup disposes the engine when it arrives", async (
   act(() => root.unmount());
 });
 
+/** Engines that start only when told to, by the name of the file they are for. */
+function startedByHand() {
+  const starts = new Map<string, () => void>();
+  const engines = new Map<string, Fake>();
+  const engineFor: EngineFactory = async (input) => {
+    const name = input instanceof File ? input.name : input.url;
+    await new Promise<void>((done) => starts.set(name, done));
+    const engine = fakeSource();
+    engines.set(name, engine);
+    return engine.source;
+  };
+  return { engineFor, starts, engines };
+}
+
+/** A file whose size can be told only once it is said to. */
+function slowToMeasure(name: string) {
+  const file = hugeCsv(name);
+  const slice = file.slice.bind(file);
+  let measure = () => {};
+  const gate = new Promise<void>((done) => (measure = done));
+  file.slice = (...range) => {
+    const part = slice(...range);
+    const read = part.arrayBuffer.bind(part);
+    part.arrayBuffer = async () => {
+      await gate;
+      return read();
+    };
+    return part;
+  };
+  return { file, measure: () => measure() };
+}
+
+const beat = () => act(async () => new Promise((done) => setTimeout(done, 10)));
+
+test("a large file overtaken while it was being measured starts no engine", async () => {
+  const { engineFor, starts } = startedByHand();
+  const { api, root } = mount(engineFor);
+  const { file, measure } = slowToMeasure("one.csv");
+  let late = false;
+  void api().open(file, () => !late);
+  await beat();
+  late = true;
+  act(() => api().release());
+  measure();
+  await beat();
+  expect(starts.size).toBe(0);
+  expect(api().opening).toBe(false);
+  expect(api().pending).toBeNull();
+  act(() => root.unmount());
+});
+
+test("of two large files the one asked for last keeps the card, however long the first takes to measure", async () => {
+  const { engineFor, starts, engines } = startedByHand();
+  const { api, root } = mount(engineFor);
+  const { file, measure } = slowToMeasure("one.csv");
+  void api().open(file, wanted);
+  void api().open(hugeCsv("two.csv"), wanted);
+  await beat();
+  measure();
+  await beat();
+  expect([...starts.keys()]).toEqual(["two.csv"]);
+  starts.get("two.csv")!();
+  await beat();
+  expect(api().pending?.name).toBe("two.csv");
+  expect(engines.get("two.csv")!.disposed()).toBe(false);
+  act(() => root.unmount());
+});
+
+test("an engine is let go for what was asked for after it, and not for what was asked for before", async () => {
+  const { engineFor, starts, engines } = startedByHand();
+  const { api, root } = mount(engineFor);
+  const link = "https://example.com/three.csv";
+  const openings = [
+    ["one.csv", (w: () => boolean) => api().open(hugeCsv("one.csv"), w)],
+    [link, (w: () => boolean) => api().openUrl(link, w)],
+  ] as const;
+  for (const [name, open] of openings) {
+    for (const overtaken of [false, true]) {
+      let late = false;
+      void open(() => !late);
+      await beat();
+      expect(api().opening).toBe(true);
+      late = overtaken;
+      act(() => api().release());
+      expect(api().opening).toBe(!overtaken);
+      starts.get(name)!();
+      await beat();
+      expect(api().pending?.name ?? null).toBe(overtaken ? null : name);
+      expect(engines.get(name)!.disposed()).toBe(overtaken);
+      expect(api().opening).toBe(false);
+      act(() => api().cancel());
+    }
+  }
+  act(() => root.unmount());
+});
+
 test("loading a second source disposes the live engine it replaces", async () => {
   const first = fakeSource();
   const second = fakeSource();
@@ -209,13 +308,13 @@ test("loading a second source disposes the live engine it replaces", async () =>
   const { api, root } = mount(async () => engines.shift()!.source);
 
   await act(async () => {
-    await api().open(hugeCsv("one.csv"));
+    await api().open(hugeCsv("one.csv"), wanted);
     await api().load();
   });
   expect(api().live?.source).toBe(first.source);
 
   await act(async () => {
-    await api().open(hugeCsv("two.csv"));
+    await api().open(hugeCsv("two.csv"), wanted);
   });
   // Opening alone must not touch the live engine; the reader may cancel.
   expect(first.disposed()).toBe(false);
@@ -235,7 +334,7 @@ test("the ends are guessed from the column names, as they are for a small file",
     fake.source.schema = async () => ({ tables: [{ name: "Edges", columns, rowCount: 3 }] });
     const { api, root } = mount(async () => fake.source);
     await act(async () => {
-      await api().open(hugeCsv());
+      await api().open(hugeCsv(), wanted);
     });
     const { source, target } = api().pending!.selection;
     act(() => root.unmount());
@@ -263,7 +362,7 @@ test("reload updates the live selection and keeps the engine on failure", async 
   };
   const { api, root } = mount(async () => fake.source);
   await act(async () => {
-    await api().open(hugeCsv());
+    await api().open(hugeCsv(), wanted);
     await api().load();
   });
 
@@ -331,7 +430,7 @@ test("a signed link reaches the engine and nothing else", async () => {
     return fakeSource().source;
   });
   await act(async () => {
-    await api().openUrl(signed);
+    await api().openUrl(signed, wanted);
   });
   expect(asked).toEqual([{ url: signed }]);
   expect(JSON.stringify([api().pending!.name, api().pending!.ref])).not.toContain("s3cret");
@@ -370,10 +469,12 @@ test("openUrl refuses credentials and bad schemes, and passes on what the engine
   const { api, root } = mount(async () => {
     throw new Error("There is no file at that link");
   });
-  await expect(api().openUrl("ftp://example.com/x.csv")).rejects.toThrow(/http/);
-  await expect(api().openUrl("https://user:pw@example.com/x.csv")).rejects.toThrow(/credential/i);
+  await expect(api().openUrl("ftp://example.com/x.csv", wanted)).rejects.toThrow(/http/);
+  await expect(api().openUrl("https://user:pw@example.com/x.csv", wanted)).rejects.toThrow(
+    /credential/i,
+  );
   await act(async () => {
-    await expect(api().openUrl("https://example.com/edges.parquet")).rejects.toThrow(
+    await expect(api().openUrl("https://example.com/edges.parquet", wanted)).rejects.toThrow(
       "There is no file at that link",
     );
   });

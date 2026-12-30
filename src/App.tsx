@@ -913,7 +913,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         // text; the engine is fetched only on the branch that needs it, so an
         // ordinary file never pays for any of it.
         if (SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-          const opened = await openSourceFile(file);
+          const opened = await openSourceFile(file, () => !request.overtaken());
           if (opened) {
             if (!request.comesThrough()) return;
             forgetUrlSource();
@@ -976,7 +976,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           else adoptImported(imported);
           return;
         }
-        await openSourceUrl(url);
+        await openSourceUrl(url, () => !request.overtaken());
         if (!request.comesThrough()) return;
         forgetUrlSource();
         if (docRef.current !== null) revealSidebar();

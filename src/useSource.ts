@@ -71,6 +71,13 @@ const defaultEngine: EngineFactory = async (input) => {
   return duckdbSource(input);
 };
 
+/** A file or link on its way to a card. */
+interface Opening {
+  /** Its place in the order they were asked for. */
+  turn: number;
+  wanted: () => boolean;
+}
+
 export interface SourceApi {
   /** A file too large to open whole, waiting for the reader's selection. */
   pending: PendingSource | null;
@@ -87,10 +94,13 @@ export interface SourceApi {
   detached: SavedSource | null;
   /** Mirror of `live` for handlers installed once; always current. */
   liveRef: { readonly current: LiveSource | null };
-  /** Open a file as a source if it is over the limit. True when claimed. */
-  open: (file: File) => Promise<boolean>;
+  /**
+   * Open a file as a source if it is over the limit. True when claimed.
+   * `wanted` says whether nothing asked for later has arrived in its place.
+   */
+  open: (file: File, wanted: () => boolean) => Promise<boolean>;
   /** Open a remote URL as a source. Always source-backed; throws on failure. */
-  openUrl: (url: string) => Promise<void>;
+  openUrl: (url: string, wanted: () => boolean) => Promise<void>;
   setPendingSelection: (next: EdgeSelection) => void;
   setLiveSelection: (next: EdgeSelection) => void;
   /** Materialize the pending selection and promote it to live. */
@@ -108,7 +118,10 @@ export interface SourceApi {
   reattachUrl: (url: string) => Promise<void>;
   /** Back out of the pending source. */
   cancel: () => void;
-  /** Let everything go; called from every document-arrival path. */
+  /**
+   * Let everything go but an opening that is still wanted, since that was asked
+   * for after what has arrived. Called from every document-arrival path.
+   */
   release: () => void;
 }
 
@@ -155,33 +168,42 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
   }, []);
 
   /**
-   * Orphans any open still in flight: an open that comes back to find the
-   * world has moved on disposes its own engine instead of installing it.
+   * Orphans any re-attach still in flight: one that comes back to find the
+   * world has moved on disposes its own engine instead of installing it. An
+   * open does the same once it is no longer the one in `openingRef`.
    */
   const generation = useRef(0);
+  const openingRef = useRef<Opening | null>(null);
+  const turns = useRef(0);
   const opened = useRef(0);
+
+  const putOpening = useCallback((next: Opening | null) => {
+    openingRef.current = next;
+    setOpening(next !== null);
+  }, []);
 
   const dropPending = useCallback(() => {
     generation.current++;
     pendingRef.current?.source.dispose();
     putPending(null);
-    setOpening(false);
     setPendingBusy(false);
     setPendingError(null);
   }, [putPending]);
 
   const cancel = useCallback(() => {
     dropPending();
-  }, [dropPending]);
+    putOpening(null);
+  }, [dropPending, putOpening]);
 
   const release = useCallback(() => {
     dropPending();
+    if (openingRef.current?.wanted() === false) putOpening(null);
     liveRef.current?.source.dispose();
     putLive(null);
     setLiveBusy(false);
     setLiveError(null);
     putDetached(null);
-  }, [dropPending, putLive, putDetached]);
+  }, [dropPending, putOpening, putLive, putDetached]);
 
   /** Start an engine over a file or URL and read its schema. */
   const openSource = useCallback(
@@ -218,55 +240,49 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
     [engineFor],
   );
 
-  const open = useCallback(
-    async (file: File): Promise<boolean> => {
-      const probe = await probeFile(file);
-      if (!probe.overLimit) return false;
-      // A second drop replaces whatever was pending; the file was claimed the
-      // moment the probe said it was too large, so failures from here on are
-      // this path's own to report.
+  /** Bring a source to the card, in place of whatever was there or on its way. */
+  const bring = useCallback(
+    async (mine: Opening, ...from: Parameters<typeof openSource>): Promise<void> => {
       dropPending();
-      const gen = generation.current;
-      setOpening(true);
+      putOpening(mine);
       try {
-        const next = await openSource(file, file.name, sourceRefOf(file));
-        if (generation.current !== gen) {
-          // Cancelled or replaced while the engine was starting.
-          next.source.dispose();
-          return true;
-        }
-        putPending(next);
-        return true;
+        const next = await openSource(...from);
+        // Cancelled or replaced while the engine was starting.
+        if (openingRef.current !== mine) next.source.dispose();
+        else putPending(next);
       } finally {
-        if (generation.current === gen) setOpening(false);
+        if (openingRef.current === mine) putOpening(null);
       }
     },
-    [dropPending, openSource, putPending],
+    [dropPending, openSource, putOpening, putPending],
+  );
+
+  const open = useCallback(
+    async (file: File, wanted: () => boolean): Promise<boolean> => {
+      const turn = ++turns.current;
+      const probe = await probeFile(file);
+      if (!probe.overLimit) return false;
+      // The file was claimed the moment the probe said it was too large, so
+      // failures from here on are this path's own to report. Something asked
+      // for while it was being measured may be here, or on its way to the card.
+      const later = openingRef.current !== null && openingRef.current.turn > turn;
+      if (wanted() && !later) {
+        await bring({ turn, wanted }, file, file.name, sourceRefOf(file));
+      }
+      return true;
+    },
+    [bring],
   );
 
   const openUrl = useCallback(
-    async (url: string): Promise<void> => {
+    async (url: string, wanted: () => boolean): Promise<void> => {
       const reason = checkSourceUrl(url);
       if (reason !== null) throw new Error(reason);
-      dropPending();
-      const gen = generation.current;
-      setOpening(true);
-      try {
-        const plain = plainUrl(url);
-        const next = await openSource({ url: new URL(url).toString() }, plain, {
-          kind: "url",
-          url: plain,
-        });
-        if (generation.current !== gen) {
-          next.source.dispose();
-          return;
-        }
-        putPending(next);
-      } finally {
-        if (generation.current === gen) setOpening(false);
-      }
+      const plain = plainUrl(url);
+      const mine = { turn: ++turns.current, wanted };
+      await bring(mine, { url: new URL(url).toString() }, plain, { kind: "url", url: plain });
     },
-    [dropPending, openSource, putPending],
+    [bring],
   );
 
   const setPendingSelection = useCallback(

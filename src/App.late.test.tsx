@@ -57,6 +57,7 @@ const held = vi.hoisted(() => ({
   answers: [] as (() => void)[],
   script: {} as unknown,
   rows: null as Promise<void> | null,
+  engine: null as Promise<void> | null,
 }));
 
 vi.mock("#worker", async () => {
@@ -100,7 +101,12 @@ vi.mock("#duckdb", async () => {
     await held.rows;
     return source.materialize(selection);
   };
-  return { duckdbSource: () => ({ ...source, materialize }) };
+  return {
+    duckdbSource: async () => {
+      await held.engine;
+      return { ...source, materialize };
+    },
+  };
 });
 
 const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
@@ -135,7 +141,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root?.unmount());
   host.remove();
-  Object.assign(held, { answers: [], script: {}, rows: null });
+  Object.assign(held, { answers: [], script: {}, rows: null, engine: null });
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
@@ -274,6 +280,22 @@ test("a gist that comes in late leaves the graph, the address and the gist to sa
   expect(stage()).toBe(ON_SECOND);
   expect(sidebar().gistId).toBeNull();
   expect(window.location.href).not.toContain(id);
+});
+
+test("a large file opens after a small one that was asked for before it", async () => {
+  let start = () => {};
+  held.engine = new Promise((done) => (start = done));
+  const early = slow(csv(FIRST));
+  await go(() => sidebar().onFile(early.file));
+  await go(() => sidebar().onFile(csv(Array(250_000).fill("ana,ben,1"), "large.csv")));
+  await settle();
+  await early.finish();
+  expect(stage()).toBe(ON_FIRST);
+  expect(sidebar().sourcePanel).toBeNull();
+  await go(start);
+  await settle();
+  expect(card().name).toBe("large.csv");
+  expect(stage()).toBe(ON_FIRST);
 });
 
 test("a link to JSON that comes in late does not replace what was opened since", async () => {

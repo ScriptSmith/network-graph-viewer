@@ -195,6 +195,10 @@ function sourceKey(source: UrlSource): string {
 const CANVAS_SUGGESTION = 2_000;
 const WEBGL_SUGGESTION = 20_000;
 
+/** What a panel says of a result that came too late to be of use. */
+const ROWS_REPLACED =
+  "The data changed while this was running, so the result was left out. Run it again.";
+
 const namesOf = (kinds: CentralityKind[]) => listed(kinds.map((kind) => CENTRALITY_NAMES[kind]));
 
 /** The renderer to suggest over the one in force, or null when that one will do. */
@@ -313,6 +317,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     overlay,
     setup,
     changeSetup,
+    tables,
     canUndoProjection,
     edit: editDoc,
     reset: resetDoc,
@@ -324,8 +329,10 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   // The latest document, for async flows that must notice the tables moving
   // under them between their awaits and their commit.
   const docRef = useRef(doc);
+  const tablesRef = useRef(tables);
   useEffect(() => {
     docRef.current = doc;
+    tablesRef.current = tables;
   });
   const {
     style,
@@ -434,6 +441,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const seedPositionsRef = useRef<Map<string, Position> | null>(null);
   /** Goes up whenever a document arrives or is cleared, and not for an edit. */
   const [arrivals, setArrivals] = useState(0);
+  /** The same, for work that began under one document and ends under another. */
+  const arrivalsRef = useRef(0);
 
   // The timeline's window state lives up here because the chain the canvas
   // sees depends on it. A dim can only veil marks that exist, so while a
@@ -712,10 +721,37 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const beginLoad = useCallback(
     (positions?: Map<string, Position>) => {
       seedPositionsRef.current = positions ?? null;
-      setArrivals((n) => n + 1);
+      setArrivals(++arrivalsRef.current);
       releaseExports(false);
     },
     [releaseExports],
+  );
+
+  /**
+   * What takes a while to open can be overtaken by something asked for later,
+   * or by the stage being cleared. So requests are numbered as they are made,
+   * and one that comes through after a later one has is dropped.
+   */
+  const requestsRef = useRef({ made: 0, through: 0 });
+  const makeRequest = useCallback(() => {
+    const requests = requestsRef.current;
+    const mine = ++requests.made;
+    const overtaken = () => requests.through > mine;
+    return {
+      overtaken,
+      /** Asked once there is something to show; false when it is not wanted now. */
+      comesThrough: () => {
+        if (overtaken()) return false;
+        requests.through = mine;
+        return true;
+      },
+    };
+  }, []);
+
+  /** Whether the rows that work was started on have made way for others since. */
+  const rowsReplaced = useCallback(
+    () => arrivalsRef.current !== arrivals || tablesRef.current !== tables,
+    [arrivals, tables],
   );
 
   const adoptDoc = useCallback(
@@ -845,6 +881,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   const handleFile = useCallback(
     async (file: File) => {
+      const request = makeRequest();
       try {
         const lowered = file.name.toLowerCase();
 
@@ -857,6 +894,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         if (SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
           const opened = await openSourceFile(file);
           if (opened) {
+            if (!request.comesThrough()) return;
             forgetUrlSource();
             if (docRef.current !== null) revealSidebar();
             return;
@@ -865,6 +903,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
         if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
           const imported = await parseText(await readText(file), file.name);
+          if (!request.comesThrough()) return;
           // Only once the file has actually read: a link is worth keeping
           // until something has arrived to replace what it points at.
           forgetUrlSource();
@@ -874,26 +913,29 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         }
 
         const parsed = await parseFile(file);
+        if (!request.comesThrough()) return;
         forgetUrlSource();
         adoptDataset(parsed);
       } catch (e) {
+        if (request.overtaken()) return;
         setError(e instanceof Error ? e.message : "Could not read that file.");
       }
     },
-    [adoptDataset, adoptImported, forgetUrlSource, revealSidebar, openSourceFile],
+    [makeRequest, adoptDataset, adoptImported, forgetUrlSource, revealSidebar, openSourceFile],
   );
 
   /** Put the chosen slice of the source on stage, through the import door. */
   const handleLoadSource = useCallback(async () => {
+    const request = makeRequest();
     const result = await loadSource();
-    if (result === null) return;
+    if (result === null || !request.comesThrough()) return;
     // The load just promoted its own engine to live; that is the one arrival
     // that must not release what it brought.
     adoptImported(result, { keepSource: true });
     if (result.truncated) {
       setNotice(clippedNotice(result.truncated));
     }
-  }, [adoptImported, loadSource]);
+  }, [makeRequest, adoptImported, loadSource]);
 
   /**
    * Open a remote file: as a source whatever its size, or as a document of its
@@ -901,24 +943,28 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    */
   const handleOpenUrl = useCallback(
     async (url: string) => {
+      const request = makeRequest();
       setError(null);
       try {
         if (isJsonUrl(url)) {
           const file = await fetchFile(url);
           const imported = await parseText(await readText(file), file.name);
+          if (!request.comesThrough()) return;
           forgetUrlSource();
           if (imported.dataset) adoptDataset(imported.dataset);
           else adoptImported(imported);
           return;
         }
         await openSourceUrl(url);
+        if (!request.comesThrough()) return;
         forgetUrlSource();
         if (docRef.current !== null) revealSidebar();
       } catch (e) {
+        if (request.overtaken()) return;
         setError(e instanceof Error ? e.message : "Could not open that URL.");
       }
     },
-    [adoptDataset, adoptImported, openSourceUrl, forgetUrlSource, revealSidebar],
+    [makeRequest, adoptDataset, adoptImported, openSourceUrl, forgetUrlSource, revealSidebar],
   );
 
   /**
@@ -984,6 +1030,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           );
           final = applyComputedColumns(final, computed.result, run.renamed);
         }
+        if (arrivalsRef.current !== arrivals) return;
         // An edit made in the meantime is not in the merge, nor may it be lost.
         if (docRef.current !== doc) {
           setError("The tables changed while more rows were being read. Load them again.");
@@ -998,11 +1045,13 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           setNotice(clippedNotice(result.truncated));
         }
       } catch (e) {
+        if (arrivalsRef.current !== arrivals) return;
         setError(e instanceof Error ? e.message : "The metrics could not be re-run.");
         keepHeld();
       }
     },
     [
+      arrivals,
       computedRuns,
       doc,
       editDoc,
@@ -1185,6 +1234,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           (style.typeStyles !== undefined && nextStyle.typeStyles === undefined ? 1 : 0) +
           (style.edgeTypeStyles !== undefined && nextStyle.edgeTypeStyles === undefined ? 1 : 0);
 
+        if (arrivalsRef.current !== arrivals) return;
         // Everything above was computed against the tables as they stood
         // before the parse and the metrics awaited; an edit made in that
         // window must not be steamrolled by a merge that never saw it.
@@ -1253,10 +1303,12 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setNotice(parts.join(" "));
         setError(null);
       } catch (e) {
+        if (arrivalsRef.current !== arrivals) return;
         setError(e instanceof Error ? e.message : "Could not read that file.");
       }
     },
     [
+      arrivals,
       doc,
       overlay,
       setup,
@@ -1286,12 +1338,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       if (text.trim()) {
         e.preventDefault();
         void (async () => {
+          const request = makeRequest();
           try {
             const imported = await parseText(text, "Pasted data");
+            if (!request.comesThrough()) return;
             forgetUrlSource();
             if (imported.dataset) adoptDataset(imported.dataset);
             else adoptImported(imported);
           } catch (err) {
+            if (request.overtaken()) return;
             setError(err instanceof Error ? err.message : "Could not read the pasted cells.");
           }
         })();
@@ -1306,7 +1361,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       }
     };
     return listen(root, "paste", onPaste);
-  }, [adoptDataset, adoptImported, handleFile, forgetUrlSource, root, kiosk]);
+  }, [makeRequest, adoptDataset, adoptImported, handleFile, forgetUrlSource, root, kiosk]);
 
   const setOverlayVisible = useCallback((key: Overlay, visible: boolean) => {
     setHiddenOverlays((current) => {
@@ -1656,6 +1711,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   const handleSample = useCallback(
     (network: SampleNetwork) => {
+      makeRequest().comesThrough();
       forgetUrlSource();
       adoptDataset(network.dataset, {
         nodeTable: network.nodeTable,
@@ -1678,13 +1734,17 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       // not somebody else's choice of who this machine should talk to.
       setAllowRemoteImages(true);
     },
-    [adoptDataset, forgetUrlSource, setParamsByLayout],
+    [makeRequest, adoptDataset, forgetUrlSource, setParamsByLayout],
   );
 
-  /** A graph that would not open, told to the page around a kiosk as well as the reader. */
+  /**
+   * A graph that would not open, told to the page around a kiosk as well as the
+   * reader. The host hears of each one, and the reader not of one that something
+   * else has already taken the place of.
+   */
   const reportUnopened = useCallback(
-    (message: string) => {
-      setError(message);
+    (message: string, overtaken = false) => {
+      if (!overtaken) setError(message);
       if (kiosk) sendToHost({ type: "error", message });
     },
     [kiosk],
@@ -1702,11 +1762,13 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         return;
       }
       setError(null);
+      const request = makeRequest();
       try {
         const gist = await fetchGist(id);
         const hint = extractGistFileHint(reference);
         const file = await chooseGistFile(gist, hint);
         const imported = await parseText(file.text, file.name);
+        if (!request.comesThrough()) return;
         if (imported.dataset) adoptDataset(imported.dataset);
         else adoptImported(imported);
         if (gist.tokenRefused) {
@@ -1721,10 +1783,11 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         const named = hint !== null && matchesFileHint(file.name, hint);
         rewriteUrl(gistLink(named ? `${id}#file-${hint}` : id));
       } catch (e) {
-        reportUnopened(e instanceof Error ? e.message : "Could not load that gist.");
+        const message = e instanceof Error ? e.message : "Could not load that gist.";
+        reportUnopened(message, request.overtaken());
       }
     },
-    [adoptDataset, adoptImported, rewriteUrl, reportUnopened],
+    [makeRequest, adoptDataset, adoptImported, rewriteUrl, reportUnopened],
   );
 
   /**
@@ -1739,10 +1802,12 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         await handleGist(source.reference);
         return;
       }
-      setGistId(null);
+      const request = makeRequest();
       try {
         const text = await decodePayload(source.payload);
         const imported = await parseText(text, "Shared graph");
+        if (!request.comesThrough()) return;
+        setGistId(null);
         // Rendered at once, or two links a host sent together would be drawn as
         // one and the host told of one.
         flushSync(() => {
@@ -1750,10 +1815,11 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           else adoptImported(imported);
         });
       } catch (e) {
-        reportUnopened(e instanceof Error ? e.message : "Could not read the graph in that link.");
+        const message = e instanceof Error ? e.message : "Could not read the graph in that link.";
+        reportUnopened(message, request.overtaken());
       }
     },
-    [adoptDataset, adoptImported, handleGist, reportUnopened],
+    [makeRequest, adoptDataset, adoptImported, handleGist, reportUnopened],
   );
 
   // A link with a graph in it opens straight into that graph. Embedded, the
@@ -1818,12 +1884,20 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    */
   const bridgeRef = useRef({
     graph,
+    makeRequest,
     adoptImported,
     handleUrlSource,
     handleSample,
     handleSelectNode,
   });
-  bridgeRef.current = { graph, adoptImported, handleUrlSource, handleSample, handleSelectNode };
+  bridgeRef.current = {
+    graph,
+    makeRequest,
+    adoptImported,
+    handleUrlSource,
+    handleSample,
+    handleSelectNode,
+  };
   useEffect(() => {
     if (!kiosk) return;
     const fail = (e: unknown, fallback: string) =>
@@ -1844,6 +1918,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           try {
             const { workspace } = parseWorkspace(command.workspace, "Graph");
             const positions = new Map(Object.entries(workspace.positions ?? {}));
+            bridge.makeRequest().comesThrough();
             // Rendered at once for the same reason as a link, and so is a sample.
             flushSync(() =>
               bridge.adoptImported({
@@ -1955,6 +2030,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     // Clearing the stage clears the source behind it too: a workspace with
     // nothing on stage has nothing the recipe describes.
     releaseSource();
+    makeRequest().comesThrough();
     beginLoad();
     resetDoc(null);
     changeSetup(({ paramsByLayout }) => ({ ...EMPTY_SETUP, paramsByLayout }));
@@ -1963,7 +2039,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     setCollapsed(defaultCollapsed());
     setHiddenOverlays(new Set());
     setError(null);
-  }, [beginLoad, resetDoc, changeSetup, forgetUrlSource, releaseSource]);
+  }, [makeRequest, beginLoad, resetDoc, changeSetup, forgetUrlSource, releaseSource]);
 
   /** Rebuild the document from a different pair of imported tables. */
   const handleTableChange = useCallback(
@@ -2112,6 +2188,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     async (metrics: string[], options: MetricOptions) => {
       if (!base) throw new Error("Load data before computing metrics.");
       const run = await computeMetrics(toMetricGraph(base, options), metrics, options);
+      if (rowsReplaced()) throw new Error(ROWS_REPLACED);
       // Remember the instruction, not just the values: the recipe half of
       // the workspace, replayed by "update data". Identical runs fold.
       const entry: ComputedRecipe = { metrics, options };
@@ -2124,7 +2201,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       });
       return run;
     },
-    [base, editDoc],
+    [base, editDoc, rowsReplaced],
   );
 
   const handleEditCell = useCallback(
@@ -2184,6 +2261,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     async ({ code, mode, column }: ScriptRunRequest) => {
       if (!base || !doc) throw new Error("Load data before running a script.");
       const { result, elapsedMs } = await runScriptInWorker(code, toScriptGraph(base, doc));
+      if (rowsReplaced()) throw new Error(ROWS_REPLACED);
       const outcome = interpretResult(mode, result);
 
       if (mode === "layout") {
@@ -2206,7 +2284,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       setTableTab(mode === "edge" ? "edges" : "nodes");
       return `Wrote "${name}" over ${Object.keys(values).length} rows in ${Math.round(elapsedMs)}ms.`;
     },
-    [base, doc, editDoc],
+    [base, doc, editDoc, rowsReplaced],
   );
 
   const handleClearComputed = useCallback(() => {
@@ -2600,13 +2678,18 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     return writeDataLink(input, embed?.appUrl);
   }, [exportInput, embed?.appUrl]);
 
-  /** A gist just written is now where this graph lives; say so in the address bar. */
+  /**
+   * A gist just written is now where this graph lives; say so in the address
+   * bar. Unless it is another graph by now, whose next save would go over it.
+   */
   const handleGistSaved = useCallback(
     (id: string) => {
+      if (arrivalsRef.current !== arrivals) return false;
       setGistId(id);
       rewriteUrl(gistLink(id));
+      return true;
     },
-    [rewriteUrl],
+    [arrivals, rewriteUrl],
   );
 
   const handleExportData = useCallback(

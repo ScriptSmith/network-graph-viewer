@@ -65,6 +65,7 @@ interface Entry {
   renames?: ColumnRename;
   /** Whether other rows took the place of these, rather than these edited. */
   replaced: boolean;
+  tables: symbol;
   /** Row objects and edited cells kept for this entry alone, not its successor. */
   weight: number;
 }
@@ -116,6 +117,8 @@ interface State {
   present: GraphDoc | null;
   overlay: EditsOverlay;
   setup: Setup;
+  /** Stands for the tables, whatever is edited in them, until others replace them. */
+  tables: symbol;
   future: Entry[];
 }
 
@@ -135,6 +138,7 @@ function leave(
     setup: { left: s.setup, reached: next.setup },
     renames: renamed && { ...renamed, from: renamed.to, to: renamed.from },
     replaced,
+    tables: s.tables,
     weight:
       entryWeight(s.present, next.doc) +
       fileWeight(s.setup.dataset, next.setup.dataset, s.present) +
@@ -171,6 +175,11 @@ export interface DocHistory {
   setup: Setup;
   /** Change the setup alone, which is not a step to take back. */
   changeSetup: (update: (setup: Setup) => Setup) => void;
+  /**
+   * The same for as long as the rows on stage are the ones that came in, edited
+   * or not. What was worked out from others doesn't belong to these.
+   */
+  tables: symbol;
   /** Whether undo still reaches back to before the projection in force. */
   canUndoProjection: boolean;
   /** Apply a change, recording the document it replaced. */
@@ -193,6 +202,7 @@ export function useDocHistory(): DocHistory {
     present: null,
     overlay: EMPTY_OVERLAY,
     setup: EMPTY_SETUP,
+    tables: Symbol(),
     future: [],
   });
 
@@ -216,6 +226,7 @@ export function useDocHistory(): DocHistory {
           present: next,
           overlay,
           setup,
+          tables: replaced ? Symbol() : s.tables,
           future: [],
         };
       });
@@ -231,7 +242,14 @@ export function useDocHistory(): DocHistory {
   }, []);
 
   const reset = useCallback((doc: GraphDoc | null, overlay: EditsOverlay = EMPTY_OVERLAY) => {
-    setState(({ setup }) => ({ past: [], present: doc, overlay, setup, future: [] }));
+    setState(({ setup }) => ({
+      past: [],
+      present: doc,
+      overlay,
+      setup,
+      tables: Symbol(),
+      future: [],
+    }));
   }, []);
 
   // Each entry is weighed against where the history then stands, so one moved
@@ -247,6 +265,7 @@ export function useDocHistory(): DocHistory {
         present: doc,
         overlay,
         setup,
+        tables: previous.tables,
         future: [leave(s, { doc, overlay, setup }, { label, replaced, renamed }), ...s.future],
       };
     });
@@ -266,6 +285,7 @@ export function useDocHistory(): DocHistory {
         present: doc,
         overlay,
         setup,
+        tables: next.tables,
         future: rest,
       };
     });
@@ -276,6 +296,7 @@ export function useDocHistory(): DocHistory {
     overlay: state.overlay,
     setup: state.setup,
     changeSetup,
+    tables: state.tables,
     canUndoProjection: state.overlay.projected && state.past.some((e) => !e.overlay.projected),
     edit,
     reset,

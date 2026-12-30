@@ -23,7 +23,8 @@ interface SharePanelProps {
   description: string;
   /** The gist this graph came from, if any, so saving offers to update it. */
   loadedGistId: string | null;
-  onSaved: (id: string) => void;
+  /** False when another graph has been opened since the save was asked for. */
+  onSaved: (id: string) => boolean;
   /**
    * Where the app is served from. Only set when embedded, where the page's own
    * address is somebody else's and a link built from it would go nowhere.
@@ -55,6 +56,7 @@ export function SharePanel({
   const [saving, setSaving] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [savedUrl, setSavedUrl] = useState<string | null>(null);
+  const [savedOpen, setSavedOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
 
@@ -116,8 +118,9 @@ export function SharePanel({
       });
       setSavedId(gist.id);
       setSavedUrl(gist.htmlUrl);
-      setGistId(gist.id);
-      onSaved(gist.id);
+      const stillOpen = onSaved(gist.id);
+      setSavedOpen(stillOpen);
+      if (stillOpen) setGistId(gist.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save that gist.");
     } finally {
@@ -241,7 +244,11 @@ export function SharePanel({
         </button>
         {savedId && savedUrl && !error && (
           <p className="note">
-            {appUrl ? "Saved." : "Saved, and the address bar now points at it."}{" "}
+            {!savedOpen
+              ? "Saved the graph that was open before this one."
+              : appUrl
+                ? "Saved."
+                : "Saved, and the address bar now points at it."}{" "}
             <a href={savedUrl} target="_blank" rel="noreferrer">
               Open on GitHub
             </a>{" "}

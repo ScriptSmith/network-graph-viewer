@@ -1,0 +1,450 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * Work that ends after the graph it was started on has gone. Whatever takes a
+ * while is held back here until the test lets it go, and the panels are stood
+ * in for by the props they are given.
+ */
+import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { act, type ComponentProps, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import App from "./App";
+import type { Sidebar } from "./components/Sidebar";
+import type { SourceCard } from "./components/SourceCard";
+import type { TableDrawer } from "./components/TableDrawer";
+import { encodePayload } from "./lib/io";
+import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
+import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
+import { SAMPLES } from "./samples";
+import type { WorkerRequest } from "./workers/compute.worker";
+
+const panels = vi.hoisted(() => ({
+  sidebar: null as unknown,
+  table: null as unknown,
+}));
+
+vi.mock("./components/Sidebar", () => ({
+  Sidebar: (props: unknown) => {
+    panels.sidebar = props;
+    return null;
+  },
+}));
+vi.mock("./components/TableDrawer", () => ({
+  TableDrawer: (props: unknown) => {
+    panels.table = props;
+    return null;
+  },
+}));
+vi.mock("./components/GraphCanvas", () => ({ GraphCanvas: () => null }));
+
+/** What the worker and the source engine have been asked and not answered yet. */
+const held = vi.hoisted(() => ({
+  answers: [] as (() => void)[],
+  script: {} as unknown,
+  rows: null as Promise<void> | null,
+}));
+
+vi.mock("#worker", async () => {
+  const { runMetrics } = await import("./lib/metrics");
+  return {
+    spawnComputeWorker: () => {
+      let hear: (event: { data: unknown }) => void = () => {};
+      return {
+        addEventListener: (type: string, handler: typeof hear) => {
+          if (type === "message") hear = handler;
+        },
+        terminate() {},
+        postMessage(request: WorkerRequest) {
+          const { id, kind } = request;
+          if (kind !== "metrics" && kind !== "script") return;
+          const result =
+            kind === "script"
+              ? held.script
+              : runMetrics(request.graph, request.metrics, request.options);
+          held.answers.push(() => hear({ data: { id, ok: true, kind, elapsedMs: 0, result } }));
+        },
+      };
+    },
+  };
+});
+
+/** A file behind a URL, opened as a source: ana to ben to cat. */
+vi.mock("#duckdb", async () => {
+  const { nativeSource } = await import("./lib/source/native");
+  const text = (name: string) => ({ name, type: "text" as const });
+  const edges = {
+    name: "Edges",
+    columns: [text("Person"), text("Friend")],
+    rows: [
+      { Person: "ana", Friend: "ben" },
+      { Person: "ben", Friend: "cat" },
+    ],
+  };
+  const source = nativeSource({ fileName: "far.csv", tables: [edges] });
+  const materialize: typeof source.materialize = async (selection) => {
+    await held.rows;
+    return source.materialize(selection);
+  };
+  return { duckdbSource: () => ({ ...source, materialize }) };
+});
+
+const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
+const table = () => panels.table as ComponentProps<typeof TableDrawer>;
+const card = () => (sidebar().sourcePanel as ReactElement<ComponentProps<typeof SourceCard>>).props;
+
+beforeAll(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.matchMedia ??= ((query: string) =>
+    ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }) as unknown as MediaQueryList) as typeof window.matchMedia;
+});
+
+let root: Root | null = null;
+let host: HTMLElement;
+
+beforeEach(async () => {
+  host = document.createElement("div");
+  document.body.append(host);
+  await act(async () => {
+    root = createRoot(host);
+    root.render(<App />);
+  });
+});
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  host.remove();
+  Object.assign(held, { answers: [], script: {}, rows: null });
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+});
+
+/** One thing done to the app, as a click would do it. */
+const go = (what: () => unknown) => act(async () => void (await what()));
+
+/** Long enough for anything that is not being held back. */
+const settle = () => go(() => new Promise((done) => setTimeout(done, 20)));
+
+const csv = (rows: string[], name = "graph.csv") =>
+  new File([["From,To,Weight", ...rows].join("\n")], name, { type: "text/csv" });
+
+const FIRST = ["ana,ben,1", "ben,cat,2", "cat,ana,3"];
+const SECOND = ["ana,xia,1", "xia,yan,2"];
+
+async function open(file: File) {
+  await go(() => sidebar().onFile(file));
+  await settle();
+}
+
+/** A file that is read only once it is told to, and may then turn out broken. */
+function slow(file: File, broken = false) {
+  const read = file.arrayBuffer.bind(file);
+  let finish = () => {};
+  const gate = new Promise<void>((done) => (finish = done));
+  file.arrayBuffer = async () => {
+    await gate;
+    if (broken) throw new Error("The disk went away.");
+    return read();
+  };
+  return {
+    file,
+    finish: async () => {
+      await go(finish);
+      await settle();
+    },
+  };
+}
+
+const answer = async () => {
+  const waiting = held.answers.splice(0);
+  expect(waiting.length).toBeGreaterThan(0);
+  await go(() => waiting.forEach((reply) => reply()));
+  await settle();
+};
+
+const stage = () =>
+  sidebar()
+    .doc?.edges.rows.map((r) => `${r.From} ${r.To}`)
+    .join(", ") ?? null;
+const ON_FIRST = "ana ben, ben cat, cat ana";
+const ON_SECOND = "ana xia, xia yan";
+const nodeColumns = () => sidebar().doc?.nodes.columns.map((c) => c.name);
+const error = () => host.querySelector(".toast.error span")?.textContent ?? null;
+
+/** What a panel is told about something it asked for: null once it went well. */
+function told(asked: () => Promise<unknown> | undefined) {
+  const outcome: { is: string | null | undefined } = { is: undefined };
+  asked()?.then(
+    () => (outcome.is = null),
+    (e: Error) => (outcome.is = e.message),
+  );
+  return outcome;
+}
+
+/* ---- Opening ---- */
+
+test("a slow file does not replace one opened after it", async () => {
+  const late = slow(csv(FIRST));
+  await go(() => sidebar().onFile(late.file));
+  await open(csv(SECOND));
+  await late.finish();
+  expect(stage()).toBe(ON_SECOND);
+
+  const broken = slow(csv(FIRST), true);
+  await go(() => sidebar().onFile(broken.file));
+  await open(csv(SECOND));
+  await broken.finish();
+  expect(stage()).toBe(ON_SECOND);
+  expect(error()).toBeNull();
+});
+
+test("a slow file does replace one that was opened before it", async () => {
+  const early = slow(csv(FIRST));
+  const late = slow(csv(SECOND));
+  await go(() => sidebar().onFile(early.file));
+  await go(() => sidebar().onFile(late.file));
+  await early.finish();
+  expect(stage()).toBe(ON_FIRST);
+  await late.finish();
+  expect(stage()).toBe(ON_SECOND);
+});
+
+test("a file still being read when one after it fails is opened all the same", async () => {
+  const late = slow(csv(FIRST));
+  await go(() => sidebar().onFile(late.file));
+  await open(new File(["{"], "broken.json"));
+  expect(error()).not.toBeNull();
+  await late.finish();
+  expect(stage()).toBe(ON_FIRST);
+});
+
+test("clearing the stage also calls off a file that is still being read", async () => {
+  await open(csv(SECOND));
+  const late = slow(csv(FIRST));
+  await go(() => sidebar().onFile(late.file));
+  await go(() => sidebar().onClear());
+  await late.finish();
+  expect(stage()).toBeNull();
+});
+
+test("a sample opened while a file is read is not replaced by it", async () => {
+  const late = slow(csv(FIRST));
+  await go(() => sidebar().onFile(late.file));
+  await go(() => sidebar().onSample(SAMPLES[0]));
+  const sample = sidebar().doc;
+  expect(sample).not.toBeNull();
+  await late.finish();
+  expect(sidebar().doc).toBe(sample);
+});
+
+test("a gist that comes in late leaves the graph, the address and the gist to save to alone", async () => {
+  let arrive = () => {};
+  const id = "aa11bb22cc33dd44ee55ff66aa77bb88";
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    await new Promise<void>((done) => (arrive = done));
+    const files = { "graph.csv": { filename: "graph.csv", content: `From,To\n${FIRST}` } };
+    return new Response(JSON.stringify({ id, files }), { status: 200 });
+  });
+  await go(() => sidebar().onGist(id));
+  await settle();
+  await open(csv(SECOND));
+  await go(() => arrive());
+  await settle();
+  expect(stage()).toBe(ON_SECOND);
+  expect(sidebar().gistId).toBeNull();
+  expect(window.location.href).not.toContain(id);
+});
+
+test("a link to JSON that comes in late does not replace what was opened since", async () => {
+  let arrive = () => {};
+  let body = JSON.stringify([{ From: "ana", To: "ben" }]);
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    await new Promise<void>((done) => (arrive = done));
+    // jsdom's File takes only a Blob of its own.
+    return { status: 200, blob: async () => new Blob([body]) } as Response;
+  });
+  const ask = () => go(() => sidebar().onOpenUrl("https://example.org/far.json"));
+  await ask();
+  await go(() => arrive());
+  await settle();
+  expect(stage()).toBe("ana ben");
+
+  for (const late of [body, "{"]) {
+    body = late;
+    await go(() => sidebar().onClear());
+    await ask();
+    await open(csv(SECOND));
+    await go(() => arrive());
+    await settle();
+    expect(stage()).toBe(ON_SECOND);
+    expect(error()).toBeNull();
+  }
+});
+
+test("a link that is read late does not replace what was opened since", async () => {
+  await open(csv(FIRST));
+  const payload = await encodePayload(writeWorkspace(sidebar().exportInput() as WorkspaceInput));
+  let read = () => {};
+  const gate = new Promise<void>((done) => (read = done));
+  const Unpack = DecompressionStream;
+  vi.stubGlobal(
+    "DecompressionStream",
+    class {
+      writable: WritableStream;
+      readable: ReadableStream;
+      constructor(format: CompressionFormat) {
+        const { writable, readable } = new Unpack(format);
+        this.writable = writable;
+        this.readable = readable.pipeThrough(
+          new TransformStream({
+            async transform(chunk, out) {
+              await gate;
+              out.enqueue(chunk);
+            },
+          }),
+        );
+      }
+    },
+  );
+  onTestFinished(() => void vi.stubGlobal("DecompressionStream", Unpack));
+  await go(() => {
+    window.history.replaceState(null, "", `#data=${payload}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await settle();
+  await open(csv(SECOND));
+  await go(() => read());
+  await settle();
+  expect(stage()).toBe(ON_SECOND);
+  expect(window.location.hash).toBe("");
+});
+
+/* ---- Working on what is open ---- */
+
+const compute = () => sidebar().onCompute(["degree"], DEFAULT_METRIC_OPTIONS);
+
+test("metrics worked out for one graph are not written into the next", async () => {
+  await open(csv(FIRST));
+  const run = told(compute);
+  await settle();
+  await open(csv(SECOND));
+  const columns = nodeColumns();
+  await answer();
+  expect(nodeColumns()).toEqual(columns);
+  expect(run.is).toContain("changed while this was running");
+});
+
+test("metrics still land in the graph they are for after an edit to it", async () => {
+  await open(csv(FIRST));
+  const run = told(compute);
+  await settle();
+  await go(() => table().onEditCell("edges", 0, "Weight", 7));
+  await answer();
+  expect(run.is).toBeNull();
+  expect(nodeColumns()).toContain("Degree");
+  expect(sidebar().doc?.edges.rows[0].Weight).toBe(7);
+});
+
+test("metrics are dropped once other rows are under the same graph, and not after an undo", async () => {
+  await open(csv(FIRST));
+  const before = told(compute);
+  await settle();
+  await go(() => sidebar().onProject("source"));
+  await answer();
+  expect(before.is).toContain("changed while this was running");
+  expect(nodeColumns()).not.toContain("Degree");
+
+  const during = told(compute);
+  await settle();
+  await go(() => table().onUndo());
+  await answer();
+  expect(during.is).toContain("changed while this was running");
+  expect(nodeColumns()).not.toContain("Degree");
+});
+
+test("what a script made for one graph is not used on the next", async () => {
+  await open(csv(FIRST));
+  held.script = { ana: 4 };
+  const metric = told(() => sidebar().onScript({ code: "", mode: "node", column: "Mine" }));
+  await settle();
+  await open(csv(SECOND));
+  await answer();
+  expect(nodeColumns()).not.toContain("Mine");
+  expect(metric.is).toContain("changed while this was running");
+
+  held.script = { ana: { x: 1, y: 2 } };
+  const layout = told(() => sidebar().onScript({ code: "", mode: "layout", column: "" }));
+  await settle();
+  await open(csv(FIRST));
+  await answer();
+  expect(sidebar().layout).toBe("force");
+  expect(layout.is).toContain("changed while this was running");
+});
+
+test("an update that is ready after another graph was opened says nothing and does nothing", async () => {
+  await open(csv(FIRST));
+  for (const broken of [false, true]) {
+    const late = slow(csv([...FIRST, "ana,dan,4"]), broken);
+    await go(() => sidebar().onUpdateFile(late.file));
+    await open(csv(SECOND));
+    await late.finish();
+    expect(stage()).toBe(ON_SECOND);
+    expect(error()).toBeNull();
+  }
+});
+
+test("a colour and a filter chosen while an update is prepared are kept", async () => {
+  await open(csv(FIRST));
+  const late = slow(csv([...FIRST, "ana,dan,4"]));
+  await go(() => sidebar().onUpdateFile(late.file));
+  await go(() => sidebar().onStyleChange({ nodeColor: "metric:in" }));
+  await go(() =>
+    sidebar().onChainChange([
+      { id: "two", enabled: true, kind: "degree", mode: "all", min: 2, max: null },
+    ]),
+  );
+  await late.finish();
+  expect(sidebar().doc?.edges.rows).toHaveLength(4);
+  expect(sidebar().style.nodeColor).toBe("metric:in");
+  expect(sidebar().chain).toHaveLength(1);
+});
+
+test("rows from a source that come after another graph was opened are not spoken of", async () => {
+  await open(csv(FIRST));
+  await go(() => sidebar().onOpenUrl("https://example.org/far.csv"));
+  await vi.waitFor(async () => {
+    await settle();
+    expect(sidebar().sourcePanel).not.toBeNull();
+  });
+  await go(() => card().onSelectionChange({ ...card().selection, seeds: ["ana"] }));
+  await go(() => card().onLoad());
+  await settle();
+  expect(sidebar().doc?.edges.rows).toHaveLength(1);
+
+  // Held in the metrics that follow the rows, where the source has done its part.
+  void told(compute);
+  await settle();
+  await answer();
+  await go(() => card().onLoad());
+  await settle();
+  await open(csv(SECOND));
+  await answer();
+  expect(stage()).toBe(ON_SECOND);
+  expect(error()).toBeNull();
+});
+
+test("a gist saved from one graph is not where the next one is saved", async () => {
+  await open(csv(FIRST));
+  const { onGistSaved } = sidebar();
+  await open(csv(SECOND));
+  await go(() => onGistSaved("aa11bb22cc33dd44ee55ff66aa77bb88"));
+  expect(sidebar().gistId).toBeNull();
+  expect(window.location.href).not.toContain("aa11bb22");
+
+  await go(() => sidebar().onGistSaved("aa11bb22cc33dd44ee55ff66aa77bb88"));
+  expect(sidebar().gistId).toBe("aa11bb22cc33dd44ee55ff66aa77bb88");
+});

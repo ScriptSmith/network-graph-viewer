@@ -90,7 +90,8 @@ interface SidebarProps {
   onGist: (reference: string) => void;
   /** Open a link: CSV and Parquet as a source, JSON as a document. */
   onOpenUrl: (url: string) => void;
-  onGistSaved: (id: string) => void;
+  /** False when another graph has been opened since the save was asked for. */
+  onGistSaved: (id: string) => boolean;
   gistId: string | null;
   buildLink: () => Promise<string | null>;
   /** Set only when embedded, where links must name the app and not the host page. */

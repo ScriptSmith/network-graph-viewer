@@ -314,7 +314,11 @@ test("each graph that arrives is announced, however like the last one it is", as
     await vi.waitFor(() => expect(host.loads()).toBe(before + 1));
   }
 
+  // Not compressed, so that the two are ready together and in that order.
+  const { CompressionStream } = globalThis;
+  vi.stubGlobal("CompressionStream", undefined);
   const payload = await encodePayload(JSON.stringify(fixture));
+  vi.stubGlobal("CompressionStream", CompressionStream);
   await host.post({ type: "link", payload }, { type: "link", payload });
   await vi.waitFor(() => expect(host.loads()).toBe(10));
 
@@ -322,6 +326,24 @@ test("each graph that arrives is announced, however like the last one it is", as
   await host.post({ type: "select", id: "ana" }, { type: "layout", id: "circle" });
   await host.post({ type: "theme", theme: "light" }, { type: "fit" });
   expect(host.loads()).toBe(10);
+});
+
+test("a link overtaken by a graph sent after it is dropped without a word", async () => {
+  const host = hostPage();
+  const el = await openAt("/?kiosk=display");
+  const payload = await encodePayload("Source,Target\nx,y");
+  await host.post({ type: "link", payload }, { type: "load", workspace: fixture });
+  await act(async () => void (await new Promise((done) => setTimeout(done, 50))));
+  expect(host.loads()).toBe(1);
+  expect(host.errors()).toEqual([]);
+  await host.post({ type: "select", id: "ana" });
+  expect(host.errors()).toEqual([]);
+
+  // One that could not have been opened is still answered, but not on screen.
+  const damaged = payload.slice(0, -4);
+  await host.post({ type: "link", payload: damaged }, { type: "load", workspace: fixture });
+  await vi.waitFor(() => expect(host.errors()).toHaveLength(1));
+  expect(el.querySelector(".toast.error")).toBeNull();
 });
 
 test("an edit that leaves the counts alone is not announced as a graph", async () => {

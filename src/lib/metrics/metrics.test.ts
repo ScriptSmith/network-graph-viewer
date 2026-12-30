@@ -234,14 +234,24 @@ test("the disparity filter marks a dominant edge as significant and a uniform on
   expect(alpha[1]).toBeGreaterThan(alpha[0]);
 });
 
-test("a degree-one endpoint always keeps its edge", () => {
+test("an edge to a node with one connection stands or falls at its other end", () => {
+  // Serrano et al., footnote 1: with k = 1 at one end, node j's threshold decides.
   const g = graphOf([
-    ["a", "b"],
-    ["b", "c"],
-    ["b", "d"],
+    ["hub", "heavy", 98],
+    ["hub", "light", 1],
+    ["hub", "faint", 1],
   ]);
-  // Every leaf has degree one, so each edge is maximally significant.
-  expect([...disparity(g)]).toEqual([0, 0, 0]);
+  const [heavy, light] = disparity(g);
+  expect(heavy).toBeCloseTo(0.02 ** 2, 10);
+  expect(light).toBeCloseTo(0.99 ** 2, 10);
+});
+
+test("a pair joined only to each other keeps its edge", () => {
+  const g = graphOf([
+    ["a", "b", 1],
+    ["x", "y", 5],
+  ]);
+  expect([...disparity(g)]).toEqual([0, 0]);
 });
 
 /**

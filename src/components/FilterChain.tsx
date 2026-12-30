@@ -971,11 +971,19 @@ function BackboneStep({
           onChange={(e) => onChange({ weightColumn: e.target.value || null })}
           aria-label="Weight column"
         >
-          <option value="">Unweighted</option>
+          <option value="">No weight column</option>
           {weightColumns.map((c) => (
             <option key={c.name}>{c.name}</option>
           ))}
         </select>
+      )}
+      {step.weightColumn === null && (
+        <p className="warn">
+          {weightColumns.length > 0
+            ? "Choose a weight column."
+            : "The edges have no number column to use as a weight."}{" "}
+          While every edge counts the same, this step can't tell them apart.
+        </p>
       )}
     </div>
   );

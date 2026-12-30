@@ -4,6 +4,7 @@ import { buildDoc } from "./doc";
 import {
   applyChain,
   chainInputBefore,
+  defaultStep,
   describeStep,
   isFilterStep,
   narrows,
@@ -259,6 +260,26 @@ test("the disparity backbone keeps a dominant edge and drops the filler", () => 
   const kept = graph.links.map((l) => `${l.source as string}->${l.target as string}`);
   expect(kept).toContain("hub->heavy");
   expect(kept).not.toContain("hub->light1");
+});
+
+test("a new backbone step starts on a column that reads like a weight, or on none", () => {
+  const startsOn = (...columns: string[]) => {
+    const doc = docOf([["A", "B"]]);
+    const numbers = columns.map((name) => ({ name, type: "number" as const }));
+    const step = defaultStep("backbone", {
+      ...doc,
+      edges: { ...doc.edges, columns: [...doc.edges.columns, ...numbers] },
+    });
+    return step.kind === "backbone" ? step.weightColumn : undefined;
+  };
+  expect(startsOn("Year", "Weight")).toBe("Weight");
+  expect(startsOn("tripCount")).toBe("tripCount");
+  // The plainest name wins, wherever it stands in the table.
+  expect(startsOn("Amount", "edge_weight")).toBe("edge_weight");
+  // Part of a word is not the word, and an id is an id whatever else it says.
+  expect(startsOn("Account", "Country code", "Value id")).toBeNull();
+  expect(startsOn("Year", "Order id", "Meetings per month")).toBeNull();
+  expect(startsOn()).toBeNull();
 });
 
 test("an empty chain leaves the graph alone", () => {

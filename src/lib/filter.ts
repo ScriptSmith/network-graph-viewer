@@ -1,5 +1,6 @@
 import type { BaseGraph, ColumnFilter, GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey } from "./cells";
+import { edgeStyleColumns } from "./doc";
 import { buildBaseGraph, endpointId } from "./graph";
 import { incidenceOf, nodeIndex } from "./graphIndex";
 import { distinctsOf } from "./stats";
@@ -389,6 +390,41 @@ export function neutralCondition(table: Table, columnName: string): ColumnFilter
   return { kind: "values", excluded: [] };
 }
 
+/** Words that name a weight, the plainest first. */
+const WEIGHT_WORDS = [
+  "weight",
+  "strength",
+  "frequency",
+  "count",
+  "amount",
+  "volume",
+  "total",
+  "value",
+];
+
+/**
+ * The edge column a backbone step starts on, or null when none is named like a
+ * weight. A number column can as easily be a year or an id, and a backbone
+ * drawn from one looks no different, so the rest are left for the reader.
+ */
+function weightColumnOf(doc: GraphDoc): string | null {
+  const candidates = edgeStyleColumns(doc)
+    .filter((c) => c.type === "number" && c.role === undefined && !c.computed)
+    .map((c) => ({
+      name: c.name,
+      words: c.name
+        .replace(/([a-z])([A-Z])/g, "$1 $2")
+        .toLowerCase()
+        .split(/[^a-z]+/),
+    }))
+    .filter(({ words }) => !words.includes("id") && !words.includes("year"));
+  for (const word of WEIGHT_WORDS) {
+    const named = candidates.find((c) => c.words.includes(word) || c.words.includes(`${word}s`));
+    if (named !== undefined) return named.name;
+  }
+  return null;
+}
+
 export function defaultStep(kind: FilterSpec["kind"], doc: GraphDoc): FilterStep {
   const id = newStepId();
   switch (kind) {
@@ -415,7 +451,7 @@ export function defaultStep(kind: FilterSpec["kind"], doc: GraphDoc): FilterStep
     case "mutual":
       return { id, enabled: true, kind: "mutual" };
     case "backbone":
-      return { id, enabled: true, kind: "backbone", alpha: 0.3, weightColumn: null };
+      return { id, enabled: true, kind: "backbone", alpha: 0.3, weightColumn: weightColumnOf(doc) };
     case "timewindow": {
       // Unbounded to start, so adding the step never blanks the canvas, and
       // aimed at a column that actually reads as a time axis when one exists.

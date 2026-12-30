@@ -85,9 +85,9 @@ export function simmelian(graph: MetricGraph): Float64Array {
  * takes the smaller of its two endpoint alphas, meaning it survives if it
  * matters to either end.
  *
- * A degree-one node has nothing to compare against and the formula degenerates,
- * so its edge is treated as maximally significant (alpha 0) and always kept,
- * which is the usual convention.
+ * A node with one connection has nothing to compare it against, so the other
+ * end decides alone, as the paper's first footnote asks. When both ends are
+ * like that the edge is all either of them has, and it is kept.
  */
 export function disparity(graph: MetricGraph): Float64Array {
   const u = undirected(graph);
@@ -100,7 +100,7 @@ export function disparity(graph: MetricGraph): Float64Array {
 
   const alphaFrom = (node: number, other: number): number => {
     const k = u.neighbors[node].length;
-    if (k < 2) return 0;
+    if (k < 2) return u.neighbors[other].length < 2 ? 0 : 1;
     const weight = weightTo[node].get(other);
     const strength = u.strength[node];
     if (weight === undefined || strength <= 0) return 1;

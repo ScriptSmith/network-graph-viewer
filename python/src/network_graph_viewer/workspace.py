@@ -548,18 +548,20 @@ def _index_holds_ids(
 
     It usually is: an index is a key, and one made of names was put there by
     hand. The edges are asked anyway, because a column that names more of their
-    ends is the better answer. Numbers with no name over them have to earn it,
-    since that is also what a filter leaves behind.
+    ends is the better answer. Numbers with no name over them are more often
+    where a row was, so they are ids only where the edges name them and no other key.
     """
     if not own:
         return True
     row_numbers = index.name is None and index.dtype.kind in "iuf"
-    if row_numbers and list(index) == list(range(len(index))):
-        return False
     by_index = len(endpoints & {_cell_to_id(to_cell(value)) for value in index})
-    by_column = max(len(endpoints & {_cell_to_id(row[name]) for row in rows}) for name in own)
+    if row_numbers and by_index == 0:
+        return False
+    held = [{_cell_to_id(row[name]) for row in rows} for name in own]
     if row_numbers:
-        return by_index > 0 and by_column == 0
+        # A count can match by accident, but a column that repeats is not a key.
+        return not any(endpoints & ids and len(ids) == len(rows) for ids in held)
+    by_column = max(len(endpoints & ids) for ids in held)
     if by_index != by_column:
         return by_index > by_column
     # Nothing to choose between them but what they are called.

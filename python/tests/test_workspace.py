@@ -271,6 +271,21 @@ def test_the_levels_over_a_node_frame_come_after_its_columns():
         assert node_ids(nodes) == ("person", ["ana", "ben", "cleo"])
 
 
+def test_row_numbers_are_ids_when_the_edges_name_rows():
+    graph = nx.karate_club_graph()
+    members = pd.DataFrame.from_dict(dict(graph.nodes(data=True)), orient="index")
+    assert node_ids(members, graph.edges) == ("Id", list(range(34)))
+
+    # A count that happens to match some of them is no key.
+    seen = members.assign(visits=[row % 5 for row in range(34)])
+    assert node_ids(seen, graph.edges)[0] == "Id"
+
+    # Another key the edges name comes first, since the two could be one apart.
+    towns = pd.DataFrame({"region": ["n", "s", "s"], "code": [1, 2, 3]})
+    assert node_ids(towns, [(1, 2)])[0] == "region"
+    assert node_ids(towns.rename(columns={"code": "id"}), [(1, 2)]) == ("id", [1, 2, 3])
+
+
 def test_a_node_id_that_was_named_always_stands():
     people = pd.DataFrame({"mail": ["a@x", "b@x"]}, index=pd.Index(["ana", "ben"], name="name"))
     doc = build_workspace([("a@x", "b@x")], nodes=people, node_id="mail")["doc"]

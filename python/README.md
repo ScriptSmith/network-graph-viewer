@@ -82,9 +82,10 @@ ngv.show(edges, source="from", target="to", nodes=people, node_id="Id")
 
 Without `node_id`, a `nodes` frame indexed by its ids is read that way, whether
 or not the index has a name. If one of its columns matches more of the edges
-than the index does, or as many under a name like `id`, or the index is only row
-numbers, the id is a column: the first one with a name like `id` or `name`, or
-else the first one holding text.
+than the index does, or as many under a name like `id`, the id is a column: the
+first one with a name like `id` or `name`, or else the first one holding text.
+Row numbers are the ids only if the edges use them and match no column whose
+values are all different.
 
 ### Placing the nodes
 
@@ -144,8 +145,9 @@ first, as in `w.nodes["Id"].astype(int)`.
 
 If a DataFrame went in, its other columns come back with the dtypes they had,
 dates and categories included, and a named index comes back as the index. The
-index of a `nodes` frame that had no name comes back called `Id`. Plain row
-numbers do not come back, since rows can be added and removed in the browser. A
+index of a `nodes` frame that had no name comes back called `Id` if it held the
+ids. Other row numbers do not come back, since rows can be added and removed in
+the browser. A
 column that no longer fits its dtype after an edit is left as it is.
 
 ## How it works

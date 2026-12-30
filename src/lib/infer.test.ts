@@ -147,6 +147,27 @@ describe("commas", () => {
     }
   });
 
+  test.each([
+    ["contradicts the column", "3,4", ","],
+    ["contradicts the column", "3,4", "\t"],
+    ["could be either", "1,234", "\t"],
+    ["is a list", "1,2,3", ";"],
+  ])("one comma that %s is a stray among plain numbers", (_, stray, delimiter) => {
+    const plain = Array.from({ length: 199 }, (_, i) => (stray === "1,234" ? i : i / 2));
+    expect(reading([...plain.map(String), stray], { delimiter })).toEqual({
+      type: "number",
+      cells: [...plain, stray],
+    });
+  });
+
+  test("and is a stray beside amounts whose commas can be read", () => {
+    const amounts = ["1,234.50", "12.25", "1,000", "7"];
+    expect(reading([...amounts, "1,2,3"], semicolons)).toEqual({
+      type: "number",
+      cells: [1234.5, 12.25, 1000, 7, "1,2,3"],
+    });
+  });
+
   test("dollars and percentages come off, and only in delimited text", () => {
     expect(reading(["$1,234.50", "-$5", "$12"], commas).cells).toEqual([1234.5, -5, 12]);
     expect(reading(["35%", "7 %", "12.5%"], commas).cells).toEqual([0.35, 0.07, 0.125]);

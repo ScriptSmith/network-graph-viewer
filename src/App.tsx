@@ -937,11 +937,27 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * and the walk constraint, editable in place. Detached (a reopened
    * workspace), it is the recipe with the way to reconnect it. And while a
    * fresh over-limit file waits for a selection with a graph already on
-   * stage, the open card lives here too, since the stage is occupied.
+   * stage, the open card lives here too, since the stage is occupied, and
+   * comes first, or opening the file would seem to have done nothing.
    */
   const sourcePanel =
-    src.live !== null ? (
+    src.pending !== null && doc !== null ? (
       <SourceCard
+        key={src.pending.id}
+        mode="open"
+        name={src.pending.name}
+        source={src.pending.source}
+        schema={src.pending.schema}
+        selection={src.pending.selection}
+        onSelectionChange={setPendingSelection}
+        onLoad={() => void handleLoadSource()}
+        loading={src.pendingBusy}
+        onCancel={cancelSource}
+        error={src.pendingError}
+      />
+    ) : src.live !== null ? (
+      <SourceCard
+        key={src.live.id}
         mode="live"
         name={src.live.ref.kind === "file" ? src.live.ref.name : src.live.ref.url}
         source={src.live.source}
@@ -962,19 +978,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         error={src.liveError}
         onReattach={(file) => void reattachSource(file)}
         onReattachUrl={(url) => void reattachSourceUrl(url)}
-      />
-    ) : src.pending !== null && doc !== null ? (
-      <SourceCard
-        mode="open"
-        name={src.pending.name}
-        source={src.pending.source}
-        schema={src.pending.schema}
-        selection={src.pending.selection}
-        onSelectionChange={setPendingSelection}
-        onLoad={() => void handleLoadSource()}
-        loading={src.pendingBusy}
-        onCancel={cancelSource}
-        error={src.pendingError}
       />
     ) : null;
 
@@ -2973,6 +2976,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 {src.pending !== null ? (
                   <div className="empty-card">
                     <SourceCard
+                      key={src.pending.id}
                       mode="open"
                       name={src.pending.name}
                       source={src.pending.source}

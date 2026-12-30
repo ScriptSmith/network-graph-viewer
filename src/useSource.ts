@@ -32,6 +32,8 @@ import { guessMapping } from "./lib/parse";
 
 /** A source opened and waiting for the reader to say what to take from it. */
 export interface PendingSource {
+  /** Tells this opening from any other, of the same file too. */
+  id: number;
   name: string;
   ref: SourceRef;
   source: DataSource;
@@ -48,6 +50,8 @@ export interface PendingSource {
  * back to the file, since the rows it wants were never brought in.
  */
 export interface LiveSource {
+  /** The one it had while it was pending. */
+  id: number;
   ref: SourceRef;
   source: DataSource;
   schema: SourceSchema;
@@ -161,6 +165,7 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
    * world has moved on disposes its own engine instead of installing it.
    */
   const generation = useRef(0);
+  const opened = useRef(0);
 
   const dropPending = useCallback(() => {
     generation.current++;
@@ -196,6 +201,7 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
         }
         const ends = guessMapping({ ...table, rows: [] });
         return {
+          id: ++opened.current,
           name,
           ref,
           source,
@@ -305,6 +311,7 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
       // workspace's detached recipe is likewise superseded.
       liveRef.current?.source.dispose();
       putLive({
+        id: current.id,
         ref: current.ref,
         source: current.source,
         schema: current.schema,
@@ -369,7 +376,8 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
             source.dispose();
             return;
           }
-          putLive({ ref: saved.ref, source, schema, selection: saved.selection });
+          const id = ++opened.current;
+          putLive({ id, ref: saved.ref, source, schema, selection: saved.selection });
           putDetached(null);
         } catch (e) {
           source.dispose();

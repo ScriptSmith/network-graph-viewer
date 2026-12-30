@@ -503,6 +503,32 @@ test("a selection with nothing in it leaves the rows and what they came from", a
   expect(card().selection).toBe(loaded);
 });
 
+test("a second large file has its card in front of the first one's", async () => {
+  const panel = () => sidebar().sourcePanel as ReactElement;
+  const link = "https://example.org/other.csv";
+  await openSource();
+  const first = panel().key;
+  await go(() => sidebar().onOpenUrl(link));
+  expect(card()).toMatchObject({ mode: "open", name: link });
+  // A card of its own, not the first one's with what was typed into it.
+  expect(panel().key).not.toBe(first);
+  const second = panel().key;
+  await go(() => sidebar().onOpenUrl(link));
+  expect(panel().key).not.toBe(second);
+
+  await go(() => card().onCancel?.());
+  expect(card()).toMatchObject({ mode: "live", name: "https://example.org/far.csv" });
+  expect(panel().key).toBe(first);
+
+  // The same behind a reopened graph, whose own file is not on hand.
+  await reopen(saved());
+  expect(card()).toHaveProperty("onReattach");
+  await go(() => sidebar().onOpenUrl(link));
+  expect(card()).toMatchObject({ mode: "open", name: link });
+  await give(() => card().onLoad());
+  expect(card()).toMatchObject({ mode: "live", name: link });
+});
+
 test("more rows from a source leave the hover details that were picked", async () => {
   await openSource();
   await go(() => sidebar().onMappingChange({ attrs: ["Since"], nodeAttrs: [] }));

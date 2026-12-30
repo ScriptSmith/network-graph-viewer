@@ -14,7 +14,7 @@ import {
   type FilterSpec,
   type FilterStep,
 } from "../lib/filter";
-import { edgeStyleColumns } from "../lib/doc";
+import { edgeStyleColumns, presentWeights } from "../lib/doc";
 import { computeBins } from "../lib/histogram";
 import { distinctsOf, timeBinsOf } from "../lib/stats";
 import { formatTime, timeColumns } from "../lib/timeline";
@@ -943,14 +943,16 @@ function BackboneStep({
   step: Extract<FilterStep, { kind: "backbone" }>;
   onChange: (patch: Partial<FilterStep>) => void;
 }) {
-  const weightColumns = useMemo(
-    () => edgeStyleColumns(doc).filter((c) => c.type === "number"),
-    [doc],
-  );
-  // A saved step can name a column this document does not have.
-  const weightColumn = weightColumns.some((c) => c.name === step.weightColumn)
-    ? step.weightColumn
-    : null;
+  // Asked the way the filter asks, so the two cannot disagree about the weight.
+  const { weightColumn } = presentWeights(doc, step);
+  const weightColumns = useMemo(() => {
+    const names = edgeStyleColumns(doc)
+      .filter((c) => c.type === "number")
+      .map((c) => c.name);
+    // Retyped since it was chosen, a column still weighs the edges.
+    if (weightColumn !== null && !names.includes(weightColumn)) names.push(weightColumn);
+    return names;
+  }, [doc, weightColumn]);
   return (
     <div className="chain-body">
       <p className="note">
@@ -977,8 +979,8 @@ function BackboneStep({
           aria-label="Weight column"
         >
           <option value="">No weight column</option>
-          {weightColumns.map((c) => (
-            <option key={c.name}>{c.name}</option>
+          {weightColumns.map((name) => (
+            <option key={name}>{name}</option>
           ))}
         </select>
       )}

@@ -14,8 +14,8 @@ export type ProjectionSide = "source" | "target";
 /**
  * Ceiling on generated pairs. The work is the sum over counterpart nodes of
  * their degree squared, so one counterpart with ten thousand neighbours means
- * fifty million pairs; past this the projection stops at a counterpart
- * boundary and says exactly how far it got, rather than silently thinning.
+ * fifty million pairs. A counterpart that would go past what is left of this is
+ * skipped whole and counted, rather than silently thinned.
  */
 export const PROJECTION_PAIR_LIMIT = 250_000;
 
@@ -27,19 +27,6 @@ export interface ProjectionReport {
   edges: number;
   /** Counterpart nodes folded in, against how many there were. */
   counterparts: { used: number; total: number };
-}
-
-/**
- * How many pairs the projection would generate, counted before doing it, so
- * a caller can warn or refuse while the answer is still cheap.
- */
-export function projectionPairBound(doc: GraphDoc, keep: ProjectionSide): number {
-  const degrees = counterpartNeighbours(doc, keep);
-  let pairs = 0;
-  for (const kept of degrees.values()) {
-    pairs += (kept.length * (kept.length - 1)) / 2;
-  }
-  return pairs;
 }
 
 /** Distinct kept-side neighbours per counterpart node, in first-seen order. */
@@ -90,9 +77,9 @@ export function projectBipartite(
   let used = 0;
   for (const kept of neighbours.values()) {
     const pairs = (kept.length * (kept.length - 1)) / 2;
-    // Stopping at a counterpart boundary keeps every written weight exact
-    // for the counterparts that were folded in.
-    if (pairs > budget) break;
+    // Skipping it whole keeps every written weight exact for the counterparts
+    // that were folded in.
+    if (pairs > budget) continue;
     budget -= pairs;
     used++;
     for (let i = 0; i < kept.length; i++) {

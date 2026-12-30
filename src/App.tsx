@@ -92,7 +92,7 @@ import {
   type MetricOptions,
 } from "./lib/metrics";
 import { edgeKey } from "./lib/cells";
-import { projectBipartite, type ProjectionSide } from "./lib/project";
+import { projectBipartite, PROJECTION_PAIR_LIMIT, type ProjectionSide } from "./lib/project";
 import { timeColumns, type TimeColumnOption } from "./lib/timeline";
 import { asTime } from "./lib/parse";
 import { endpointId } from "./lib/graph";
@@ -1812,11 +1812,12 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         return styled;
       });
       const summary = `Projected ${report.nodes} nodes into ${report.edges} shared-counterpart links.`;
-      const capped =
-        report.counterparts.used < report.counterparts.total
-          ? ` Stopped at the pair cap: folded in ${report.counterparts.used} of ${report.counterparts.total} counterpart nodes.`
+      const { used, total } = report.counterparts;
+      const skipped =
+        used < total
+          ? ` Skipped ${total - used} of ${total} counterpart nodes, whose pairs would go past the limit of ${PROJECTION_PAIR_LIMIT.toLocaleString()}.`
           : "";
-      setNotice(summary + capped);
+      setNotice(summary + skipped);
     },
     [doc, editDoc],
   );

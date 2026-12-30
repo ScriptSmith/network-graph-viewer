@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row, Table } from "../types";
 import { buildDoc } from "./doc";
-import { projectBipartite, projectionPairBound } from "./project";
+import { projectBipartite } from "./project";
 
 /** Dishes naming their ingredients, with attributes on the dish nodes. */
 function kitchenDoc(): GraphDoc {
@@ -92,35 +92,25 @@ test("duplicate edge rows do not inflate the shared count", () => {
   expect(linkSet(projectBipartite(doubled, "source").doc)["soup~stew"]).toBe(2);
 });
 
-test("the pair bound counts what a hub would generate", () => {
-  // One ingredient in ten dishes: 45 pairs from it alone.
-  const rows: Row[] = Array.from({ length: 10 }, (_, i) => ({
-    Dish: `d${i}`,
-    Ingredient: "salt",
-  }));
-  const edges: Table = {
-    name: "Edges",
-    columns: [
-      { name: "Dish", type: "text" },
-      { name: "Ingredient", type: "text" },
-    ],
-    rows,
-  };
-  const doc = buildDoc("salty", edges, {
-    mapping: { source: "Dish", target: "Ingredient", attrs: [] },
-  });
-  expect(projectionPairBound(doc, "source")).toBe(45);
+test("a counterpart over the pair budget is skipped and the rest still fold in", () => {
+  const doc = kitchenDoc();
+  // Onion's three dishes make 3 pairs, stock's two make 1, and beef's one makes
+  // none, so a budget of 2 leaves out onion alone, although it comes first.
+  const { doc: projected, report } = projectBipartite(doc, "source", 2);
+  expect(report.counterparts).toEqual({ used: 2, total: 3 });
+  // Every written weight is exact for the counterparts that were folded in.
+  expect(linkSet(projected)).toEqual({ "soup~stew": 1 });
 });
 
-test("past the cap the projection stops at a counterpart boundary and says so", () => {
-  const doc = kitchenDoc();
-  // Budget of 3 pairs: onion (3 dishes -> 3 pairs) fits, stock does not.
-  const { doc: projected, report } = projectBipartite(doc, "source", 3);
-  expect(report.counterparts.used).toBeLessThan(report.counterparts.total);
-  // Every written weight is exact for the counterparts that were folded in.
-  expect(linkSet(projected)).toEqual({
-    "soup~stew": 1,
-    "soup~salad": 1,
-    "stew~salad": 1,
-  });
+test("a busy counterpart at the top of the data does not empty the projection", () => {
+  const rows: Row[] = [
+    ...Array.from({ length: 800 }, (_, i) => ({ Dish: `d${i}`, Ingredient: "salt" })),
+    { Dish: "d0", Ingredient: "saffron" },
+    { Dish: "d1", Ingredient: "saffron" },
+  ];
+  const { edges, mapping } = kitchenDoc();
+  const doc = buildDoc("salty", { ...edges, rows }, { mapping });
+  const { doc: projected, report } = projectBipartite(doc, "source");
+  expect(linkSet(projected)).toEqual({ "d0~d1": 1 });
+  expect(report).toMatchObject({ nodes: 800, edges: 1, counterparts: { used: 1, total: 2 } });
 });

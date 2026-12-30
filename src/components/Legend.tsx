@@ -3,6 +3,8 @@ import type { Corner, Graph, GraphDoc, GraphStyle } from "../types";
 import { styleColumn } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
 import { formatMetric } from "../lib/format";
+import { CENTRALITY_TOKENS } from "../lib/graph";
+import { isEstimate } from "../lib/metrics";
 import { useCornerDrag } from "../useCornerDrag";
 import { NEUTRAL, OTHER_GROUP, type Palette } from "../theme";
 
@@ -101,6 +103,8 @@ export function Legend({
   }, [graph, edgeColors, slots]);
 
   const rankingLabel = RANK_LABELS[style.nodeColor] ?? colorColumn ?? "Value";
+  const rankedBy = CENTRALITY_TOKENS[style.nodeColor];
+  const estimated = rankedBy !== undefined && isEstimate(rankedBy, graph.nodes.length);
 
   const item = (
     key: string,
@@ -152,6 +156,7 @@ export function Legend({
           />
           <span>
             {rankingLabel} {formatMetric(graph.ranking.min)} to {formatMetric(graph.ranking.max)}
+            {estimated && " (estimated)"}
           </span>
         </span>
       )}

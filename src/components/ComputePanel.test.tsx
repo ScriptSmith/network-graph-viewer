@@ -2,14 +2,14 @@
  * @vitest-environment jsdom
  *
  * What the compute panel says around a run: which measures go by the weight,
- * and how many edges had none.
+ * how many edges had none, and which results are estimates.
  */
 import { afterEach, expect, test } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { buildDoc } from "../lib/doc";
 import { buildBaseGraph } from "../lib/graph";
-import { runMetrics, toMetricGraph, type MetricOptions } from "../lib/metrics";
+import { runMetrics, SAMPLE_LIMIT, toMetricGraph, type MetricOptions } from "../lib/metrics";
 import type { GraphDoc, Row } from "../types";
 import { ComputePanel } from "./ComputePanel";
 
@@ -115,4 +115,26 @@ test("a weight chosen on one document is not asked of the next", async () => {
   await run();
   expect(asked[0].weightColumn).toBeNull();
   expect(el.textContent).not.toContain("left out");
+});
+
+test("a run past the sampling limit says which columns are estimates", async () => {
+  const chain = (n: number) =>
+    Array.from({ length: n - 1 }, (_, i) => ({ From: `n${i}`, To: `n${i + 1}`, Hours: 1 }));
+  const tick = () =>
+    act(() => {
+      [...el.querySelectorAll("label")]
+        .find((l) => l.textContent?.startsWith("Closeness"))
+        ?.click();
+    });
+
+  mount(docOf(chain(SAMPLE_LIMIT), "Hours"));
+  tick();
+  expect(el.textContent).not.toContain("estimated");
+  await run();
+  expect(el.textContent).not.toContain("estimate");
+
+  show(docOf(chain(SAMPLE_LIMIT + 1), "Hours"));
+  expect(el.textContent).toContain("betweenness and closeness are estimated from a sample of 600");
+  await run();
+  expect(el.textContent).toContain("Closeness is an estimate from a sample of 600 nodes.");
 });

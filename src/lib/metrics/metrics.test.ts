@@ -1,19 +1,20 @@
 import { expect, test } from "vitest";
 import { centrality, hits, pagerank } from "./centrality";
-import { louvain, louvainStability } from "./community";
+import { louvain, louvainStability, modularity } from "./community";
 import { disparity, embeddedness, simmelian } from "./edges";
 import { components, coreness, triangles } from "./structure";
 import {
   SAMPLE_LIMIT,
   directed,
   indexOfId,
+  sampleSources,
   shortestPath,
   shortestPathInfo,
   shortestRoutes,
   undirected,
   type MetricGraph,
 } from "./model";
-import { hopsColumn } from "./index";
+import { hopsColumn, METRIC_IDS, runMetrics } from "./index";
 
 /** Build a metric graph from an explicit edge list, with optional weights. */
 function graphOf(edges: [string, string, number?][], extraNodes: string[] = []): MetricGraph {
@@ -130,6 +131,21 @@ test("Louvain resolution trades community count against size", () => {
   const coarse = louvain(graphOf(edges), 0.1);
   const fine = louvain(graphOf(edges), 3);
   expect(coarse.communityCount).toBeLessThanOrEqual(fine.communityCount);
+});
+
+test("modularity means the same at any resolution", () => {
+  const edges: [string, string][] = [
+    ...clique(["a1", "a2", "a3", "a4"]),
+    ...clique(["b1", "b2", "b3", "b4"]),
+    ["a1", "b1"],
+  ];
+  const g = graphOf(edges);
+  // Everything in one group scores 0, however low the setting that put it there.
+  const coarse = louvain(g, 0.01);
+  expect(coarse.communityCount).toBe(1);
+  expect(coarse.modularity).toBeCloseTo(0, 10);
+  const fine = louvain(g, 3);
+  expect(fine.modularity).toBeCloseTo(modularity(g, fine.communities), 10);
 });
 
 test("Louvain handles an edgeless graph without dividing by zero", () => {
@@ -302,6 +318,28 @@ test("closeness past the sampling limit stays finite and keeps the hub on top", 
   expect([...scores].every((s) => isFinite(s) && s > 0)).toBe(true);
   // The hub is index 0: it reaches everyone in one step and must outrank them.
   expect([...scores].slice(1).every((s) => s < scores[0])).toBe(true);
+});
+
+test("a sample is exactly the limit, evenly spread, from one node past it", () => {
+  expect(sampleSources(SAMPLE_LIMIT)).toHaveLength(SAMPLE_LIMIT);
+  for (const n of [SAMPLE_LIMIT + 1, SAMPLE_LIMIT * 2 - 1, 10_007]) {
+    const sources = sampleSources(n);
+    expect(new Set(sources).size).toBe(SAMPLE_LIMIT);
+    expect(sources[0]).toBe(0);
+    expect(sources[SAMPLE_LIMIT - 1]).toBeLessThan(n);
+    const steps = sources.slice(1).map((s, i) => s - sources[i]);
+    expect(Math.max(...steps) - Math.min(...steps)).toBeLessThanOrEqual(1);
+  }
+});
+
+test("a run names the columns that are estimates, and only those", () => {
+  const ring = (n: number) =>
+    graphOf(Array.from({ length: n }, (_, i) => [`n${i}`, `n${(i + 1) % n}`]));
+  expect(runMetrics(ring(SAMPLE_LIMIT), METRIC_IDS).summary.estimated).toBeUndefined();
+  const past = ring(SAMPLE_LIMIT + 1);
+  // Harmonic closeness is worked out in full at any size.
+  expect(runMetrics(past, METRIC_IDS).summary.estimated).toEqual(["Betweenness", "Closeness"]);
+  expect(runMetrics(past, ["degree"]).summary.estimated).toBeUndefined();
 });
 
 test("shortestPath walks hops, ignores direction, and reports the dead ends", () => {

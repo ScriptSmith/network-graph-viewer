@@ -1,5 +1,5 @@
 import type { BaseGraph, CellValue, ColumnType } from "../../types";
-import { centrality, hits, type CentralityKind } from "./centrality";
+import { centrality, CENTRALITY_NAMES, hits, isEstimate, type CentralityKind } from "./centrality";
 import { DEFAULT_RESOLUTION, louvain, louvainStability } from "./community";
 import { edgeMetrics } from "./edges";
 import { components, coreness, networkMetrics, triangles } from "./structure";
@@ -14,11 +14,12 @@ import {
 } from "./model";
 import { edgeKey } from "../cells";
 
-export { CENTRALITY_NAMES, type CentralityKind } from "./centrality";
+export { CENTRALITY_NAMES, isEstimate, type CentralityKind } from "./centrality";
 export { DEFAULT_RESOLUTION } from "./community";
 export type { NetworkMetrics } from "./structure";
 export {
   isWeightMerge,
+  SAMPLE_LIMIT,
   shortestPath,
   shortestPathInfo,
   shortestRoutes,
@@ -216,6 +217,8 @@ export interface MetricRunResult {
     communityCount?: number;
     /** Edges the weighted measures did without, for want of a usable weight. */
     edgesLeftOut?: number;
+    /** Columns worked out from a sample of `SAMPLE_LIMIT` nodes. */
+    estimated?: string[];
   };
 }
 
@@ -304,6 +307,11 @@ export function runMetrics(
     nodeColumn("Closeness", "number", (i) => close[i]);
     nodeColumn("Harmonic closeness", "number", (i) => harm[i]);
   }
+
+  const estimated = (["betweenness", "closeness"] as const)
+    .filter((id) => wanted.has(id) && isEstimate(id, graph.ids.length))
+    .map((id) => CENTRALITY_NAMES[id]);
+  if (estimated.length > 0) summary.estimated = estimated;
 
   if (wanted.has("eigenvector")) {
     const scores = centrality(graph, "eigenvector");

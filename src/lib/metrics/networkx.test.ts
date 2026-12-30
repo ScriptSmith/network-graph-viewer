@@ -7,7 +7,7 @@
  */
 import { describe, expect, test } from "vitest";
 import text from "../../../python/tests/fixtures/metrics.json?raw";
-import { DEFAULT_RESOLUTION, louvain, modularity } from "./community";
+import { louvain, modularity } from "./community";
 import { edgeKey } from "../cells";
 import { METRIC_IDS, runMetrics } from "./index";
 import type { MetricGraph } from "./model";
@@ -90,12 +90,14 @@ for (const reference of REFERENCES) {
     });
 
     test("modularity, of a fixed grouping and of the one Louvain finds", () => {
-      const score = (grouping: Int32Array) => modularity(graph, grouping, DEFAULT_RESOLUTION);
       const reference = expected.modularity as number;
-      expect(score(Int32Array.from(expected.grouping as number[]))).toBeCloseTo(reference, 6);
+      expect(modularity(graph, Int32Array.from(expected.grouping as number[]))).toBeCloseTo(
+        reference,
+        6,
+      );
 
       const found = louvain(graph);
-      expect(found.modularity).toBeCloseTo(score(found.communities), 10);
+      expect(found.modularity).toBeCloseTo(modularity(graph, found.communities), 10);
       // Both groupings come from greedy searches, and either can be the better.
       expect(found.modularity).toBeGreaterThan(reference - 0.05);
     });

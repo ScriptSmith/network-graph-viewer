@@ -3,6 +3,7 @@ import type { GraphDoc } from "../types";
 import {
   DEFAULT_METRIC_OPTIONS,
   METRICS,
+  SAMPLE_LIMIT,
   type MetricOptions,
   type MetricRunResult,
 } from "../lib/metrics";
@@ -22,13 +23,13 @@ interface ComputePanelProps {
   onShowColumns: (target: EditTarget) => void;
 }
 
-/** Above this many nodes the all-pairs measures are worth warning about. */
+/** Above this many nodes the all-pairs measures take long enough to say so. */
 const HEAVY_NODE_WARNING = 2000;
 
+const listed = (names: string[]) => new Intl.ListFormat("en-GB").format(names);
+
 /** Named beside the weight, since nothing else shows which measures use it. */
-const WEIGHTED_COLUMNS = new Intl.ListFormat("en-GB").format(
-  METRICS.flatMap((m) => m.weighted ?? []),
-);
+const WEIGHTED_COLUMNS = listed(METRICS.flatMap((m) => m.weighted ?? []));
 
 interface LastRun {
   nodeColumns: string[];
@@ -177,10 +178,10 @@ export function ComputePanel({
         </>
       )}
 
-      {heavySelected && nodeCount > HEAVY_NODE_WARNING && (
+      {heavySelected && nodeCount > SAMPLE_LIMIT && (
         <p className="warn">
-          Betweenness and closeness walk every pair of nodes. On {nodeCount} nodes they are
-          estimated from a sample and can still take a while.
+          On {nodeCount} nodes, betweenness and closeness are estimated from a sample of{" "}
+          {SAMPLE_LIMIT}.{nodeCount > HEAVY_NODE_WARNING && " They can still take a while."}
         </p>
       )}
 
@@ -231,6 +232,13 @@ export function ComputePanel({
                 ? "1 edge has a missing or negative weight and was"
                 : `${lastRun.summary.edgesLeftOut} edges have a missing or negative weight and were`}{" "}
               left out of the measures that use it.
+            </p>
+          )}
+          {lastRun.summary.estimated !== undefined && (
+            <p className="note">
+              {listed(lastRun.summary.estimated)}{" "}
+              {lastRun.summary.estimated.length === 1 ? "is an estimate" : "are estimates"} from a
+              sample of {SAMPLE_LIMIT} nodes.
             </p>
           )}
           {/* Saying "18 columns" is useless without saying where they went. */}

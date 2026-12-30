@@ -29,7 +29,11 @@ export interface LouvainResult {
   /** Community index per node, renumbered so 0 is the largest community. */
   communities: Int32Array;
   communityCount: number;
-  /** Modularity of the final partition, in [-0.5, 1]. */
+  /**
+   * Modularity of the final partition, in [-0.5, 1]. The standard score,
+   * whatever resolution found the partition: weighed by that resolution the
+   * number would mean something different at every setting.
+   */
   modularity: number;
 }
 
@@ -83,7 +87,7 @@ export function louvain(
   return {
     communities: ordered.communities,
     communityCount: ordered.count,
-    modularity: modularity(graph, ordered.communities, resolution),
+    modularity: modularity(graph, ordered.communities),
   };
 }
 
@@ -310,7 +314,7 @@ function aggregate(level: Level, mapping: Int32Array, count: number): Level {
 }
 
 /** Modularity of any partition, one community index per node. */
-export function modularity(graph: MetricGraph, community: Int32Array, resolution: number): number {
+export function modularity(graph: MetricGraph, community: Int32Array): number {
   const { n, neighbors, weights, selfLoop, k, m2 } = toLevel(graph);
   if (m2 === 0) return 0;
 
@@ -331,7 +335,7 @@ export function modularity(graph: MetricGraph, community: Int32Array, resolution
   let q = 0;
   for (const [c, inside] of internal) {
     const tot = total.get(c) ?? 0;
-    q += inside / m2 - resolution * (tot / m2) ** 2;
+    q += inside / m2 - (tot / m2) ** 2;
   }
   return q;
 }

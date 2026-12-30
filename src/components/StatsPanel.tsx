@@ -5,7 +5,14 @@ import { edgeKey } from "../lib/cells";
 import { componentCount } from "../lib/graph";
 import type { EgoWhere } from "../lib/filter";
 import { groupable as isGroupable } from "../lib/stats";
-import { CENTRALITY_NAMES, graphMetrics, toMetricGraph, type CentralityKind } from "../lib/metrics";
+import {
+  CENTRALITY_NAMES,
+  graphMetrics,
+  isEstimate,
+  SAMPLE_LIMIT,
+  toMetricGraph,
+  type CentralityKind,
+} from "../lib/metrics";
 import { computeCentrality } from "../lib/metrics/runner";
 import { maxOf } from "../lib/numbers";
 import { pivot } from "../lib/pivot";
@@ -486,7 +493,9 @@ export function StatsPanel({
             </div>
           </div>
           {metrics.approximate && (
-            <p className="note">Large graph: path measures estimated from sampled nodes.</p>
+            <p className="note">
+              Diameter and average path length are estimates from a sample of {SAMPLE_LIMIT} nodes.
+            </p>
           )}
           <details className="metric-help">
             <summary>What do these mean?</summary>
@@ -595,6 +604,9 @@ export function StatsPanel({
               <p className="note" role="status">
                 Ranking by {RANK_OPTION_LABELS[centralityKind].toLowerCase()}…
               </p>
+            )}
+            {ranking === "ready" && isEstimate(centralityKind, base.nodes.length) && (
+              <p className="note">Estimated from a sample of {SAMPLE_LIMIT} nodes.</p>
             )}
             {ranking === "failed" && (
               <p className="note">That ranking could not be computed for this graph.</p>

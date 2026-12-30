@@ -370,10 +370,8 @@ export function shortestPath(graph: MetricGraph, from: string, to: string): stri
 /** Path measures sample their sources above this many nodes. */
 export const SAMPLE_LIMIT = 600;
 
+/** Every node up to the limit, and past it that many spread evenly. */
 export function sampleSources(n: number): number[] {
   if (n <= SAMPLE_LIMIT) return Array.from({ length: n }, (_, i) => i);
-  const stride = Math.ceil(n / SAMPLE_LIMIT);
-  const sources: number[] = [];
-  for (let i = 0; i < n; i += stride) sources.push(i);
-  return sources;
+  return Array.from({ length: SAMPLE_LIMIT }, (_, i) => Math.floor((i * n) / SAMPLE_LIMIT));
 }

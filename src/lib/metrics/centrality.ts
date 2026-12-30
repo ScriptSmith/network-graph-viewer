@@ -1,6 +1,7 @@
 import {
   bfsDistances,
   directed,
+  SAMPLE_LIMIT,
   sampleSources,
   undirected,
   weighted,
@@ -355,6 +356,11 @@ export const CENTRALITY_NAMES: Record<CentralityKind, string> = {
   harmonic: "Harmonic closeness",
   pagerank: "PageRank",
 };
+
+/** Whether a ranking of `n` nodes is worked out from a sample of them. */
+export function isEstimate(kind: CentralityKind, n: number): boolean {
+  return (kind === "betweenness" || kind === "closeness") && n > SAMPLE_LIMIT;
+}
 
 /** Per-node centrality scores over the metric graph. */
 export function centrality(graph: MetricGraph, kind: CentralityKind): Float64Array {

@@ -11,6 +11,7 @@ import { DEFAULT_STYLE, isColumnRole, isStyleCurve, type ColumnFilter } from "..
 import { isColumnFilter, isEgoWhere, isFilterStep, type FilterStep } from "../filter";
 import { isLayoutId, type LayoutId, type LayoutParams } from "../layouts";
 import { DEFAULT_METRIC_OPTIONS, isWeightMerge, METRIC_IDS, type ComputedRecipe } from "../metrics";
+import { asNumber, asTime, statesZone } from "../parse";
 import { overlayFromJson, overlayIsEmpty, overlayToJson, type EditsOverlay } from "../overlay";
 import { WORKING_SET_LIMIT } from "../source/limits";
 import type { ColumnPredicate, EdgeSelection, SourceRef } from "../source/types";
@@ -31,6 +32,11 @@ export interface Workspace {
   doc: GraphDoc;
   style: GraphStyle;
   chain: FilterStep[];
+  /**
+   * That a time window's bounds were worked out with dates that name no zone
+   * read as UTC. Files from before that was so do not say.
+   */
+  times?: "utc";
   layout: LayoutId;
   layoutParams: LayoutParams;
   showIsolated: boolean;
@@ -100,6 +106,7 @@ export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOpt
     doc: input.doc,
     style: input.style,
     chain: input.chain,
+    times: "utc",
     layout: input.layout,
     layoutParams: input.layoutParams,
     showIsolated: input.showIsolated,
@@ -399,6 +406,43 @@ function validPositions(value: unknown): Record<string, Position> {
   return out;
 }
 
+/** What the reader's clock shows at a moment, as the moment UTC shows the same. */
+function clockAsUtc(time: number): number {
+  const local = new Date(time);
+  const utc = new Date(0);
+  utc.setUTCFullYear(local.getFullYear(), local.getMonth(), local.getDate());
+  utc.setUTCHours(
+    local.getHours(),
+    local.getMinutes(),
+    local.getSeconds(),
+    local.getMilliseconds(),
+  );
+  return isNaN(utc.getTime()) ? time : utc.getTime();
+}
+
+/**
+ * A time window out of a workspace that does not say how its bounds were worked
+ * out. Dates that name no zone were then read by the reader's own clock, and
+ * are read as UTC now, so the bounds move with them and keep the same rows.
+ */
+function boundsInUtc(step: FilterStep, doc: GraphDoc): FilterStep {
+  if (step.kind !== "timewindow" || (step.min === null && step.max === null)) return step;
+  let moved = 0;
+  let fixed = 0;
+  for (const row of doc[step.table].rows) {
+    const value = row[step.column];
+    if (typeof value !== "string" || asTime(value) === null) continue;
+    if (asNumber(value) !== null || statesZone(value.trim())) fixed++;
+    else moved++;
+  }
+  if (moved <= fixed) return step;
+  return {
+    ...step,
+    min: step.min === null ? null : clockAsUtc(step.min),
+    max: step.max === null ? null : clockAsUtc(step.max),
+  };
+}
+
 export interface ImportedWorkspace extends ImportedGraph {
   workspace: Workspace;
 }
@@ -448,7 +492,8 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
   };
   // Steps and layouts the app does not recognise are dropped rather than
   // refused: the graph is still the graph, and a chain is a view of it.
-  const chain = Array.isArray(workspace.chain) ? workspace.chain.filter(isFilterStep) : [];
+  const steps = Array.isArray(workspace.chain) ? workspace.chain.filter(isFilterStep) : [];
+  const chain = workspace.times === "utc" ? steps : steps.map((step) => boundsInUtc(step, doc));
   const positionRecord = validPositions(workspace.positions);
   const positions = new Map<string, Position>(Object.entries(positionRecord));
   const computed = validComputed(workspace.computed);
@@ -463,6 +508,7 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
       doc,
       style: validStyle(workspace.style),
       chain,
+      times: "utc",
       layout: isLayoutId(workspace.layout) ? workspace.layout : "force",
       layoutParams: isRecord(workspace.layoutParams)
         ? (workspace.layoutParams as LayoutParams)

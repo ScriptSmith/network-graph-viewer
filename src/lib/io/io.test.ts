@@ -4,13 +4,20 @@
  * The XML formats are read and written with the platform's own DOMParser
  * and XMLSerializer, so these tests need a DOM. Only this file pays for it.
  */
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { SAMPLE_DATASET } from "../../samples";
-import { DEFAULT_STYLE, type Graph, type GraphDoc, type Column, type Row } from "../../types";
+import {
+  DEFAULT_STYLE,
+  type CellValue,
+  type Column,
+  type Graph,
+  type GraphDoc,
+  type Row,
+} from "../../types";
 import { buildDoc } from "../doc";
 import { applyStyle, buildBaseGraph } from "../graph";
 import { groupColorMap } from "../../theme";
-import { guessStyle } from "../parse";
+import { asTime, guessStyle } from "../parse";
 import { parseDot, writeDot } from "./dot";
 import { parseGexf, writeGexf } from "./gexf";
 import { parseGraphml, writeGraphml } from "./graphml";
@@ -721,6 +728,79 @@ test("a timewindow step survives the workspace round trip", () => {
   const { workspace } = parseWorkspace(text, "x");
   expect(workspace.chain).toHaveLength(1);
   expect(workspace.chain[0]).toMatchObject({ kind: "timewindow", column: "When", min: 100 });
+});
+
+describe("a time window saved by a version that read dates by the reader's own clock", () => {
+  const zone = process.env.TZ;
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
+  /** The bounds a window over these dates reopens with. */
+  const reopened = (dates: CellValue[], min: number | null, max: number | null, marked = false) => {
+    const edges = dates.map((At, i) => ({ Source: `n${i}`, Target: `n${i + 1}`, At }));
+    const text = writeWorkspace({
+      doc: buildDoc("Dated", {
+        name: "Edges",
+        columns: [
+          { name: "Source", type: "text" },
+          { name: "Target", type: "text" },
+          { name: "At", type: typeof dates[0] === "number" ? "number" : "text" },
+        ],
+        rows: edges,
+      }),
+      graph: null,
+      style: DEFAULT_STYLE,
+      chain: [
+        { id: "t1", enabled: true, kind: "timewindow", table: "edges", column: "At", min, max },
+      ],
+      layout: "force",
+      layoutParams: {},
+      showIsolated: false,
+      preventOverlap: false,
+    });
+    const { times: _mark, ...saved } = JSON.parse(text);
+    const { workspace } = parseWorkspace(marked ? text : JSON.stringify(saved), "x");
+    return workspace.chain[0] as { min: number | null; max: number | null };
+  };
+
+  test.each([
+    ["Australia/Brisbane", 10, 10],
+    ["America/New_York", -5, -4],
+    ["UTC", 0, 0],
+  ])("still keeps the same rows in %s", (tz, winter, summer) => {
+    process.env.TZ = tz;
+    const dates = ["2024-01-15 10:00", "2024-01-15 18:00", "7/16/2024", "2024-07-16T10:00:00"];
+    const { min, max } = reopened(
+      dates,
+      Date.UTC(2024, 0, 15, 18 - winter),
+      Date.UTC(2024, 6, 16, 0 - summer),
+    );
+    expect(min).toBe(asTime(dates[1]));
+    expect(max).toBe(asTime(dates[2]));
+    expect(reopened(dates, null, null)).toMatchObject({ min: null, max: null });
+  });
+
+  test.each([
+    ["days, which were always read as UTC", ["2024-01-15", "2024-01-16"]],
+    ["dates that say their zone", ["2024-01-15T10:00:00Z", "Jan 16 2024 10:00 GMT"]],
+    ["numbers", [1705276800000, 1705363200000]],
+  ])("is left alone over %s", (_, dates) => {
+    process.env.TZ = "Australia/Brisbane";
+    expect(reopened(dates, 1705276800000, 1705363200000)).toMatchObject({
+      min: 1705276800000,
+      max: 1705363200000,
+    });
+  });
+
+  test("is left alone in a workspace saved since", () => {
+    process.env.TZ = "Australia/Brisbane";
+    expect(reopened(["2024-01-15 10:00"], 1705276800000, null, true)).toMatchObject({
+      min: 1705276800000,
+      max: null,
+    });
+  });
 });
 
 test("a saved source is validated the way every other workspace field is", () => {

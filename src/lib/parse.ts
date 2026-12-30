@@ -542,7 +542,7 @@ const ISO_DATE = /^\d{4}(?:-\d\d){1,2}$/;
 const ISO_TIME = /^(\d{4}(?:-\d\d){1,2})[T ](\d\d:\d\d(?::\d\d(?:\.\d+)?)?)$/i;
 
 /** Whether a date says which zone it is in. A bare ISO one means UTC. */
-const statesZone = (text: string): boolean => ISO_DATE.test(text) || ZONE.test(text);
+export const statesZone = (text: string): boolean => ISO_DATE.test(text) || ZONE.test(text);
 
 /**
  * A cell as a point on a time axis: a number as itself (a year, an epoch, a

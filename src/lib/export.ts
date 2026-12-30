@@ -1,5 +1,6 @@
 import { GRAPH_FONT } from "../theme";
 import type { GraphNode } from "../types";
+import { serializeNode } from "./io/xml";
 
 export interface ExportBox {
   x: number;
@@ -59,7 +60,7 @@ export function buildSvgDocument(svg: SVGSVGElement, box: ExportBox, surface: st
   background.setAttribute("fill", surface);
   clone.insertBefore(background, clone.firstChild);
 
-  return new XMLSerializer().serializeToString(clone);
+  return serializeNode(clone);
 }
 
 export function downloadSvg(svgText: string, baseName: string): void {

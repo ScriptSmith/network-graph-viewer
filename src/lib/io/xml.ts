@@ -273,11 +273,17 @@ export function uniqueName(taken: Set<string>, wanted: string): string {
  */
 const NOT_XML = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
 
+/** A tree as XML that will parse again, which the platform's own doesn't promise. */
+export function serializeNode(node: Node): string {
+  return (
+    new XMLSerializer()
+      .serializeToString(node)
+      .replace(NOT_XML, "")
+      // Written bare, which the serializer does in text, it is read as a newline.
+      .replace(/\r/g, "&#xD;")
+  );
+}
+
 export function serialize(doc: Document): string {
-  const body = new XMLSerializer()
-    .serializeToString(doc)
-    .replace(NOT_XML, "")
-    // Written bare, which the serializer does in text, it is read as a newline.
-    .replace(/\r/g, "&#xD;");
-  return `<?xml version="1.0" encoding="UTF-8"?>\n${body}`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${serializeNode(doc)}`;
 }

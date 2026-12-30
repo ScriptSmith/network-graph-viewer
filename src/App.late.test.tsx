@@ -1,14 +1,15 @@
 /**
  * @vitest-environment jsdom
  *
- * Work that ends after the graph it was started on has gone. Whatever takes a
- * while is held back here until the test lets it go, and the panels are stood
- * in for by the props they are given.
+ * What one graph must not leave to the next, work that ends after it has gone
+ * above all. Whatever takes a while is held back here until the test lets it
+ * go, and the panels are stood in for by the props they are given.
  */
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { act, type ComponentProps, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "./App";
+import type { GraphCanvas } from "./components/GraphCanvas";
 import type { Sidebar } from "./components/Sidebar";
 import type { SourceCard } from "./components/SourceCard";
 import type { TableDrawer } from "./components/TableDrawer";
@@ -21,6 +22,7 @@ import type { WorkerRequest } from "./workers/compute.worker";
 const panels = vi.hoisted(() => ({
   sidebar: null as unknown,
   table: null as unknown,
+  canvas: null as unknown,
 }));
 
 vi.mock("./components/Sidebar", () => ({
@@ -35,7 +37,12 @@ vi.mock("./components/TableDrawer", () => ({
     return null;
   },
 }));
-vi.mock("./components/GraphCanvas", () => ({ GraphCanvas: () => null }));
+vi.mock("./components/GraphCanvas", () => ({
+  GraphCanvas: (props: { ambient?: boolean }) => {
+    if (!props.ambient) panels.canvas = props;
+    return null;
+  },
+}));
 
 /** What the worker and the source engine have been asked and not answered yet. */
 const held = vi.hoisted(() => ({
@@ -90,6 +97,7 @@ vi.mock("#duckdb", async () => {
 
 const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
 const table = () => panels.table as ComponentProps<typeof TableDrawer>;
+const canvas = () => panels.canvas as ComponentProps<typeof GraphCanvas>;
 const card = () => (sidebar().sourcePanel as ReactElement<ComponentProps<typeof SourceCard>>).props;
 
 beforeAll(() => {
@@ -447,4 +455,81 @@ test("a gist saved from one graph is not where the next one is saved", async () 
 
   await go(() => sidebar().onGistSaved("aa11bb22cc33dd44ee55ff66aa77bb88"));
   expect(sidebar().gistId).toBe("aa11bb22cc33dd44ee55ff66aa77bb88");
+});
+
+/* ---- The layout ---- */
+
+test("a layout script places the graph it was run on and no other", async () => {
+  await open(csv(FIRST));
+  held.script = { ana: { x: 1, y: 2 }, ben: { x: 3, y: 4 }, cat: { x: 5, y: 6 } };
+  const place = async () => {
+    void told(() => sidebar().onScript({ code: "", mode: "layout", column: "" }));
+    await settle();
+    await answer();
+    expect(sidebar().layout).toBe("script");
+    expect(canvas().scriptedTargets?.size).toBe(3);
+  };
+
+  await place();
+  const saved = writeWorkspace(sidebar().exportInput() as WorkspaceInput);
+  await open(csv(SECOND));
+  expect(sidebar().layout).toBe("force");
+  expect(canvas().scriptedTargets).toBeNull();
+
+  // One saved with a script's layout still says so, without the last one's places.
+  await place();
+  await open(new File([saved], "scripted.ngv.json"));
+  expect(sidebar().layout).toBe("script");
+  expect(canvas().scriptedTargets).toBeNull();
+});
+
+/** Two places on the map, with their coordinates in columns of these names. */
+const placed = (lat: string, lon: string) =>
+  new File(
+    [
+      JSON.stringify({
+        nodes: [
+          { id: "ana", [lat]: 52, [lon]: 4 },
+          { id: "ben", [lat]: 48, [lon]: 2 },
+        ],
+        links: [{ source: "ana", target: "ben" }],
+      }),
+    ],
+    "placed.json",
+  );
+const notice = () =>
+  [...host.querySelectorAll(".toast:not(.error) span")].map((s) => s.textContent).join(" ");
+
+test("the map asks for its columns only while it has none", async () => {
+  await open(placed("Lat", "Lon"));
+  await go(() => sidebar().onLayoutChange("geo"));
+  expect(sidebar().layoutParams).toMatchObject({ latColumn: "Lat", lonColumn: "Lon" });
+  expect(notice()).toBe("");
+
+  await go(() => sidebar().onLayoutParamChange("lonColumn", ""));
+  expect(notice()).toContain("Choose the latitude and longitude columns");
+  await go(() => sidebar().onLayoutParamChange("lonColumn", "Lon"));
+  expect(notice()).toBe("");
+
+  await go(() => sidebar().onLayoutParamChange("latColumn", ""));
+  await go(() => sidebar().onLayoutChange("circle"));
+  expect(notice()).toBe("");
+});
+
+test("the map does not ask first and find the columns after", async () => {
+  const said: string[] = [];
+  const watch = new MutationObserver(() => said.push(notice()));
+  watch.observe(host, { childList: true, subtree: true, characterData: true });
+  onTestFinished(() => watch.disconnect());
+  await open(placed("Lat", "Lon"));
+  await go(() => sidebar().onLayoutChange("geo"));
+  expect(said.join(" ")).not.toContain("Choose");
+});
+
+test("the map reads the next graph by that graph's own columns", async () => {
+  await open(placed("Lat", "Lon"));
+  await go(() => sidebar().onLayoutChange("geo"));
+  await open(placed("Latitude", "Longitude"));
+  expect(sidebar().layoutParams).toMatchObject({ latColumn: "Latitude", lonColumn: "Longitude" });
+  expect(notice()).toBe("");
 });

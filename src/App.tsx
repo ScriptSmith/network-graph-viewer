@@ -84,7 +84,13 @@ import { deleteColumn, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
 import { isRemoteSource } from "./lib/images";
 import { applyChain, findValueStep, newStepId, type EgoWhere } from "./lib/filter";
-import { defaultParams, projectGeo, type LayoutId, type ParamValue } from "./lib/layouts";
+import {
+  coordinateColumns,
+  defaultParams,
+  projectGeo,
+  type LayoutId,
+  type ParamValue,
+} from "./lib/layouts";
 import { addRow, deleteRows, setCell, type EditTarget } from "./lib/edit";
 import {
   CENTRALITY_NAMES,
@@ -716,11 +722,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   /**
    * One document is making way for another, or for nothing. Only the positions
-   * that came with the new one go to the canvas.
+   * that came with the new one go to the canvas, and a script placed the nodes
+   * of the old one.
    */
   const beginLoad = useCallback(
     (positions?: Map<string, Position>) => {
       seedPositionsRef.current = positions ?? null;
+      setScriptedTargets(null);
+      setLayout((current) => (current === "script" ? "force" : current));
       setArrivals(++arrivalsRef.current);
       releaseExports(false);
     },
@@ -2143,42 +2152,38 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     [layout, setParamsByLayout],
   );
 
-  // Switching to the geographic layout with nothing chosen yet: number
-  // columns named like coordinates are what was meant, so they are filled in
-  // rather than asked for. Anything already chosen is left alone.
+  // The map needs two columns. With none chosen, number columns named like
+  // coordinates are what was meant, so they are filled in rather than asked
+  // for. What it still could not place is said, never silently parked: the
+  // strip below the extent holds the nodes, this holds the explanation, which
+  // is taken back once it no longer applies.
   useEffect(() => {
-    if (layout !== "geo" || !doc) return;
-    setParamsByLayout((current) => {
-      const existing = current.geo;
-      if (existing?.latColumn || existing?.lonColumn) return current;
-      const numbers = doc.nodes.columns.filter((c) => c.type === "number");
-      const lat = numbers.find((c) => /lat/i.test(c.name));
-      const lon = numbers.find((c) => /^(lon|lng|long)/i.test(c.name) || /longitude/i.test(c.name));
-      if (!lat || !lon) return current;
-      return {
-        ...current,
-        geo: { ...defaultParams("geo"), ...existing, latColumn: lat.name, lonColumn: lon.name },
-      };
-    });
-  }, [layout, doc, setParamsByLayout]);
-
-  // What the map could not place is said, never silently parked: the strip
-  // below the extent holds the nodes, this holds the explanation.
-  useEffect(() => {
-    if (layout !== "geo" || !base) return;
+    if (layout !== "geo" || !doc || !base) return;
     const latColumn = typeof layoutParams.latColumn === "string" ? layoutParams.latColumn : "";
     const lonColumn = typeof layoutParams.lonColumn === "string" ? layoutParams.lonColumn : "";
-    if (latColumn === "" || lonColumn === "") {
-      setNotice("Choose the latitude and longitude columns for the geographic layout.");
-      return;
+    // One kept from the graph before, by a name this one doesn't have, is none.
+    if (!hasColumn(doc.nodes, latColumn) && !hasColumn(doc.nodes, lonColumn)) {
+      const found = coordinateColumns(doc.nodes);
+      if (found) {
+        setParamsByLayout((current) => ({
+          ...current,
+          geo: { ...defaultParams("geo"), ...current.geo, ...found },
+        }));
+        return;
+      }
     }
-    const { parked } = projectGeo(base, latColumn, lonColumn);
-    if (parked.length > 0) {
-      setNotice(
-        `${parked.length} ${parked.length === 1 ? "node has" : "nodes have"} no usable coordinates and sit in the strip below the map.`,
-      );
-    }
-  }, [layout, layoutParams, base]);
+    const parked =
+      latColumn === "" || lonColumn === ""
+        ? null
+        : projectGeo(base, latColumn, lonColumn).parked.length;
+    if (parked === 0) return;
+    const message =
+      parked === null
+        ? "Choose the latitude and longitude columns for the geographic layout."
+        : `${parked} ${parked === 1 ? "node has" : "nodes have"} no usable coordinates and sit in the strip below the map.`;
+    setNotice(message);
+    return () => setNotice((current) => (current === message ? null : current));
+  }, [layout, layoutParams, doc, base, setParamsByLayout]);
 
   /**
    * Metrics run over the graph as currently filtered, matching what the user

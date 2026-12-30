@@ -123,6 +123,47 @@ def test_a_column_that_no_longer_fits_its_type_comes_back_as_it_is():
     assert edges["score"].dtype == "float64"
 
 
+HOURS = pd.to_timedelta(["1h", "2h", "3h"])
+DAYS = pd.to_datetime(["2024-01-01", "2024-07-01", "2024-07-02"])
+
+
+@pytest.mark.parametrize(
+    ("times", "edit", "read_as"),
+    [
+        (HOURS, "2 days", pd.Timedelta("2 days")),
+        (HOURS, "02:30:00", pd.Timedelta("2.5h")),
+        (HOURS, "5", None),
+        (HOURS, "soon", None),
+        (HOURS, "NaT", None),
+        (HOURS.astype("timedelta64[s]"), "00:00:00.5", None),
+        (DAYS, "2024-02-01", pd.Timestamp("2024-02-01")),
+        (DAYS, "2024-02-01 10:30", pd.Timestamp("2024-02-01 10:30")),
+        (DAYS, "1/2/2024", None),
+        (DAYS, "2024", None),
+        (DAYS, "2024-02-01T00:00:00+02:00", None),
+        (DAYS.astype("datetime64[s]"), "2024-02-01T00:00:00.75", None),
+        (
+            DAYS.tz_localize("Australia/Sydney"),
+            "2024-02-01T00:00:00Z",
+            pd.Timestamp("2024-02-01T11:00:00", tz="Australia/Sydney"),
+        ),
+        (DAYS.tz_localize("Australia/Sydney"), "1/2/2024", None),
+        (DAYS.tz_localize("Australia/Sydney"), "2024-02-01", None),
+    ],
+)
+def test_a_time_edited_in_the_browser_is_read_exactly_or_left_as_text(times, edit, read_as):
+    frame = pd.DataFrame({"a": ["x", "y", "z"], "b": ["y", "z", "x"], "when": times})
+    widget = ngv.show(frame)
+    sent = [row["when"] for row in json.loads(widget.workspace)["doc"]["edges"]["rows"]]
+    when = as_reported(widget, lambda doc: doc["edges"]["rows"][0].update(when=edit)).edges["when"]
+
+    if read_as is None:
+        assert list(when) == [edit, *sent[1:]]
+    else:
+        assert when.dtype == times.dtype
+        assert list(when) == [read_as, *times[1:]]
+
+
 def test_a_column_retyped_in_the_browser_keeps_its_new_type():
     def edit(doc):
         next(c for c in doc["edges"]["columns"] if c["name"] == "count")["type"] = "text"

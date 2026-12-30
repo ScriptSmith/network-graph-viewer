@@ -148,7 +148,10 @@ dates and categories included, and a named index comes back as the index. The
 index of a `nodes` frame that had no name comes back called `Id` if it held the
 ids. Other row numbers do not come back, since rows can be added and removed in
 the browser. A
-column that no longer fits its dtype after an edit is left as it is.
+column that no longer fits its dtype after an edit is left as it is. That
+includes a date or a length of time that could be read two ways, so write dates
+as `2024-03-01`, with the offset where the column has a time zone, and lengths
+with their unit, as in `5h`.
 
 ## How it works
 

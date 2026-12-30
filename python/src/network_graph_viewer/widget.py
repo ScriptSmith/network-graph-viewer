@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -177,19 +178,50 @@ def _with_dtype(column: Any, cells: Sequence[Any], dtype: Any) -> Any:
         values = [None if cell is None else categories[cell] for cell in cells]
         return pandas.Series(pandas.Categorical(values, dtype=dtype), index=column.index)
     try:
-        if dtype.kind == "M" and getattr(dtype, "tz", None) is None:
-            # Named, or an older pandas reads the whole column by its first cell.
-            restored = pandas.to_datetime(column, format="ISO8601").astype(dtype)
+        if dtype.kind in "mM":
+            stated = _as_times(cells, dtype)
+            restored = stated.astype(dtype)
+            same = bool(((restored == stated) | stated.isna()).all())
         else:
             restored = column.astype(dtype)
+            same = [to_cell(value) for value in restored] == list(cells)
     except Exception:  # Whatever a dtype raises when handed something it cannot hold.
         return column
-    if dtype.kind in "mM":
-        # The same moment can be written many ways, so only a loss is a mismatch.
-        same = restored.isna().equals(column.isna())
-    else:
-        same = [to_cell(value) for value in restored] == list(cells)
     return restored if same else column
+
+
+#: A date in full, as it goes out, with or without its offset from UTC.
+_MOMENT = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d.*?)?(?P<offset>Z|[+-]\d\d[\d:]*)?", re.ASCII)
+#: A length of time that says what it is counted in, by a unit or by its colons.
+_LENGTH = re.compile(r".*[A-Za-z:].*")
+
+
+def _as_times(cells: Sequence[Any], dtype: Any) -> Any:
+    """Cells as the moments, or the lengths of time, that they state.
+
+    pandas reads much more than this and has to guess at some of it: which of
+    1/2/2024 is the month, whether a bare 5 is seconds, where a date with no
+    offset is. It can also apply the guess to the whole column, so a cell that
+    leaves anything open is refused here instead.
+    """
+    import pandas
+
+    lengths = dtype.kind == "m"
+    zoned = getattr(getattr(dtype, "pyarrow_dtype", dtype), "tz", None) is not None
+    for cell in cells:
+        if cell is None:
+            continue
+        stated = (_LENGTH if lengths else _MOMENT).fullmatch(cell)
+        if stated is None or not (lengths or bool(stated["offset"]) == zoned):
+            raise ValueError(f"{cell!r} does not say exactly what it is.")
+    if lengths:
+        values = [pandas.NaT if cell is None else pandas.Timedelta(cell) for cell in cells]
+        times = pandas.Series(values, dtype="timedelta64[ns]")
+    else:
+        times = pandas.to_datetime(pandas.Series(cells, dtype=object), format="ISO8601", utc=zoned)
+    if times.isna().sum() != sum(cell is None for cell in cells):
+        raise ValueError("A cell was read as nothing.")
+    return times
 
 
 def show(

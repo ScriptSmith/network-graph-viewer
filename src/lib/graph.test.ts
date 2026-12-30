@@ -126,6 +126,28 @@ test("nodes derived from the edge endpoints cover every endpoint exactly once", 
   expect(graph.nodes.length).toBe(ids.length);
 });
 
+test("degree is connections in plus out, to the colour as to the size", () => {
+  const rows = [
+    { From: "a", To: "b" },
+    { From: "b", To: "a" },
+    { From: "b", To: "c" },
+  ];
+  const columns = [
+    { name: "From", type: "text" as const },
+    { name: "To", type: "text" as const },
+  ];
+  const mutual = buildDoc("mutual", { name: "Edges", columns, rows });
+  const styled = applyStyle(buildBaseGraph(mutual), mutual, {
+    ...DEFAULT_STYLE,
+    nodeColor: "metric:degree",
+  });
+  expect(styled.nodes.map((n) => [n.id, n.degree, n.value])).toEqual([
+    ["a", 2, 2],
+    ["b", 3, 3],
+    ["c", 1, 1],
+  ]);
+});
+
 test("isolated nodes appear only when asked for", () => {
   const withGhost = {
     ...doc,

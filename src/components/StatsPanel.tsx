@@ -37,7 +37,7 @@ const METRIC_HELP: { term: string; text: string }[] = [
   },
   {
     term: "Degree",
-    text: "The number of connections a node has. The simplest measure of importance.",
+    text: "The number of connections a node has, in and out. Two nodes joined in both directions count as two. The simplest measure of importance.",
   },
   {
     term: "Betweenness",

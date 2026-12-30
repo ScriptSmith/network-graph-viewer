@@ -1700,7 +1700,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       if (a === selectedId) neighbors.add(names.get(b) ?? b);
       else if (b === selectedId) neighbors.add(names.get(a) ?? a);
     }
-    return { id: node.id, label: node.label, neighbors: [...neighbors] };
+    return { id: node.id, label: node.label, degree: node.degree, neighbors: [...neighbors] };
   }, [kiosk, graph, selectedId]);
 
   useEffect(() => {
@@ -1710,7 +1710,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         type: "select",
         id: picked.id,
         label: picked.label,
-        degree: picked.neighbors.length,
+        degree: picked.degree,
         neighbors: picked.neighbors.slice(0, 24),
       });
     } else sendToHost({ type: "select", id: null, label: "", degree: 0, neighbors: [] });
@@ -2814,9 +2814,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 <aside className="kiosk-card" aria-live="polite">
                   <h2 className="kiosk-card-title">{picked.label}</h2>
                   <p className="kiosk-card-sub">
-                    {picked.neighbors.length === 1
-                      ? "1 connection"
-                      : `${picked.neighbors.length} connections`}
+                    {picked.degree === 1 ? "1 connection" : `${picked.degree} connections`}
                   </p>
                   {picked.neighbors.length > 0 && (
                     <p className="kiosk-card-list">

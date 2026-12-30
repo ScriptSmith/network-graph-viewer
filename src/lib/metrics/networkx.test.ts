@@ -27,6 +27,7 @@ const REFERENCES = JSON.parse(text) as Reference[];
 
 /** Column a run writes, against the fixture's name for the same measure. */
 const NODE_COLUMNS = {
+  Degree: "degree",
   "In-degree": "inDegree",
   "Out-degree": "outDegree",
   PageRank: "pagerank",

@@ -249,14 +249,13 @@ export function runMetrics(
   };
 
   if (wanted.has("degree")) {
-    const u = shared();
     const out = new Int32Array(graph.ids.length);
     const inn = new Int32Array(graph.ids.length);
     for (let e = 0; e < graph.source.length; e++) {
       out[graph.source[e]]++;
       inn[graph.target[e]]++;
     }
-    nodeColumn("Degree", "number", (i) => u.neighbors[i].length);
+    nodeColumn("Degree", "number", (i) => inn[i] + out[i]);
     nodeColumn("In-degree", "number", (i) => inn[i]);
     nodeColumn("Out-degree", "number", (i) => out[i]);
   }

@@ -18,10 +18,13 @@ import {
  * Harmonic closeness does not, for the reason given on it.
  */
 
-/** Number of incident edges, ignoring direction. */
-export function degree(u: Undirected): Float64Array {
-  const scores = new Float64Array(u.n);
-  for (let v = 0; v < u.n; v++) scores[v] = u.neighbors[v].length;
+/** Edges in plus edges out, so two nodes joined both ways count twice. */
+export function degree(graph: MetricGraph): Float64Array {
+  const scores = new Float64Array(graph.ids.length);
+  for (let e = 0; e < graph.source.length; e++) {
+    scores[graph.source[e]]++;
+    scores[graph.target[e]]++;
+  }
   return scores;
 }
 
@@ -355,10 +358,9 @@ export const CENTRALITY_NAMES: Record<CentralityKind, string> = {
 /** Per-node centrality scores over the metric graph. */
 export function centrality(graph: MetricGraph, kind: CentralityKind): Float64Array {
   if (kind === "pagerank") return pagerank(graph);
+  if (kind === "degree") return degree(graph);
   const u = undirected(graph);
   switch (kind) {
-    case "degree":
-      return degree(u);
     case "betweenness":
       return betweenness(u);
     case "closeness":

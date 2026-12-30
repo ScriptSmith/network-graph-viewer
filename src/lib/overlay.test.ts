@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row, Table } from "../types";
 import { buildDoc, reconcileNodes } from "./doc";
+import { projectBipartite, SHARED_COUNT } from "./project";
 import {
   addColumn,
   deleteColumn,
@@ -19,6 +20,7 @@ import {
   overlayFromJson,
   overlayIsEmpty,
   overlayToJson,
+  PROJECTED_OVERLAY,
   recordEdit as record,
   validOverlay,
   type EditsOverlay,
@@ -727,6 +729,35 @@ test("a reopened overlay still knows which row is which", () => {
     .then((d) => mergeNodes(d, ["C"], "B"));
   const back = work(worked.doc, reopen(worked.overlay, worked.doc));
   expect(weights(back.update(parallel(10, 20)).doc)).toEqual([10, 99]);
+});
+
+test("a projection says so through a save, and nothing is recorded over it", () => {
+  const { doc } = projectBipartite(baseDoc(), "source");
+  const edited = setCell(doc, "edges", 0, SHARED_COUNT, 9);
+  const overlay = record(PROJECTED_OVERLAY, doc, edited);
+  expect(overlay).toBe(PROJECTED_OVERLAY);
+  expect(overlayIsEmpty(overlay)).toBe(false);
+  expect(reopen(overlay, edited).projected).toBe(true);
+});
+
+test("a projection saved by version 0.3.0 is known for one", () => {
+  const saved = {
+    dirtyCells: [],
+    tombstones: [compoundKey("edges", "A", "B", 0)],
+    addedRows: [],
+    idRenames: [],
+    columnOps: [
+      { op: "add", table: "edges", name: SHARED_COUNT, type: "number" },
+      { op: "delete", table: "edges", name: "Weight" },
+    ],
+  };
+  const json = validOverlay(saved);
+  if (json === null) throw new Error("The overlay came back empty.");
+  const { doc } = projectBipartite(baseDoc(), "source");
+  expect(overlayFromJson(json, doc).projected).toBe(true);
+  // A column of the same name added to an ordinary table is just that.
+  const plain = addColumn(baseDoc(), "edges", SHARED_COUNT, "number");
+  expect(overlayFromJson(json, plain).projected).toBe(false);
 });
 
 /**

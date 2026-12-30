@@ -71,6 +71,7 @@ import {
   mergeWithOverlay,
   overlayFromJson,
   overlayIsEmpty,
+  PROJECTED_OVERLAY,
   type EditsOverlay,
   type MergeReport,
 } from "./lib/overlay";
@@ -101,7 +102,12 @@ import {
   type MetricOptions,
 } from "./lib/metrics";
 import { edgeKey } from "./lib/cells";
-import { projectBipartite, PROJECTION_PAIR_LIMIT, type ProjectionSide } from "./lib/project";
+import {
+  projectBipartite,
+  PROJECTION_PAIR_LIMIT,
+  SHARED_COUNT,
+  type ProjectionSide,
+} from "./lib/project";
 import { timeColumns, type TimeColumnOption } from "./lib/timeline";
 import { asTime } from "./lib/parse";
 import { endpointId } from "./lib/graph";
@@ -281,6 +287,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const {
     doc,
     overlay,
+    canUndoProjection,
     edit: editDoc,
     reset: resetDoc,
     undo,
@@ -799,6 +806,23 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   );
 
   /**
+   * New rows can't go under a projection: the tables hold none of the old ones
+   * to match them to. Says so, and answers whether there is one.
+   */
+  const refuseProjected = useCallback(
+    (refusal: string) => {
+      if (!overlay.projected) return false;
+      setError(
+        canUndoProjection
+          ? `${refusal} while the graph is a projection. Undo the projection first.`
+          : `${refusal} while the graph is a projection, and this one can no longer be undone. Open the file again instead.`,
+      );
+      return true;
+    },
+    [overlay, canUndoProjection],
+  );
+
+  /**
    * Draw more (or less) out of the live source.
    *
    * The working set is replaced rather than added to, because a neighbourhood
@@ -810,7 +834,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    */
   const rematerialize = useCallback(
     async (selection: EdgeSelection) => {
-      if (!doc) return;
+      if (!doc || refuseProjected("More rows can't be loaded")) return;
       setError(null);
       const result = await reloadSource(selection);
       if (result === null) return;
@@ -838,7 +862,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setError(e instanceof Error ? e.message : "The metrics could not be re-run.");
       }
     },
-    [computedRuns, doc, editDoc, overlay, reloadSource],
+    [computedRuns, doc, editDoc, overlay, refuseProjected, reloadSource],
   );
 
   /**
@@ -899,7 +923,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    */
   const handleUpdateFile = useCallback(
     async (file: File) => {
-      if (!doc) return;
+      if (!doc || refuseProjected("The data can't be updated")) return;
       try {
         // Parse the way a fresh load would, but keep everything around it.
         let incomingDataset: Dataset | null = null;
@@ -1101,6 +1125,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       nodeTableIndex,
       editDoc,
       forgetUrlSource,
+      refuseProjected,
       releaseSource,
     ],
   );
@@ -1839,7 +1864,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     (keep: ProjectionSide) => {
       if (!doc) return;
       const { doc: next, report } = projectBipartite(doc, keep);
-      editDoc(`the projection onto ${keep}s`, () => next);
+      editDoc(`the projection onto ${keep}s`, () => next, { overlay: PROJECTED_OVERLAY });
       // The old edge columns are gone wholesale, so steps and style tokens
       // naming them go the way they do when a named column is deleted: the
       // chain empties, and each vanished column folds through retargetStyle,
@@ -1849,7 +1874,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       setChain([]);
       setSelection(null);
       setStyle((s) => {
-        let styled: GraphStyle = { ...s, edgeWidth: "column:Shared count" };
+        let styled: GraphStyle = { ...s, edgeWidth: `column:${SHARED_COUNT}` };
         for (const column of doc.edges.columns) {
           if (!hasColumn(next.edges, column.name)) {
             styled = retargetStyle(styled, next, column.name, null);

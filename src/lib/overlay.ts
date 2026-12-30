@@ -3,6 +3,7 @@ import { isColumnRole } from "../types";
 import { cellToId, compoundKey, splitKey } from "./cells";
 import { hasColumn, reconcileNodes } from "./doc";
 import { coalesceById, foldedInto, tableOf, type EditTarget } from "./edit";
+import { PROJECTION_TABLE, SHARED_COUNT } from "./project";
 import {
   addColumn,
   coerceCell,
@@ -80,6 +81,11 @@ export interface EditsOverlay {
   ends: { source: string; target: string } | null;
   /** Null until something is recorded: the keys are then the rows' own. */
   rowKeys: RowKeys | null;
+  /**
+   * Whether the tables are a projection of the file's. Its rows are none of the
+   * file's, so there is nothing to lay over a new one, and nothing recorded.
+   */
+  projected: boolean;
 }
 
 export const EMPTY_OVERLAY: EditsOverlay = {
@@ -91,10 +97,15 @@ export const EMPTY_OVERLAY: EditsOverlay = {
   folded: 0,
   ends: null,
   rowKeys: null,
+  projected: false,
 };
+
+/** The overlay of a projection, in place of the one its tables had. */
+export const PROJECTED_OVERLAY: EditsOverlay = { ...EMPTY_OVERLAY, projected: true };
 
 export function overlayIsEmpty(overlay: EditsOverlay): boolean {
   return (
+    !overlay.projected &&
     overlay.dirtyCells.size === 0 &&
     overlay.tombstones.size === 0 &&
     overlay.addedRows.size === 0 &&
@@ -371,6 +382,7 @@ function inOrder(renames: ReadonlyMap<string, string>): { from: string; to: stri
  * with it.
  */
 export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: GraphDoc): EditsOverlay {
+  if (overlay.projected) return overlay;
   const nodeCols = diffColumns("nodes", before.nodes, after.nodes);
   const edgeCols = diffColumns("edges", before.edges, after.edges);
   const ends = overlay.ends ?? fileEnds(overlay.columnOps, before.mapping);
@@ -549,6 +561,7 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
     ],
     folded: overlay.folded,
     ends,
+    projected: false,
     rowKeys: {
       nodes: sameKeys(keys.nodes, nodeKeys),
       edges: sameKeys(keys.edges, edgeKeys),
@@ -700,6 +713,9 @@ function restrict(row: Row, columns: ReadonlySet<string>): Row {
 }
 
 /**
+ * Not for a projection, whose rows have none of the file's to be laid over:
+ * whoever pours in new rows has to look at `projected` first.
+ *
  * Returns the overlay along with the document: the edits are the same ones,
  * and the row keys are those of the rows as they now lie.
  */
@@ -919,6 +935,7 @@ export interface OverlayJson {
   folded?: number;
   ends?: { source: string; target: string };
   rowKeys?: { nodes: RowKeyList; edges: RowKeyList };
+  projected?: true;
 }
 
 export function overlayToJson(overlay: EditsOverlay, doc: GraphDoc): OverlayJson {
@@ -936,6 +953,7 @@ export function overlayToJson(overlay: EditsOverlay, doc: GraphDoc): OverlayJson
     folded: overlay.folded,
     ...(overlay.ends === null ? {} : { ends: overlay.ends }),
     rowKeys: { nodes: unusual("nodes"), edges: unusual("edges") },
+    ...(overlay.projected ? { projected: true } : {}),
   };
 }
 
@@ -1013,8 +1031,10 @@ export function validOverlay(value: unknown): OverlayJson | null {
     ...(isRecord(rowKeys)
       ? { rowKeys: { nodes: validRowKeys(rowKeys.nodes), edges: validRowKeys(rowKeys.edges) } }
       : {}),
+    ...(value.projected === true ? { projected: true } : {}),
   };
   const empty =
+    json.projected === undefined &&
     json.dirtyCells.length === 0 &&
     json.tombstones.length === 0 &&
     json.addedRows.length === 0 &&
@@ -1023,8 +1043,18 @@ export function validOverlay(value: unknown): OverlayJson | null {
   return empty ? null : json;
 }
 
+/**
+ * A projection saved before overlays said so. It was recorded as an edit that
+ * added the count, which only a projection makes, to a table only it names.
+ */
+const looksProjected = (json: OverlayJson, doc: GraphDoc): boolean =>
+  json.folded === undefined &&
+  doc.edges.name === PROJECTION_TABLE &&
+  json.columnOps.some((op) => op.op === "add" && op.table === "edges" && op.name === SHARED_COUNT);
+
 /** The overlay out of a workspace, over the document that came with it. */
 export function overlayFromJson(json: OverlayJson, doc: GraphDoc): EditsOverlay {
+  if (json.projected === true || looksProjected(json, doc)) return PROJECTED_OVERLAY;
   const overlay: EditsOverlay = {
     dirtyCells: new Set(json.dirtyCells),
     tombstones: new Set(json.tombstones),
@@ -1033,6 +1063,7 @@ export function overlayFromJson(json: OverlayJson, doc: GraphDoc): EditsOverlay 
     columnOps: json.columnOps,
     folded: Math.min(json.folded ?? Infinity, json.idRenames.length),
     ends: json.ends ?? null,
+    projected: false,
     rowKeys: null,
   };
   const counted = countRowKeys(doc, overlay);

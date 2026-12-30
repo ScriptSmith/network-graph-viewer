@@ -19,6 +19,10 @@ export type ProjectionSide = "source" | "target";
  */
 export const PROJECTION_PAIR_LIMIT = 250_000;
 
+/** What the projected edge table and its count column are called. */
+export const PROJECTION_TABLE = "Projection";
+export const SHARED_COUNT = "Shared count";
+
 export interface ProjectionReport {
   keep: ProjectionSide;
   /** Kept-side nodes that made it into the projected document. */
@@ -98,14 +102,14 @@ export function projectBipartite(
   const edgeRows: Row[] = [...counts.values()].map(({ a, b, count }) => ({
     Source: a,
     Target: b,
-    "Shared count": count,
+    [SHARED_COUNT]: count,
   }));
   const edges: Table = {
-    name: "Projection",
+    name: PROJECTION_TABLE,
     columns: [
       { name: "Source", type: "text" },
       { name: "Target", type: "text" },
-      { name: "Shared count", type: "number" },
+      { name: SHARED_COUNT, type: "number" },
     ],
     rows: edgeRows,
   };
@@ -129,7 +133,7 @@ export function projectBipartite(
     edges,
     nodes,
     nodeIdColumn: doc.nodeIdColumn,
-    mapping: { source: "Source", target: "Target", attrs: ["Shared count"] },
+    mapping: { source: "Source", target: "Target", attrs: [SHARED_COUNT] },
     nodesDeclared: true,
   };
 

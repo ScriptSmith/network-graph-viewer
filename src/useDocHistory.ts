@@ -97,6 +97,8 @@ export interface DocHistory {
   doc: GraphDoc | null;
   /** The user's table work so far, for saving and for update-data merges. */
   overlay: EditsOverlay;
+  /** Whether undo still reaches back to before the projection in force. */
+  canUndoProjection: boolean;
   /** Apply a change, recording the document it replaced. */
   edit: (label: string, update: (doc: GraphDoc) => GraphDoc, options?: EditOptions) => void;
   /** Adopt a document as a fresh start; the history goes with the old one. */
@@ -189,6 +191,7 @@ export function useDocHistory(): DocHistory {
   return {
     doc: state.present,
     overlay: state.overlay,
+    canUndoProjection: state.overlay.projected && state.past.some((e) => !e.overlay.projected),
     edit,
     reset,
     undo,

@@ -4,13 +4,13 @@
  * wrong role never comes out of it, since the role decides which affordances
  * hang on every cell.
  */
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import type { CellValue, Row } from "../types";
 import { buildDoc } from "./doc";
 import { buildBaseGraph } from "./graph";
 import { parseText, toCsv } from "./io";
-import { inferColumns, parseFile, readText } from "./parse";
-import { timeColumns } from "./timeline";
+import { asTime, inferColumns, parseFile, readText } from "./parse";
+import { formatTime, timeColumns, timeValues } from "./timeline";
 
 const rows: Row[] = [
   {
@@ -262,13 +262,127 @@ test("a sheet of nodes matches the ends of the edges on another", async () => {
   ]);
 });
 
+describe("dates in a spreadsheet", () => {
+  const zone = process.env.TZ;
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
+  // 15 January 2024, as the day count Excel holds.
+  const DAY = 45306;
+  const morning = DAY + 9.5 / 24;
+  const evening = DAY + (23 * 3600 + 59 * 60 + 59) / 86400;
+
+  const openDates = async (
+    values: [number, string][],
+    options?: { bookType?: "xlsx" | "biff8" | "ods"; date1904?: boolean },
+  ) => {
+    const cells = values.map(([v, z]) => ["ann", "bob", { t: "n", v, z } as unknown as CellValue]);
+    const bytes = await workbook(
+      { Links: [["source", "target", "met"], ...cells] },
+      options?.bookType,
+      options?.date1904,
+    );
+    const { tables } = await parseFile(new File([bytes], "links.xlsx"));
+    return { table: tables[0], met: tables[0].rows.map((row) => row.met) };
+  };
+
+  test.each(["UTC", "Australia/Brisbane", "America/New_York", "Pacific/Apia"])(
+    "are the days Excel shows, read in %s",
+    async (tz) => {
+      process.env.TZ = tz;
+      const { table, met } = await openDates([
+        [DAY, "yyyy-mm-dd"],
+        [morning, "yyyy-mm-dd hh:mm"],
+        [evening, "m/d/yy h:mm:ss"],
+        [36525, 'd"."mmmm" "yyyy'],
+      ]);
+      expect(met).toEqual([
+        "2024-01-15",
+        "2024-01-15T09:30:00",
+        "2024-01-15T23:59:59",
+        "1999-12-31",
+      ]);
+      // The timeline is offered, and labels each with its own day.
+      const doc = buildDoc("links", table);
+      expect(timeColumns(doc)).toEqual([{ table: "edges", column: "met", dates: true }]);
+      expect(timeValues(table.rows, "met").map((t) => formatTime(t, true))).toEqual([
+        "2024-01-15",
+        "2024-01-15",
+        "2024-01-15",
+        "1999-12-31",
+      ]);
+    },
+  );
+
+  test("read the same from the older formats", async () => {
+    const dates: [number, string][] = [[DAY, "yyyy-mm-dd"]];
+    expect((await openDates(dates, { bookType: "biff8" })).met).toEqual(["2024-01-15"]);
+    expect((await openDates(dates, { bookType: "ods" })).met).toEqual(["2024-01-15"]);
+  });
+
+  test("count from 1904 in a workbook that does", async () => {
+    const dates: [number, string][] = [[DAY - 1462, "yyyy-mm-dd"]];
+    expect((await openDates(dates, { date1904: true })).met).toEqual(["2024-01-15"]);
+  });
+
+  test("before March 1900 allow for the leap day Excel invented", async () => {
+    const { met } = await openDates([
+      [1, "yyyy-mm-dd"],
+      [59, "yyyy-mm-dd"],
+      [61, "yyyy-mm-dd"],
+    ]);
+    expect(met).toEqual(["1900-01-01", "1900-02-28", "1900-03-01"]);
+  });
+
+  test("numbers, times of day and durations are not dates", async () => {
+    const { table, met } = await openDates([
+      [DAY, "General"],
+      [DAY, "#,##0"],
+      [0.25, "h:mm"],
+      [1.25, "[hh]:mm:ss"],
+      [12, '0" days"'],
+      [12, "[Red]0.00"],
+    ]);
+    expect(met).toEqual([DAY, DAY, 0.25, 1.25, 12, 12]);
+    expect(table.columns[2].type).toBe("number");
+  });
+});
+
+test.each(["UTC", "Australia/Brisbane", "America/New_York"])(
+  "text with no zone in it is the same moment wherever it is read: %s",
+  (tz) => {
+    const zone = process.env.TZ;
+    process.env.TZ = tz;
+    try {
+      const nine = Date.UTC(2024, 0, 15, 9, 30);
+      expect(asTime("2024-01-15")).toBe(Date.UTC(2024, 0, 15));
+      expect(asTime("1/15/2024")).toBe(Date.UTC(2024, 0, 15));
+      expect(asTime("01-15-2024")).toBe(Date.UTC(2024, 0, 15));
+      expect(asTime("2024-01-15T09:30:00")).toBe(nine);
+      expect(asTime("2024-01-15 09:30")).toBe(nine);
+      // One that states its zone is taken at its word.
+      expect(asTime("2024-01-15T09:30:00Z")).toBe(nine);
+      expect(asTime("2024-01-15T19:30:00+10:00")).toBe(nine);
+      expect(asTime("2024-01-15 04:30:00 -0500")).toBe(nine);
+      expect(asTime("Mon, 15 Jan 2024 09:30:00 GMT")).toBe(nine);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  },
+);
+
 /** Sheets of cells as the bytes of a workbook. */
 async function workbook(
   sheets: Record<string, CellValue[][]>,
   bookType: "xlsx" | "biff8" | "ods" = "xlsx",
+  date1904 = false,
 ): Promise<ArrayBuffer> {
   const { utils, write } = await import("xlsx");
   const book = utils.book_new();
+  book.Workbook = { WBProps: { date1904 } };
   for (const [name, cells] of Object.entries(sheets)) {
     utils.book_append_sheet(book, utils.aoa_to_sheet(cells), name);
   }

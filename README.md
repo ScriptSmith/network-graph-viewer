@@ -15,7 +15,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 
 ### Getting data in
 
-- Upload Excel (`.xlsx`, `.xls`, `.ods`), CSV or Parquet files; everything is parsed in memory and never leaves the browser
+- Upload Excel (`.xlsx`, `.xls`, `.ods`), CSV or Parquet files; everything is parsed in memory and never leaves the browser. A spreadsheet's dates arrive as the days it shows, ready for the timeline
 - Parquet is read column-typed straight from its own schema, so a zero-padded id column stays text instead of being guessed into a number, and only the byte ranges the file actually needs are read
 - Ids in a CSV stay exactly as they were written: zero-padded, twenty digits long or shaped like a date, two different ids are always two nodes. Other columns are typed from every value in them, and semicolon files with decimal commas read as numbers
 - Paste cells straight from Excel or Google Sheets

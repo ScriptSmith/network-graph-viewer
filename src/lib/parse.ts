@@ -1,3 +1,4 @@
+import type { CellObject, WorkSheet } from "xlsx";
 import type {
   CellValue,
   Column,
@@ -87,6 +88,57 @@ export async function readText(file: File): Promise<string> {
   return decodeText(bytes) ?? new TextDecoder().decode(bytes);
 }
 
+const DAY_MS = 86_400_000;
+const EXCEL_EPOCH = Date.UTC(1899, 11, 30);
+/** How far ahead the count starts in a workbook that begins at 1904. */
+const DAYS_TO_1904 = 1462;
+/** 31 December 9999, past which Excel shows no date either. */
+const LAST_DAY = 2_958_465;
+
+/**
+ * Whether a number format shows a day, rather than an amount, a time of day or
+ * a duration. `m` is a month until there is an hour or a second beside it.
+ */
+function showsDay(format: string): boolean {
+  const codes = format.replace(/"[^"]*"|\[[^\]]*\]|[\\_*]./g, "");
+  return /[yd]/i.test(codes) || (/m/i.test(codes) && !/[hs]/i.test(codes));
+}
+
+/**
+ * A day count as the date Excel shows for it, in ISO form, or null for a count
+ * it shows no date for. The arithmetic is all in UTC: a spreadsheet's date has
+ * no timezone, and going through a local one is how it comes out a day early.
+ */
+function isoDate(count: number, format: string): string | null {
+  if (count < 1 || count >= LAST_DAY + 1) return null;
+  // Excel believes there was a 29 February 1900, so every day before it is one out.
+  const days = count < 60 ? count + 1 : count;
+  const unit = /s\.0/i.test(format) ? 1 : 1000;
+  const time = EXCEL_EPOCH + Math.round((days * DAY_MS) / unit) * unit;
+  const iso = new Date(time).toISOString();
+  return time % DAY_MS === 0 ? iso.slice(0, 10) : iso.replace(/(\.000)?Z$/, "");
+}
+
+/**
+ * Turn a sheet's date cells into text, in place. A date is only a number until
+ * its format is looked at, and the format is dropped from the rest, or SheetJS
+ * would hand back a time of day as a Date.
+ */
+function datesToText(sheet: WorkSheet, from1904: boolean): void {
+  for (const address of Object.keys(sheet)) {
+    if (address.startsWith("!")) continue;
+    const cell = sheet[address] as CellObject;
+    if (cell.t !== "n" || typeof cell.v !== "number") continue;
+    // The East Asian formats Excel leaves unstated have no name the first time
+    // SheetJS meets one, though the text it makes with them is a date.
+    const format = String(cell.z ?? (/^\d+\/\d+\/\d+$/.test(cell.w ?? "") ? "m/d/yy" : ""));
+    delete cell.z;
+    if (!showsDay(format)) continue;
+    const date = isoDate(cell.v + (from1904 ? DAYS_TO_1904 : 0), format);
+    if (date !== null) sheet[address] = { t: "s", v: date, w: date };
+  }
+}
+
 /**
  * Parse a spreadsheet into plain row objects, entirely in memory. SheetJS is
  * imported lazily so the initial bundle stays small. Plenty of files that go by
@@ -101,12 +153,16 @@ async function parseSheet(file: File): Promise<Dataset> {
 
   const { read, utils } = await import("xlsx");
   const workbook =
-    text === null ? read(bytes, { type: "array" }) : read(text, { type: "string", raw: true });
+    text === null
+      ? read(bytes, { type: "array", cellNF: true })
+      : read(text, { type: "string", raw: true, cellNF: true });
+  const from1904 = Boolean(workbook.Workbook?.WBProps?.date1904);
 
   const tables: Table[] = [];
   for (const name of workbook.SheetNames) {
     const ws = workbook.Sheets[name];
     if (!ws) continue;
+    datesToText(ws, from1904);
     const rows = utils.sheet_to_json<Row>(ws, { defval: null });
     if (rows.length === 0) continue;
     const names = Object.keys(rows[0]);
@@ -358,11 +414,19 @@ export function asNumber(v: CellValue): number | null {
   return null;
 }
 
+/** A date and time that says which zone it is in, or a bare ISO date, which means UTC. */
+const STATES_ZONE =
+  /\dz$|\b(?:gmt|utc|[ecmp][sd]t)\b|:\d\d\S*\s*[+-]\d\d(?::?\d\d)?$|^\d{4}(?:-\d\d){1,2}$/i;
+
 /**
  * A cell as a point on a time axis: a number as itself (a year, an epoch, a
  * frame counter), else a date the platform can parse, as epoch milliseconds.
  * The time window filter and the timeline both read cells through this, so
  * the brush and the step cannot disagree about where a row sits.
+ *
+ * Text that names no zone is read as UTC, which is what the timeline labels in.
+ * The platform would read it in the reader's own zone, and east of Greenwich
+ * the label would then be the day before the one in the cell.
  */
 export function asTime(v: CellValue): number | null {
   const n = asNumber(v);
@@ -372,7 +436,13 @@ export function asTime(v: CellValue): number | null {
   // Digits are required: Date.parse is enthusiastic about bare month names.
   if (!/\d/.test(text)) return null;
   const t = Date.parse(text);
-  return isNaN(t) ? null : t;
+  if (isNaN(t)) return null;
+  if (STATES_ZONE.test(text)) return t;
+  const d = new Date(t);
+  const day = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return (
+    day + ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 + d.getMilliseconds()
+  );
 }
 
 const SOURCE_HINTS = /^(source|from|supervisor|manager|parent|origin|start|head)$/i;

@@ -126,33 +126,84 @@ def _dtype_type(dtype: Any) -> str | None:
     return None
 
 
-def infer_column_type(values: Iterable[Cell]) -> str:
-    """Classify a column from its values, the same way the app does on import."""
-    seen = numeric = boolean = 0
-    for value in list(values)[:200]:
-        if value is None or value == "":
+# How the app writes and reads numbers, which is narrower than ``float``: that
+# also takes ``nan``, ``1_000`` and the digits of every other script.
+_NUMBER = re.compile(r"[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)(e[-+]?[0-9]+)?", re.IGNORECASE)
+_DIGITS = re.compile(r"[-+]?[0-9]+")
+# Numbers that are not a quantity: 007, a telephone number and 1e5, and 0x1F.
+_CODE = re.compile(r"[-+]?0[0-9].*|\+[0-9]{7,}|[-+]?[0-9]+e[0-9]+", re.IGNORECASE)
+_RADIX = re.compile(r"0x[0-9a-f]+|0o[0-7]+|0b[01]+", re.IGNORECASE)
+
+_ID_NAME = re.compile(r"(^|[^A-Za-z])(id|key|code|node|name|label)$", re.IGNORECASE)
+_ID_SUFFIX = re.compile(r"[a-z](Id|ID|Key|Code|Node|Name|Label)$")
+
+
+def _as_app_writes(number: float) -> str:
+    """A number as JavaScript would write it, which is how the app compares ids."""
+    number = number or 0.0  # There is no minus zero in text.
+    if number != 0 and not 1e-6 <= abs(number) < 1e21:
+        digits, exponent = repr(number).split("e")
+        return f"{digits}e{int(exponent):+d}"
+    text = format(decimal.Decimal(repr(number)), "f")
+    return text.removesuffix(".0")
+
+
+def infer_column_type(values: Iterable[Cell], *, is_id: bool = False) -> str:
+    """Classify a column from its values, the same way the app does on import.
+
+    The rule is the one written out in src/lib/infer.ts, and both sides are held
+    to tests/fixtures/column_types.json. A column of ids holds numbers only if
+    each one is written as the number would be, since 1.10 and 1.1 are two ids.
+    Elsewhere one in five values may be a stray word, but a single code such as
+    007 makes the column text. A comma inside a number is never read here: what
+    it means depends on the file the text came from, and there is none.
+    """
+    filled = numbers = exact = booleans = 0
+    code = False
+    for value in values:
+        if value is None:
             continue
-        seen += 1
-        if isinstance(value, bool):
-            boolean += 1
-            continue
-        if isinstance(value, (int, float)):
-            numeric += 1
-            continue
-        if isinstance(value, str):
-            if value.strip().lower() in _BOOLEAN_WORDS:
-                boolean += 1
-            try:
-                float(value)
-            except ValueError:
-                pass
+        if not isinstance(value, str):
+            filled += 1
+            if isinstance(value, bool):
+                booleans += 1
             else:
-                numeric += 1
-    if seen == 0:
+                numbers += 1
+                exact += 1
+            continue
+        text = value.strip()
+        if text == "":
+            continue
+        filled += 1
+        if _NUMBER.fullmatch(text):
+            number = float(text)
+            if not math.isfinite(number):
+                continue
+            numbers += 1
+            if _as_app_writes(number) == text:
+                exact += 1
+            elif _CODE.fullmatch(text) or (_DIGITS.fullmatch(text) and abs(number) > _MAX_SAFE):
+                code = True
+        elif _RADIX.fullmatch(text):
+            code = True
+        elif text.lower() in _BOOLEAN_WORDS and not is_id:
+            booleans += 1
+    if filled == 0:
         return "text"
-    if boolean == seen:
+    if booleans == filled:
         return "bool"
-    return "number" if numeric / seen >= 0.8 else "text"
+    if is_id:
+        return "number" if exact == filled else "text"
+    return "number" if not code and numbers / filled >= 0.8 else "text"
+
+
+def _type_ids(table: dict[str, Any], *ids: str) -> None:
+    """Hold the columns of ids to the rule for ids, once it is known which they are."""
+    for column in table["columns"]:
+        name = column["name"]
+        named_like_one = _ID_NAME.search(name.strip()) or _ID_SUFFIX.search(name.strip())
+        if column["type"] != "text" and (name in ids or named_like_one):
+            column["type"] = infer_column_type((row[name] for row in table["rows"]), is_id=True)
 
 
 COLUMN_ROLES = ("color", "size", "image", "url", "time")
@@ -818,6 +869,8 @@ def build_workspace(
     else:
         node_table = derive_nodes(edge_table["rows"], source, target)
         node_id = DEFAULT_NODE_ID_COLUMN
+    _type_ids(edge_table, source, target)
+    _type_ids(node_table, node_id)
 
     if node_attrs is not None:
         node_columns = [c["name"] for c in node_table["columns"]]

@@ -100,6 +100,45 @@ def test_the_ends_are_found_by_the_names_the_app_looks_for(case):
     assert ends(frame) == (case["source"], case["target"])
 
 
+def types_of(records, **kwargs):
+    columns = build_workspace(records, **kwargs)["doc"]["edges"]["columns"]
+    return {column["name"]: column["type"] for column in columns}
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads((FIXTURES / "column_types.json").read_text()),
+    ids=lambda case: f"{case['column']} {case['values']}",
+)
+def test_a_column_is_typed_the_way_the_app_types_it(case):
+    """The JavaScript side reads this same file and asks the app's own rule."""
+    records = [{"source": "a", "target": "b", case["column"]: value} for value in case["values"]]
+    assert types_of(records)[case["column"]] == case["type"]
+
+
+def test_a_column_is_typed_by_the_whole_of_it():
+    numbers = [{"u": "a", "v": "b", "n": str(i)} for i in range(1000)]
+    assert types_of(numbers)["n"] == "number"
+    assert types_of([*numbers, {"u": "a", "v": "b", "n": "007"}])["n"] == "text"
+
+
+def test_the_ends_of_an_edge_and_the_ids_of_the_nodes_are_typed_as_ids():
+    # 1.10 and 1.1 are two nodes, and one number.
+    pairs = [("1.10", "1"), ("1.1", "2")]
+    assert types_of(pairs) == {"source": "text", "target": "number"}
+    records = [{"n": u, "a": u, "b": v} for u, v in pairs]
+    assert types_of(records, source="a", target="b") == {"n": "number", "a": "text", "b": "number"}
+
+    nodes = [{"who": "1.10", "n": "1.10"}, {"who": "1.1", "n": "1.1"}]
+    doc = build_workspace([("1.1", "1.10")], nodes=nodes, node_id="who")["doc"]
+    assert [column["type"] for column in doc["nodes"]["columns"]] == ["text", "number"]
+
+    # An end that only the edges name joins the numbers in a node table.
+    frame = pd.DataFrame({"Id": [1, 2]})
+    doc = build_workspace([(1, 2), (2, "x")], nodes=frame)["doc"]
+    assert doc["nodes"]["columns"] == [{"name": "Id", "type": "text"}]
+
+
 def test_an_end_that_was_named_always_stands():
     frame = pd.DataFrame({"id": [1], "source": ["a"], "target": ["b"], "via": ["c"]})
     assert ends(frame, source="id") == ("id", "target")

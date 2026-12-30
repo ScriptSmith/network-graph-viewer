@@ -38,6 +38,9 @@ import type { CellValue, ColumnType } from "../types";
  * Where the comma is the decimal mark, 1.234,56 says that the dots group, and
  * then 1.234 is over a thousand. Without one to say so, 1.234 beside 0,8
  * contradicts it: reading it wrong either way is out by a thousand times.
+ *
+ * `infer_column_type` in the notebook package is the same rule without the
+ * commas, and python/tests/fixtures/column_types.json holds the two together.
  */
 
 const BOOLEAN = /^(true|false|yes|no)$/i;

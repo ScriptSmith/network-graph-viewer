@@ -8,10 +8,11 @@
  */
 import { expect, test } from "vitest";
 import text from "../../../python/tests/fixtures/workspace.json?raw";
+import columnTypes from "../../../python/tests/fixtures/column_types.json";
 import endpointColumns from "../../../python/tests/fixtures/endpoint_columns.json";
 import { parseWorkspace } from "./ngv";
 import { applyStyle, buildBaseGraph } from "../graph";
-import { guessMapping } from "../parse";
+import { guessMapping, inferColumns } from "../parse";
 
 test("a workspace written by the Python package opens as a document", () => {
   const { doc } = parseWorkspace(text, "fallback");
@@ -47,6 +48,13 @@ test("the fixture carries nothing a cell cannot hold", () => {
       }
     }
   }
+});
+
+test.each(columnTypes)("$column of $values is $type", ({ column, values, type }) => {
+  // The rule in `infer.ts`, which Python applies to records and edge tuples. It
+  // reads the same file, so a value the two take differently belongs in there.
+  const rows = values.map((value) => ({ [column]: value }));
+  expect(inferColumns(rows, [column])[0].type).toBe(type);
 });
 
 test.each(endpointColumns)("the same ends are found in $columns", ({ columns, source, target }) => {

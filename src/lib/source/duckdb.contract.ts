@@ -173,3 +173,18 @@ test.sequential("a file that does not open leaves no engine running", async () =
   await expect(source.schema()).rejects.toThrow("at least two columns");
   await vi.waitFor(() => expect([...threads].filter((t) => !before.has(t))).toEqual([]));
 });
+
+test.each(["ngv_reached", "ngv_nodes", "ngv_top", "ngv_text"])(
+  "a file can be called %s",
+  async (name) => {
+    // Not in UTF-8, so the engine reads it from a copy.
+    const text = Uint8Array.from("src,dst\na,b\nb,\xe9\n", (c) => c.charCodeAt(0));
+    const source = duckdbSource(new File([text], `${name}.csv`));
+    const near = selection({ table: name, seeds: ["a"], depth: 1 });
+    expect(await source.searchNodes(near, "b", 5)).toEqual([{ id: "b", label: null }]);
+    expect((await source.materialize(near)).doc.edges.rows).toEqual([{ src: "a", dst: "b" }]);
+    expect(await source.searchNodes(near, "é", 5)).toEqual([{ id: "é", label: null }]);
+    expect(await source.neighborhood({ ...near, seeds: [] })).toMatchObject({ nodes: 3, edges: 2 });
+    source.dispose();
+  },
+);

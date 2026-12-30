@@ -56,8 +56,11 @@ const BUNDLE = { mainModule: ehWasm, mainWorker: ehWorker };
  */
 const PARQUET_READER = () => new URL(parquetReader, location.href).href;
 
-/** What a text file in another encoding is called once it has been put into UTF-8. */
-const RECODED = "ngv_text.csv";
+/**
+ * What a text file in another encoding is called once it has been put into
+ * UTF-8. No file has a slash in its name, here or in any name of our own.
+ */
+const RECODED = "ngv/text.csv";
 
 /** Past this many distinct nodes, searching scans instead of using a directory. */
 export const DIRECTORY_LIMIT = 5_000_000;
@@ -325,8 +328,8 @@ export function duckdbSource(
     let name: string | null = null;
     if (estimate <= DIRECTORY_LIMIT) {
       try {
-        await ask(Sql.createDirectory("ngv_nodes", ends, DIRECTORY_LIMIT));
-        name = "ngv_nodes";
+        await ask(Sql.createDirectory("ngv/nodes", ends, DIRECTORY_LIMIT));
+        name = "ngv/nodes";
       } catch {
         // A directory that will not fit is not a failure of the search, only of
         // the shortcut, so the scanning path takes over silently.

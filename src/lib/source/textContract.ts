@@ -78,19 +78,23 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
   ["blank rows beside a cell to be tidied", "source,target,w\na, b,1\n,,\nb,c,2\n\n,,\n"],
   ["blank rows, and pandas floats at one end", "source,target\n1,2.0\n,\n2,3.0\n,\n"],
   ["quoted cells", '"source","target","the\nnote"\n"a, b","c ""d""","x\ny"\n"c ""d""",e,5" pipe\n'],
+  [
+    "a space before a quote",
+    'source, target, "the kind"\na, "Smith, John", x\n "Smith, John", b,"y, "" z"\nb,5" pipe, "a"\n',
+  ],
   ["old Mac line endings", "source,target\ra,b\rb,c\r"],
   [
     "columns called what the statements call their own",
     "from,to,id,depth,c1,n3\na,b,1,0,x,4\nb,c,2,1,y,5\na,c,3,1,x,6\n",
   ],
-  ["colours and links", "source,target,c\na,b,#ff0000\nb,c,steelblue\n"],
-  ["a column with nothing in it", "source,target,w\na,b,\nb,c,\n"],
-  ["a byte order mark", "\ufeffsource,target\né,b\nb,é\n"],
-  ["UTF-16", utf16("\ufeffsource,target\né,b\nb,é\n", true)],
   [
     "columns called what every object has",
     "driver,constructor,toString,valueOf,toJSON,length\nham,merc,a,1,x,4\nver,bull,b,2,y,5\n",
   ],
+  ["colours and links", "source,target,c\na,b,#ff0000\nb,c,steelblue\n"],
+  ["a column with nothing in it", "source,target,w\na,b,\nb,c,\n"],
+  ["a byte order mark", "\ufeffsource,target\né,b\nb,é\n"],
+  ["UTF-16", utf16("\ufeffsource,target\né,b\nb,é\n", true)],
   ["UTF-16, the other way round", utf16("\ufeffsource,target\né,b\nb,é\n", false)],
   // The curly quotes and the euro are what set Excel's encoding apart from Latin-1.
   ["a CSV out of Excel", latin("source,target\nZo\xeb,\x93b\x94\n\x93b\x94,\x80\n")],

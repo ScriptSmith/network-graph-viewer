@@ -297,7 +297,8 @@ export function walkableSql(selection: EdgeSelection): Query | null {
   return parts.length === 0 ? null : { sql: parts.join(" AND "), params };
 }
 
-const REACHED = "ngv_reached";
+/** What a walk has reached. No file is called this: its name cannot hold a slash. */
+const REACHED = "ngv/reached";
 
 export function createReached(): Query {
   return {
@@ -483,10 +484,10 @@ export function countNodesFromTop(selection: EdgeSelection, limit: number): Quer
   const top = selectFromTop(selection, limit);
   return {
     sql:
-      `WITH ngv_top AS (${top.sql}) ` +
+      `WITH "ngv/top" AS (${top.sql}) ` +
       `SELECT count(DISTINCT id) AS n FROM (` +
-      `SELECT ${idOf(selection.source)} AS id FROM ngv_top ` +
-      `UNION ALL SELECT ${idOf(selection.target)} FROM ngv_top` +
+      `SELECT ${idOf(selection.source)} AS id FROM "ngv/top" ` +
+      `UNION ALL SELECT ${idOf(selection.target)} FROM "ngv/top"` +
       `) WHERE id IS NOT NULL`,
     params: top.params,
   };

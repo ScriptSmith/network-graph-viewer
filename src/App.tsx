@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   type DragEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import type {
   CellValue,
   Column,
@@ -1612,9 +1613,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * Only the parent window is heard, and only here: a page that is not a kiosk
    * takes its graphs from files and links, as ever.
    */
-  const bridgeRef = useRef({ adoptImported, handleUrlSource, handleSample, handleSelectNode });
-  bridgeRef.current = { adoptImported, handleUrlSource, handleSample, handleSelectNode };
-  const askedForRef = useRef<string | null>(null);
+  const bridgeRef = useRef({
+    graph,
+    adoptImported,
+    handleUrlSource,
+    handleSample,
+    handleSelectNode,
+  });
+  bridgeRef.current = { graph, adoptImported, handleUrlSource, handleSample, handleSelectNode };
   useEffect(() => {
     if (!kiosk) return;
     const fail = (e: unknown, fallback: string) =>
@@ -1654,11 +1660,17 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           else sendToHost({ type: "error", message: `No sample called ${command.id}.` });
           break;
         }
-        case "select":
-          askedForRef.current = command.id;
-          bridge.handleSelectNode(command.id);
-          if (command.id !== null && command.center) canvasRef.current?.center(command.id);
+        case "select": {
+          const { id } = command;
+          // Rendered at once, along with anything sent before it that is still
+          // waiting to be, so the graph looked in is the one the host meant.
+          flushSync(() => bridge.handleSelectNode(id));
+          if (id === null) break;
+          if (!bridgeRef.current.graph?.nodes.some((n) => n.id === id)) {
+            sendToHost({ type: "error", message: `No node called ${id} in this graph.` });
+          } else if (command.center) canvasRef.current?.center(id);
           break;
+        }
         case "fit":
           canvasRef.current?.fit();
           break;
@@ -1730,15 +1742,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       });
     } else sendToHost({ type: "select", id: null, label: "", degree: 0, neighbors: [] });
   }, [kiosk, picked]);
-
-  // Whether the graph has the node a host asked for is known only here: a
-  // `select` right behind a `load` arrives before that graph has rendered.
-  useEffect(() => {
-    const id = askedForRef.current;
-    if (id === null || id !== selectedId) return;
-    askedForRef.current = null;
-    if (!picked) sendToHost({ type: "error", message: `No node called ${id} in this graph.` });
-  }, [selection, selectedId, picked]);
 
   const handleClear = useCallback(() => {
     forgetUrlSource();

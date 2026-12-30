@@ -64,18 +64,18 @@ function hostPage() {
   const sent: AppMessage[] = [];
   const parent = { postMessage: (message: AppMessage) => sent.push(message) };
   vi.stubGlobal("parent", parent);
+  const send = (command: Record<string, unknown>) => {
+    const event = new MessageEvent("message", { data: { ngv: 1, ...command } });
+    Object.defineProperty(event, "source", { value: parent });
+    window.dispatchEvent(event);
+  };
   return {
     errors: () => sent.flatMap((m) => (m.type === "error" ? [m.message] : [])),
     loads: () => sent.filter((m) => m.type === "loaded").length,
+    send,
     /** Several at once arrive as they would from a host that does not wait. */
     async post(...commands: Record<string, unknown>[]) {
-      await act(async () => {
-        for (const command of commands) {
-          const event = new MessageEvent("message", { data: { ngv: 1, ...command } });
-          Object.defineProperty(event, "source", { value: parent });
-          window.dispatchEvent(event);
-        }
-      });
+      await act(async () => commands.forEach(send));
     },
   };
 }
@@ -218,6 +218,57 @@ test("a node may be selected straight behind the graph it is in", async () => {
   expect(host.errors()).toEqual([]);
   await host.post({ type: "sample", id: "supervision" }, { type: "select", id: "ana" });
   expect(host.errors()).toHaveLength(1);
+});
+
+test("a select that fails is answered whatever was sent behind it", async () => {
+  const host = hostPage();
+  await openAt("/?kiosk=display");
+  await host.post({ type: "load", workspace: fixture });
+  const nobody = { type: "select", id: "nobody" };
+  for (const next of [
+    { type: "select", id: null },
+    { type: "select", id: "ana" },
+    { type: "load", workspace: fixture },
+    { type: "sample", id: "supervision" },
+  ]) {
+    const before = host.errors().length;
+    await host.post(nobody, next);
+    expect([next, host.errors().slice(before)]).toEqual([
+      next,
+      ["No node called nobody in this graph."],
+    ]);
+  }
+  await host.post(nobody, { type: "select", id: "nemo" });
+  expect(host.errors().slice(-2)).toEqual([
+    "No node called nobody in this graph.",
+    "No node called nemo in this graph.",
+  ]);
+});
+
+test("a select is answered about the graph it followed, not the one before", async () => {
+  const host = hostPage();
+  await openAt("/?kiosk=display");
+  await host.post({ type: "load", workspace: fixture });
+  // Two graphs behind one another, and a node each that the other has not got.
+  await host.post(
+    { type: "sample", id: "supervision" },
+    { type: "select", id: "ana" },
+    { type: "load", workspace: fixture },
+    { type: "select", id: "ana" },
+  );
+  expect(host.errors()).toEqual(["No node called ana in this graph."]);
+
+  // A link arrives in its own time, and nothing in this block renders unless a
+  // command makes it: once the graph is in, a select has to find its node.
+  await host.post({ type: "sample", id: "supervision" });
+  await act(async () => {
+    host.send({ type: "link", payload: await encodePayload(JSON.stringify(fixture)) });
+    await vi.waitFor(() => {
+      const before = host.errors().length;
+      host.send({ type: "select", id: "ana" });
+      expect(host.errors()).toHaveLength(before);
+    });
+  });
 });
 
 test("a message that is not a command is left alone", async () => {

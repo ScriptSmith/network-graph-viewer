@@ -6,9 +6,6 @@ import {
   type Undirected,
 } from "./model";
 
-/** Local clustering is skipped for hubs above this degree to stay O(n·k²)-safe. */
-const CLUSTERING_DEGREE_CAP = 300;
-
 export interface NetworkMetrics {
   /** Directed density: edges / possible ordered pairs. */
   density: number | null;
@@ -16,7 +13,11 @@ export interface NetworkMetrics {
   diameter: number | null;
   /** Mean shortest-path length over reachable pairs. */
   avgPathLength: number | null;
-  /** Mean local clustering coefficient over nodes with 2+ neighbors. */
+  /**
+   * Mean local clustering coefficient over nodes with 2+ neighbors. A node with
+   * fewer has no pair of them to be joined, and is left out rather than
+   * counted as 0, which is what networkx does.
+   */
   clustering: number | null;
   /** True when path measures were estimated from sampled BFS sources. */
   approximate: boolean;
@@ -34,21 +35,16 @@ export function networkMetrics(graph: MetricGraph): NetworkMetrics {
     };
   }
   const density = n > 1 ? graph.source.length / (n * (n - 1)) : null;
-  const { neighbors, sets } = undirected(graph);
+  const u = undirected(graph);
+  const { neighbors } = u;
 
+  const closed = triangles(u);
   let clusterSum = 0;
   let clusterCount = 0;
   for (let v = 0; v < n; v++) {
-    const nv = neighbors[v];
-    const k = nv.length;
-    if (k < 2 || k > CLUSTERING_DEGREE_CAP) continue;
-    let closed = 0;
-    for (let i = 0; i < k; i++) {
-      for (let j = i + 1; j < k; j++) {
-        if (sets[nv[i]].has(nv[j])) closed++;
-      }
-    }
-    clusterSum += (2 * closed) / (k * (k - 1));
+    const k = neighbors[v].length;
+    if (k < 2) continue;
+    clusterSum += (2 * closed[v]) / (k * (k - 1));
     clusterCount++;
   }
 

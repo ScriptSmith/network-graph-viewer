@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { centrality, hits, pagerank } from "./centrality";
 import { louvain, louvainStability, modularity } from "./community";
 import { disparity, embeddedness, simmelian } from "./edges";
-import { components, coreness, triangles } from "./structure";
+import { components, coreness, networkMetrics, triangles } from "./structure";
 import {
   SAMPLE_LIMIT,
   directed,
@@ -176,6 +176,18 @@ test("k-core peels a path down to 1 and a pendant off a triangle", () => {
 test("every node of a 4-clique sits in three triangles", () => {
   const g = graphOf(clique(["a", "b", "c", "d"]));
   expect([...triangles(undirected(g))]).toEqual([3, 3, 3, 3]);
+});
+
+test("the clustering figure counts the busiest nodes too", () => {
+  // Every spoke is joined to the hub and to its partner, so its two neighbours
+  // know each other, while hardly any of the hub's 400 do.
+  const spokes = Array.from({ length: 400 }, (_, i) => `s${i}`);
+  const g = graphOf([
+    ...spokes.map((s): [string, string] => ["hub", s]),
+    ...spokes.filter((_, i) => i % 2 === 0).map((s, i): [string, string] => [s, `s${i * 2 + 1}`]),
+  ]);
+  const hub = (2 * 200) / (400 * 399);
+  expect(networkMetrics(g).clustering).toBeCloseTo((400 + hub) / 401, 10);
 });
 
 test("components are numbered largest first", () => {

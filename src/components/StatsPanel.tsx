@@ -24,7 +24,7 @@ import { EdgeDetails } from "./EdgeDetails";
 const METRIC_HELP: { term: string; text: string }[] = [
   {
     term: "Density",
-    text: "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else.",
+    text: "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else, in both directions.",
   },
   {
     term: "Components",
@@ -40,7 +40,7 @@ const METRIC_HELP: { term: string; text: string }[] = [
   },
   {
     term: "Clustering",
-    text: "How often two neighbors of the same node are also connected to each other, from 0 to 1. High values mean tight cliques.",
+    text: "How often two neighbors of the same node are also connected to each other, from 0 to 1. High values mean tight cliques. Nodes with fewer than two neighbors are left out of the average; tools that count them as 0 give a lower figure.",
   },
   {
     term: "Degree",
@@ -507,7 +507,10 @@ export function StatsPanel({
                 </div>
               ))}
             </dl>
-            <p className="note">All measures treat connections as undirected.</p>
+            <p className="note">
+              Density, PageRank and HITS go by the direction of connections. The other measures
+              treat a connection as running both ways.
+            </p>
           </details>
         </section>
 

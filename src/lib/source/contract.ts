@@ -119,6 +119,37 @@ export function runContract(name: string, make: () => Promise<DataSource>): void
     });
   });
 
+  test(`${name}: searching follows the endpoint columns when they change`, async () => {
+    await withSource(async (source) => {
+      const byLine = { ...ENDS, source: "line" };
+      const search = async (ends: typeof ENDS, query: string) =>
+        (await source.searchNodes(ends, query, 10)).map((hit) => hit.id);
+      expect(await search(ENDS, "x")).toEqual(["x"]);
+      expect(await search(ENDS, "rail")).toEqual([]);
+      expect(await search(byLine, "rail")).toEqual(["rail"]);
+      expect(await search(byLine, "x")).toEqual([]);
+      expect(await search(ENDS, "x")).toEqual(["x"]);
+    });
+  });
+
+  test(`${name}: questions asked at once are answered as if asked in turn`, async () => {
+    await withSource(async (source) => {
+      const near = selection({ seeds: ["a"], depth: 1 });
+      const far = selection({ seeds: ["d"], depth: 2 });
+      const apart = selection({ seeds: ["x"], depth: 1 });
+      const ask = [
+        () => source.neighborhood(near),
+        () => nodesOf(source, far),
+        () => source.neighborhood(apart),
+        () => source.searchNodes(ENDS, "c", 10),
+        () => nodesOf(source, near),
+        () => source.neighborhood(far),
+      ];
+      const together = await Promise.all(ask.map((question) => question()));
+      for (const [i, question] of ask.entries()) expect(together[i]).toEqual(await question());
+    });
+  });
+
   test(`${name}: a pasted list is validated by point lookup, kept in its own order`, async () => {
     await withSource(async (source) => {
       expect(await source.lookupIds(ENDS, ["x", "nobody", "a", "x"])).toEqual(["x", "a"]);

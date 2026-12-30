@@ -2,6 +2,7 @@ import type { AsyncDuckDB, AsyncDuckDBConnection } from "@duckdb/duckdb-wasm";
 import ehWasm from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
 import ehWorker from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
 import type { CellValue, Column, Row, Table } from "../../types";
+import { compoundKey } from "../cells";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
 import type { Bins } from "../histogram";
 import { toCell } from "../parquet";
@@ -92,8 +93,8 @@ export function duckdbSource(
   let engine: Engine | null = null;
   let opening: Promise<Engine> | null = null;
   let disposed = false;
-  let directory: string | null = null;
-  let directoryFailed = false;
+  /** The node directory and the columns it is of; no name when it would not fit. */
+  let directory: { ends: string; name: string | null } | null = null;
 
   const teardown = (started: Engine) => {
     void started.connection
@@ -187,29 +188,26 @@ export function duckdbSource(
   };
 
   /**
-   * The node directory, built at most once and only when the estimate says it
-   * will fit. Above the cap there is no directory and every search is a scan,
-   * which the card says out loud.
+   * The node directory, built once for a pair of endpoint columns and only when
+   * the estimate says it will fit. Above the cap there is no directory and
+   * every search is a scan, which the card says out loud.
    */
   const directoryFor = async (ends: Endpoints): Promise<string | null> => {
-    if (directory !== null) return directory;
-    if (directoryFailed) return null;
+    const key = compoundKey(ends.table, ends.source, ends.target);
+    if (directory?.ends === key) return directory.name;
     const estimate = numberOf(await scalar(Sql.approxNodeCount(ends), "n"));
-    if (estimate > DIRECTORY_LIMIT) {
-      directoryFailed = true;
-      return null;
+    let name: string | null = null;
+    if (estimate <= DIRECTORY_LIMIT) {
+      try {
+        await ask(Sql.createDirectory("ngv_nodes", ends, DIRECTORY_LIMIT));
+        name = "ngv_nodes";
+      } catch {
+        // A directory that will not fit is not a failure of the search, only of
+        // the shortcut, so the scanning path takes over silently.
+      }
     }
-    const name = "ngv_nodes";
-    try {
-      await ask(Sql.createDirectory(name, ends, DIRECTORY_LIMIT));
-      directory = name;
-      return name;
-    } catch {
-      // A directory that will not fit is not a failure of the search, only of
-      // the shortcut, so the scanning path takes over silently.
-      directoryFailed = true;
-      return null;
-    }
+    directory = { ends: key, name };
+    return name;
   };
 
   /**
@@ -233,9 +231,7 @@ export function duckdbSource(
     return hops;
   };
 
-  return {
-    kind: "duckdb",
-
+  const answers: Omit<DataSource, "kind" | "searchMode" | "dispose"> = {
     async schema(): Promise<SourceSchema> {
       const columns: Column[] = (await describe(await open())).map(({ name, type }) => ({
         name,
@@ -301,12 +297,6 @@ export function duckdbSource(
           : Sql.searchDirectory(name, query, limit),
       );
       return rows.map((row) => ({ id: String(row.id ?? ""), label: null }));
-    },
-
-    searchMode() {
-      if (directory !== null) return "directory";
-      if (directoryFailed) return "scan";
-      return null;
     },
 
     async lookupIds(ends, ids): Promise<string[]> {
@@ -402,6 +392,36 @@ export function duckdbSource(
         truncated:
           total === null || total > edgeRows.length ? { read: edgeRows.length, total } : undefined,
       };
+    },
+  };
+
+  /**
+   * One question at a time. A walk keeps what it has reached in a table and
+   * reads it back over several statements, so a second walk started in between
+   * would answer with some of each.
+   */
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(question: () => Promise<T>): Promise<T> => {
+    const answer = last.then(question);
+    last = answer.catch(() => {});
+    return answer;
+  };
+
+  return {
+    kind: "duckdb",
+    schema: () => inTurn(() => answers.schema()),
+    distinct: (...asked) => inTurn(() => answers.distinct(...asked)),
+    range: (...asked) => inTurn(() => answers.range(...asked)),
+    bins: (...asked) => inTurn(() => answers.bins(...asked)),
+    nodeCount: (ends) => inTurn(() => answers.nodeCount(ends)),
+    searchNodes: (...asked) => inTurn(() => answers.searchNodes(...asked)),
+    lookupIds: (...asked) => inTurn(() => answers.lookupIds(...asked)),
+    neighborhood: (selection) => inTurn(() => answers.neighborhood(selection)),
+    materialize: (selection) => inTurn(() => answers.materialize(selection)),
+
+    searchMode() {
+      if (directory === null) return null;
+      return directory.name === null ? "scan" : "directory";
     },
 
     dispose() {

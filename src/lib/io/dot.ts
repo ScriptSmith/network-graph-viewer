@@ -5,7 +5,15 @@ import { DEFAULT_NODE_ID_COLUMN, hasColumn } from "../doc";
 import { DEFAULT_COLORS, type Palette } from "../../theme";
 import { markColor } from "../graph";
 import { inferColumns } from "../parse";
-import { cellToText, coerceColumns, columnBehind, setCell, tableFrom, uniqueName } from "./xml";
+import {
+  cellToText,
+  coerceColumns,
+  columnBehind,
+  setCell,
+  statedStyle,
+  tableFrom,
+  uniqueName,
+} from "./xml";
 import type { ImportedGraph, Position } from "./types";
 
 /**
@@ -659,17 +667,10 @@ export function parseDot(text: string, name: string): ImportedGraph {
     nodesDeclared: true,
   };
 
-  // A plain `graph` is undirected, and an arrowhead on an undirected edge says
-  // something the file did not.
-  const stated: Partial<GraphStyle> = {
-    ...(source.directed ? {} : { arrows: false }),
-    ...(labelColumn === null ? {} : { nodeLabel: `column:${labelColumn}` }),
-  };
-
   return {
     doc,
     positions: positions.size > 0 ? positions : undefined,
-    style: Object.keys(stated).length > 0 ? stated : undefined,
+    style: statedStyle(source.directed, labelColumn),
   };
 }
 

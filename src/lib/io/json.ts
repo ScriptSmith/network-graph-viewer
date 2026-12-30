@@ -12,7 +12,7 @@ import { cellToId } from "../cells";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN, reconcileNodes } from "../doc";
 import { guessMapping, inferColumnRole } from "../parse";
 import type { ImportedGraph, Position } from "./types";
-import { losesDigits, setCell, tableFrom } from "./xml";
+import { losesDigits, setCell, statedStyle, tableFrom } from "./xml";
 
 /**
  * JSON, in the two shapes a network arrives in.
@@ -397,7 +397,7 @@ function cytoscapeOf(value: unknown): Cytoscape | null {
 }
 
 function fromCytoscape(source: Cytoscape, name: string): ImportedGraph {
-  const { doc, style } = fromNodeLink(source.graph, name);
+  const { doc } = fromNodeLink(source.graph, name);
   const ids = source.positions.map((_, i) => cellToId(doc.nodes.rows[i][doc.nodeIdColumn]));
 
   const positions = new Map<string, Position>();
@@ -416,11 +416,10 @@ function fromCytoscape(source: Cytoscape, name: string): ImportedGraph {
       doc.nodes.columns.some((c) => c.name === column) &&
       ids.some((id, i) => (cellToId(doc.nodes.rows[i][column]) ?? id) !== id),
   );
-  const stated = { ...style, ...(label === undefined ? {} : { nodeLabel: `column:${label}` }) };
   return {
     doc,
     positions: positions.size > 0 ? positions : undefined,
-    style: Object.keys(stated).length > 0 ? stated : undefined,
+    style: statedStyle(source.graph.directed, label ?? null),
   };
 }
 

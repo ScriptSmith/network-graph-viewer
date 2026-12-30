@@ -20,6 +20,7 @@ import {
   parseXml,
   serialize,
   setCell,
+  statedStyle,
   tableFrom,
   uniqueName,
 } from "./xml";
@@ -216,9 +217,18 @@ export function parseGexf(text: string, name: string): ImportedGraph {
     }
   });
 
+  // Each edge can say for itself what the graph has said for all of them. One
+  // with a direction is enough for the arrowheads to have something to say.
+  const defaultType = graph.getAttribute("defaultedgetype");
+  const edgeElements = [...graph.querySelectorAll("edges > edge")];
+  const directed =
+    edgeElements.length === 0
+      ? defaultType !== "undirected"
+      : edgeElements.some((e) => (e.getAttribute("type") ?? defaultType) !== "undirected");
+
   const edgeRows: Row[] = [];
   const edgeExtras = impliedColumns(edgeTaken);
-  for (const element of graph.querySelectorAll("edges > edge")) {
+  for (const element of edgeElements) {
     const source = nameOf.get((element.getAttribute("source") ?? "").trim());
     const target = nameOf.get((element.getAttribute("target") ?? "").trim());
     if (source === undefined || target === undefined) continue;
@@ -263,7 +273,7 @@ export function parseGexf(text: string, name: string): ImportedGraph {
   return {
     doc,
     positions: positions.size > 0 ? positions : undefined,
-    style: labelColumn === null ? undefined : { nodeLabel: `column:${labelColumn}` },
+    style: statedStyle(directed, labelColumn),
   };
 }
 

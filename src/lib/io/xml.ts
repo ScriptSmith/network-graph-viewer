@@ -1,4 +1,4 @@
-import type { CellValue, Column, ColumnType, Row, Table } from "../../types";
+import type { CellValue, Column, ColumnType, GraphStyle, Row, Table } from "../../types";
 import { parseCell } from "../cells";
 
 /**
@@ -215,6 +215,22 @@ export function columnBehind(
     }),
   );
   return source?.name ?? null;
+}
+
+/**
+ * What a graph file settles about how it looks: an arrowhead on an undirected
+ * edge says something the file did not, and labels that are not the ids are what
+ * its nodes are called. Undefined when it settles nothing.
+ */
+export function statedStyle(
+  directed: boolean,
+  labelColumn: string | null,
+): Partial<GraphStyle> | undefined {
+  if (directed && labelColumn === null) return undefined;
+  return {
+    ...(directed ? {} : { arrows: false }),
+    ...(labelColumn === null ? {} : { nodeLabel: `column:${labelColumn}` }),
+  };
 }
 
 /** A column name that has not been used yet in this list. */

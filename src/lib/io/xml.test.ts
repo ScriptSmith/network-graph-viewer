@@ -260,3 +260,24 @@ test("a column can be called what an object already has", () => {
     ],
   ]);
 });
+
+/** An arrowhead on an undirected edge says something the file did not. */
+test("an undirected file arrives without arrowheads", () => {
+  const read = (declared: string, edge: string) => [
+    parseGexf(
+      `<gexf><graph defaultedgetype="${declared}"><nodes><node id="a"/><node id="b"/></nodes>
+       <edges><edge source="a" target="b" ${edge && `type="${edge}"`}/></edges></graph></gexf>`,
+      "x",
+    ).style,
+    parseGraphml(
+      `<graphml><graph edgedefault="${declared}"><node id="a"/><node id="b"/>
+       <edge source="a" target="b" ${edge && `directed="${edge === "directed"}"`}/></graph></graphml>`,
+      "x",
+    ).style,
+  ];
+  expect(read("undirected", "")).toEqual([{ arrows: false }, { arrows: false }]);
+  expect(read("directed", "")).toEqual([undefined, undefined]);
+  // What an edge says of itself comes first.
+  expect(read("directed", "undirected")).toEqual([{ arrows: false }, { arrows: false }]);
+  expect(read("undirected", "directed")).toEqual([undefined, undefined]);
+});

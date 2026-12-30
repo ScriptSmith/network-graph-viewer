@@ -14,6 +14,7 @@ import {
   parseXml,
   serialize,
   setCell,
+  statedStyle,
   tableFrom,
   uniqueName,
 } from "./xml";
@@ -135,8 +136,17 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
     if (parent !== null) nodeExtras.put(row, "Parent", nameOf.get(parent.trim()) ?? parent);
   });
 
+  // Each edge can say for itself what the graph has said for all of them. One
+  // with a direction is enough for the arrowheads to have something to say.
+  const byDefault = graph.getAttribute("edgedefault") !== "undirected";
+  const edgeElements = [...graph.querySelectorAll("edge")];
+  const directed =
+    edgeElements.length === 0
+      ? byDefault
+      : edgeElements.some((e) => (e.getAttribute("directed") ?? String(byDefault)) !== "false");
+
   const edgeRows: Row[] = [];
-  for (const element of graph.querySelectorAll("edge")) {
+  for (const element of edgeElements) {
     const source = nameOf.get((element.getAttribute("source") ?? "").trim());
     const target = nameOf.get((element.getAttribute("target") ?? "").trim());
     if (source === undefined || target === undefined) continue;
@@ -175,10 +185,7 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   };
   // Labels that can't be ids are still what the nodes are called.
   const called = promoted === null && labels.some((label) => label !== "") ? labelKey : undefined;
-  return {
-    doc,
-    style: called === undefined ? undefined : { nodeLabel: `column:${called.column.name}` },
-  };
+  return { doc, style: statedStyle(directed, called?.column.name ?? null) };
 }
 
 export function writeGraphml(doc: GraphDoc): string {

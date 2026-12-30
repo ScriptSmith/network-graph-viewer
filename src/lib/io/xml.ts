@@ -63,9 +63,15 @@ export function columnTypeFrom(declared: string | null): ColumnType {
   }
 }
 
-export function declaredTypeFor(type: ColumnType): string {
-  if (type === "number") return "double";
-  if (type === "bool") return "boolean";
+/**
+ * The type a file can promise for a column. One of numbers with a word in it is
+ * text to every other program, some of which refuse a file that says different.
+ */
+export function declaredTypeFor({ name, type }: Column, rows: Row[]): string {
+  const holds = (wanted: "number" | "boolean") =>
+    rows.every((row) => textIn(row, name) === "" || typeof row[name] === wanted);
+  if (type === "number" && holds("number")) return "double";
+  if (type === "bool" && holds("boolean")) return "boolean";
   return "string";
 }
 
@@ -119,7 +125,7 @@ export function cellToText(value: CellValue): string {
 
 /** A cell as text by column name, blank where the row says nothing of the column. */
 export function textIn(row: Row, name: string): string {
-  return Object.hasOwn(row, name) ? cellToText(row[name]) : "";
+  return Object.hasOwn(row, name) ? cellToText(row[name] ?? null) : "";
 }
 
 /**

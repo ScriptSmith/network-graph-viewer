@@ -344,7 +344,7 @@ export function writeGexf({
     (c) => c.name !== doc.mapping.source && c.name !== doc.mapping.target,
   );
 
-  const declare = (scope: "node" | "edge", columns: Column[]) => {
+  const declare = (scope: "node" | "edge", columns: Column[], rows: Row[]) => {
     if (columns.length === 0) return;
     const block = make("attributes");
     block.setAttribute("class", scope);
@@ -352,18 +352,18 @@ export function writeGexf({
       const attribute = make("attribute");
       attribute.setAttribute("id", `${scope}${i}`);
       attribute.setAttribute("title", column.name);
-      attribute.setAttribute("type", declaredTypeFor(column.type));
+      attribute.setAttribute("type", declaredTypeFor(column, rows));
       block.appendChild(attribute);
     });
     graphEl.appendChild(block);
   };
-  declare("node", nodeAttrs);
-  declare("edge", edgeAttrs);
+  declare("node", nodeAttrs, doc.nodes.rows);
+  declare("edge", edgeAttrs, doc.edges.rows);
 
   const attValues = (row: Row, scope: "node" | "edge", columns: Column[]): Element | null => {
     const written = columns
       .map((column, i) => ({ column, i }))
-      .filter(({ column }) => row[column.name] !== null && row[column.name] !== undefined);
+      .filter(({ column }) => textIn(row, column.name) !== "");
     if (written.length === 0) return null;
     const block = make("attvalues");
     for (const { column, i } of written) {

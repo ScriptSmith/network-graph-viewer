@@ -204,6 +204,36 @@ test("the XML number types are numbers and 1 is a yes", () => {
   ]);
 });
 
+test("a column with a word among its numbers is declared as text", () => {
+  // networkx and igraph refuse the whole file over a word in a double.
+  const { doc } = gexf(
+    `<nodes>
+       <node id="a"><attvalues><attvalue for="s" value="5"/><attvalue for="k" value="true"/><attvalue for="n" value="1"/></attvalues></node>
+       <node id="b"><attvalues><attvalue for="s" value="n/a"/><attvalue for="k" value="maybe"/></attvalues></node>
+       <node id="c"><attvalues><attvalue for="s" value="7"/><attvalue for="n" value="2"/></attvalues></node>
+     </nodes><edges/>`,
+    `<attributes class="node"><attribute id="s" title="score" type="double"/>
+     <attribute id="k" title="ok" type="boolean"/><attribute id="n" title="count" type="double"/></attributes>`,
+  );
+  // A cell somebody emptied is no more a number than a word is, but it is
+  // only blank, and a blank is left out.
+  doc.nodes.rows[1].count = "";
+  const graph = applyStyle(buildBaseGraph(doc), doc, DEFAULT_STYLE);
+  const text = writeGexf({ doc, graph, style: DEFAULT_STYLE, colors: new Map() });
+  expect(text).not.toContain('value=""');
+  for (const back of [parseGexf(text, "x"), parseGraphml(writeGraphml(doc), "x")]) {
+    expect(types(back.doc.nodes)).toEqual({
+      Id: "text",
+      score: "text",
+      ok: "text",
+      count: "number",
+    });
+    expect(back.doc.nodes.rows.map((r) => r.score)).toEqual(["5", "n/a", "7"]);
+    expect(back.doc.nodes.rows.map((r) => r.ok)).toEqual(["true", "maybe", null]);
+    expect(back.doc.nodes.rows.map((r) => r.count)).toEqual([1, null, 2]);
+  }
+});
+
 test("an integer too long for a number keeps its digits", () => {
   const ids = ["1234567890123456789", "1234567890123456788", "7"];
   const { doc } = graphml(

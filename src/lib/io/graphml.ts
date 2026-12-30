@@ -202,7 +202,7 @@ export function writeGraphml(doc: GraphDoc): string {
   root.appendChild(written);
 
   const keyId = new Map<string, string>();
-  const declare = (scope: "node" | "edge", columns: Column[]) => {
+  const declare = (scope: "node" | "edge", columns: Column[], rows: Row[]) => {
     columns.forEach((column, i) => {
       const id = `${scope[0]}${i}`;
       keyId.set(`${scope}:${column.name}`, id);
@@ -210,12 +210,12 @@ export function writeGraphml(doc: GraphDoc): string {
       key.setAttribute("id", id);
       key.setAttribute("for", scope);
       key.setAttribute("attr.name", column.name);
-      key.setAttribute("attr.type", declaredTypeFor(column.type));
+      key.setAttribute("attr.type", declaredTypeFor(column, rows));
       root.appendChild(key);
     });
   };
-  declare("node", nodeAttrs);
-  declare("edge", edgeAttrs);
+  declare("node", nodeAttrs, doc.nodes.rows);
+  declare("edge", edgeAttrs, doc.edges.rows);
 
   const graph = make("graph");
   graph.setAttribute("id", doc.name || "G");

@@ -1,5 +1,12 @@
 import type { BaseGraph, CellValue, ColumnType } from "../../types";
-import { centrality, CENTRALITY_NAMES, hits, isEstimate, type CentralityKind } from "./centrality";
+import {
+  centrality,
+  CENTRALITY_NAMES,
+  eigenvector,
+  hits,
+  isEstimate,
+  type CentralityKind,
+} from "./centrality";
 import { DEFAULT_RESOLUTION, louvain, louvainStability } from "./community";
 import { edgeMetrics } from "./edges";
 import { components, coreness, networkMetrics, triangles } from "./structure";
@@ -219,6 +226,8 @@ export interface MetricRunResult {
     edgesLeftOut?: number;
     /** Columns worked out from a sample of `SAMPLE_LIMIT` nodes. */
     estimated?: string[];
+    /** Columns whose working ran out of passes before it settled on an answer. */
+    unsettled?: string[];
   };
 }
 
@@ -252,6 +261,7 @@ export function runMetrics(
   const nodeColumns: ComputedColumn[] = [];
   const edgeColumns: ComputedColumn[] = [];
   const summary: MetricRunResult["summary"] = {};
+  const unsettled: string[] = [];
 
   // Undirected structure is shared by most of these, so build it at most once.
   let cached: ReturnType<typeof undirected> | null = null;
@@ -291,9 +301,10 @@ export function runMetrics(
   }
 
   if (wanted.has("hits")) {
-    const { hubs, authorities } = hits(graph);
+    const { hubs, authorities, settled } = hits(graph);
     nodeColumn("Hub", "number", (i) => hubs[i]);
     nodeColumn("Authority", "number", (i) => authorities[i]);
+    if (!settled) unsettled.push("Hub", "Authority");
   }
 
   if (wanted.has("betweenness")) {
@@ -314,9 +325,11 @@ export function runMetrics(
   if (estimated.length > 0) summary.estimated = estimated;
 
   if (wanted.has("eigenvector")) {
-    const scores = centrality(graph, "eigenvector");
+    const { scores, settled } = eigenvector(shared());
     nodeColumn("Eigenvector", "number", (i) => scores[i]);
+    if (!settled) unsettled.push("Eigenvector");
   }
+  if (unsettled.length > 0) summary.unsettled = unsettled;
 
   if (wanted.has("louvain")) {
     const result = louvain(graph, options.resolution);

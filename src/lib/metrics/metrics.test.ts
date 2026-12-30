@@ -354,6 +354,22 @@ test("a run names the columns that are estimates, and only those", () => {
   expect(runMetrics(past, ["degree"]).summary.estimated).toBeUndefined();
 });
 
+test.each([
+  ["hits", ["Hub", "Authority"]],
+  ["eigenvector", ["Eigenvector"]],
+])("a run of %s names its columns when it ran out of passes", (measure, columns) => {
+  // Every other node points at both its neighbours, so hub scores spread along
+  // the chain as slowly as eigenvector scores do.
+  const chain = (n: number) =>
+    graphOf(
+      Array.from({ length: n - 1 }, (_, i) =>
+        i % 2 === 0 ? [`n${i}`, `n${i + 1}`] : [`n${i + 1}`, `n${i}`],
+      ),
+    );
+  expect(runMetrics(chain(500), [measure]).summary.unsettled).toBeUndefined();
+  expect(runMetrics(chain(10_000), [measure]).summary.unsettled).toEqual(columns);
+});
+
 test("shortestPath walks hops, ignores direction, and reports the dead ends", () => {
   const graph = graphOf([
     ["A", "B"],

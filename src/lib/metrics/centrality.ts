@@ -159,7 +159,7 @@ export function harmonic(u: Undirected): Float64Array {
  * max = 1. In a graph of several parts only the most tightly knit one scores;
  * the rest are 0.
  */
-export function eigenvector(u: Undirected): Float64Array {
+export function eigenvector(u: Undirected): Settling {
   const { n, neighbors } = u;
   let entries = n;
   for (const list of neighbors) entries += list.length;
@@ -218,6 +218,7 @@ export function pagerank(graph: MetricGraph, damping = PAGERANK_DAMPING): Float6
 export interface Hits {
   hubs: Float64Array;
   authorities: Float64Array;
+  settled: boolean;
 }
 
 /**
@@ -238,7 +239,7 @@ export function hits(graph: MetricGraph): Hits {
     }
   };
 
-  const hubs = leadingVector(d.n, d.n + 2 * graph.source.length, (x, out) => {
+  const { scores: hubs, settled } = leadingVector(d.n, d.n + 2 * graph.source.length, (x, out) => {
     pointFrom(x);
     for (let v = 0; v < d.n; v++) {
       const targets = d.out[v];
@@ -250,13 +251,22 @@ export function hits(graph: MetricGraph): Hits {
   });
   pointFrom(hubs);
   scaleToMax(authorities);
-  return { hubs, authorities };
+  return { hubs, authorities, settled };
 }
 
 /** Steps `leadingVector` may spend, about half a second's worth. */
 const SOLVER_BUDGET = 5e7;
 /** How far off an eigenvector the answer may be, as a share of its eigenvalue. */
 const SOLVER_TOLERANCE = 1e-10;
+
+export interface Settling {
+  scores: Float64Array;
+  /**
+   * False when the budget ran out first. The scores are then only as far as the
+   * climb got, and on a large grid or a long chain even the top node is wrong.
+   */
+  settled: boolean;
+}
 
 /**
  * The eigenvector of the largest eigenvalue, scaled so its largest entry is 1,
@@ -275,7 +285,7 @@ function leadingVector(
   n: number,
   cost: number,
   multiply: (x: Float64Array, out: Float64Array) => void,
-): Float64Array {
+): Settling {
   const x = new Float64Array(n).fill(1 / Math.sqrt(n));
   const ax = new Float64Array(n);
   const step = new Float64Array(n);
@@ -283,12 +293,16 @@ function leadingVector(
   multiply(x, ax);
 
   const passes = Math.max(100, Math.floor(SOLVER_BUDGET / cost));
+  let settled = false;
   let lastError = 0;
   for (let pass = 0; pass < passes; pass++) {
     const value = dot(x, ax);
     let error = 0;
     for (let i = 0; i < n; i++) error += (ax[i] - value * x[i]) ** 2;
-    if (Math.sqrt(error) <= SOLVER_TOLERANCE * value) break;
+    if (Math.sqrt(error) <= SOLVER_TOLERANCE * value) {
+      settled = true;
+      break;
+    }
 
     // Uphill from here, plus a share of the direction taken last time.
     const carry = lastError === 0 ? 0 : error / lastError;
@@ -318,7 +332,7 @@ function leadingVector(
   scaleToMax(ax);
   // Anything smaller than the answer is accurate to is really a zero.
   for (let i = 0; i < n; i++) if (ax[i] < 1e-9) ax[i] = 0;
-  return ax;
+  return { scores: ax, settled };
 }
 
 function dot(a: Float64Array, b: Float64Array): number {
@@ -369,6 +383,6 @@ export function centrality(graph: MetricGraph, kind: CentralityKind): Float64Arr
     case "harmonic":
       return harmonic(u);
     case "eigenvector":
-      return eigenvector(u);
+      return eigenvector(u).scores;
   }
 }

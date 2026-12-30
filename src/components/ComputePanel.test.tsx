@@ -2,20 +2,27 @@
  * @vitest-environment jsdom
  *
  * What the compute panel says around a run: which measures go by the weight,
- * how many edges had none, and which results are estimates.
+ * how many edges had none, and which results are estimates or never settled.
  */
 import { afterEach, expect, test } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { buildDoc } from "../lib/doc";
 import { buildBaseGraph } from "../lib/graph";
-import { runMetrics, SAMPLE_LIMIT, toMetricGraph, type MetricOptions } from "../lib/metrics";
+import {
+  runMetrics,
+  SAMPLE_LIMIT,
+  toMetricGraph,
+  type MetricOptions,
+  type MetricRunResult,
+} from "../lib/metrics";
 import type { GraphDoc, Row } from "../types";
 import { ComputePanel } from "./ComputePanel";
 
 let el: HTMLElement;
 let root: Root;
 let asked: MetricOptions[];
+let found: MetricRunResult["summary"];
 
 function docOf(rows: Row[], weightColumn: string): GraphDoc {
   const table = {
@@ -41,7 +48,12 @@ function show(doc: GraphDoc): void {
         onCompute={(metrics, options) => {
           asked.push(options);
           const result = runMetrics(toMetricGraph(base, options), metrics, options);
-          return Promise.resolve({ result, elapsedMs: 1, offMainThread: true });
+          const summary = { ...result.summary, ...found };
+          return Promise.resolve({
+            result: { ...result, summary },
+            elapsedMs: 1,
+            offMainThread: true,
+          });
         }}
         onClearComputed={() => {}}
         onShowColumns={() => {}}
@@ -52,6 +64,7 @@ function show(doc: GraphDoc): void {
 
 function mount(doc: GraphDoc): void {
   asked = [];
+  found = {};
   el = document.createElement("div");
   document.body.appendChild(el);
   root = createRoot(el);
@@ -137,4 +150,21 @@ test("a run past the sampling limit says which columns are estimates", async () 
   expect(el.textContent).toContain("betweenness and closeness are estimated from a sample of 600");
   await run();
   expect(el.textContent).toContain("Closeness is an estimate from a sample of 600 nodes.");
+});
+
+test("a run says which columns did not settle", async () => {
+  mount(docOf(PAYMENTS, "Amount"));
+  await run();
+  expect(el.textContent).not.toContain("did not settle");
+
+  found = { unsettled: ["Hub", "Authority"] };
+  await run();
+  expect(el.textContent).toContain(
+    "Hub and Authority did not settle in the time allowed, so their rankings may be off.",
+  );
+  found = { unsettled: ["Eigenvector"] };
+  await run();
+  expect(el.textContent).toContain(
+    "Eigenvector did not settle in the time allowed, so its ranking",
+  );
 });

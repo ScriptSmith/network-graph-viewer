@@ -241,6 +241,13 @@ export function ComputePanel({
               sample of {SAMPLE_LIMIT} nodes.
             </p>
           )}
+          {lastRun.summary.unsettled !== undefined && (
+            <p className="warn">
+              {listed(lastRun.summary.unsettled)} did not settle in the time allowed, so{" "}
+              {lastRun.summary.unsettled.length === 1 ? "its ranking" : "their rankings"} may be
+              off.
+            </p>
+          )}
           {/* Saying "18 columns" is useless without saying where they went. */}
           {(
             [

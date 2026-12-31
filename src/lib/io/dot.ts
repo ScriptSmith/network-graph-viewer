@@ -666,12 +666,14 @@ export function parseDot(text: string, name: string): ImportedGraph {
       attrs: edgeColumns.slice(2).map((c) => c.name),
     },
     nodesDeclared: true,
+    ...(source.directed ? {} : { undirected: true }),
   };
 
+  const headless = source.edges.length > 0 && source.edges.every((e) => e.attrs.dir === "none");
   return {
     doc,
     positions: positions.size > 0 ? positions : undefined,
-    style: statedStyle(source.directed, labelColumn),
+    style: statedStyle(labelColumn, !headless),
   };
 }
 
@@ -726,7 +728,7 @@ export function writeDot({
   palette = DEFAULT_COLORS,
   colors,
 }: DotExportOptions): string {
-  const directed = style.arrows;
+  const directed = !doc.undirected;
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
 
   const nodeAttrs = doc.nodes.columns.filter((c) => c.name !== doc.nodeIdColumn);
@@ -742,7 +744,13 @@ export function writeDot({
   const drawnOnNodes = new Set(DRAWN_NODE_ATTRS);
   // Two edges that share their ends and a `key` are one edge to Graphviz.
   const keyed = edgeAttrs.some((c) => c.name === "key");
-  const drawnOnEdges = new Set([...(weighted ? ["weight"] : []), ...(keyed ? ["key"] : [])]);
+  // A digraph is drawn with arrowheads until it is told not to be.
+  const headless = directed && !style.arrows;
+  const drawnOnEdges = new Set([
+    ...(weighted ? ["weight"] : []),
+    ...(keyed ? ["key"] : []),
+    ...(headless ? ["dir"] : []),
+  ]);
 
   const dataAttrs = (
     row: Row,
@@ -776,7 +784,9 @@ export function writeDot({
   }
   const listed = (drawn: ReadonlySet<string>) => `${DRAWN_ATTR}="${[...drawn].join(" ")}"`;
   lines.push(`  node [shape="circle", style="filled", fixedsize="true", ${listed(drawnOnNodes)}];`);
-  if (drawnOnEdges.size > 0) lines.push(`  edge [${listed(drawnOnEdges)}];`);
+  if (drawnOnEdges.size > 0) {
+    lines.push(`  edge [${headless ? 'dir="none", ' : ""}${listed(drawnOnEdges)}];`);
+  }
 
   for (const row of doc.nodes.rows) {
     const id = cellToId(row[doc.nodeIdColumn]);

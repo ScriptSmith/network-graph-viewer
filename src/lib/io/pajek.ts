@@ -4,6 +4,7 @@ import { extentOf } from "../numbers";
 import { typeColumns } from "../parse";
 import { documentFrom, type NumberedEdge, type NumberedNode } from "./numbered";
 import type { ImportedGraph, Position } from "./types";
+import { DIRECTION_COLUMN } from "./xml";
 
 /**
  * Pajek's .net files: a line per vertex, then a line per tie, each section
@@ -24,7 +25,6 @@ export function looksLikePajek(head: string): boolean {
 }
 
 const RELATION_COLUMN = "Relation";
-const DIRECTION_COLUMN = "Direction";
 
 /** A vertex count past this is a mistake or a trap, not a network to draw. */
 const VERTEX_LIMIT = 1_000_000;

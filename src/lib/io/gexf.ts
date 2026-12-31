@@ -13,6 +13,7 @@ import {
   columnTypeFrom,
   CREATOR,
   declaredTypeFor,
+  DIRECTION_COLUMN,
   impliedColumns,
   labelsAsIds,
   numberOrText,
@@ -220,14 +221,15 @@ export function parseGexf(text: string, name: string): ImportedGraph {
     }
   });
 
-  // Each edge can say for itself what the graph has said for all of them. One
-  // with a direction is enough for the arrowheads to have something to say.
-  const defaultType = graph.getAttribute("defaultedgetype");
+  // Each edge can say for itself what the graph has said for all of them.
+  const defaultType = graph.getAttribute("defaultedgetype") ?? "directed";
   const edgeElements = [...graph.querySelectorAll("edges > edge")];
+  const edgeTypes = edgeElements.map((e) => e.getAttribute("type") ?? defaultType);
   const directed =
-    edgeElements.length === 0
+    edgeTypes.length === 0
       ? defaultType !== "undirected"
-      : edgeElements.some((e) => (e.getAttribute("type") ?? defaultType) !== "undirected");
+      : edgeTypes.some((type) => type !== "undirected");
+  const mixed = directed && edgeTypes.some((type) => type !== "directed");
 
   const stagedEdges = edgeElements.map((element) => {
     const row: Row = {};
@@ -253,6 +255,7 @@ export function parseGexf(text: string, name: string): ImportedGraph {
     if (!ours && !repeated) edgeExtras.put(row, "Weight", weights[i]);
     edgeExtras.put(row, "Label", element.getAttribute("label"));
     edgeExtras.put(row, "Kind", element.getAttribute("kind"));
+    if (mixed) edgeExtras.put(row, DIRECTION_COLUMN, edgeTypes[i]);
     const lifetime = lifetimeOf(element);
     edgeExtras.put(row, "Start", lifetime?.start ?? null);
     edgeExtras.put(row, "End", lifetime?.end ?? null);
@@ -284,11 +287,12 @@ export function parseGexf(text: string, name: string): ImportedGraph {
       attrs: edgeColumns.slice(2).map((c) => c.name),
     },
     nodesDeclared: true,
+    ...(directed ? {} : { undirected: true }),
   };
   return {
     doc,
     positions: positions.size > 0 ? positions : undefined,
-    style: statedStyle(directed, labelColumn),
+    style: statedStyle(labelColumn),
   };
 }
 
@@ -340,7 +344,7 @@ export function writeGexf({
   root.appendChild(meta);
 
   const graphEl = make("graph");
-  graphEl.setAttribute("defaultedgetype", "directed");
+  graphEl.setAttribute("defaultedgetype", doc.undirected ? "undirected" : "directed");
   root.appendChild(graphEl);
 
   const nodeAttrs = doc.nodes.columns.filter((c) => c.name !== doc.nodeIdColumn);

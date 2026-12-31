@@ -30,7 +30,8 @@ test("vertices, coordinates and undirected edges", () => {
     { Source: "Miami Intl", Target: "Seattle-Tacoma Intl", Weight: 0.1804 },
   ]);
   expect(doc.edges.columns.find((c) => c.name === "Weight")?.type).toBe("number");
-  expect(style).toEqual({ arrows: false });
+  expect(doc.undirected).toBe(true);
+  expect(style).toBeUndefined();
 
   // Alaska is at the top in Pajek and has to be here, with room between marks.
   const alaska = positions?.get("Wiley Post-Will Rogers Mem");
@@ -41,7 +42,7 @@ test("vertices, coordinates and undirected edges", () => {
 });
 
 test("arcs are directed, and what follows the weight is kept", () => {
-  const { edges, style } = read(
+  const { edges, doc } = read(
     `% Example Pajek file\r\n\r\n*Network TRALALA\r\n*vertices 2\r\n   1 a\r\n   2 b\r\n*arcs\r\n` +
       `1 2 1 w 3 c Blue l "Bezier loop"\r\n2 1\r\n`,
   );
@@ -49,16 +50,16 @@ test("arcs are directed, and what follows the weight is kept", () => {
     { Source: "a", Target: "b", Weight: 1, w: 3, c: "Blue", l: "Bezier loop" },
     { Source: "b", Target: "a", Weight: null, w: null, c: null, l: null },
   ]);
-  expect(style).toBeUndefined();
+  expect(doc.undirected).toBeUndefined();
 });
 
 test("a file with both kinds says which each one is", () => {
-  const { edges, style } = read("*Vertices 3\n*Arcs\n1 2\n*Edges\n2 3\n");
+  const { edges, doc } = read("*Vertices 3\n*Arcs\n1 2\n*Edges\n2 3\n");
   expect(edges).toEqual([
     { Source: "1", Target: "2", Direction: "directed" },
     { Source: "2", Target: "3", Direction: "undirected" },
   ]);
-  expect(style).toBeUndefined();
+  expect(doc.undirected).toBeUndefined();
 });
 
 test("lists tie the first vertex to all the rest", () => {
@@ -92,7 +93,7 @@ describe("vertices", () => {
       { Id: "2", Label: "b" },
       { Id: "3", Label: null },
     ]);
-    expect(style).toEqual({ arrows: false, nodeLabel: "column:Label" });
+    expect(style).toEqual({ nodeLabel: "column:Label" });
   });
 
   test("of a two-mode network say which side they are on", () => {

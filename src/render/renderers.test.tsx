@@ -238,6 +238,18 @@ test("an arrowhead is the same colour whoever draws it, on screen and in a file"
   expect(drawn().sort()).toEqual(heads);
 });
 
+test("an undirected graph has no arrowheads, whatever the style says", async () => {
+  const plain = { ...doc, undirected: true as const };
+  const undirected = buildBaseGraph(plain);
+  const props = { base: undirected, graph: applyStyle(undirected, plain, style) };
+  await show("svg", props);
+  expect(host.querySelectorAll("[data-links] path")).toHaveLength(3);
+  expect(host.querySelector("[marker-end]")).toBeNull();
+  await show("canvas", props);
+  expect(frame.filter((m) => m.kind === "stroke" && m.path).length).toBeGreaterThan(0);
+  expect(frame.filter((m) => m.kind === "fill" && m.path)).toEqual([]);
+});
+
 test("the arrowheads are left for the fill to close", async () => {
   // Chrome goes over all of a path again for each shape closed in it, which
   // came to seconds a frame with the arrows of some thousands of edges.

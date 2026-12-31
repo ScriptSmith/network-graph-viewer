@@ -368,23 +368,47 @@ test("a column can be called what an object already has", () => {
   ]);
 });
 
-/** An arrowhead on an undirected edge says something the file did not. */
-test("an undirected file arrives without arrowheads", () => {
+test("a file says whether its edges have a direction, and an edge can say otherwise", () => {
   const read = (declared: string, edge: string) => [
     parseGexf(
       `<gexf><graph defaultedgetype="${declared}"><nodes><node id="a"/><node id="b"/></nodes>
        <edges><edge source="a" target="b" ${edge && `type="${edge}"`}/></edges></graph></gexf>`,
       "x",
-    ).style,
+    ),
     parseGraphml(
       `<graphml><graph edgedefault="${declared}"><node id="a"/><node id="b"/>
        <edge source="a" target="b" ${edge && `directed="${edge === "directed"}"`}/></graph></graphml>`,
       "x",
-    ).style,
+    ),
   ];
-  expect(read("undirected", "")).toEqual([{ arrows: false }, { arrows: false }]);
-  expect(read("directed", "")).toEqual([undefined, undefined]);
+  const undirected = (declared: string, edge: string) =>
+    read(declared, edge).map(({ doc, style }) => {
+      // The document has said it, so there is nothing to say about the arrows.
+      expect(style).toBeUndefined();
+      expect(doc.edges.columns.map((c) => c.name)).toEqual(["Source", "Target"]);
+      return doc.undirected;
+    });
+  expect(undirected("undirected", "")).toEqual([true, true]);
+  expect(undirected("directed", "")).toEqual([undefined, undefined]);
   // What an edge says of itself comes first.
-  expect(read("directed", "undirected")).toEqual([{ arrows: false }, { arrows: false }]);
-  expect(read("undirected", "directed")).toEqual([undefined, undefined]);
+  expect(undirected("directed", "undirected")).toEqual([true, true]);
+  expect(undirected("undirected", "directed")).toEqual([undefined, undefined]);
+});
+
+test("a file that mixes the two is directed, with a column for which edge is which", () => {
+  const nodes = '<node id="a"/><node id="b"/><node id="c"/>';
+  const gexf = parseGexf(
+    `<gexf><graph defaultedgetype="undirected"><nodes>${nodes}</nodes><edges>
+       <edge source="a" target="b"/><edge source="b" target="c" type="directed"/>
+       <edge source="c" target="a" type="mutual"/></edges></graph></gexf>`,
+    "x",
+  ).doc;
+  const graphml = parseGraphml(
+    `<graphml><graph edgedefault="undirected">${nodes}<edge source="a" target="b"/>
+       <edge source="b" target="c" directed="true"/></graph></graphml>`,
+    "x",
+  ).doc;
+  expect([gexf.undirected, graphml.undirected]).toEqual([undefined, undefined]);
+  expect(gexf.edges.rows.map((r) => r.Direction)).toEqual(["undirected", "directed", "mutual"]);
+  expect(graphml.edges.rows.map((r) => r.Direction)).toEqual(["undirected", "directed"]);
 });

@@ -226,10 +226,12 @@ test("DOT flattens what the two tables cannot hold", () => {
   expect(back.nodes.columns.map((c: Column) => c.name)).not.toContain("pos");
 });
 
-test("an undirected DOT graph arrives without arrowheads", () => {
+test("a DOT graph is undirected and a digraph is not", () => {
   const { doc: back, style: stated } = parseDot("strict graph { a -- b -- c }", "x");
-  expect(stated).toEqual({ arrows: false });
+  expect(stated).toBeUndefined();
+  expect(back.undirected).toBe(true);
   expect(back.edges.rows).toHaveLength(2);
+  expect(parseDot("digraph { a -> b }", "x").doc.undirected).toBeUndefined();
 });
 
 test("DOT names survive quoting, escapes, joining and HTML", () => {

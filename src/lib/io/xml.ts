@@ -18,6 +18,13 @@ export const CREATOR = "Network Graph Viewer";
 /** The column an id is kept in when a label takes its place as the node id. */
 export const ORIGINAL_ID_COLUMN = "Original id";
 
+/**
+ * Where a file that has directed edges and others says which is which. A
+ * document is one or the other, and a file with any directed ones is read as
+ * directed: the other way round, what it says of those would be lost.
+ */
+export const DIRECTION_COLUMN = "Direction";
+
 export function parseXml(text: string, what: string): Document {
   const doc = new DOMParser().parseFromString(text, "application/xml");
   const failure = doc.querySelector("parsererror");
@@ -233,17 +240,17 @@ export function columnBehind(
 }
 
 /**
- * What a graph file settles about how it looks: an arrowhead on an undirected
- * edge says something the file did not, and labels that are not the ids are what
- * its nodes are called. Undefined when it settles nothing.
+ * What a graph file settles about how it looks: labels that are not the ids are
+ * what its nodes are called, and its edges can be asked for without their
+ * arrowheads. Undefined when it settles nothing.
  */
 export function statedStyle(
-  directed: boolean,
   labelColumn: string | null,
+  arrows = true,
 ): Partial<GraphStyle> | undefined {
-  if (directed && labelColumn === null) return undefined;
+  if (arrows && labelColumn === null) return undefined;
   return {
-    ...(directed ? {} : { arrows: false }),
+    ...(arrows ? {} : { arrows: false }),
     ...(labelColumn === null ? {} : { nodeLabel: `column:${labelColumn}` }),
   };
 }

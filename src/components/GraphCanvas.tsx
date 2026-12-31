@@ -592,7 +592,7 @@ export function GraphCanvas({
         colors: live.colors,
         edgeColors: live.edgeColors,
         ranking: graphRef.current.ranking,
-        arrows: live.style.arrows,
+        arrows: live.style.arrows && !graphRef.current.undirected,
         layout: live.layout,
         selectedId: live.selectedId,
         selectedEdge:

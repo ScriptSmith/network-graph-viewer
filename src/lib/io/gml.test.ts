@@ -69,12 +69,13 @@ graph
 ]
 `;
 
-test("a graph with only numbers keeps them as its ids, without arrows", () => {
+test("a graph with only numbers keeps them as its ids, and is undirected", () => {
   const { doc, positions, style } = parseGml(KARATE, "karate.gml");
   expect(doc.nodes.rows).toEqual([{ Id: "1" }, { Id: "2" }]);
   expect(doc.edges.rows).toEqual([{ Source: "2", Target: "1" }]);
   expect(doc.nodes.columns.map((c) => c.name)).toEqual(["Id"]);
-  expect(style).toEqual({ arrows: false });
+  expect(doc.undirected).toBe(true);
+  expect(style).toBeUndefined();
   expect(positions).toBeUndefined();
 });
 
@@ -89,7 +90,7 @@ test("names become the ids, and the numbers stay in a column of their own", () =
   expect(doc.edges.columns.find((c) => c.name === "value")?.type).toBe("number");
   // Nothing is picked for the tooltips, so a column computed later shows in them.
   expect(doc.mapping).toEqual({ source: "Source", target: "Target", attrs: ["value"] });
-  expect(style).toEqual({ arrows: false });
+  expect(style).toBeUndefined();
   expect(buildBaseGraph(doc).links).toHaveLength(2);
 });
 
@@ -107,6 +108,7 @@ test("labels that are not distinct stay a column, and are what is shown", () => 
   ]);
   expect(doc.edges.rows).toEqual([{ Source: "0", Target: "1" }]);
   expect(style).toEqual({ nodeLabel: "column:Label" });
+  expect(doc.undirected).toBeUndefined();
 });
 
 test("a node only an edge mentions still exists, and is nobody else", () => {

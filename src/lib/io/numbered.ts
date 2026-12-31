@@ -1,8 +1,8 @@
-import type { Column, GraphDoc, GraphStyle, Row } from "../../types";
+import type { Column, GraphDoc, Row } from "../../types";
 import { DEFAULT_NODE_ID_COLUMN, reconcileNodes } from "../doc";
 import { readColumn } from "../infer";
 import type { ImportedGraph, Position } from "./types";
-import { ORIGINAL_ID_COLUMN, tableFrom, uniqueName } from "./xml";
+import { ORIGINAL_ID_COLUMN, statedStyle, tableFrom, uniqueName } from "./xml";
 
 /**
  * The document behind GML and Pajek files, which describe a graph the same way:
@@ -132,16 +132,11 @@ export function documentFrom(
     nodeIdColumn: DEFAULT_NODE_ID_COLUMN,
     mapping: { source: "Source", target: "Target", attrs },
     nodesDeclared: true,
-  };
-
-  // An arrowhead on an undirected edge says something the file did not.
-  const stated: Partial<GraphStyle> = {
-    ...(source.directed ? {} : { arrows: false }),
-    ...(labelColumn === null ? {} : { nodeLabel: `column:${labelColumn}` }),
+    ...(source.directed ? {} : { undirected: true }),
   };
   return {
     doc: reconcileNodes(doc),
     positions: positions.size > 0 ? positions : undefined,
-    style: Object.keys(stated).length > 0 ? stated : undefined,
+    style: statedStyle(labelColumn),
   };
 }

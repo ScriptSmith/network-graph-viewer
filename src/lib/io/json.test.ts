@@ -100,16 +100,16 @@ test("node-link arrives as two tables, the node attributes on the nodes", () => 
   expect(doc.nodes.rows).toHaveLength(2);
   expect(doc.mapping).toMatchObject({ source: "source", target: "target", attrs: ["value"] });
   expect(columnType(doc.nodes.columns, "size")).toBe("number");
-  // An arrowhead on an undirected edge would say something the file did not.
-  expect(style?.arrows).toBe(false);
+  expect(doc.undirected).toBe(true);
+  expect(style).toBeUndefined();
 });
 
-test("a node-link graph that says nothing about direction keeps its arrows", () => {
-  const { style } = parseJson(
+test("a node-link graph that says nothing about direction is directed", () => {
+  const { doc } = parseJson(
     JSON.stringify({ nodes: [{ id: "a" }, { id: "b" }], edges: [{ source: "a", target: "b" }] }),
     "graph.json",
   );
-  expect(style).toBeUndefined();
+  expect(doc.undirected).toBeUndefined();
 });
 
 test("endpoints written as positions in the nodes array resolve to ids", () => {
@@ -395,7 +395,8 @@ test("networkx's Cytoscape file says when it has no direction", () => {
     "nx.cyjs",
   );
   expect(doc.nodes.rows).toHaveLength(2);
-  expect(style).toEqual({ arrows: false });
+  expect(doc.undirected).toBe(true);
+  expect(style).toBeUndefined();
 });
 
 test("records that happen to hold a data object are still records", () => {

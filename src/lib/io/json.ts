@@ -1,13 +1,4 @@
-import type {
-  CellValue,
-  Column,
-  ColumnType,
-  Dataset,
-  GraphDoc,
-  GraphStyle,
-  Row,
-  Table,
-} from "../../types";
+import type { CellValue, Column, ColumnType, Dataset, GraphDoc, Row, Table } from "../../types";
 import { cellToId } from "../cells";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN, reconcileNodes } from "../doc";
 import { guessMapping, inferColumnRole } from "../parse";
@@ -249,7 +240,7 @@ function toDataset(value: unknown, name: string): Dataset {
 interface NodeLink {
   nodes: unknown[];
   links: unknown[];
-  /** Only an explicit `"directed": false` means undirected; silence means arrows. */
+  /** Only an explicit `"directed": false` means undirected. */
   directed: boolean;
 }
 
@@ -341,11 +332,10 @@ function fromNodeLink(source: NodeLink, name: string): ImportedGraph {
     nodeIdColumn: idColumn,
     mapping: { source: mapping.source, target: mapping.target, attrs: edgeColumns.slice(2) },
     nodesDeclared: true,
+    ...(source.directed ? {} : { undirected: true }),
   };
-  // An arrowhead on an undirected edge says something the file did not.
-  const stated: Partial<GraphStyle> | undefined = source.directed ? undefined : { arrows: false };
   // An edge may name a node the nodes array left out; it still exists.
-  return { doc: reconcileNodes(doc), style: stated };
+  return { doc: reconcileNodes(doc) };
 }
 
 interface Cytoscape {
@@ -424,7 +414,7 @@ function fromCytoscape(source: Cytoscape, name: string): ImportedGraph {
   return {
     doc,
     positions: positions.size > 0 ? positions : undefined,
-    style: statedStyle(source.graph.directed, label ?? null),
+    style: statedStyle(label ?? null),
   };
 }
 

@@ -12,7 +12,7 @@ export interface ImportedGraph {
   /**
    * Appearance the file settled rather than left to be guessed, laid over
    * `guessStyle` on arrival. A format only says anything here when it states
-   * something the columns cannot: DOT's undirected `graph`, for one.
+   * something the columns cannot: which of them its nodes are called by, for one.
    */
   style?: Partial<GraphStyle>;
 }

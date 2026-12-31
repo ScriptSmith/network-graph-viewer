@@ -184,6 +184,7 @@ const documents: [string, Open][] = [
   ...samples,
   ["the awkward one", opened({ doc: AWKWARD })],
   ["the awkward one, labelled", opened({ doc: AWKWARD, style: { nodeLabel: "column:label" } })],
+  ["the awkward one, undirected", opened({ doc: { ...AWKWARD, undirected: true } })],
 ];
 
 describe.each(documents)("%s", (_, original) => {
@@ -205,6 +206,11 @@ describe.each(documents)("%s", (_, original) => {
       }
     }
     expect(opened(first).style.nodeLabel).toBe(original.style.nodeLabel);
+    expect(first.doc.undirected).toBe(original.doc.undirected);
+    // Only DOT has a way to say that a directed edge is drawn without its head.
+    if (format === "dot" && !original.doc.undirected) {
+      expect(opened(first).style.arrows).toBe(original.style.arrows);
+    }
     if (format !== "graphml") {
       for (const [id, at] of placed(styled(original))) {
         const back = first.positions?.get(id);

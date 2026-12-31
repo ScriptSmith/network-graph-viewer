@@ -588,6 +588,19 @@ test("the notice of an update counts one of a thing as one", async () => {
   await until(() => expect(message()).toContain("1 row updated, 1 new, 1 edited row"));
 });
 
+test("one row and one link are counted in the singular", async () => {
+  await open(csv(["ana,bread,1,shop"]));
+  expect(words(host.querySelector(".file-meta"))).toBe("1 edge row · 2 nodes");
+
+  await open(csv(["ana,bread,1,shop", "ana,bread,2,shop", "ben,bread,3,shop"]));
+  const edge = host.querySelector(".graph-canvas [data-hits] path")!;
+  await act(async () => void edge.dispatchEvent(new MouseEvent("mouseenter")));
+  expect(words(host.querySelector(".graph-tooltip .tip-meta"))).toBe("+1 more row");
+
+  await press("Keep sources");
+  expect(message()).toBe("Projected 2 nodes into 1 shared-counterpart link.");
+});
+
 test("a workspace saved by version 0.3.0 opens with its work in it, and can be updated", async () => {
   await hand(new File([savedByOldVersion], "friends.ngv.json"));
   await until(() => expect(marks()).toHaveLength(3));

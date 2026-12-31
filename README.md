@@ -36,7 +36,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Pick which columns are the edge source and target and which show up as edge details
 - Say whether the edges have a direction. Without one there are no arrowheads, `a,b` and `b,a` are the same edge, every measure takes an edge both ways, and exported files say the graph is undirected
 - Nodes are first-class: they keep their own attributes and can exist without any edges
-- A data table over both the node and edge tables: search, sort, group with count/sum/average/min/max, hide columns, add and delete rows, and edit any cell with the graph updating as you type
+- A data table over both the node and edge tables: search, sort, group with count/sum/average/min/max, hide columns, add and delete rows, and edit any cell. The graph follows each edit
 
 ### Styling
 
@@ -118,7 +118,7 @@ access.
 
 ### Getting data out
 
-- SVG and PNG of the whole graph as it is drawn, whatever part of it is on screen
+- SVG and PNG of the whole graph as it is drawn, whatever part of it is on screen. Node images from the web are left out of a PNG
 - GEXF including positions and colours, so Gephi opens it looking like it did here
 - GraphML with typed attribute keys, and a note of the column the nodes are shown by
 - Graphviz DOT carrying the colours and sizes on screen, and, for a graph that has been laid out, every node pinned where it sits so `neato` draws the same picture. A column named after something Graphviz draws by, such as `label` or `width`, is written as `column_label` and gets its own name back when the file is opened here

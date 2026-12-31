@@ -50,7 +50,7 @@ import { endpointId as endpoint, weightScale } from "../lib/graph";
 import { incidenceOf, nodeIndex, sameStructure } from "../lib/graphIndex";
 import { isRemoteSource } from "../lib/images";
 import { contentBounds } from "../lib/export";
-import { connections, displayCell, formatMetric } from "../lib/format";
+import { connections, counted, displayCell, formatMetric } from "../lib/format";
 import { DEFAULT_COLORS, type GraphTheme, type Palette } from "../theme";
 import type {
   MarkSet,
@@ -1151,7 +1151,9 @@ export function GraphCanvas({
           .join("")
       : "";
     const more =
-      l.rows.length > 1 ? `<div class="tip-meta">+${l.rows.length - 1} more rows</div>` : "";
+      l.rows.length > 1
+        ? `<div class="tip-meta">+${counted(l.rows.length - 1, "more row")}</div>`
+        : "";
     return head + lines + more;
   };
   const linkTooltipRef = useRef(linkTooltip);

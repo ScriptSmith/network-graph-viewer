@@ -2185,7 +2185,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         }),
       });
       setSelection(null);
-      const summary = `Projected ${report.nodes} nodes into ${report.edges} shared-counterpart links.`;
+      const summary = `Projected ${counted(report.nodes, "node")} into ${counted(report.edges, "shared-counterpart link")}.`;
       const { used, total } = report.counterparts;
       const skipped =
         used < total
@@ -2333,7 +2333,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         const positions = new Map(Object.entries(outcome.positions ?? {}));
         setScriptedTargets(positions);
         setLayout("script");
-        return `Placed ${positions.size} nodes in ${Math.round(elapsedMs)}ms.`;
+        return `Placed ${counted(positions.size, "node")} in ${Math.round(elapsedMs)}ms.`;
       }
 
       const name = column.trim();
@@ -2347,7 +2347,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       editDoc(`writing "${name}"`, (current) => applyComputedColumns(current, runResult));
       // Send the user where the column actually landed.
       setTableTab(mode === "edge" ? "edges" : "nodes");
-      return `Wrote "${name}" over ${Object.keys(values).length} rows in ${Math.round(elapsedMs)}ms.`;
+      return `Wrote "${name}" over ${counted(Object.keys(values).length, "row")} in ${Math.round(elapsedMs)}ms.`;
     },
     [base, doc, editDoc, rowsReplaced],
   );

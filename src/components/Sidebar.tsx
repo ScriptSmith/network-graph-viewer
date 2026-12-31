@@ -15,6 +15,7 @@ import type { EditTarget } from "../lib/edit";
 import type { ProjectionSide } from "../lib/project";
 import { ACCEPTED_EXTENSIONS } from "../lib/parse";
 import { edgeStyleColumns, nodeLabels } from "../lib/doc";
+import { counted } from "../lib/format";
 import type { MetricOptions } from "../lib/metrics";
 import type { MetricRun } from "../lib/metrics/runner";
 import { exportAs, TEXT_EXTENSIONS, type ExportFormat, type ExportInput } from "../lib/io";
@@ -254,7 +255,8 @@ export function Sidebar({
                 <div className="file-chip" title={dataset.fileName}>
                   <span className="file-name">{dataset.fileName}</span>
                   <span className="file-meta">
-                    {doc.edges.rows.length} edge rows · {doc.nodes.rows.length} nodes
+                    {counted(doc.edges.rows.length, "edge row")} ·{" "}
+                    {counted(doc.nodes.rows.length, "node")}
                   </span>
                 </div>
                 {multiTable && (

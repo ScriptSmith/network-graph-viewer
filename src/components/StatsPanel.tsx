@@ -19,6 +19,7 @@ import type { Resolutions } from "../lib/metrics/chance";
 import { PROJECTION_TABLE } from "../lib/project";
 import { useAnswer, useSlow } from "../useAnswer";
 import { maxOf } from "../lib/numbers";
+import { numbersIn } from "../lib/parse";
 import { pivot } from "../lib/pivot";
 import { parseColor, type Palette } from "../theme";
 import { formatMetric, formatNumber } from "../lib/format";
@@ -258,7 +259,10 @@ export function StatsPanel({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [numericColumns]);
 
-  const bars = useMemo(() => pivot(rows, groupBy, measure), [rows, groupBy, measure]);
+  const bars = useMemo(() => {
+    const measured = doc.edges.columns.find(({ name }) => name === measure.slice(4));
+    return pivot(rows, groupBy, measure, numbersIn(measured));
+  }, [rows, doc.edges.columns, groupBy, measure]);
   const maxBar = maxOf(
     bars.map((b) => b.value ?? 0),
     1e-9,

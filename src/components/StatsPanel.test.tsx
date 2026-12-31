@@ -124,6 +124,23 @@ test("a figure that has no answer is a dash, and one that needs a direction goes
 
 const text = (name: string) => ({ name, type: "text" as const });
 
+test("an amount typed among numbers is in the sums of the breakdown", async () => {
+  const paid = { name: "Paid", type: "number" as const };
+  const doc = buildDoc("test", {
+    name: "Edges",
+    columns: [
+      text("From"),
+      text("To"),
+      { ...paid, text: { key: "Paid", id: false, delimiter: "," } },
+    ],
+    rows: [
+      { From: "ann", To: "b", Paid: 1.5 },
+      { From: "ann", To: "c", Paid: "$20" },
+    ],
+  });
+  expect(await textFor(doc, "degree", { compareBy: "sum:Paid" })).toContain("ann21.5");
+});
+
 test("how alike connected nodes are, by the colouring column until another is chosen", async () => {
   const edges = docOf([
     { From: "a", To: "b" },

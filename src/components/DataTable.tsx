@@ -34,7 +34,7 @@ import { nodeSelection, sameSelection } from "../types";
 import { cellToId, parseCell } from "../lib/cells";
 import type { EditTarget } from "../lib/edit";
 import { maxOf, minOf } from "../lib/numbers";
-import { asNumber } from "../lib/parse";
+import { numbersIn } from "../lib/parse";
 import { displayCell, formatNumber } from "../lib/format";
 import { neutralCondition } from "../lib/filter";
 import { ColumnCondition } from "./ColumnCondition";
@@ -383,8 +383,9 @@ export function DataTable({
   const aggregate = (leaves: Row[], column: Column): number | null => {
     if (aggregation === "count") return leaves.length;
     if (column.type !== "number") return null;
+    const read = numbersIn(column);
     const values = leaves
-      .map((row) => asNumber(row[column.name]))
+      .map((row) => read(row[column.name]))
       .filter((v): v is number => v !== null);
     if (values.length === 0) return null;
     if (aggregation === "sum") return values.reduce((a, b) => a + b, 0);

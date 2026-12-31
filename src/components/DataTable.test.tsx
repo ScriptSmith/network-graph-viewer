@@ -83,6 +83,25 @@ test("a cell missing from its row is grouped with the blank ones", () => {
   expect(groups).toEqual(["design (1)", "(blank) (2)"]);
 });
 
+test("an amount typed among numbers is in the sums as well", () => {
+  const text = { key: "paid", id: false, delimiter: "," };
+  const table: Table = {
+    name: "Nodes",
+    columns: [
+      { name: "Id", type: "text" },
+      { name: "dept", type: "text" },
+      { name: "paid", type: "number", text },
+    ],
+    rows: [
+      { Id: "a", dept: "design", paid: 1.5 },
+      { Id: "b", dept: "design", paid: "$20" },
+      { Id: "c", dept: "design", paid: "soon" },
+    ],
+  };
+  const el = draw(table, { groupBy: "dept", aggregation: "sum" });
+  expect(el.querySelector(".dt-agg")?.textContent).toBe("21.5");
+});
+
 test("a table of the most rows the app opens can be searched", () => {
   const table: Table = {
     name: "Nodes",

@@ -10,17 +10,17 @@ export interface PivotRow {
 
 /**
  * One value per group: `count` for its rows, or `sum:<column>` and
- * `avg:<column>` over the cells that hold a number. Largest first, with the
- * groups that have no value at the end.
+ * `avg:<column>` over the cells that hold a number, by `numbersIn` of that
+ * column. Largest first, with the groups that have no value at the end.
  */
-export function pivot(rows: Row[], groupBy: string, measure: string): PivotRow[] {
+export function pivot(rows: Row[], groupBy: string, measure: string, read = asNumber): PivotRow[] {
   const counts = new Map<string, number>();
   const sums = new Map<string, { sum: number; seen: number }>();
   const column = measure === "count" ? null : measure.slice(4);
   for (const row of rows) {
     const key = cellKey(row[groupBy]);
     counts.set(key, (counts.get(key) ?? 0) + 1);
-    const v = column === null ? null : asNumber(row[column]);
+    const v = column === null ? null : read(row[column]);
     if (v === null) continue;
     const held = sums.get(key);
     if (held) {

@@ -1,7 +1,7 @@
 import type { BaseGraph, Column, Row } from "../../types";
 import { cellToId } from "../cells";
 import { incidenceOf } from "../graphIndex";
-import { asNumber } from "../parse";
+import { numbersIn } from "../parse";
 
 /**
  * Newman's assortativity: whether edges join nodes that are alike, from 1 when
@@ -123,9 +123,10 @@ export function likeness(graph: BaseGraph, column: Column): Likeness {
     if (group === undefined) groups.set(name, (group = groups.size));
     return group;
   };
+  const read = numbersIn(column);
   for (let v = 0; v < n; v++) {
     const cell = graph.nodes[v].row[column.name];
-    const value = column.type === "number" ? asNumber(cell) : groupOf(cellToId(cell));
+    const value = column.type === "number" ? read(cell) : groupOf(cellToId(cell));
     if (value === null) leftOut++;
     else values[v] = value;
   }

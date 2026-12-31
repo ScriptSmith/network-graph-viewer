@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { CellValue } from "../../types";
+import type { CellValue, ColumnText } from "../../types";
 import { buildDoc } from "../doc";
 import { buildBaseGraph } from "../graph";
 import { centrality, hits, pagerank } from "./centrality";
@@ -339,7 +339,7 @@ test("a blank cell is no value, and no other cell is taken for one", () => {
     { From: "b", To: "c" },
     { From: "c", To: "d" },
   ];
-  const by = (type: "text" | "number", cells: CellValue[]) => {
+  const by = (type: "text" | "number", cells: CellValue[], text?: ColumnText) => {
     const nodes = {
       name: "Nodes",
       columns: [
@@ -349,7 +349,7 @@ test("a blank cell is no value, and no other cell is taken for one", () => {
       rows: ["a", "b", "c", "d"].map((Id, i) => ({ Id, Kind: cells[i] })),
     };
     const doc = buildDoc("small", { name: "Edges", columns, rows }, { nodes });
-    return likeness(buildBaseGraph(doc), { name: "Kind", type });
+    return likeness(buildBaseGraph(doc), { name: "Kind", type, ...(text && { text }) });
   };
   expect(by("text", ["__proto__", "__proto__ ", "x", "x"])).toEqual({
     value: 1 / 3,
@@ -362,6 +362,9 @@ test("a blank cell is no value, and no other cell is taken for one", () => {
   expect(by("number", [0, 0, 5, 5])).toEqual({ value: 1 / 3, compared: 3, leftOut: 0 });
   expect(by("number", [0, 1, "about 5", 7])).toEqual({ value: -1, compared: 1, leftOut: 1 });
   expect(by("number", [0.1, 0.1, 0.1, 0.1])).toEqual({ value: null, compared: 3, leftOut: 0 });
+  // An amount is read the way that its file's others were.
+  const text = { key: "Kind", id: false, delimiter: "," };
+  expect(by("number", [0, "$0", 5, "$5"], text)).toEqual(by("number", [0, 0, 5, 5]));
 });
 
 test("components are numbered largest first", () => {

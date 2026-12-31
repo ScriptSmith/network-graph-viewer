@@ -151,8 +151,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   needs `keepWritten`.
 - Read the numbers in a column with `numbersIn(column)`, not `asNumber` alone.
   While a column is an end of the edges, or text by the user's choice, its cells
-  say $20 or 1,234.50 as the file does, and a filter or a width by it has to come
-  to the same as before.
+  say $20 or 1,234.50 as the file does, and a filter, a width or a sum by it has to
+  come to the same as before. An amount typed into a column of numbers is one too.
 - Read dates with `asTime`, or `timesIn(column)` for a whole column, not
   `Date.parse`, which takes almost any word followed by a number for a date.
 - `undirected` is `true` or absent, and absent means directed. Set it through

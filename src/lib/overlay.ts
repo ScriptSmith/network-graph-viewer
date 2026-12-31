@@ -27,7 +27,9 @@ import {
  * edges the same ends, and a deleted row no longer says which of them it was.
  * So `rowKeys` carries the keys along beside the rows. Going by occurrence
  * makes edge edits best-effort when a new file changes how many parallel rows
- * a pair has; that is the documented trade.
+ * a pair has; that is the documented trade. The keys are written the way round
+ * the file had the row, whether or not the graph has a direction. Where it has
+ * none, the merge is what allows for a file that turned some (`eitherWay`).
  *
  * Recording happens by comparing each edit's before and after documents inside
  * the history hook, so nothing that changes the document can slip past it,
@@ -159,6 +161,66 @@ function newRowKey(table: EditTarget, taken: ReadonlySet<string>): string {
     const key = compoundKey(table, "", `+${n}`);
     if (!taken.has(key)) return key;
   }
+}
+
+/**
+ * The keys of a new file's edges in an undirected graph, where a row with its
+ * ends the other way round is still the same edge. Only a pair with both a key
+ * that is new and one that is missing has been turned: anything less is rows
+ * gained or lost, and every other is found under its own key. The rows of a
+ * turned pair are matched in order with those the last file had, deleted ones
+ * among them.
+ */
+function eitherWay(
+  own: readonly string[],
+  held: readonly string[],
+  tombstones: ReadonlySet<string>,
+): string[] {
+  const keys = [...own];
+  const heldHere = new Set(held);
+  const pairOf = (key: string) => {
+    const [, source, target] = splitKey(key);
+    return source < target ? compoundKey(source, target) : compoundKey(target, source);
+  };
+  const pairs = new Map<string, { rows: number[]; held: string[]; deleted: string[] }>();
+  for (const key of own) {
+    if (!heldHere.has(key) && !tombstones.has(key)) {
+      pairs.set(pairOf(key), { rows: [], held: [], deleted: [] });
+    }
+  }
+  if (pairs.size === 0) return keys;
+  own.forEach((key, i) => pairs.get(pairOf(key))?.rows.push(i));
+  const isFileEdge = (key: string) => key.startsWith(EDGES) && splitKey(key).length === 4;
+  for (const key of heldHere) if (isFileEdge(key)) pairs.get(pairOf(key))?.held.push(key);
+  for (const key of tombstones) if (isFileEdge(key)) pairs.get(pairOf(key))?.deleted.push(key);
+
+  for (const { rows, held, deleted } of pairs.values()) {
+    const here = new Set(rows.map((i) => own[i]));
+    if (held.every((key) => here.has(key)) && deleted.every((key) => here.has(key))) continue;
+    const before = inFileOrder(held, deleted);
+    let count = before.reduce((most, key) => Math.max(most, countIn(key)), 0);
+    rows.forEach((i, n) => {
+      const [, source, target] = splitKey(own[i]);
+      keys[i] = before[n] ?? compoundKey("edges", source, target, ++count);
+    });
+  }
+  return keys;
+}
+
+const EDGES = compoundKey("edges", "");
+
+const countIn = (key: string): number => Number(splitKey(key)[3]);
+
+/** The rows of one pair, with the deleted ones put back where their count says. */
+function inFileOrder(held: readonly string[], deleted: readonly string[]): string[] {
+  const waiting = [...deleted].sort((a, b) => countIn(b) - countIn(a));
+  const out: string[] = [];
+  for (const key of held) {
+    const last = () => waiting[waiting.length - 1];
+    while (waiting.length > 0 && countIn(last()) < countIn(key)) out.push(waiting.pop() as string);
+    out.push(key);
+  }
+  return [...out, ...waiting.reverse()];
 }
 
 /** The id the file gave a node, out of its row's key. */
@@ -819,6 +881,7 @@ export function mergeWithOverlay(
       : opened.mapping;
   const countedNodes = countNodeKeys(opened.nodes.rows, opened.nodeIdColumn);
   let fileEdges = countEdgeKeys(opened.edges.rows, ends.source, ends.target);
+  if (current.undirected) fileEdges = eitherWay(fileEdges, held.edges, overlay.tombstones);
 
   // Deletions come first, while the rows still go by those names. An edge
   // naming a deleted node stays deleted, even one the old file did not have.
@@ -967,6 +1030,16 @@ export function mergeWithOverlay(
   });
 
   // Edges: the same policy, by key alone.
+  /** A row the file has turned round, turned back when an end of it was edited here. */
+  const facing = (row: Row, here: Row, key: string): Row => {
+    const { source, target } = staged.mapping;
+    const end = dirty.get(key)?.find((column) => column === source || column === target);
+    if (!current.undirected || end === undefined) return row;
+    // The end nobody edited says which way round the row is here.
+    const other = end === source ? target : source;
+    if (cellToId(row[end]) !== cellToId(here[endsHere.get(other) ?? other])) return row;
+    return { ...row, [source]: row[target], [target]: row[source] };
+  };
   const edgeRows: Row[] = [];
   const edgeKeys = [...fileEdges];
   const metEdges = new Set<number>();
@@ -979,7 +1052,9 @@ export function mergeWithOverlay(
     }
     metEdges.add(i);
     report.updated++;
-    edgeRows.push(lay(row, current.edges.rows[i], edgeKeys[j], edgeColumns, endsHere));
+    const key = edgeKeys[j];
+    const here = current.edges.rows[i];
+    edgeRows.push(lay(facing(row, here, key), here, key, edgeColumns, endsHere));
   });
   current.edges.rows.forEach((row, i) => {
     if (metEdges.has(i) || !edited(held.edges[i])) return;

@@ -13,7 +13,7 @@ import { expect, test, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Column, GraphDoc, Row, Table } from "../types";
-import { buildDoc, columnNames } from "./doc";
+import { buildDoc, columnNames, withDirection } from "./doc";
 import {
   addColumn,
   deleteColumn,
@@ -248,6 +248,55 @@ test("updating with the same file changes nothing, whatever was edited", () => {
       expect(tablesOf(updated.doc, listed), `seed ${seed}, step ${step}`).toEqual(
         tablesOf(doc, listed),
       );
+      if (random.below(6) === 0) ({ doc, overlay } = updated);
+    }
+  }
+});
+
+/** The file as an undirected graph, with the rows of some pairs turned round. */
+function undirectedFile(seed: number, turned: (pair: string) => boolean): GraphDoc {
+  const file = fileOf(seed);
+  const rows = file.edges.rows.map((row) => {
+    const ends = [row.Source, row.Target].sort((a, b) => (String(a) < String(b) ? -1 : 1));
+    if (turned(ends.join())) ends.reverse();
+    return { ...row, Source: ends[0], Target: ends[1] };
+  });
+  return withDirection({ ...file, edges: { ...file.edges, rows } }, true);
+}
+
+test("an undirected graph takes its file with rows turned round for the same one", () => {
+  for (let seed = 1; seed <= 400; seed++) {
+    const random = randomFrom(seed * 7919);
+    let doc = undirectedFile(seed, () => false);
+    let overlay = EMPTY_OVERLAY;
+    // Which end is which is all that can differ.
+    const said = ({ mapping, ...rest }: GraphDoc) => {
+      const rows = rest.edges.rows.map((row) => {
+        const ends = [mapping.source, mapping.target].map((end) => String(row[end] ?? ""));
+        const [Source, Target] = ends.sort();
+        return { ...row, [mapping.source]: Source, [mapping.target]: Target };
+      });
+      return tablesOf({ mapping, ...rest, edges: { ...rest.edges, rows } }, false).edges;
+    };
+    for (let step = 0; step < 12; step++) {
+      const next = randomEdit(doc, random);
+      if (next !== doc) overlay = recordEdit(overlay, doc, next);
+      doc = next;
+      if (random.below(6) === 0) {
+        const saved = validOverlay(JSON.parse(JSON.stringify(overlayToJson(overlay, doc))));
+        overlay = saved === null ? EMPTY_OVERLAY : overlayFromJson(saved, doc);
+      }
+      const other = randomFrom(seed + step * 104729);
+      const ways = new Map<string, boolean>();
+      const updated = mergeWithOverlay(
+        doc,
+        overlay,
+        undirectedFile(seed, (pair) => {
+          if (!ways.has(pair)) ways.set(pair, other.below(2) === 0);
+          return ways.get(pair) as boolean;
+        }),
+      );
+      expect(said(updated.doc), `seed ${seed}, step ${step}`).toEqual(said(doc));
       if (random.below(6) === 0) ({ doc, overlay } = updated);
     }
   }

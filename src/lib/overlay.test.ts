@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row, Table } from "../types";
-import { buildDoc, reconcileNodes } from "./doc";
+import { buildDoc, reconcileNodes, withDirection } from "./doc";
 import { projectBipartite, SHARED_COUNT } from "./project";
 import {
   addColumn,
@@ -736,6 +736,107 @@ test("edge edits ride occurrence keys, best effort when the counts drift", () =>
  * At this size a pass over every edit for each row runs for the best part of a
  * minute, so the test's own time limit is what notices one coming back.
  */
+/** Rows of an undirected graph, each with its ends in the order of the alphabet. */
+const pairsOf = (doc: GraphDoc) =>
+  doc.edges.rows.map((r) => `${[r.Source, r.Target].sort().join("-")} ${r.Weight}`);
+
+const undirected = (...edges: [string, string, number][]) =>
+  withDirection(docOf(edges.map(([s, t, Weight]) => [s, t, { Weight }])), true);
+
+test("an undirected edge is the same one with its ends the other way round", () => {
+  const worked = work(undirected(["A", "B", 1], ["B", "C", 2], ["C", "D", 3]))
+    .then((d) => setCell(d, "edges", 0, "Weight", 99))
+    .then((d) => deleteRows(d, "edges", [1]));
+  const turned = undirected(["B", "A", 10], ["C", "B", 20], ["D", "C", 30]);
+  const updated = worked.update(turned);
+  expect(pairsOf(updated.doc)).toEqual(["A-B 99", "C-D 30"]);
+  expect(updated.report).toMatchObject({ added: 0, editsKept: 1, deletionsHeld: 1, keptExtras: 0 });
+
+  // Again with either file, after a save.
+  const back = work(updated.doc, reopen(updated.overlay, updated.doc));
+  expect(pairsOf(back.update(turned).doc)).toEqual(["A-B 99", "C-D 30"]);
+  const first = undirected(["A", "B", 1], ["B", "C", 2], ["C", "D", 3]);
+  expect(pairsOf(back.update(first).doc)).toEqual(["A-B 99", "C-D 3"]);
+
+  // With a direction, they are other edges.
+  const directed = work(withDirection(worked.doc, false), worked.overlay);
+  expect(directed.update(withDirection(turned, false)).doc.edges.rows).toHaveLength(4);
+});
+
+test("several edges between two nodes are told apart by their order when they are turned", () => {
+  const file = undirected(["A", "B", 1], ["A", "B", 2], ["B", "A", 3], ["A", "B", 4]);
+  const worked = work(file)
+    .then((d) => setCell(d, "edges", 2, "Weight", 99))
+    .then((d) => deleteRows(d, "edges", [1]));
+  const again = (...ends: ["A" | "B", "A" | "B"][]) =>
+    pairsOf(
+      worked.update(
+        undirected(...ends.map(([s, t], i): [string, string, number] => [s, t, 10 * (i + 1)])),
+      ).doc,
+    );
+  // As it was, all one way, all the other way, and with one more.
+  expect(again(["A", "B"], ["A", "B"], ["B", "A"], ["A", "B"])).toEqual([
+    "A-B 10",
+    "A-B 99",
+    "A-B 40",
+  ]);
+  expect(again(["A", "B"], ["A", "B"], ["A", "B"], ["A", "B"])).toEqual([
+    "A-B 10",
+    "A-B 99",
+    "A-B 40",
+  ]);
+  expect(again(["B", "A"], ["B", "A"], ["B", "A"], ["B", "A"])).toEqual([
+    "A-B 10",
+    "A-B 99",
+    "A-B 40",
+  ]);
+  expect(again(["B", "A"], ["B", "A"], ["B", "A"], ["B", "A"], ["A", "B"])).toEqual([
+    "A-B 10",
+    "A-B 99",
+    "A-B 40",
+    "A-B 50",
+  ]);
+});
+
+test("a file that has a pair both ways round keeps the two apart", () => {
+  const worked = work(undirected(["A", "B", 1], ["B", "A", 2])).then((d) =>
+    setCell(d, "edges", 1, "Weight", 99),
+  );
+  expect(pairsOf(worked.update(undirected(["B", "A", 20], ["A", "B", 10])).doc)).toEqual([
+    "A-B 99",
+    "A-B 10",
+  ]);
+  // One of them gone, and another there besides.
+  expect(pairsOf(worked.update(undirected(["B", "A", 20])).doc)).toEqual(["A-B 99"]);
+  expect(
+    pairsOf(worked.update(undirected(["A", "B", 10], ["B", "A", 20], ["B", "A", 30])).doc),
+  ).toEqual(["A-B 10", "A-B 99", "A-B 30"]);
+});
+
+test("a turned edge is known through a rename, and gets an edited end where it was", () => {
+  const worked = work(undirected(["A", "B", 1], ["A", "C", 2], ["C", "D", 3]))
+    .then((d) => setCell(d, "edges", 1, "Weight", 99))
+    .then((d) => mergeNodes(d, ["C"], "B"))
+    .then((d) => setCell(d, "edges", 2, "Target", "E"));
+  const turned = undirected(["B", "A", 10], ["C", "A", 20], ["D", "C", 30]);
+  const { doc, overlay } = worked.update(turned);
+  expect(pairsOf(doc)).toEqual(["A-B 10", "A-B 99", "B-E 30"]);
+
+  // Edited once it has been turned, it is the end as it stood by then.
+  const later = work(doc, overlay).then((d) => setCell(d, "edges", 0, "Target", "E"));
+  expect(pairsOf(later.update(turned).doc)).toEqual(["B-E 10", "A-B 99", "B-E 30"]);
+});
+
+test("work done before the graph was called undirected counts as well", () => {
+  const worked = work(withDirection(undirected(["A", "B", 1], ["B", "C", 2], ["C", "D", 3]), false))
+    .then((d) => setCell(d, "edges", 0, "Weight", 99))
+    .then((d) => deleteRows(d, "edges", [1]))
+    .then((d) => withDirection(d, true))
+    .then((d) => setCell(d, "edges", 1, "Weight", 98));
+  const turned = undirected(["B", "A", 10], ["C", "B", 20], ["D", "C", 30]);
+  expect(pairsOf(worked.update(turned).doc)).toEqual(["A-B 99", "C-D 98"]);
+});
+
 test("many edits, renames and deletions replay on a large table", () => {
   const size = 30_000;
   const file = (bump: number) =>

@@ -157,7 +157,10 @@ go on from a saved graph, open it with
 `ngv.GraphWidget(open("graph.ngv.json").read())`.
 
 Two views of one `w` don't follow each other. `w` is the graph as the view that
-you changed last shows it, all of it, and that is also what a view opens.
+you changed last shows it, all of it, and that is also what a view opens. That
+doesn't hold for a notebook open in two browser tabs. Neither tab gets what was
+done in the other, and `w` can have parts of both, so reload the page before you
+go on in the other tab.
 
 Ids are always text, in `w.edges`, `w.nodes` and `w.selected_node` alike, even
 where the data that went in had numbers. That way they can be compared and

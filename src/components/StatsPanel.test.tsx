@@ -121,13 +121,14 @@ test("a figure that has no answer is a dash, and one that needs a direction goes
   expect(undirected).not.toContain("reciprocity");
 });
 
+const text = (name: string) => ({ name, type: "text" as const });
+
 test("how alike connected nodes are, by the colouring column until another is chosen", async () => {
   const edges = docOf([
     { From: "a", To: "b" },
     { From: "c", To: "d" },
     { From: "d", To: "e" },
   ]);
-  const text = (name: string) => ({ name, type: "text" as const });
   const doc: GraphDoc = {
     ...edges,
     nodes: {
@@ -155,4 +156,40 @@ test("how alike connected nodes are, by the colouring column until another is ch
   expect(chosen).toContain("high numbers connect to low ones");
 
   expect(await textFor(edges)).not.toContain("Like connects to like");
+});
+
+test("a column with a name for each node is not one to compare them by", async () => {
+  const edges = docOf([
+    { From: "a", To: "b" },
+    { From: "b", To: "talk" },
+    { From: "c", To: "lunch" },
+    { From: "c", To: "party" },
+  ]);
+  const named = (columns: string[], cells: Record<string, string[]>): GraphDoc => ({
+    ...edges,
+    nodes: {
+      name: "Nodes",
+      columns: [text("Id"), ...columns.map(text)],
+      rows: Object.entries(cells).map(([Id, row]) => ({
+        Id,
+        ...Object.fromEntries(columns.map((c, i) => [c, row[i] || null])),
+      })),
+    },
+  });
+  // More nodes without a name than there are names, and two that share one.
+  const people = {
+    a: ["Ana", "red"],
+    b: ["Ben", "red"],
+    c: ["Ana", "blue"],
+    d: ["Dan", ""],
+    e: ["Eve", ""],
+    talk: ["", "red"],
+    lunch: ["", "blue"],
+    party: ["", ""],
+    walk: ["", ""],
+    swim: ["", ""],
+  };
+  const both = await textFor(named(["Name", "Team"], people));
+  expect(both).toContain("Compare nodes byTeamAssortativity1");
+  expect(await textFor(named(["Name"], people))).not.toContain("Like connects to like");
 });

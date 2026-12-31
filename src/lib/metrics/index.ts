@@ -35,7 +35,7 @@ export {
   type CentralityKind,
   type Settling,
 } from "./centrality";
-export { likeness, type Likeness } from "./mixing";
+export { hasGroups, likeness, type Likeness } from "./mixing";
 export { networkMetrics, type NetworkMetrics } from "./structure";
 export {
   isWeightMeaning,

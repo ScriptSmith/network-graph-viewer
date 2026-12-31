@@ -1,4 +1,4 @@
-import type { BaseGraph, Column } from "../../types";
+import type { BaseGraph, Column, Row } from "../../types";
 import { cellToId } from "../cells";
 import { asNumber } from "../parse";
 import { endpoint } from "./model";
@@ -72,6 +72,26 @@ export function groupMixing(groups: number): Mixing {
       return byChance === all ? null : (4 * edges * inside - byChance) / (all - byChance);
     },
   };
+}
+
+/**
+ * Whether a column puts nodes into groups. One that says something else of
+ * nearly every node, such as a name, has none for an edge to stay inside. The
+ * nodes it says nothing of don't count, or a name would pass where most have
+ * none.
+ */
+export function hasGroups(rows: Row[], column: string): boolean {
+  const counts = new Map<string, number>();
+  let filled = 0;
+  for (const row of rows) {
+    const name = cellToId(row[column]);
+    if (name === null) continue;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    filled++;
+  }
+  let alone = 0;
+  for (const count of counts.values()) if (count === 1) alone++;
+  return filled > 0 && alone <= filled / 2;
 }
 
 export interface Likeness {

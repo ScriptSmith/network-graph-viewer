@@ -7,6 +7,7 @@ import type { EgoWhere } from "../lib/filter";
 import { groupable as isGroupable } from "../lib/stats";
 import {
   CENTRALITY_NAMES,
+  hasGroups,
   isEstimate,
   likeness,
   SAMPLE_LIMIT,
@@ -245,17 +246,13 @@ export function StatsPanel({
   );
   const components = useMemo(() => componentCount(base), [base]);
 
-  // A column that says something else of nearly every node, such as a name, has
-  // no groups for an edge to stay inside.
   const likeColumns = useMemo(() => {
-    const { rows: nodeRows, columns } = doc.nodes;
-    const limit = Math.max(40, nodeRows.length / 2);
-    return columns.filter(
+    if (!visible) return [];
+    return doc.nodes.columns.filter(
       (c) =>
-        c.name !== doc.nodeIdColumn &&
-        (c.type === "number" || isGroupable(nodeRows, c.name, limit)),
+        c.name !== doc.nodeIdColumn && (c.type === "number" || hasGroups(doc.nodes.rows, c.name)),
     );
-  }, [doc.nodes, doc.nodeIdColumn]);
+  }, [visible, doc.nodes, doc.nodeIdColumn]);
   // The column that colours the nodes until another one is chosen.
   const [likeChoice, setLikeChoice] = useState<string | null>(null);
   const likeColumn =
@@ -263,8 +260,8 @@ export function StatsPanel({
     likeColumns.find((c) => c.name === colorColumn) ??
     likeColumns.at(0);
   const alike = useMemo(
-    () => (visible && likeColumn !== undefined ? likeness(base, likeColumn) : null),
-    [visible, base, likeColumn],
+    () => (likeColumn !== undefined ? likeness(base, likeColumn) : null),
+    [base, likeColumn],
   );
 
   /**

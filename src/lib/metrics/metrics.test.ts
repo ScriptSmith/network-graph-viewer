@@ -6,6 +6,7 @@ import { centrality, hits, pagerank } from "./centrality";
 import { louvain, louvainStability, modularity } from "./community";
 import { disparity, embeddedness, simmelian } from "./edges";
 import { structuralHoles } from "./holes";
+import { leiden } from "./leiden";
 import { likeness } from "./mixing";
 import { components, coreness, networkMetrics, triangles } from "./structure";
 import {
@@ -157,6 +158,91 @@ test("Louvain handles an edgeless graph without dividing by zero", () => {
   const result = louvain(g);
   expect(result.communityCount).toBe(2);
   expect(result.modularity).toBe(0);
+});
+
+/** Graphs of many shapes, with weights that are even, sometimes zero, or far apart. */
+function* generated(count: number): Generator<MetricGraph> {
+  let seed = 9;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const weights = [() => 1, () => Math.floor(random() * 5), () => 10 ** (random() * 12 - 6)];
+  for (let i = 0; i < count; i++) {
+    const n = 2 + Math.floor(random() * 90);
+    const chance = (0.5 + random() * 5) / n;
+    const edges: [string, string, number][] = [];
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < a; b++) {
+        if (random() < chance) edges.push([`${a}`, `${b}`, weights[i % 3]()]);
+      }
+    }
+    yield graphOf(edges, ["alone"]);
+  }
+}
+
+/** Whether every community can be walked through without leaving it. */
+function isWhole(g: MetricGraph, communities: Int32Array): boolean {
+  const inside = [...g.source.keys()].filter(
+    (e) => g.weight[e] > 0 && communities[g.source[e]] === communities[g.target[e]],
+  );
+  const { sizes } = components(
+    undirected({
+      ...g,
+      source: Int32Array.from(inside, (e) => g.source[e]),
+      target: Int32Array.from(inside, (e) => g.target[e]),
+      weight: new Float64Array(inside.length).fill(1),
+    }),
+  );
+  return sizes.length === new Set(communities).size;
+}
+
+test("every Leiden community is in one piece, and the same on every run", () => {
+  let brokenByLouvain = 0;
+  for (const g of generated(600)) {
+    for (const resolution of [0.2, 1, 3]) {
+      const { communities, communityCount } = leiden(g, resolution);
+      expect(isWhole(g, communities)).toBe(true);
+      expect(communityCount).toBe(new Set(communities).size);
+      expect([...leiden({ ...g }, resolution).communities]).toEqual([...communities]);
+      if (!isWhole(g, louvain(g, resolution).communities)) brokenByLouvain++;
+    }
+  }
+  // Or these graphs would say nothing.
+  expect(brokenByLouvain).toBeGreaterThan(0);
+});
+
+test("no node would do better in the Leiden community of a neighbour, or alone", () => {
+  for (const g of generated(60)) {
+    const { communities, communityCount, modularity: found } = leiden(g);
+    const { neighbors } = undirected(g);
+    for (let v = 0; v < g.ids.length; v++) {
+      for (const c of [communityCount, ...neighbors[v].map((w) => communities[w])]) {
+        expect(modularity(g, communities.with(v, c))).toBeLessThan(found + 1e-9);
+      }
+    }
+  }
+});
+
+test("Leiden goes by how weights compare, not by how large they are", () => {
+  const edges = (scale: number) =>
+    graphOf([
+      ...clique(["a1", "a2", "a3", "a4"]).map(([a, b]): [string, string, number] => [a, b, scale]),
+      ...clique(["b1", "b2", "b3", "b4"]).map(([a, b]): [string, string, number] => [a, b, scale]),
+      ["a1", "b1", 2 * scale],
+    ]);
+  for (const scale of [1e-15, 1, 1e15]) {
+    const { communities, communityCount, modularity } = leiden(edges(scale));
+    expect([...communities]).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
+    expect(communityCount).toBe(2);
+    expect(modularity).toBeCloseTo(12 / 14 - 1 / 2, 10);
+  }
+  // A larger resolution finds smaller groups, down to single nodes.
+  expect(leiden(edges(1), 0.01).communityCount).toBe(1);
+  expect(leiden(edges(1), 20).communityCount).toBe(8);
+});
+
+test("Leiden leaves every node alone where there are no edges, or none that carry anything", () => {
+  expect(leiden(graphOf([])).communityCount).toBe(0);
+  expect(leiden(graphOf([], ["a", "b"]))).toMatchObject({ communityCount: 2, modularity: 0 });
+  expect(leiden(graphOf([["a", "b", 0]]))).toMatchObject({ communityCount: 2, modularity: 0 });
 });
 
 test("k-core of a clique is one less than its size", () => {

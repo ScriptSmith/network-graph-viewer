@@ -149,8 +149,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - Computed columns are rounded on screen by `displayCell`. Imported values are
   shown as they arrived. A missing number is drawn neutral and at the plain
   size, never as zero.
-- `graphIndex.ts` lists a node's neighbours in the order of the rows, and
-  Louvain runs in index order. Scripts and repeatable results depend on both.
+- `graphIndex.ts` lists a node's neighbours in the order of the rows, and Louvain
+  and Leiden run in index order. Scripts and repeatable results depend on both.
 
 ### Edits and undo
 

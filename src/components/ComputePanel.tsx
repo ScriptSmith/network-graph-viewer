@@ -203,34 +203,32 @@ export function ComputePanel({
         </>
       )}
 
+      {(selected.includes("louvain") || selected.includes("leiden")) && (
+        <label className="field">
+          <span className="field-label">Community resolution {options.resolution.toFixed(1)}</span>
+          <input
+            type="range"
+            className="range"
+            min={0.2}
+            max={3}
+            step={0.1}
+            value={options.resolution}
+            onChange={(e) => setOptions((o) => ({ ...o, resolution: Number(e.target.value) }))}
+          />
+        </label>
+      )}
       {selected.includes("louvain") && (
-        <>
-          <label className="field">
-            <span className="field-label">
-              Community resolution {options.resolution.toFixed(1)}
-            </span>
-            <input
-              type="range"
-              className="range"
-              min={0.2}
-              max={3}
-              step={0.1}
-              value={options.resolution}
-              onChange={(e) => setOptions((o) => ({ ...o, resolution: Number(e.target.value) }))}
-            />
-          </label>
-          <label
-            className="check-item"
-            title="Any single run is one local optimum. This runs several more under shuffled orders and writes how often each node stayed put, 0 to 1."
-          >
-            <input
-              type="checkbox"
-              checked={options.louvainStability === true}
-              onChange={(e) => setOptions((o) => ({ ...o, louvainStability: e.target.checked }))}
-            />
-            <span className="check-name">Estimate stability (slower)</span>
-          </label>
-        </>
+        <label
+          className="check-item"
+          title="Any single run is one local optimum. This runs several more under shuffled orders and writes how often each node stayed put, 0 to 1."
+        >
+          <input
+            type="checkbox"
+            checked={options.louvainStability === true}
+            onChange={(e) => setOptions((o) => ({ ...o, louvainStability: e.target.checked }))}
+          />
+          <span className="check-name">Estimate modularity stability (slower)</span>
+        </label>
       )}
 
       {heavySelected && nodeCount > SAMPLE_LIMIT && (
@@ -271,18 +269,18 @@ export function ComputePanel({
             Done in {Math.round(lastRun.elapsedMs)}ms
             {lastRun.offMainThread ? "" : " on the main thread"}.
           </p>
-          {lastRun.summary.modularity !== undefined && (
-            <div className="metric-rows">
+          {lastRun.summary.communities?.map(({ method, count, modularity }, _, all) => (
+            <div key={method} className="metric-rows">
               <div className="metric-row">
-                <span className="metric-name">Modularity</span>
-                <span className="metric-value">{formatMetric(lastRun.summary.modularity)}</span>
+                <span className="metric-name">Modularity{all.length > 1 && ` (${method})`}</span>
+                <span className="metric-value">{formatMetric(modularity)}</span>
               </div>
               <div className="metric-row">
-                <span className="metric-name">Communities</span>
-                <span className="metric-value">{lastRun.summary.communityCount}</span>
+                <span className="metric-name">Communities{all.length > 1 && ` (${method})`}</span>
+                <span className="metric-value">{count}</span>
               </div>
             </div>
-          )}
+          ))}
           {lastRun.summary.edgesLeftOut !== undefined && (
             <p className="warn">
               {lastRun.summary.edgesLeftOut === 1

@@ -114,6 +114,7 @@ test("an edge with no usable weight is left out of the weighted measures only", 
     "Hub",
     "Authority",
     "Modularity class",
+    "Leiden community",
     "Constraint",
     "Effective size",
   ];

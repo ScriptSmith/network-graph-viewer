@@ -12,7 +12,7 @@ import { undirected, weighted, type MetricGraph } from "./model";
  */
 
 /** A single level of the community hierarchy, self-loops included. */
-interface Level {
+export interface Level {
   n: number;
   /** Neighbours excluding the node itself. */
   neighbors: number[][];
@@ -25,7 +25,7 @@ interface Level {
   m2: number;
 }
 
-export interface LouvainResult {
+export interface Communities {
   /** Community index per node, renumbered so 0 is the largest community. */
   communities: Int32Array;
   communityCount: number;
@@ -52,7 +52,7 @@ export function louvain(
   graph: MetricGraph,
   resolution = DEFAULT_RESOLUTION,
   order?: ArrayLike<number>,
-): LouvainResult {
+): Communities {
   const base = toLevel(graph);
   if (base.n === 0) return { communities: new Int32Array(0), communityCount: 0, modularity: 0 };
   if (base.m2 === 0) {
@@ -177,7 +177,7 @@ function permutation(n: number, random: () => number): Int32Array {
   return order;
 }
 
-function toLevel(graph: MetricGraph): Level {
+export function toLevel(graph: MetricGraph): Level {
   const u = undirected(weighted(graph));
   const k = new Float64Array(u.n);
   let m2 = 0;
@@ -262,7 +262,7 @@ function localMoving(
 }
 
 /** Renumber sparse community ids into 0..count-1. */
-function compact(community: Int32Array, n: number): { mapping: Int32Array; count: number } {
+export function compact(community: Int32Array, n: number): { mapping: Int32Array; count: number } {
   const seen = new Map<number, number>();
   const mapping = new Int32Array(n);
   for (let v = 0; v < n; v++) {
@@ -278,7 +278,7 @@ function compact(community: Int32Array, n: number): { mapping: Int32Array; count
 }
 
 /** Collapse each community into one node, summing the edge weights between them. */
-function aggregate(level: Level, mapping: Int32Array, count: number): Level {
+export function aggregate(level: Level, mapping: Int32Array, count: number): Level {
   const merged: Map<number, number>[] = Array.from({ length: count }, () => new Map());
   const selfLoop = new Float64Array(count);
 
@@ -341,7 +341,10 @@ export function modularity(graph: MetricGraph, community: Int32Array): number {
 }
 
 /** Renumber so community 0 is the largest, which makes the legend read well. */
-function orderBySize(community: Int32Array, n: number): { communities: Int32Array; count: number } {
+export function orderBySize(
+  community: Int32Array,
+  n: number,
+): { communities: Int32Array; count: number } {
   const sizes = new Map<number, number>();
   for (let v = 0; v < n; v++) sizes.set(community[v], (sizes.get(community[v]) ?? 0) + 1);
   const order = [...sizes.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([c]) => c);

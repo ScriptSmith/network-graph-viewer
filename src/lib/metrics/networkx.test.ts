@@ -13,6 +13,7 @@ import { buildDoc, withDirection } from "../doc";
 import { buildBaseGraph } from "../graph";
 import { louvain, modularity } from "./community";
 import { DEFAULT_METRIC_OPTIONS, METRIC_IDS, runMetrics, type WeightMeaning } from "./index";
+import { leiden } from "./leiden";
 import { likeness } from "./mixing";
 import type { MetricGraph } from "./model";
 import { networkMetrics } from "./structure";
@@ -173,17 +174,19 @@ for (const reference of REFERENCES) {
       }
     });
 
-    test("modularity, of a fixed grouping and of the one Louvain finds", () => {
+    test("modularity, of a fixed grouping and of those that Louvain and Leiden find", () => {
       const reference = expected.modularity as number;
       expect(modularity(graph, Int32Array.from(expected.grouping as number[]))).toBeCloseTo(
         reference,
         6,
       );
 
-      const found = louvain(graph);
-      expect(found.modularity).toBeCloseTo(modularity(graph, found.communities), 10);
-      // Both groupings come from greedy searches, and either can be the better.
-      expect(found.modularity).toBeGreaterThan(reference - 0.05);
+      for (const search of [louvain, leiden]) {
+        const found = search(graph);
+        expect(found.modularity).toBeCloseTo(modularity(graph, found.communities), 10);
+        // All the groupings come from greedy searches, and any can be the best.
+        expect(found.modularity).toBeGreaterThan(reference - 0.05);
+      }
     });
   });
 }

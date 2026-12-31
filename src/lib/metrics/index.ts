@@ -10,9 +10,10 @@ import {
   type CentralityKind,
   type Settling,
 } from "./centrality";
-import { DEFAULT_RESOLUTION, louvain, louvainStability } from "./community";
+import { DEFAULT_RESOLUTION, louvain, louvainStability, type Communities } from "./community";
 import { edgeMetrics } from "./edges";
 import { structuralHoles } from "./holes";
+import { leiden } from "./leiden";
 import { components, coreness, triangles } from "./structure";
 import {
   bfsDistances,
@@ -165,6 +166,16 @@ export const METRICS: MetricDefinition[] = [
     blurb: "Louvain communities: densely connected groups, largest numbered 0.",
   },
   {
+    id: "leiden",
+    name: "Leiden community",
+    target: "nodes",
+    columns: ["Leiden community"],
+    weighted: ["Leiden community"],
+    cost: "moderate",
+    blurb:
+      "Groups like the modularity classes, found by a later method. Each is always in one piece, which Louvain doesn't promise. Largest numbered 0.",
+  },
+  {
     id: "coreness",
     name: "k-core",
     target: "nodes",
@@ -228,7 +239,7 @@ export function weightedColumns(metric: MetricDefinition, { weightMeans }: EdgeW
 const STABILITY_COLUMN = "Modularity stability";
 
 export interface MetricOptions extends EdgeWeights {
-  /** Louvain resolution: higher finds more, smaller communities. */
+  /** For Louvain and Leiden: higher finds more, smaller communities. */
   resolution: number;
   /**
    * Also estimate how firmly each node sits in its Louvain community, as a
@@ -296,8 +307,7 @@ export interface MetricRunResult {
   edgeColumns: ComputedColumn[];
   /** Findings that are about the whole graph rather than one row. */
   summary: {
-    modularity?: number;
-    communityCount?: number;
+    communities?: { method: "Louvain" | "Leiden"; count: number; modularity: number }[];
     /** Edges the weighted measures did without, for want of a usable weight. */
     edgesLeftOut?: number;
     /** Columns worked out from a sample of `SAMPLE_LIMIT` nodes. */
@@ -425,17 +435,27 @@ export function runMetrics(
   }
   if (unsettled.length > 0) summary.unsettled = unsettled;
 
-  if (wanted.has("louvain")) {
-    const result = louvain(graph, options.resolution);
+  const communityColumn = (name: string, method: "Louvain" | "Leiden", found: Communities) => {
     // Text, not number: these are labels, and a sequential ramp over community
     // ids would imply an order that does not exist.
-    nodeColumn("Modularity class", "text", (i) => String(result.communities[i]));
-    summary.modularity = result.modularity;
-    summary.communityCount = result.communityCount;
+    nodeColumn(name, "text", (i) => String(found.communities[i]));
+    summary.communities = [
+      ...(summary.communities ?? []),
+      { method, count: found.communityCount, modularity: found.modularity },
+    ];
+  };
+
+  if (wanted.has("louvain")) {
+    const result = louvain(graph, options.resolution);
+    communityColumn("Modularity class", "Louvain", result);
     if (options.louvainStability === true) {
       const stability = louvainStability(graph, options.resolution, result.communities);
       nodeColumn(STABILITY_COLUMN, "number", (i) => stability[i]);
     }
+  }
+
+  if (wanted.has("leiden")) {
+    communityColumn("Leiden community", "Leiden", leiden(graph, options.resolution));
   }
 
   if (wanted.has("coreness")) {

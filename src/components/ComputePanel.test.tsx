@@ -109,7 +109,7 @@ test("choosing a weight says which measures use it and how repeated rows combine
   pick("Edge weight", "Amount");
   expect(field("Rows from one node")?.value).toBe("sum");
   expect(el.textContent).toContain(
-    "Used by PageRank, Hub, Authority, Modularity class, Constraint, Effective size and Disparity alpha. The other measures ignore it",
+    "Used by PageRank, Hub, Authority, Modularity class, Leiden community, Constraint, Effective size and Disparity alpha. The other measures ignore it",
   );
   expect(el.textContent).toContain("Rows from one node to the same other node");
   expect(el.textContent).toContain("they then add the two directions of a pair together");
@@ -151,6 +151,25 @@ test("paths count steps until the user says what a larger weight means", async (
   expect(asked[2].weightMeans).toBeUndefined();
 });
 
+test("Leiden goes by the resolution too, and both say how good their groups are", async () => {
+  mount(docOf(PAYMENTS, "Amount"));
+  const tick = (label: string) =>
+    act(() => {
+      [...el.querySelectorAll("label")].find((l) => l.textContent?.startsWith(label))?.click();
+    });
+  await run();
+  expect(el.textContent).toContain("Modularity0Communities1");
+
+  tick("Leiden community");
+  await run();
+  expect(el.textContent).toContain("Modularity (Louvain)0Communities (Louvain)1");
+  expect(el.textContent).toContain("Modularity (Leiden)0Communities (Leiden)1");
+
+  tick("Modularity class");
+  expect(el.textContent).toContain("Community resolution");
+  expect(el.textContent).not.toContain("Estimate modularity stability");
+});
+
 test("a measure that goes by direction is not offered or run where there is none", async () => {
   const doc = docOf(PAYMENTS, "Amount");
   const names = () => [...el.querySelectorAll(".check-list .check-name")].map((n) => n.textContent);
@@ -164,7 +183,7 @@ test("a measure that goes by direction is not offered or run where there is none
   show({ ...doc, undirected: true });
   expect(names()).not.toContain(hits);
   pick("Edge weight", "Amount");
-  expect(el.textContent).toContain("Used by PageRank, Modularity class, Constraint,");
+  expect(el.textContent).toContain("Used by PageRank, Modularity class, Leiden community,");
   expect(el.textContent).toContain("Rows between the same two nodes");
   expect(el.textContent).not.toContain("two directions of a pair");
   await run();

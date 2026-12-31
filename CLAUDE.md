@@ -80,9 +80,10 @@ From tables to a picture:
   palettes, the ramps and the colours of the marks in light and dark.
 - `lib/graphIndex.ts` - the incidence index that the filters, the measures, the
   scripts and the canvas share.
-- `lib/metrics/` - every measure. `index.ts` is the registry, `answers.ts` keeps
-  rankings and network figures for each structure, and `useAnswer.ts` and
-  `useShownStyle.ts` go on showing the last ones until new ones arrive.
+- `lib/metrics/`, `useAnswer.ts`, `useShownStyle.ts` - every measure. `index.ts`
+  is the registry, and `answers.ts` keeps rankings and network figures for each
+  structure. `useAnswer` returns null while the worker is on one, and
+  `useShownStyle` leaves the picture as it was until the answer is in.
 - `lib/layouts/` - ten layouts. `positions` says where the coordinates come
   from: `physics`, `computed`, `external` (a script) or `renderer` (the GPU
   layout).
@@ -158,7 +159,10 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   use it.
 - A step that replaces the data passes its own `overlay` to `edit`, because
   recording it as an edit would add the new rows to the user's work. After a
-  projection nothing is recorded and new rows are refused until it is undone.
+  projection nothing is recorded, and "Update data" and loading more from a
+  source are refused until it is undone.
+- Never change a row or a rows array in place. Caches are keyed on the array,
+  and undo holds the old one.
 - Anything that opens a graph after a wait takes a number from `makeRequest` and
   checks `comesThrough()`. Work on the open graph checks `rowsReplaced()` or
   `arrivalsRef` after every wait. Otherwise a slow file replaces a later one.
@@ -166,9 +170,10 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 ### Speed
 
 - `applyChain` and `applyStyle` run while React renders, on every keystroke in a
-  cell. Nothing slower than one pass over the rows belongs there. Compile a
-  condition once with `compileCondition`, and send anything heavier to the
-  worker: centrality `scores` reach `applyStyle` worked out already.
+  filter's number box and every step of its slider. Nothing slower than one pass
+  over the rows belongs there. Compile a condition once with `compileCondition`,
+  and send anything heavier to the worker: centrality `scores` reach
+  `applyStyle` worked out already.
 - Hot loops branch once per column and stay monomorphic, with no accessor called
   per cell.
 - `WORKING_SET_LIMIT` is 200,000 edge rows, and `ROW_BUDGET` in
@@ -197,12 +202,19 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 
 - Marks are styled with SVG attributes, never CSS classes, or an exported SVG
   loses the style. Text in the graph uses system fonts for the same reason.
-- `NEUTRAL` stays out of `GRAPH_THEMES`. It is written into exported files,
-  which must not differ between light and dark.
+- Anything that needs a node's colour asks `markColor`, so that the canvas, the
+  inspector and the graph files agree.
+- `applyStyle` and the writers in `lib/io/` use `NEUTRAL`, never a colour from
+  `GRAPH_THEMES`. A graph file must not differ between light and dark.
 - `GraphCanvas` takes `base` and `graph` because restyling must not rebuild the
   scene, which would run the layout again. The scene is rebuilt only when the
-  nodes or links change. Anything else that changes a mark goes through
-  `restyle` on the renderer handle, from an effect that names it in its deps.
+  nodes or links change. Anything else that changes a mark is repainted through
+  the renderer handle, from an effect that names it in its deps.
+- The handle has two calls for that. In `SvgScene`, `graphChanged` writes the
+  radius, the fill, the label text and the `aria-label`, and `restyle` writes
+  the strokes, the opacity and which labels show. Canvas and WebGL repaint
+  everything in `restyle`, so a change that needs `graphChanged` and doesn't
+  call it is missing in SVG alone.
 - PNG export repaints the scene through `render/paint.ts`, whatever renderer is
   up, and never takes a screenshot. It leaves remote images out, because one
   would taint the canvas and the export would fail.
@@ -210,8 +222,10 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   and closing it by hand took seconds at 20,000 edges.
 - Wait for cosmos.gl's `ready` promise (`openRef` in `WebglScene`). Its
   `isReady` turns true before its data stores exist.
-- Single-key shortcuts give way to a focused node by looking for `[data-nodes]`.
-  The Canvas and WebGL hosts wear that attribute only while a node has focus.
+- A new mark needs an `aria-label`. A new key on the canvas must not be one of
+  the app's single-key shortcuts (H, P and `/`). Those give way to a focused
+  node by looking for `[data-nodes]`, which the Canvas and WebGL hosts wear only
+  while a node has focus.
 
 ### Panels and stylesheet
 
@@ -251,10 +265,14 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   filter chain and the measures never use it, and `applyChain` and `applyStyle`
   stay synchronous and in memory.
 - In `sql.ts` and `csvSql.ts`, identifiers go through `ident` and values are
-  bound, except in DDL and `LOAD`, which DuckDB won't prepare and which use
-  `literal`. A list of more than 100 values goes through the temp table
-  `ngv/lists`: DuckDB-wasm puts parameters on a 1 MB stack and overwrites its
-  own memory past that.
+  bound. `literal` is for DDL and `LOAD`, which DuckDB won't prepare, for fixed
+  text, and for a file's separator, which `countKinds` writes into a SELECT. A
+  list of more than 100 values goes through the temp table `ngv/lists`:
+  DuckDB-wasm puts parameters on a 1 MB stack and overwrites its own memory past
+  that.
+- `cellSql.ts` and `csvSql.ts` read cells and ids in SQL the way the app does in
+  TypeScript. A change to how either is read has to be made there too, and
+  `pnpm test:engine` is what catches a mismatch.
 - Every statement that returns rows has a LIMIT. The wasm heap can't spill to
   disk, so what doesn't fit fails. A selection over the budget is reported as
   `truncated`.
@@ -263,10 +281,11 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 
 ### Builds and bundles
 
-- `#duckdb` is the engine in the page build only. The widget, standalone and
-  kiosk builds alias it to `duckdb.absent.ts`, since a library build would
-  inline all of it. `bundles.test.ts` checks the widget and standalone files, at
-  about 3.6 MB each. Nothing checks the kiosk build for it.
+- `#duckdb` is the engine in the page build only. The other three alias it to
+  `duckdb.absent.ts`: the widget and standalone builds are library builds, which
+  would inline all of it, and a kiosk opens no files. `bundles.test.ts` checks
+  the widget and standalone files, at about 3.6 MB each. Nothing checks the
+  kiosk build for it.
 - `#worker` is a chunk in the page and kiosk builds and inlined in the other
   two.
 - `python/src/network_graph_viewer/static/widget.js` and `public/standalone.js`
@@ -280,9 +299,11 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 ### Kiosk and notebook
 
 - Nothing can be brought into a kiosk from inside it, at any step: no paste,
-  drop or file picker. A new way in has to check `kiosk`. A kiosk remembers no
-  preferences, and picks the renderer by the graph's size, without asking,
-  unless its address names one.
+  drop or file picker. A new way in has to check `kiosk`. A kiosk picks the
+  renderer by the graph's size, without asking, unless its address names one.
+- A kiosk doesn't remember the theme, the motion setting or the renderer. Panel
+  sizes, saved filter steps and scripts go to localStorage as they do in the
+  page.
 - The protocol is written down in `hostBridge.ts` and in `README.md`. Change
   both.
 - What the browser reports to the notebook is never sent out again, or the two
@@ -295,6 +316,10 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   `undirected.json` (the workspace schema), `column_types.json`
   (`infer_column_type` and `infer.ts`) and `endpoint_columns.json`
   (`_guess_ends` and `guessMapping`). Change both ends and add a case.
+- Nothing holds together the lists that both ends have: layouts and roles in
+  `workspace.py`, and panels, themes and renderers in `widget.py`.
+  `BRIDGE_LAYOUTS` in `hostBridge.ts` is one more list of the layouts. Change
+  them by hand.
 
 ### Writing files
 

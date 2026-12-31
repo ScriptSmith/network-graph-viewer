@@ -91,6 +91,7 @@ import {
   overlayFromJson,
   overlayIsEmpty,
   PROJECTED_OVERLAY,
+  UNTOLD_OVERLAY,
   type EditsOverlay,
   type MergeReport,
 } from "./lib/overlay";
@@ -226,6 +227,19 @@ const ROWS_REPLACED =
 /** Said once the edges are given a direction or lose it, until measures are run. */
 const COLUMNS_FROM_BEFORE =
   "The computed columns are from before this change. Run the measures again to update them.";
+
+const overlayOf = ({ edits, doc }: Workspace): EditsOverlay => {
+  if (edits === undefined) return UNTOLD_OVERLAY;
+  return edits === null ? EMPTY_OVERLAY : overlayFromJson(edits, doc);
+};
+
+/** Said once other rows are in, over which only the edits it knows of were laid. */
+const editsUnknown = (overlay: EditsOverlay): string[] =>
+  overlay.incomplete
+    ? [
+        "The file this graph was opened from doesn't say what was edited in it, so any edits from before it was saved could not be carried over.",
+      ]
+    : [];
 
 /** Said once other rows are in, if a filter is on and there are columns to say it of. */
 const ofWholeGraph = (doc: GraphDoc, chain: FilterStep[]): string[] =>
@@ -1010,7 +1024,7 @@ export default function App({
       const saved = embedded ? null : (workspace?.source ?? null);
       if (live === null) restoreSource(saved);
       beginLoad(positions);
-      resetDoc(next, workspace?.edits ? overlayFromJson(workspace.edits, next) : undefined);
+      resetDoc(next, workspace && overlayOf(workspace));
       changeSetup((s) => ({
         style: workspace?.style ?? {
           ...guessStyle(next.edges, next.mapping, next.nodes),
@@ -1260,6 +1274,7 @@ export default function App({
         });
         const notices = [
           ...(result.truncated ? [clippedNotice(result.truncated)] : []),
+          ...editsUnknown(overlay),
           ...ofWholeGraph(final, chain),
           ...again.lost,
         ];
@@ -1533,7 +1548,7 @@ export default function App({
           }
           parts.push(`${kept.join(", ")}.`);
         }
-        parts.push(...ofWholeGraph(final, nextChain), ...again.lost);
+        parts.push(...editsUnknown(overlay), ...ofWholeGraph(final, nextChain), ...again.lost);
         if (droppedSteps > 0 || changedChannels > 0) {
           const what: string[] = [];
           if (droppedSteps > 0) {

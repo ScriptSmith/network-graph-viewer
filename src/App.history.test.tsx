@@ -891,6 +891,35 @@ describe("a computed column says how it was made", () => {
 const edgeColumns = () => sidebar().doc?.edges.columns.map((c) => c.name);
 const bulk = (what: (doc: GraphDoc) => GraphDoc) => go(() => table().onBulkEdit("an edit", what));
 
+test("an update says so when the file never told what was edited in it", async () => {
+  const lost = "any edits from before it was saved could not be carried over";
+  await open();
+  await compute();
+  const plain = JSON.parse(saved());
+  expect(plain.edits).toBeNull();
+  await reopen(JSON.stringify(plain));
+  await update();
+  expect(told()).not.toContain(lost);
+
+  // As the first version wrote it, and the notebook still does.
+  delete plain.edits;
+  await reopen(JSON.stringify(plain));
+  expect(JSON.parse(saved())).not.toHaveProperty("edits");
+  await rename("ana", "anna");
+  await reopen(saved());
+  await update();
+  expect(told()).toContain(lost);
+  expect(sidebar().doc?.nodes.rows.map((row) => row.Id)).toContain("anna");
+  // The rows are the new file's now, and only what is edited from here matters.
+  await update();
+  expect(told()).not.toContain(lost);
+  expect(JSON.parse(saved()).edits.incomplete).toBeUndefined();
+  await undo();
+  await undo();
+  await update();
+  expect(told()).toContain(lost);
+});
+
 test("an update leaves the columns in the order they were in", async () => {
   await open();
   await compute();

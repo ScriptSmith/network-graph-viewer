@@ -70,8 +70,12 @@ export interface Workspace {
    * that was a script has its code.
    */
   computed?: SavedRun[];
-  /** The user's table edits, so a future reload can lay them back on top. */
-  edits?: OverlayJson;
+  /**
+   * The user's table edits, so a future reload can lay them back on top. Null
+   * when there are none, and absent when nobody knows, as in a file from before
+   * they were kept or from the Python package, which puts them in the tables.
+   */
+  edits?: OverlayJson | null;
   /**
    * Where the working set was carved from, when it came out of a source too
    * large to embed: which file, and the recipe that selected it.
@@ -154,6 +158,12 @@ export function writtenPositions(
   return written;
 }
 
+function writtenEdits({ doc, edits }: WorkspaceInput): Pick<Workspace, "edits"> {
+  if (edits === undefined) return {};
+  if (!overlayIsEmpty(edits)) return { edits: overlayToJson(edits, doc) };
+  return edits.incomplete ? {} : { edits: null };
+}
+
 export function writtenTables(input: WorkspaceInput): WorkspaceTables {
   return {
     doc: {
@@ -162,9 +172,7 @@ export function writtenTables(input: WorkspaceInput): WorkspaceTables {
       nodes: withWritten(input.doc.nodes),
     },
     ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
-    ...(input.edits && !overlayIsEmpty(input.edits)
-      ? { edits: overlayToJson(input.edits, input.doc) }
-      : {}),
+    ...writtenEdits(input),
     ...(input.source ? { source: input.source } : {}),
   };
 }
@@ -612,7 +620,6 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
   const positionRecord = validPositions(workspace.positions);
   const positions = new Map<string, Position>(Object.entries(positionRecord));
   const computed = validComputed(workspace.computed, doc);
-  const edits = validOverlay(workspace.edits);
   const source = validSource(workspace.source);
   return {
     doc,
@@ -638,7 +645,7 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
         : {}),
       ...(computed !== undefined ? { computed } : {}),
       ...(source !== undefined ? { source } : {}),
-      ...(edits === null ? {} : { edits }),
+      ...(workspace.edits === undefined ? {} : { edits: validOverlay(workspace.edits) }),
     },
   };
 }

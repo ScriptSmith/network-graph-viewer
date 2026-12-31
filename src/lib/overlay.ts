@@ -106,6 +106,11 @@ export interface EditsOverlay {
    * file's, so there is nothing to lay over a new one, and nothing recorded.
    */
   projected: boolean;
+  /**
+   * Whether the tables may hold edits that this doesn't know of, since the
+   * workspace they came from had no word on that.
+   */
+  incomplete: boolean;
 }
 
 export const EMPTY_OVERLAY: EditsOverlay = {
@@ -118,7 +123,11 @@ export const EMPTY_OVERLAY: EditsOverlay = {
   ends: null,
   rowKeys: null,
   projected: false,
+  incomplete: false,
 };
+
+/** The overlay of a workspace that doesn't say whether anything was edited. */
+export const UNTOLD_OVERLAY: EditsOverlay = { ...EMPTY_OVERLAY, incomplete: true };
 
 /** The overlay of a projection, in place of the one its tables had. */
 export const PROJECTED_OVERLAY: EditsOverlay = { ...EMPTY_OVERLAY, projected: true };
@@ -683,6 +692,7 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
     folded: overlay.folded,
     ends,
     projected: false,
+    incomplete: overlay.incomplete,
     rowKeys: {
       nodes: sameKeys(keys.nodes, nodeKeys),
       edges: sameKeys(keys.edges, edgeKeys),
@@ -1130,7 +1140,13 @@ export function mergeWithOverlay(
 
   return {
     doc,
-    overlay: { ...overlay, dirtyCells, addedRows, rowKeys: { nodes: keyed, edges: edgeKeys } },
+    overlay: {
+      ...overlay,
+      dirtyCells,
+      addedRows,
+      rowKeys: { nodes: keyed, edges: edgeKeys },
+      incomplete: false,
+    },
     report,
   };
 }
@@ -1151,6 +1167,7 @@ export interface OverlayJson {
   ends?: { source: string; target: string };
   rowKeys?: { nodes: RowKeyList; edges: RowKeyList };
   projected?: true;
+  incomplete?: true;
 }
 
 export function overlayToJson(overlay: EditsOverlay, doc: GraphDoc): OverlayJson {
@@ -1169,6 +1186,7 @@ export function overlayToJson(overlay: EditsOverlay, doc: GraphDoc): OverlayJson
     ...(overlay.ends === null ? {} : { ends: overlay.ends }),
     rowKeys: { nodes: unusual("nodes"), edges: unusual("edges") },
     ...(overlay.projected ? { projected: true } : {}),
+    ...(overlay.incomplete ? { incomplete: true } : {}),
   };
 }
 
@@ -1249,6 +1267,7 @@ export function validOverlay(value: unknown): OverlayJson | null {
       ? { rowKeys: { nodes: validRowKeys(rowKeys.nodes), edges: validRowKeys(rowKeys.edges) } }
       : {}),
     ...(value.projected === true ? { projected: true } : {}),
+    ...(value.incomplete === true ? { incomplete: true } : {}),
   };
   const empty =
     json.projected === undefined &&
@@ -1281,6 +1300,7 @@ export function overlayFromJson(json: OverlayJson, doc: GraphDoc): EditsOverlay 
     folded: Math.min(json.folded ?? Infinity, json.idRenames.length),
     ends: json.ends ?? null,
     projected: false,
+    incomplete: json.incomplete === true,
     rowKeys: null,
   };
   const counted = countRowKeys(doc, overlay);

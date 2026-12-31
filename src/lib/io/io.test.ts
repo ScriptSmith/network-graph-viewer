@@ -875,7 +875,7 @@ test("the edits overlay rides the workspace and validates on the way back", () =
   ]);
   expect(cleaned.edits?.dirtyCells).toEqual([dirty]);
 
-  // A workspace with no edits carries no block at all.
+  // A workspace that isn't told of its edits carries no block at all.
   const plain = JSON.parse(
     writeWorkspace({
       doc,
@@ -890,6 +890,12 @@ test("the edits overlay rides the workspace and validates on the way back", () =
   );
   expect(plain.edits).toBeUndefined();
   expect(plain.computed).toBeUndefined();
+
+  // One that has none can say so, which is not the same.
+  const none = JSON.parse(JSON.stringify({ ...plain, edits: { dirtyCells: [] } }));
+  const parsed = (from: unknown) => parseWorkspace(JSON.stringify(from), "x").workspace;
+  expect(parsed(none).edits).toBeNull();
+  expect(parsed(plain)).not.toHaveProperty("edits");
 });
 
 test("a timewindow step survives the workspace round trip", () => {

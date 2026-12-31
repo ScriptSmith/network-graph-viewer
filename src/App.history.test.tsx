@@ -754,6 +754,111 @@ test("columns that need a direction go with it, and come back when that is undon
   expect(columns()).toEqual(all);
 });
 
+/* ---- A file with columns named after the measures ---- */
+
+/** Two nodes and an edge, with a 7 in each of these columns of the first node. */
+const withOwn = (...own: string[]) => {
+  const node = { id: "a", ...Object.fromEntries(own.map((name) => [name, 7])) };
+  const graph = { nodes: [node, { id: "b" }], links: [{ source: "a", target: "b" }] };
+  return new File([JSON.stringify(graph)], "own.json");
+};
+const openOwn = (...own: string[]) => give(() => sidebar().onFile(withOwn(...own)));
+const updateOwn = (...own: string[]) => give(() => sidebar().onUpdateFile(withOwn(...own)));
+const measure = (metric: string, resolution = 1) =>
+  go(() => sidebar().onCompute([metric], { ...DEFAULT_METRIC_OPTIONS, resolution }));
+/** The first node, less its id. */
+const cells = () => {
+  const { id: _, ...rest } = sidebar().doc?.nodes.rows[0] ?? {};
+  return rest;
+};
+const DIRECTED = { "In-degree": 0, "Out-degree": 1 };
+
+test("a measure writes beside the file's column of its name, and there again", async () => {
+  await openOwn("Degree");
+  await measure("degree");
+  const once = { Degree: 7, "Degree 2": 1, ...DIRECTED };
+  expect(cells()).toEqual(once);
+  await measure("degree");
+  await measure("degree", 2);
+  expect(cells()).toEqual(once);
+  await updateOwn("Degree");
+  expect(cells()).toEqual(once);
+  await undo();
+  await undo();
+  expect(cells()).toEqual(once);
+
+  await openOwn("Degree", "Degree 2");
+  await measure("degree");
+  await measure("degree");
+  expect(cells()).toEqual({ Degree: 7, "Degree 2": 7, "Degree 3": 1, ...DIRECTED });
+});
+
+test("a column beside the file's own is known by the name it is given, or not at all", async () => {
+  await openOwn("Degree");
+  await measure("degree");
+  await go(() => sidebar().onStyleChange({ ...sidebar().style, nodeSize: "column:Degree 2" }));
+  await go(() => table().onRenameColumn("nodes", "Degree 2", "Ties"));
+  await updateOwn("Degree");
+  expect(cells()).toEqual({ Degree: 7, Ties: 1, ...DIRECTED });
+  expect(sidebar().style.nodeSize).toBe("column:Ties");
+  await go(() => table().onDeleteColumn("nodes", "Ties"));
+  await updateOwn("Degree");
+  expect(cells()).toEqual({ Degree: 7, ...DIRECTED });
+  await undo();
+  await undo();
+  await updateOwn("Degree");
+  expect(cells()).toEqual({ Degree: 7, Ties: 1, ...DIRECTED });
+});
+
+test("it keeps its place when the file's own column is deleted or renamed", async () => {
+  const edits = [
+    { left: {}, edit: () => table().onDeleteColumn("nodes", "Degree") },
+    { left: { Old: 7 }, edit: () => table().onRenameColumn("nodes", "Degree", "Old") },
+  ];
+  for (const { left, edit } of edits) {
+    await openOwn("Degree");
+    await measure("degree");
+    await go(() => sidebar().onStyleChange({ ...sidebar().style, nodeSize: "column:Degree 2" }));
+    await go(edit);
+    await updateOwn("Degree");
+    expect(cells()).toEqual({ ...left, "Degree 2": 1, ...DIRECTED });
+    expect(sidebar().style.nodeSize).toBe("column:Degree 2");
+    await undo();
+    await undo();
+    await updateOwn("Degree");
+    expect(cells()).toEqual({ Degree: 7, "Degree 2": 1, ...DIRECTED });
+  }
+});
+
+test("a file that comes without the column, or with it, does not end the measure", async () => {
+  await openOwn("Degree");
+  await measure("degree");
+  await updateOwn();
+  expect(cells()).toEqual({ Degree: 1, ...DIRECTED });
+  await updateOwn();
+  expect(cells()).toEqual({ Degree: 1, ...DIRECTED });
+  await updateOwn("Degree");
+  expect(cells()).toEqual({ Degree: 7, "Degree 2": 1, ...DIRECTED });
+});
+
+test("the switch takes the measure's column and leaves the file's", async () => {
+  await openOwn("Hub");
+  await measure("hits");
+  await measure("hits", 2);
+  expect(Object.keys(cells())).toEqual(["Hub", "Hub 2", "Authority"]);
+  await directed(false);
+  expect(cells()).toEqual({ Hub: 7 });
+  await undo();
+  expect(Object.keys(cells())).toEqual(["Hub", "Hub 2", "Authority"]);
+
+  await go(() => table().onDeleteColumn("nodes", "Hub"));
+  await directed(false);
+  expect(cells()).toEqual({});
+  await directed(true);
+  await updateOwn("Hub");
+  expect(Object.keys(cells())).toEqual(["Hub 2", "Authority"]);
+});
+
 test("nothing is said of old columns when the switch leaves none", async () => {
   await open();
   await go(() => sidebar().onCompute(["hits"], DEFAULT_METRIC_OPTIONS));

@@ -101,7 +101,8 @@ test("a run follows its columns by the names they were given", () => {
     followColumns(mine, before, deleteColumn(before, table, name)).computedRuns;
 
   expect(without("nodes", "Hub 2")).toEqual([{ ...run("hits"), renamed: { Hub: null } }, stable]);
-  expect(without("nodes", "Hub")).toEqual(mine.computedRuns);
+  // Without the file's, the measure's keeps the name it has.
+  expect(without("nodes", "Hub")).toEqual([{ ...run("hits"), renamed: { Hub: "Hub 2" } }, stable]);
   const steady = "Modularity stability";
   expect(without("nodes", steady)[1]).toEqual({ ...stable, renamed: { [steady]: null } });
   expect(without("edges", "Embeddedness")[1]).toEqual({

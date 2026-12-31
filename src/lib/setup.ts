@@ -57,11 +57,11 @@ export interface ColumnRename {
 
 /* ---- Following the columns ---- */
 
-/** Whether a run writes the column its metric calls `own` to the one named `name`. */
-function writesTo(run: ComputedRecipe, own: string, table: Table, name: string): boolean {
+/** Where a run has written the column its metric calls `own`, if it is there. */
+function writtenTo(run: ComputedRecipe, own: string, table: Table): string | null {
   const wanted = run.renamed?.[own] === undefined ? own : run.renamed[own];
-  const others = { ...table, columns: table.columns.filter((c) => c.name !== name) };
-  return wanted !== null && computedColumnName(others, wanted) === name;
+  const name = wanted === null ? null : computedColumnName(table, wanted);
+  return name !== null && findColumn(table, name)?.computed === true ? name : null;
 }
 
 /**
@@ -69,6 +69,10 @@ function writesTo(run: ComputedRecipe, own: string, table: Table, name: string):
  * One with no columns left has nothing to run for. A column that needs a
  * direction is not gone from an undirected graph, only left out of it, and
  * comes back when the graph has one again.
+ *
+ * One that stands beside a column of the file's with the same name keeps the
+ * name it got when that one goes. In a new file without it, the run has written
+ * its own under the plain name, and nothing is gone.
  */
 function retargetRuns(
   runs: ComputedRecipe[],
@@ -78,14 +82,19 @@ function retargetRuns(
   from: string,
   to: string | null,
 ): ComputedRecipe[] {
-  const held = tableOf(before, table);
-  if (findColumn(held, from)?.computed !== true) return runs;
+  const [held, now] = [tableOf(before, table), tableOf(after, table)];
   return runs.flatMap((run) => {
     const { renamed: had = {}, ...plain } = run;
     const renamed = { ...had };
     for (const own of columnsWritten(run, table)) {
-      if (!writesTo(run, own, held, from)) continue;
-      if (to === null && after.undirected && needsDirection(own)) continue;
+      const name = writtenTo(run, own, held);
+      if (name === null) continue;
+      const nowIn = writtenTo(run, own, now);
+      if (name !== from) {
+        if (nowIn !== name && findColumn(now, name)?.computed) renamed[own] = name;
+        continue;
+      }
+      if (to === null && (nowIn !== null || (after.undirected && needsDirection(own)))) continue;
       if (to === own) delete renamed[own];
       else renamed[own] = to;
     }
@@ -104,13 +113,11 @@ export function withoutDirected(doc: GraphDoc, runs: ComputedRecipe[]): GraphDoc
   let next = doc;
   for (const target of ["nodes", "edges"] as const) {
     const table = tableOf(doc, target);
-    for (const { name, computed } of table.columns) {
-      const written = runs.some((run) =>
-        columnsWritten(run, target).some(
-          (own) => needsDirection(own) && writesTo(run, own, table, name),
-        ),
-      );
-      if (computed && written) next = deleteColumn(next, target, name);
+    for (const run of runs) {
+      for (const own of columnsWritten(run, target)) {
+        const name = needsDirection(own) ? writtenTo(run, own, table) : null;
+        if (name !== null) next = deleteColumn(next, target, name);
+      }
     }
   }
   return next;

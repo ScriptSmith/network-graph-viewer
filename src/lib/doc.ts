@@ -460,11 +460,11 @@ export function clearComputedColumns(doc: GraphDoc): GraphDoc {
 /**
  * The column a result lands in. A metric never overwrites a column the user
  * brought with them: if the name is taken by imported data, the result gets a
- * suffixed name instead.
+ * suffixed name instead, and the same one each time it is worked out.
  */
 export function computedColumnName(table: Table, wanted: string): string {
-  const existing = findColumn(table, wanted);
-  return existing === undefined || existing.computed ? wanted : uniqueColumnName(table, wanted);
+  const imported = { ...table, columns: table.columns.filter((c) => !c.computed) };
+  return uniqueColumnName(imported, wanted);
 }
 
 /**

@@ -881,6 +881,42 @@ test("a projection saved by version 0.3.0 is known for one", () => {
   expect(overlayFromJson(json, plain).projected).toBe(false);
 });
 
+test("nodes merged one after another in version 0.3.0 merge in that order again", () => {
+  const people = (a: number | null, b: number | null, c: number | null) =>
+    docOf(
+      [
+        ["a", "d"],
+        ["b", "d"],
+        ["c", "d"],
+      ],
+      [
+        { Id: "a", Pop: a },
+        { Id: "b", Pop: b },
+        { Id: "c", Pop: c },
+        { Id: "d", Pop: null },
+      ],
+      [
+        { name: "Id", type: "text" },
+        { name: "Pop", type: "number" },
+      ],
+    );
+  // What it saved after renaming c to a, which was still blank, and then b.
+  const json = validOverlay({
+    dirtyCells: [],
+    tombstones: [],
+    addedRows: [],
+    idRenames: [
+      { from: "c", to: "a" },
+      { from: "b", to: "a" },
+    ],
+    columnOps: [],
+  });
+  if (json === null) throw new Error("The overlay came back empty.");
+  const current = renameNode(renameNode(people(null, null, null), "c", "a"), "b", "a");
+  const { doc } = mergeWithOverlay(current, overlayFromJson(json, current), people(null, 20, 30));
+  expect(doc.nodes.rows[0]).toEqual({ Id: "a", Pop: 30 });
+});
+
 /**
  * Version 0.3.0 rewrote every key with each rename, and nothing in the file
  * says so. This is what it saved after renaming B to Bee, setting Bee's team

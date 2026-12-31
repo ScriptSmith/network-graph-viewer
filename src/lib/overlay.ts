@@ -1148,13 +1148,11 @@ const looksProjected = (json: OverlayJson, doc: GraphDoc): boolean =>
 /** The overlay out of a workspace, over the document that came with it. */
 export function overlayFromJson(json: OverlayJson, doc: GraphDoc): EditsOverlay {
   if (json.projected === true || looksProjected(json, doc)) return PROJECTED_OVERLAY;
-  // Version 0.3.0 made all its renames at once, whichever edits they came from.
-  const legacy = json.folded === undefined;
   const overlay: EditsOverlay = {
     dirtyCells: new Set(json.dirtyCells),
     tombstones: new Set(json.tombstones),
     addedRows: new Set(json.addedRows),
-    idRenames: legacy ? json.idRenames.map((r) => ({ ...r, joined: true })) : json.idRenames,
+    idRenames: json.idRenames,
     columnOps: json.columnOps,
     folded: Math.min(json.folded ?? Infinity, json.idRenames.length),
     ends: json.ends ?? null,

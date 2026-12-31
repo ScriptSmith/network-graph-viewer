@@ -22,6 +22,9 @@ interface RenderContext {
   el: HTMLElement;
 }
 
+/** What a view reports. `_reported` says which workspace all of it is about. */
+const REPORTS = ["doc", "positions", "selected_node", "_work", "_view"];
+
 function str(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
@@ -41,6 +44,17 @@ export default {
       // Said with each report, since another workspace may be on its way here.
       const opened = model.get("_opened");
       const report = (values: Record<string, unknown>) => {
+        // The first about a workspace says what there is of everything, if only
+        // that it is nothing. ipywidgets sends what is not as it was before, and
+        // puts it into one message with what is still waiting to go, so a value
+        // of the last workspace would be missed here or taken for one of this.
+        // Setting it to something else first is what makes it send a null again.
+        if (model.get("_reported") !== opened) {
+          for (const key of REPORTS) {
+            model.set(key, undefined);
+            model.set(key, null);
+          }
+        }
         for (const [key, value] of Object.entries(values)) model.set(key, value);
         model.set("_reported", opened);
         model.save_changes();

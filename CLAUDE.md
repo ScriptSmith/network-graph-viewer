@@ -319,7 +319,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - What the browser reports to the notebook is never sent out again, or the two
   ends answer each other forever. `_opened` and `_reported` number the
   workspaces, so a late report on an earlier one is dropped. A new one has to be
-  in both lists in `widget.py`, for being let go and for being dropped.
+  in both lists in `widget.py`, for being let go and for being dropped, and in
+  `REPORTS` in `widget.ts`, for starting again from nothing.
 - The tables are most of a workspace, so the notebook is sent the tables or the
   rest, whichever changed, and both in one message if a step changed both. A new
   setting in `writtenView` or `writtenTables` (`lib/io/ngv.ts`) gets there and

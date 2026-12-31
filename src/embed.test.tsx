@@ -6,6 +6,7 @@
  * graph that opens, and that destroying gives the element back empty. The
  * graph itself is `graph.test.ts`'s business.
  */
+import { isDeepStrictEqual } from "node:util";
 import { beforeAll, expect, test, vi } from "vitest";
 import { act } from "react";
 import fixture from "../python/tests/fixtures/workspace.json?raw";
@@ -13,6 +14,12 @@ import { mount } from "./embed";
 import { parseWorkspace } from "./lib/io";
 import type { GraphNode } from "./types";
 import widget from "./widget";
+
+/** The same graph under another name. */
+const other = JSON.stringify({
+  ...JSON.parse(fixture),
+  doc: { ...JSON.parse(fixture).doc, name: "Another" },
+});
 
 /** A layout takes 300 frames to come to rest, and here nobody is watching them. */
 vi.hoisted(() => {
@@ -199,25 +206,91 @@ test("a closed tab names its panel beside the arrow, not in place of it", async 
   }
 });
 
-/** The notebook's end of the widget, with each message that the view sends it. */
+/**
+ * The notebook's end of the widget, with each message that its views send it.
+ * What goes into a message is what ipywidgets would put there: the values that
+ * are others than before, and not the ones that are only set again.
+ */
 function kernel(state: Record<string, unknown>) {
   const messages: Record<string, unknown>[] = [];
-  const handlers = new Map<string, () => void>();
+  const handlers = new Map<string, Set<() => void>>();
   let unsaved: Record<string, unknown> = {};
   const model = {
     get: (key: string) => state[key],
     set: (key: string, value: unknown) => {
-      if (state[key] !== value) unsaved[key] = value;
+      if (!isDeepStrictEqual(state[key], value)) unsaved[key] = value;
       state[key] = value;
     },
     save_changes() {
-      messages.push(unsaved);
+      if (Object.keys(unsaved).length > 0) messages.push(JSON.parse(JSON.stringify(unsaved)));
       unsaved = {};
     },
-    on: (event: string, handler: () => void) => handlers.set(event, handler),
-    off() {},
+    on(event: string, handler: () => void) {
+      handlers.set(event, (handlers.get(event) ?? new Set()).add(handler));
+    },
+    off: (event: string, handler: () => void) => void handlers.get(event)?.delete(handler),
   };
-  return { model, messages, handlers };
+  /** A value that the notebook sets. */
+  const put = (key: string, value: unknown) =>
+    act(async () => {
+      state[key] = value;
+      for (const handler of handlers.get(`change:${key}`) ?? []) handler();
+    });
+  /** The messages of the next while, all told. */
+  const sent = async (ms = 350) => {
+    await act(async () => new Promise((done) => setTimeout(done, ms)));
+    return messages.splice(0);
+  };
+  return { model, messages, handlers, put, sent };
+}
+
+/** The workspace that `to_json` in widget.py makes of what was reported. */
+function saved(state: Record<string, unknown>) {
+  const { _view, _work, doc, positions = {} } = state as Record<string, object>;
+  const text = JSON.stringify({ ..._view, ..._work, positions, doc });
+  return parseWorkspace(text, "saved").workspace!;
+}
+
+/** A cell that shows the widget, and ways to work it. */
+async function cell(model: ReturnType<typeof kernel>["model"]) {
+  const el = host();
+  let close!: () => void;
+  await act(async () => {
+    close = widget.render({ model, el });
+  });
+  const root = el.shadowRoot!;
+  const button = (name: string) =>
+    [...root.querySelectorAll<HTMLElement>("button")].find(
+      (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
+    )!;
+  const press = (find: () => HTMLElement) => act(async () => find().click());
+  return {
+    root,
+    button,
+    press,
+    lay: (name: string) =>
+      press(() =>
+        [...root.querySelectorAll(".radio-item")]
+          .find((item) => item.querySelector(".radio-name")?.textContent === name)!
+          .querySelector("input")!,
+      ),
+    layout: () => root.querySelector(".radio-item:has(input:checked) .radio-name")?.textContent,
+    async renameColumn(from: string, to: string) {
+      if (!root.querySelector(".data-table")) {
+        await press(() => root.querySelector<HTMLElement>(".drawer [role=tab]")!);
+      }
+      await press(() => button(`Edit the ${from} column`));
+      await press(() => button("Rename column…"));
+      await act(async () => {
+        const input = root.querySelector<HTMLInputElement>(".dt-col-pop .cm-input")!;
+        const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+        set!.call(input, to);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await press(() => button("Rename"));
+    },
+    close: () => act(async () => close()),
+  };
 }
 
 test("a notebook hears how the graph is shown, and of the tables only when they change", async () => {
@@ -226,109 +299,88 @@ test("a notebook hears how the graph is shown, and of the tables only when they 
     panels: ["sidebar", "table"],
     _opened: 1,
   };
-  const { model, messages, handlers } = kernel(state);
-  const el = host();
-  let close!: () => void;
-  await act(async () => {
-    close = widget.render({ model, el });
-  });
-  const root = el.shadowRoot!;
-  const press = (find: () => HTMLElement) => act(async () => find().click());
+  const { model, handlers, sent } = kernel(state);
+  const view = await cell(model);
+  const { root, press, button } = view;
   /** What was sent since it was last asked, without the places. */
-  const sent = async () => {
-    await act(async () => new Promise((done) => setTimeout(done, 350)));
-    const reports = messages.splice(0).filter((m) => "doc" in m || "_view" in m);
-    return reports.map((m) => Object.keys(m).sort());
-  };
-  const button = (name: string) =>
-    [...root.querySelectorAll<HTMLElement>("button")].find(
-      (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
-    )!;
-  /** As `to_json` in widget.py puts it together. */
-  const saved = () => {
-    const { _view, _work, doc, positions = {} } = state as Record<string, object>;
-    const text = JSON.stringify({ ..._view, ..._work, positions, doc });
-    return parseWorkspace(text, "saved").workspace!;
+  const parts = async () => {
+    const reports = (await sent()).filter((m) => m.doc || m._work || m._view);
+    return reports.map((m) => ["_view", "_work", "doc"].filter((key) => key in m));
   };
 
-  expect(await sent()).toEqual([["_view", "_work", "doc"]]);
+  expect(await parts()).toEqual([["_view", "_work", "doc"]]);
   const opened = parseWorkspace(fixture, "Graph").workspace!;
-  expect(saved()).toMatchObject({ style: opened.style, layout: opened.layout, chain: [] });
+  expect(saved(state)).toMatchObject({ style: opened.style, layout: opened.layout, chain: [] });
 
-  const item = (within: string, name: string, words: string) =>
-    [...root.querySelectorAll<HTMLElement>(within)].find(
-      (el) => el.querySelector(name)?.textContent === words,
-    )!;
-  await press(() => item(".radio-item", ".radio-name", "Circle").querySelector("input")!);
-  expect(await sent()).toEqual([["_view"]]);
-  expect(saved().layout).toBe("circle");
+  await view.lay("Circle");
+  expect(await parts()).toEqual([["_view"]]);
+  expect(saved(state).layout).toBe("circle");
 
   await press(() => button("Add filter"));
-  await press(() => item(".chain-kind", "strong", "Reciprocated only"));
-  expect(await sent()).toEqual([["_view"]]);
-  expect(saved().chain).toMatchObject([{ kind: "mutual" }]);
+  await press(() =>
+    [...root.querySelectorAll<HTMLElement>(".chain-kind")].find(
+      (el) => el.querySelector("strong")?.textContent === "Reciprocated only",
+    )!,
+  );
+  expect(await parts()).toEqual([["_view"]]);
+  expect(saved(state).chain).toMatchObject([{ kind: "mutual" }]);
 
   await press(() => button("Run"));
-  expect(await sent()).toEqual([["_work", "doc"]]);
-  expect(saved().computed).toHaveLength(1);
-  expect(saved().doc.nodes.columns.some((c) => c.computed)).toBe(true);
+  expect(await parts()).toEqual([["_work", "doc"]]);
+  expect(saved(state).computed).toHaveLength(1);
+  expect(saved(state).doc.nodes.columns.some((c) => c.computed)).toBe(true);
 
   // The style goes by this column, so one can't be sent without the other.
-  await press(() => root.querySelector<HTMLElement>(".drawer [role=tab]")!);
-  await press(() => button("Edit the team column"));
-  await press(() => button("Rename column…"));
-  await act(async () => {
-    const input = root.querySelector<HTMLInputElement>(".dt-col-pop .cm-input")!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "squad");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await press(() => button("Rename"));
-  expect(await sent()).toEqual([["_view", "_work", "doc"]]);
-  expect(saved().style.nodeColor).toBe("column:squad");
-  expect(saved().edits).toBeDefined();
+  await view.renameColumn("team", "squad");
+  expect(await parts()).toEqual([["_view", "_work", "doc"]]);
+  expect(saved(state).style.nodeColor).toBe("column:squad");
+  expect(saved(state).edits).toBeDefined();
 
   // Heard by nobody on this end, or it would open the graph again each time.
   for (const key of ["doc", "_work", "_view", "positions"]) {
     expect([...handlers.keys()]).not.toContain(`change:${key}`);
   }
-  await act(async () => close());
+  await view.close();
 });
 
 test("a notebook is told which of its graphs a report is about", async () => {
-  const state: Record<string, unknown> = { workspace: fixture, _opened: 3 };
-  const reports: Record<string, unknown>[] = [];
-  const handlers = new Map<string, () => void>();
-  let unsaved: Record<string, unknown> = {};
-  const model = {
-    get: (key: string) => state[key],
-    set: (key: string, value: unknown) => {
-      state[key] = value;
-      unsaved[key] = value;
-    },
-    save_changes() {
-      reports.push(unsaved);
-      unsaved = {};
-    },
-    on: (event: string, handler: () => void) => handlers.set(event, handler),
-    off() {},
-  };
-  const waited = () => act(async () => new Promise((done) => setTimeout(done, 300)));
-  let close!: () => void;
-  await act(async () => {
-    close = widget.render({ model, el: host() });
-  });
+  const state: Record<string, unknown> = { workspace: fixture, _opened: 3, _reported: 0 };
+  const { model, put, sent } = kernel(state);
+  const view = await cell(model);
   // The number comes ahead of the graph it is for, with the old one still up.
   state._opened = 4;
-  await waited();
-  expect(reports.some((r) => "doc" in r)).toBe(true);
-  expect(reports.map((r) => r._reported)).toEqual(reports.map(() => 3));
+  const about = async () => {
+    const reports = await sent();
+    expect(reports.some((r) => r.doc)).toBe(true);
+    return reports.flatMap((r) => ("_reported" in r ? [r._reported] : []));
+  };
+  expect(await about()).toEqual([3]);
 
-  reports.length = 0;
-  await act(async () => handlers.get("change:workspace")?.());
-  await waited();
-  expect(reports.some((r) => "doc" in r)).toBe(true);
-  expect(reports.map((r) => r._reported)).toEqual(reports.map(() => 4));
-  await act(async () => close());
+  await put("workspace", other);
+  expect(await about()).toEqual([4]);
+  await view.close();
+});
+
+test("a notebook hears all of the next graph, whatever is as it was in the last", async () => {
+  const state: Record<string, unknown> = { workspace: fixture, _opened: 1, _reported: 0 };
+  const { model, put, sent } = kernel(state);
+  const view = await cell(model);
+  await sent();
+  expect(state._work).toEqual({});
+
+  // Python has dropped that report as one that came too late, so it has nothing
+  // to take back, and nothing in this end's copy changes but the workspace.
+  state._opened = 2;
+  await put("workspace", other);
+  const reports: Record<string, unknown> = Object.assign({}, ...(await sent()));
+  // Even what there is nothing to say of: it goes into one message with whatever
+  // of the last graph is still waiting to be sent.
+  expect(Object.keys(reports).sort()).toEqual(
+    ["_reported", "_view", "_work", "doc", "positions", "selected_node"].sort(),
+  );
+  expect(reports).toMatchObject({ _work: {}, _reported: 2, selected_node: null });
+  expect(reports.doc).toMatchObject({ name: "Another" });
+  await view.close();
 });
 
 test("a notebook hears where the nodes are when they come to rest, and not before", async () => {

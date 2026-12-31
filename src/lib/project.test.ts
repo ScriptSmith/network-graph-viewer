@@ -282,14 +282,17 @@ test("the notice says what was left out and how many low chances to expect by lu
     edges: 900,
     counterparts: { used: 40, total: 40, tied: false },
     pairs: 4950,
-    chances: true,
+    chances: "given" as const,
   };
   expect(projectionNotice(report)).toBe(
     'Projected 100 nodes into 900 shared-counterpart links. Each of the 4,950 pairs of nodes is a test, and luck alone brings up to 247 of them, on average, to a "Chance of as many" of 0.05 or less. To leave nearly all of those out, keep the links at 0.00001 or less.',
   );
-  const skipped = { ...report, counterparts: { used: 38, total: 40, tied: true }, chances: false };
-  expect(projectionNotice(skipped)).toMatch(
-    /Left out 2 counterparts of 40, those with the most links.*their ids decided.*no "Chance of as many" column/,
+  const skipped = { ...report, counterparts: { used: 38, total: 40, tied: true } };
+  expect(projectionNotice({ ...skipped, chances: "large" })).toMatch(
+    /Left out 2 counterparts of 40, those with the most links.*their ids decided.*too large.*no "Chance of as many" column/,
+  );
+  expect(projectionNotice({ ...report, chances: "unsettled" })).toMatch(
+    /could not be worked out.*no "Chance of as many" column\.$/,
   );
 });
 
@@ -301,7 +304,7 @@ test("a graph that is too large for the chances is projected without them", () =
   }));
   const base = guests("a-b");
   const { doc, report } = projectBipartite({ ...base, edges: { ...base.edges, rows } }, "source");
-  expect(report).toMatchObject({ edges: 3, chances: false });
+  expect(report).toMatchObject({ edges: 3, chances: "large" });
   expect(doc.edges.columns.map((c) => c.name)).toEqual(["Source", "Target", "Shared count"]);
   expect(doc.mapping.attrs).toEqual(["Shared count"]);
 });

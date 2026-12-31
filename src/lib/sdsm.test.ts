@@ -33,7 +33,8 @@ test.each(projected)("bicm agrees on the $name graph", (reference) => {
     counterparts: tally(reference.columns),
     counted: () => true,
   });
-  reference.chance.forEach((chance, i) => expect(chances?.[i]).toBeCloseTo(chance, 6));
+  expect(chances).toBeInstanceOf(Float64Array);
+  reference.chance.forEach((chance, i) => expect(chances[i]).toBeCloseTo(chance, 6));
 });
 
 test("links that the degrees leave no choice about are certain, and the rest are fitted", () => {
@@ -61,6 +62,15 @@ test("links that the degrees leave no choice about are certain, and the rest are
   );
   expect(mixed[0]).toBe(1);
   expect(mixed[1]).toBeCloseTo(0.5, 9);
+});
+
+test("chances that nobody has the right number of links by are not given out", () => {
+  const rows = [5, 3, 2, 1].map((degree) => ({ degree, nodes: 2 }));
+  const columns = [6, 5, 5, 3, 2, 1].map((degree) => ({ degree, nodes: 1 }));
+  expect(linkChances(rows, columns)).toBeInstanceOf(Float64Array);
+  expect(linkChances(rows, columns, { left: Infinity }, 1)).toBe("unsettled");
+  // The solver's work counts like any other.
+  expect(linkChances(rows, columns, { left: 100 })).toBe("large");
 });
 
 test("a very small chance is exact, and none is lost to a large number of draws", () => {

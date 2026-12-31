@@ -2,7 +2,7 @@ import type { GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey } from "./cells";
 import { counted as countOf, formatMetric } from "./format";
 import { docIncidence, type DocIncidence } from "./graphIndex";
-import { sharingChances } from "./sdsm";
+import { sharingChances, type NoChances } from "./sdsm";
 
 /**
  * One-mode projection of a bipartite edge list: keep one side, and link two
@@ -49,8 +49,8 @@ export interface ProjectionReport {
   counterparts: { used: number; total: number; tied: boolean };
   /** Pairs of nodes that could have shared one, each of them a test by chance. */
   pairs: number;
-  /** False when the chances were too much to work out, and have no column. */
-  chances: boolean;
+  /** Whether the links have their chances in a column, or why they don't. */
+  chances: "given" | NoChances;
 }
 
 /* ---- The sides of a graph whose edges have no direction ---- */
@@ -261,14 +261,15 @@ export function projectBipartite(
 
   const pairs = [...counts.values()];
   const chances = chancesOf(pairs, neighbours, counted, appearance);
+  const given = typeof chances === "string" ? null : chances;
   const edgeRows: Row[] = pairs.map(({ a, b, count }, i) => ({
     Source: a,
     Target: b,
     [SHARED_COUNT]: count,
     // Three digits are more than a chance is ever read by.
-    ...(chances !== null ? { [SHARED_CHANCE]: Number(chances[i].toPrecision(3)) } : {}),
+    ...(given !== null ? { [SHARED_CHANCE]: Number(given[i].toPrecision(3)) } : {}),
   }));
-  const attrs = chances !== null ? [SHARED_COUNT, SHARED_CHANCE] : [SHARED_COUNT];
+  const attrs = given !== null ? [SHARED_COUNT, SHARED_CHANCE] : [SHARED_COUNT];
   const edges: Table = {
     name: PROJECTION_TABLE,
     columns: [
@@ -313,7 +314,7 @@ export function projectBipartite(
         tied: used > 0 && linksAt(used - 1) === linksAt(used),
       },
       pairs: (appearance.size * (appearance.size - 1)) / 2,
-      chances: chances !== null,
+      chances: typeof chances === "string" ? chances : "given",
     },
   };
 }
@@ -328,7 +329,7 @@ function chancesOf(
   neighbours: ReadonlyMap<string, string[]>,
   counted: ReadonlySet<string>,
   indexOf: ReadonlyMap<string, number>,
-): Float64Array | null {
+): Float64Array | NoChances {
   const degrees = new Int32Array(indexOf.size);
   for (const kept of neighbours.values()) {
     for (const id of kept) degrees[indexOf.get(id) as number]++;
@@ -357,9 +358,13 @@ export function projectionNotice(report: ProjectionReport): string {
     if (tied) said.push("Between those with equally many links, their ids decided.");
   }
   const byLuck = Math.floor(0.05 * report.pairs);
-  if (!report.chances) {
+  if (report.chances === "large") {
     said.push(
       `The graph is too large to work out how likely each count is by luck, so there is no "${SHARED_CHANCE}" column.`,
+    );
+  } else if (report.chances === "unsettled") {
+    said.push(
+      `How likely each count is by luck could not be worked out for the numbers of links in this graph, so there is no "${SHARED_CHANCE}" column.`,
     );
   } else if (byLuck > 0) {
     said.push(

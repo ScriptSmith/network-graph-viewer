@@ -145,7 +145,20 @@ def two_mode(rows: int, columns: int, links: int, skew: float, seed: int) -> np.
     return matrix[:, matrix.sum(0) > 0]
 
 
-def projected(name: str, matrix: np.ndarray) -> dict:
+def nested(rows: int, columns: int, changed: int, seed: int) -> np.ndarray:
+    """Each row has the links of the next one and more, but for a few changed at random."""
+    rng = random.Random(seed)
+    matrix = np.array(
+        [[int(j < columns * (1 - i / rows)) for j in range(columns)] for i in range(rows)]
+    )
+    for _ in range(changed):
+        i, j = rng.randrange(rows), rng.randrange(columns)
+        matrix[i, j] = 1 - matrix[i, j]
+    matrix = matrix[matrix.sum(1) > 0]
+    return matrix[:, matrix.sum(0) > 0]
+
+
+def projected(name: str, matrix: np.ndarray, pairs: list[tuple[int, int]] | None = None) -> dict:
     """The chance that two rows share as many columns, one column after another."""
     model = BipartiteGraph()
     model.set_biadjacency_matrix(matrix)
@@ -155,7 +168,7 @@ def projected(name: str, matrix: np.ndarray) -> dict:
     np.testing.assert_allclose(link.sum(1), matrix.sum(1), atol=1e-6)
     np.testing.assert_allclose(link.sum(0), matrix.sum(0), atol=1e-6)
     one, other, shared, chance = [], [], [], []
-    for a, b in itertools.combinations(range(len(matrix)), 2):
+    for a, b in pairs or itertools.combinations(range(len(matrix)), 2):
         both = int(matrix[a] @ matrix[b])
         exactly = np.array([1.0])
         for p in link[a] * link[b]:
@@ -203,6 +216,7 @@ if __name__ == "__main__":
         "projected": [
             projected("even", two_mode(12, 16, 60, 1, seed=1)),
             projected("skewed", two_mode(16, 30, 120, 2, seed=2)),
+            projected("nearly nested", nested(60, 80, 5, seed=3), [(i, i + 1) for i in range(59)]),
         ],
     }
     OUT.write_text(render(answers) + "\n")

@@ -232,6 +232,10 @@ export interface ComputedRecipe {
   renamed?: Record<string, string | null>;
 }
 
+/** Whether a column, as its metric calls it, is left out of an undirected graph. */
+export const needsDirection = (name: string): boolean =>
+  METRICS.some((metric) => metric.directed?.includes(name));
+
 /** The columns a run writes to one of the tables, as its metrics call them. */
 export function columnsWritten(run: ComputedRecipe, target: MetricTarget): string[] {
   const names = METRICS.flatMap((m) =>

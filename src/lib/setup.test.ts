@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { DEFAULT_STYLE, type GraphDoc, type GraphStyle } from "../types";
 import { addColumn, deleteColumn, renameColumn, replaceInColumn } from "./bulk";
-import { applyComputedColumns, buildDoc, columnNames } from "./doc";
+import { applyComputedColumns, buildDoc, columnNames, withDirection } from "./doc";
 import type { FilterStep } from "./filter";
 import { DEFAULT_METRIC_OPTIONS, type ComputedRecipe } from "./metrics";
 import { carrySetup, EMPTY_SETUP, followColumns, followNodes, type Setup } from "./setup";
@@ -101,6 +101,29 @@ test("a run follows its columns by the names they were given", () => {
     ...stable,
     renamed: { Embeddedness: null },
   });
+});
+
+test("a run keeps the columns that an undirected graph is without", () => {
+  const values = { A: 1, B: 2 };
+  const column = (name: string) => ({ name, type: "number" as const, values });
+  const nodeColumns = ["Degree", "In-degree", "Out-degree", "Hub", "Authority"].map(column);
+  const computed = applyComputedColumns(doc(), { nodeColumns, edgeColumns: [], summary: {} });
+  const before = renameColumn(computed, "nodes", "In-degree", "Popularity");
+  const mine = setup(
+    { computedRuns: [{ ...run("degree"), renamed: { "In-degree": "Popularity" } }, run("hits")] },
+    { nodeSize: "column:Hub" },
+  );
+  const without = (names: string[]) =>
+    names.reduce((d, name) => deleteColumn(d, "nodes", name), before);
+
+  const switched = withDirection(without(["Popularity", "Out-degree", "Hub", "Authority"]), true);
+  const next = followColumns(mine, before, switched);
+  expect(next.computedRuns).toEqual(mine.computedRuns);
+  expect(next.style.nodeSize).not.toContain("Hub");
+
+  // The rest of a run's columns are only gone when somebody deletes them.
+  const fewer = followColumns(next, switched, deleteColumn(switched, "nodes", "Degree"));
+  expect(fewer.computedRuns[0].renamed).toEqual({ Degree: null, "In-degree": "Popularity" });
 });
 
 test("nothing moves while every column is where it was", () => {

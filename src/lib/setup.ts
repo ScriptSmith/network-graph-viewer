@@ -5,7 +5,7 @@ import { cellToId } from "./cells";
 import { tableOf, type EditTarget } from "./edit";
 import { retargetChain, type FilterStep } from "./filter";
 import { LAYOUTS, type LayoutId, type LayoutParams } from "./layouts";
-import { columnsWritten, type ComputedRecipe } from "./metrics";
+import { columnsWritten, needsDirection, type ComputedRecipe } from "./metrics";
 import { renamedNodes } from "./overlay";
 import type { EdgeSelection } from "./source/types";
 
@@ -58,11 +58,14 @@ export interface ColumnRename {
 
 /**
  * The runs once a column that one of them wrote has another name, or is gone.
- * One with no columns left has nothing to run for.
+ * One with no columns left has nothing to run for. A column that needs a
+ * direction is not gone from an undirected graph, only left out of it, and
+ * comes back when the graph has one again.
  */
 function retargetRuns(
   runs: ComputedRecipe[],
   before: GraphDoc,
+  after: GraphDoc,
   table: EditTarget,
   from: string,
   to: string | null,
@@ -76,6 +79,7 @@ function retargetRuns(
     for (const own of columnsWritten(run, table)) {
       const name = had[own] === undefined ? own : had[own];
       if (name === null || computedColumnName(others, name) !== from) continue;
+      if (to === null && after.undirected && needsDirection(own)) continue;
       if (to === own) delete renamed[own];
       else renamed[own] = to;
     }
@@ -106,7 +110,7 @@ function retarget(
     ...setup,
     style: retargetStyle(setup.style, next, from, to),
     chain: retargetChain(setup.chain, table, from, to),
-    computedRuns: retargetRuns(setup.computedRuns, before, table, from, to).map((run) =>
+    computedRuns: retargetRuns(setup.computedRuns, before, next, table, from, to).map((run) =>
       table === "edges" && run.options.weightColumn === from
         ? { ...run, options: { ...run.options, weightColumn: to } }
         : run,

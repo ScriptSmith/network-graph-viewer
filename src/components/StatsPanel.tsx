@@ -57,7 +57,9 @@ const METRIC_HELP: { term: string; text: string; undirected?: string | null }[] 
   },
   {
     term: "Degree assortativity",
-    text: "Whether nodes connect to others with about as many connections as their own, from -1 to 1. Above 0, hubs connect to hubs. Below 0, hubs connect to nodes with few connections. Where every node has the same number there is nothing to compare, and no figure.",
+    text: "Whether nodes connect to others with about as many connections as their own, from -1 to 1. Above 0, hubs connect to hubs. Below 0, hubs connect to nodes with few connections. Where every node has the same number there is nothing to compare, and no figure. Direction is not taken into account. By default networkx and igraph compare the out-degree at the start of an edge with the in-degree at its end, which can give another figure, even one of the other sign.",
+    undirected:
+      "Whether nodes connect to others with about as many connections as their own, from -1 to 1. Above 0, hubs connect to hubs. Below 0, hubs connect to nodes with few connections. Where every node has the same number there is nothing to compare, and no figure.",
   },
   {
     term: "Degree",

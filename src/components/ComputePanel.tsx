@@ -197,6 +197,12 @@ export function ComputePanel({
               Other measures still take a larger weight for a stronger connection.
             </p>
           )}
+          {options.weightMeans === "further" && selected.includes("closeness") && (
+            <p className="note">
+              Nodes at a distance of 0 add nothing to each other&apos;s harmonic closeness. A node
+              that reaches only such nodes scores 0 on both kinds of closeness.
+            </p>
+          )}
           <p className="note">
             Used by {weighted}. The other measures ignore it and count every edge once.
           </p>

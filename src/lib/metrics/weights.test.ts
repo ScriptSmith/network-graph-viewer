@@ -196,6 +196,20 @@ test("a weight of zero is no connection where larger is closer, and no distance 
   // In one place with b, it is as far from c as b is.
   expect(byPath(doc, "closeness", { weightMeans: "further" })).toEqual([1, 1, 0.5]);
 
+  // Closeness takes b into account as a node that a reaches, and harmonic
+  // closeness doesn't. Neither has anything to say of two in one place alone.
+  const apart: MetricOptions = { ...options, weightMeans: "further" };
+  const three = docOf([
+    ["a", "b", 0],
+    ["b", "c", 2],
+    ["p", "q", 0],
+  ]);
+  const { nodeColumns } = runMetrics(toMetricGraph(buildBaseGraph(three), apart), ["closeness"]);
+  expect(nodeColumns.map((c) => Object.values(c.values))).toEqual([
+    [1 / 2, 1 / 2, 1 / 4, 0, 0],
+    [1 / 8, 1 / 8, 1 / 4, 0, 0],
+  ]);
+
   // Two in one place, with everything else at a distance: both are on the way,
   // and neither detour between them makes a route longer.
   const loop = docOf([

@@ -144,6 +144,9 @@ test("paths count steps until the user says what a larger weight means", async (
   pick("Shortest paths", "further");
   expect(el.textContent).toContain(used);
   expect(el.textContent).toContain("Of several rows between two nodes, paths take the shortest");
+  expect(el.textContent).not.toContain("both kinds of closeness");
+  tick("Closeness");
+  expect(el.textContent).toContain("scores 0 on both kinds of closeness");
   pick("Rows from one node", "mean");
   expect(el.textContent).toContain("Of the two directions of a pair, paths take the shorter.");
   await run();

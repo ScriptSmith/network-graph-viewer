@@ -114,11 +114,27 @@ function readGml(text: string): GmlList {
   return list(false);
 }
 
+/**
+ * How a list spells one of the format's own keys. Some programs write them with
+ * capitals, but where the key is there as it should be, one that differs in its
+ * case is an attribute: networkx writes `Source` beside `source`.
+ */
+function spellingOf(list: GmlList, key: string): string {
+  let spelling = key;
+  for (const [name, value] of list) {
+    if (isList(value)) continue;
+    if (name === key) return key;
+    if (name.toLowerCase() === key) spelling = name;
+  }
+  return spelling;
+}
+
 /** The last value given for a key, which is how a key meant once is read. */
 function scalar(list: GmlList, key: string): CellValue {
+  const spelling = spellingOf(list, key);
   let found: CellValue = null;
   for (const [name, value] of list) {
-    if (name.toLowerCase() === key && !isList(value)) found = value;
+    if (name === spelling && !isList(value)) found = value;
   }
   return found;
 }
@@ -132,7 +148,7 @@ function attributes(list: GmlList, skip: Set<string>): Row {
   const collect = (entries: GmlList, prefix: string): void => {
     for (const [name, value] of entries) {
       const path = prefix + name;
-      if (skip.has(path.toLowerCase())) continue;
+      if (skip.has(path)) continue;
       if (isList(value)) {
         if (DRAWING.test(name)) continue;
         collect(value, `${path}.`);
@@ -152,8 +168,6 @@ function attributes(list: GmlList, skip: Set<string>): Row {
   }
   return row;
 }
-
-const EDGE_KEYS = new Set(["source", "target"]);
 
 /** Types as the file states them: a column is numbers when every value in it is one. */
 function declaredColumns(rows: Row[], names: string[]): Column[] {
@@ -186,8 +200,8 @@ export function parseGml(text: string, name: string): ImportedGraph {
   const creator = scalar(file, "creator") ?? scalar(graph, "creator");
   const up = !/yfiles/i.test(String(creator));
 
-  const positionOf = (list: GmlList): Position | null => {
-    const graphics = list.find(([key]) => key.toLowerCase() === "graphics")?.[1];
+  const graphicsOf = (list: GmlList) => list.find(([key]) => key.toLowerCase() === "graphics");
+  const positionOf = (graphics: GmlValue | undefined): Position | null => {
     if (graphics === undefined || !isList(graphics)) return null;
     const x = scalar(graphics, "x");
     const y = scalar(graphics, "y");
@@ -203,9 +217,14 @@ export function parseGml(text: string, name: string): ImportedGraph {
   for (const node of rawNodes) {
     const id = idOf(node, "id");
     if (id === null) continue;
-    const position = positionOf(node);
-    const skip = new Set(["id", labelKey]);
-    if (position !== null) for (const axis of ["x", "y", "z"]) skip.add(`graphics.${axis}`);
+    const [path, graphics] = graphicsOf(node) ?? [];
+    const position = positionOf(graphics);
+    const skip = new Set([spellingOf(node, "id"), spellingOf(node, labelKey)]);
+    if (position !== null) {
+      for (const axis of ["x", "y", "z"]) {
+        skip.add(`${path}.${spellingOf(graphics as GmlList, axis)}`);
+      }
+    }
     nodes.push({ id, label: idOf(node, labelKey), attrs: attributes(node, skip), position });
   }
 
@@ -214,7 +233,8 @@ export function parseGml(text: string, name: string): ImportedGraph {
     const source = idOf(edge, "source");
     const target = idOf(edge, "target");
     if (source === null || target === null) continue;
-    edges.push({ source, target, attrs: attributes(edge, EDGE_KEYS) });
+    const skip = new Set([spellingOf(edge, "source"), spellingOf(edge, "target")]);
+    edges.push({ source, target, attrs: attributes(edge, skip) });
   }
 
   // Undirected unless it says otherwise, which is the format's own default.

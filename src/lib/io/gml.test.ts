@@ -255,3 +255,35 @@ test("it opens through the same door as everything else", async () => {
   expect(dataset).toBeUndefined();
   expect(doc.nodes.rows).toHaveLength(3);
 });
+
+test("an attribute that a key differs from only by its case is not that key", () => {
+  // networkx writes such files: its own keys, then the attributes as they are.
+  const { doc, positions } = parseGml(
+    `graph [
+      directed 1
+      Directed "no"
+      node [ id 0 label "Ann" Id 7 Label "Dr" graphics [ x 1 y 2 X "left" ] ]
+      node [ id 1 label "Bob" ID "B-1" ]
+      edge [ source 0 target 1 Source "Reuters" ]
+      edge [ Target "wire" SOURCE 5 source 1 target 0 ]
+    ]`,
+    "x",
+  );
+  expect(doc.undirected).toBeUndefined();
+  expect(doc.nodes.rows).toEqual([
+    { Id: "Ann", "Original id": 0, "Id 2": 7, Label: "Dr", "graphics.X": "left", ID: null },
+    { Id: "Bob", "Original id": 1, "Id 2": null, Label: null, "graphics.X": null, ID: "B-1" },
+  ]);
+  expect(positions?.get("Ann")).toEqual({ x: 1, y: -2 });
+  expect(doc.edges.rows).toEqual([
+    { Source: "Ann", Target: "Bob", "Source 2": "Reuters", "Target 2": null, SOURCE: null },
+    { Source: "Bob", Target: "Ann", "Source 2": null, "Target 2": "wire", SOURCE: 5 },
+  ]);
+
+  // A file with capitals throughout means the same by them.
+  const { edges } = parseGml(
+    `Graph [ Node [ Id 0 Label "Ann" ] Node [ ID 1 ] Edge [ Source 0 TARGET 1 ] ]`,
+    "x",
+  ).doc;
+  expect(edges.rows).toEqual([{ Source: "0", Target: "1" }]);
+});

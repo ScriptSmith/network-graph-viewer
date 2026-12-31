@@ -1,5 +1,6 @@
 import type { WorkerRequest, WorkerResponse } from "../../workers/compute.worker";
 import { spawnComputeWorker } from "#worker";
+import type { ChanceOptions, ChanceResult } from "./chance";
 import { DEFAULT_DEADLINE_MS, DEFAULT_MEMORY_BYTES, GRACE_MS, ranTooLong } from "../script/limits";
 import {
   asCentrality,
@@ -153,12 +154,13 @@ function openTurns(options: { restarts: boolean }) {
 /**
  * The panels' own figures and rankings have a worker to themselves, so that they
  * don't wait for a run that the user asked for, which can take minutes. So do
- * those runs, and the scripts. A script that never comes back has to be ended
- * from here, and must not take a measure along.
+ * those runs, the comparisons with random graphs, and the scripts. A script that
+ * never comes back has to be ended from here, and must not take a measure along.
  * All of them are the same file (see `compute.worker.ts`).
  */
 const panels = openLine({ restarts: false });
 const runInTurn = openTurns({ restarts: false });
+const compareInTurn = openTurns({ restarts: true });
 const scripts = openLine({ restarts: true });
 
 /**
@@ -222,6 +224,25 @@ export async function computeFigures(graph: MetricGraph): Promise<NetworkMetrics
   } catch (e) {
     if (!hasNoWorker(e)) throw e;
     return networkMetrics(graph);
+  }
+}
+
+/**
+ * The figures set against random graphs. There is no falling back to the main
+ * thread, which this would hold up for as long as a minute with no way to stop it.
+ */
+export async function computeChance(
+  graph: MetricGraph,
+  options: ChanceOptions,
+  watch: RunWatch = {},
+): Promise<ChanceResult> {
+  try {
+    const message = await compareInTurn({ kind: "chance", id: nextId++, graph, options }, watch);
+    if (message.kind !== "chance") throw new Error("Unexpected reply from the compute worker.");
+    return message.result;
+  } catch (e) {
+    if (!hasNoWorker(e)) throw e;
+    throw new Error("Random graphs need a Web Worker, which this browser did not provide.");
   }
 }
 

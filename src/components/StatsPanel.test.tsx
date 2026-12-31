@@ -41,6 +41,7 @@ async function textFor(
     style: DEFAULT_STYLE,
     base,
     visible: true,
+    resolutions: { louvain: 1, leiden: 1 },
     colorColumn,
     palette: resolvePalette(DEFAULT_STYLE),
     colors: new Map(),

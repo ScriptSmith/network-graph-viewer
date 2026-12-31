@@ -2,6 +2,7 @@ import { degree } from "./centrality";
 import { numberMixing } from "./mixing";
 import {
   bfsDistances,
+  SAMPLE_LIMIT,
   sampleSources,
   undirected,
   type MetricGraph,
@@ -48,53 +49,65 @@ export function networkMetrics(graph: MetricGraph): NetworkMetrics {
   const possible = (n * (n - 1)) / (graph.undirected ? 2 : 1);
   const density = n > 1 ? graph.source.length / possible : null;
   const u = undirected(graph);
-  const { neighbors } = u;
+  const { diameter, average } = pathLengths(u);
 
+  return {
+    density,
+    diameter,
+    avgPathLength: average,
+    clustering: clustering(u),
+    reciprocity: reciprocity(graph),
+    assortativity: degreeMixing(graph),
+    approximate: n > SAMPLE_LIMIT,
+  };
+}
+
+export function clustering(u: Undirected): number | null {
   const closed = triangles(u);
-  let clusterSum = 0;
-  let clusterCount = 0;
-  for (let v = 0; v < n; v++) {
-    const k = neighbors[v].length;
+  let sum = 0;
+  let count = 0;
+  for (let v = 0; v < u.n; v++) {
+    const k = u.neighbors[v].length;
     if (k < 2) continue;
-    clusterSum += (2 * closed[v]) / (k * (k - 1));
-    clusterCount++;
+    sum += (2 * closed[v]) / (k * (k - 1));
+    count++;
   }
+  return count > 0 ? sum / count : null;
+}
 
+export function degreeMixing(graph: MetricGraph): number | null {
   const degrees = degree(graph);
   const mixing = numberMixing();
   for (let e = 0; e < graph.source.length; e++) {
     mixing.add(degrees[graph.source[e]], degrees[graph.target[e]]);
   }
+  return mixing.result();
+}
 
-  const sources = sampleSources(n);
+/** The longest and the mean shortest path, over the pairs that can reach each other. */
+export function pathLengths({ n, neighbors }: Undirected): {
+  diameter: number | null;
+  average: number | null;
+} {
   const dist = new Int32Array(n);
   let diameter = 0;
-  let pathSum = 0;
-  let pathCount = 0;
-  for (const s of sources) {
+  let sum = 0;
+  let count = 0;
+  for (const s of sampleSources(n)) {
     bfsDistances(neighbors, s, dist);
     for (let v = 0; v < n; v++) {
       const d = dist[v];
       if (d > 0) {
         if (d > diameter) diameter = d;
-        pathSum += d;
-        pathCount++;
+        sum += d;
+        count++;
       }
     }
   }
-
-  return {
-    density,
-    diameter: pathCount > 0 ? diameter : null,
-    avgPathLength: pathCount > 0 ? pathSum / pathCount : null,
-    clustering: clusterCount > 0 ? clusterSum / clusterCount : null,
-    reciprocity: reciprocity(graph),
-    assortativity: mixing.result(),
-    approximate: n > sources.length,
-  };
+  return count > 0 ? { diameter, average: sum / count } : { diameter: null, average: null };
 }
 
-function reciprocity(graph: MetricGraph): number | null {
+export function reciprocity(graph: MetricGraph): number | null {
   const edges = graph.source.length;
   if (graph.undirected || edges === 0) return null;
   const n = graph.ids.length;

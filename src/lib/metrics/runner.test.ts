@@ -134,6 +134,8 @@ test("a worker that fails to load is tried again by the next script", async () =
 });
 
 const figures = () => runner.computeFigures(graph).then((result) => ({ result }));
+const chance = (watch = {}) =>
+  runner.computeChance(graph, { louvain: 1, leiden: 1 }, watch).then((result) => ({ result }));
 
 test("the figures and the rankings don't wait for a run that was asked for", async () => {
   outcome(measure());
@@ -175,18 +177,25 @@ test("a run says how far it is, and ends at once when it is stopped", async () =
   expect(waiting.came).toBe("measured");
 });
 
+test("a comparison holds up neither the figures nor a run", async () => {
+  outcome(chance());
+  outcome(measure());
+  outcome(figures());
+  await turns();
+  const kinds = workers.map((w) => w.asked.map((r) => r.kind));
+  expect(kinds.toSorted()).toEqual([["chance"], ["figures"], ["metrics"]]);
+});
+
 test("a run that is stopped while it waits never starts, and ends no other", async () => {
-  const first = outcome(measure());
+  const first = outcome(chance());
   const stopping = new AbortController();
-  const second = outcome(
-    runner.computeMetrics(graph, ["degree"], DEFAULT_METRIC_OPTIONS, { signal: stopping.signal }),
-  );
+  const second = outcome(chance({ signal: stopping.signal }));
   await turns();
   stopping.abort(new Error("stopped"));
   await turns();
   expect([first.came, second.came, workers[0].ended]).toEqual([undefined, "stopped", false]);
-  workers[0].say({ ok: true, kind: "metrics", result: "measured" });
+  workers[0].say({ ok: true, kind: "chance", result: "compared" });
   await turns();
-  expect(first.came).toBe("measured");
+  expect(first.came).toBe("compared");
   expect(workers[0].asked).toHaveLength(1);
 });

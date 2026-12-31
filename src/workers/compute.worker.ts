@@ -11,13 +11,15 @@ import {
   type Progress,
   type Settling,
 } from "../lib/metrics";
+import { compareWithChance, type ChanceOptions, type ChanceResult } from "../lib/metrics/chance";
 import { runScript, ScriptError } from "../lib/script/quickjs";
 
 /**
  * The built-in metrics, the rankings the marks are sized and coloured by, the
- * information panel's figures and user scripts. Louvain on a large graph,
- * harmonic closeness on one, and a slow script are the same problem from the
- * main thread's point of view: work that must not happen on it.
+ * information panel's figures, its comparison with random graphs and user
+ * scripts. Louvain on a large graph, harmonic closeness on one, and a slow script
+ * are the same problem from the main thread's point of view: work that must not
+ * happen on it.
  *
  * The page starts this several times, so that no kind of work waits for another
  * (see `runner.ts`). It is one file all the same, because the embed build carries
@@ -50,6 +52,14 @@ export interface FiguresRequest {
   graph: MetricGraph;
 }
 
+/** The figures set against those of random graphs. */
+export interface ChanceRequest {
+  kind: "chance";
+  id: number;
+  graph: MetricGraph;
+  options: ChanceOptions;
+}
+
 export interface ScriptRequest {
   kind: "script";
   id: number;
@@ -59,12 +69,18 @@ export interface ScriptRequest {
   memoryBytes: number;
 }
 
-export type WorkerRequest = MetricsRequest | CentralityRequest | FiguresRequest | ScriptRequest;
+export type WorkerRequest =
+  | MetricsRequest
+  | CentralityRequest
+  | FiguresRequest
+  | ChanceRequest
+  | ScriptRequest;
 
 export type WorkerResponse =
   | { id: number; ok: true; kind: "metrics"; result: MetricRunResult; elapsedMs: number }
   | { id: number; ok: true; kind: "centrality"; ranked: Settling; elapsedMs: number }
   | { id: number; ok: true; kind: "figures"; figures: NetworkMetrics; elapsedMs: number }
+  | { id: number; ok: true; kind: "chance"; result: ChanceResult; elapsedMs: number }
   | { id: number; ok: true; kind: "script"; result: unknown; elapsedMs: number }
   | { id: number; ok: false; error: string; detail?: string }
   | ScriptStarted
@@ -130,6 +146,15 @@ function work(request: Exclude<WorkerRequest, ScriptRequest>) {
       };
     case "figures":
       return { kind: request.kind, figures: networkMetrics(request.graph) };
+    case "chance": {
+      const say = reporter(request.id);
+      return {
+        kind: request.kind,
+        result: compareWithChance(request.graph, request.options, {
+          onProgress: (share) => say({ on: "Random graphs", share }),
+        }),
+      };
+    }
   }
 }
 

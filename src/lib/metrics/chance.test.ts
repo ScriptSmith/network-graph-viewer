@@ -1,0 +1,137 @@
+/**
+ * The comparison with random graphs, held to answers that networkx and igraph
+ * gave. `python/tests/fixtures/chance.py` writes them.
+ */
+import { expect, test } from "vitest";
+import text from "../../../python/tests/fixtures/chance.json?raw";
+import {
+  compareWithChance,
+  LEAST_GRAPHS,
+  oneIn,
+  standing,
+  type ChanceFigureId,
+  type ChanceResult,
+} from "./chance";
+import type { MetricGraph } from "./model";
+
+interface Reference {
+  name: string;
+  undirected: boolean;
+  nodes: number;
+  source: number[];
+  target: number[];
+}
+type Shares = Partial<Record<ChanceFigureId, number>>;
+
+const { writtenOut, rewired } = JSON.parse(text) as {
+  writtenOut: (Reference & { asHigh: Shares; asLow: Shares })[];
+  rewired: (Reference & { range: Partial<Record<ChanceFigureId, [number, number]>> })[];
+};
+
+const STANDARD = { louvain: 1, leiden: 1 };
+
+function graphOf(nodes: number, source: number[], target: number[], undirected = false) {
+  const graph: MetricGraph = {
+    ids: Array.from({ length: nodes }, (_, i) => `n${i}`),
+    source: Int32Array.from(source),
+    target: Int32Array.from(target),
+    weight: new Float64Array(source.length).fill(1),
+    ...(undirected ? { undirected: true } : {}),
+  };
+  return graph;
+}
+
+const figure = (result: ChanceResult, id: string) => result.figures.find((f) => f.id === id)!;
+
+test.each(writtenOut)(
+  "every graph with the degrees of the $name one is as likely",
+  ({ nodes, source, target, undirected, asHigh, asLow }) => {
+    const graphs = 4000;
+    const result = compareWithChance(graphOf(nodes, source, target, undirected), STANDARD, {
+      graphs,
+    });
+    expect(result.graphs).toBe(graphs);
+    for (const [id, share] of Object.entries(asHigh)) {
+      const found = figure(result, id);
+      expect(Math.abs(found.asHigh / graphs - share), id).toBeLessThan(0.03);
+      expect(Math.abs(found.asLow / graphs - asLow[id as ChanceFigureId]!), id).toBeLessThan(0.03);
+    }
+  },
+);
+
+test.each(rewired)(
+  "the random graphs of the $name graph spread as igraph's do",
+  ({ nodes, source, target, undirected, range }) => {
+    const result = compareWithChance(graphOf(nodes, source, target, undirected), STANDARD, {
+      graphs: 1000,
+    });
+    for (const [id, [low, high]] of Object.entries(range)) {
+      const found = figure(result, id);
+      const near = 0.2 * (high - low);
+      expect(Math.abs(found.low - low), `low ${id}`).toBeLessThan(near);
+      expect(Math.abs(found.high - high), `high ${id}`).toBeLessThan(near);
+    }
+    expect(result.figures.some((f) => f.id === "reciprocity")).toBe(!undirected);
+  },
+);
+
+test("groups that chance would not make stand above their range", () => {
+  const { nodes, source, target } = rewired.find((r) => r.name === "four groups")!;
+  const result = compareWithChance(graphOf(nodes, source, target, true), STANDARD, { graphs: 50 });
+  for (const id of ["clustering", "louvain", "leiden"]) {
+    expect(standing(figure(result, id))).toBe("above");
+    expect(figure(result, id).asHigh).toBe(0);
+  }
+});
+
+test("the same graph gets the same answer, whatever its weights", () => {
+  const { nodes, source, target } = rewired[0];
+  const graph = graphOf(nodes, source, target, true);
+  const once = compareWithChance(graph, STANDARD, { graphs: 30 });
+  const weight = Float64Array.from(source, (_, e) => (e % 5 === 0 ? NaN : e));
+  expect(compareWithChance({ ...graph, weight }, STANDARD, { graphs: 30 })).toEqual(once);
+});
+
+const others = (n: number) => Array.from({ length: n - 1 }, (_, i) => i + 1);
+const pairs = (n: number) => others(n).flatMap((b) => Array.from({ length: b }, (_, a) => [a, b]));
+
+test.each([
+  ["star", graphOf(500, others(500), others(500).fill(0))],
+  ["star without a direction", graphOf(500, others(500), others(500).fill(0), true)],
+  [
+    "complete graph",
+    graphOf(
+      40,
+      pairs(40).map(([a]) => a),
+      pairs(40).map(([, b]) => b),
+      true,
+    ),
+  ],
+  ["single edge", graphOf(2, [0], [1])],
+  ["graph with no edges", graphOf(3, [], [])],
+])("a %s has nothing to swap, and that is the answer", (_name, graph) => {
+  expect(compareWithChance(graph, STANDARD)).toEqual({ graphs: 0, short: "rigid", figures: [] });
+});
+
+test("when the time is up it says so, and gives no figures from too few graphs", () => {
+  const { nodes, source, target } = rewired[0];
+  const graph = graphOf(nodes, source, target, true);
+  expect(compareWithChance(graph, STANDARD, { seconds: 0 })).toMatchObject({
+    graphs: 0,
+    short: "time",
+    figures: [],
+  });
+  const few = compareWithChance(graph, STANDARD, { graphs: LEAST_GRAPHS - 1 });
+  expect([few.graphs, few.figures]).toEqual([LEAST_GRAPHS - 1, []]);
+  const seen: number[] = [];
+  const enough = compareWithChance(graph, STANDARD, {
+    graphs: LEAST_GRAPHS,
+    onProgress: (share) => seen.push(Math.round(share * LEAST_GRAPHS)),
+  });
+  expect(enough.figures).toHaveLength(5);
+  expect(seen).toEqual(Array.from({ length: LEAST_GRAPHS }, (_, i) => i + 1));
+});
+
+test("a range leaves out one random graph in 20, or more where there are few", () => {
+  expect([20, 99, 199, 200].map(oneIn)).toEqual([10, 25, 20, 20]);
+});

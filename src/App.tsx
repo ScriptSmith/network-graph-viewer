@@ -115,6 +115,7 @@ import {
   CENTRALITY_NAMES,
   shortestRoutes,
   toMetricGraph,
+  DEFAULT_METRIC_OPTIONS,
   type CentralityKind,
   type MetricOptions,
 } from "./lib/metrics";
@@ -2499,6 +2500,16 @@ export default function App({
     return () => setNotice((current) => (current === message ? null : current));
   }, [layout, layoutParams, doc, base, setParamsByLayout]);
 
+  /** What the communities in the graph were last looked for at. */
+  const resolutions = useMemo(() => {
+    const lastOf = (metric: string): number => {
+      const run = computedRuns.findLast((r) => "metrics" in r && r.metrics.includes(metric));
+      const options = run && "metrics" in run ? run.options : DEFAULT_METRIC_OPTIONS;
+      return options.resolution;
+    };
+    return { louvain: lastOf("louvain"), leiden: lastOf("leiden") };
+  }, [computedRuns]);
+
   /**
    * Make a run over the graph as currently filtered, matching what the user
    * can see, and put what it writes in the document as computed columns. The
@@ -3859,6 +3870,7 @@ export default function App({
             style={style}
             base={base}
             visible={!statsCollapsed}
+            resolutions={resolutions}
             colorColumn={graph.ranking ? null : colorColumn}
             palette={palette}
             colors={colors}

@@ -15,11 +15,14 @@ import {
   type Likeness,
   type NetworkMetrics,
 } from "../lib/metrics";
+import type { ChanceOptions } from "../lib/metrics/chance";
+import { PROJECTION_TABLE } from "../lib/project";
 import { useAnswer, useSlow } from "../useAnswer";
 import { maxOf } from "../lib/numbers";
 import { pivot } from "../lib/pivot";
 import { parseColor, type Palette } from "../theme";
 import { formatMetric, formatNumber } from "../lib/format";
+import { ChanceComparison } from "./ChanceComparison";
 import { NodeDetails } from "./NodeDetails";
 import { EdgeDetails } from "./EdgeDetails";
 
@@ -105,6 +108,8 @@ interface StatsPanelProps {
   base: BaseGraph;
   /** Whether it is open. Closed, nothing is worked out for it. */
   visible: boolean;
+  /** What Louvain and Leiden last looked for communities at. */
+  resolutions: ChanceOptions;
   /** The partition column currently coloring nodes, if any. */
   colorColumn: string | null;
   palette: Palette;
@@ -182,6 +187,7 @@ export function StatsPanel({
   style,
   base,
   visible,
+  resolutions,
   colorColumn,
   palette,
   colors,
@@ -596,6 +602,13 @@ export function StatsPanel({
             )}
           </details>
         </section>
+
+        <ChanceComparison
+          base={base}
+          resolutions={resolutions}
+          hasWeights={numericColumns.length > 0}
+          projected={doc.edges.name === PROJECTION_TABLE}
+        />
 
         {likeColumn !== undefined && alike !== null && (
           <section className="insp-section">

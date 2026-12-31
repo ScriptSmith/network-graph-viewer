@@ -513,6 +513,36 @@ test("a run that is stopped leaves the graph as it was", async () => {
   expect(tableHeads()).toEqual(["Id"]);
 });
 
+test("the figures are compared with random graphs as the graph is now, at the resolution in use", async () => {
+  // Four groups of four, everybody in one knowing each other, and a ring of them.
+  const rows = [0, 1, 2, 3].flatMap((g) => {
+    const [a, b, c, d] = [1, 2, 3, 4].map((i) => `${"abcd"[g]}${i}`);
+    const pairs = [a, a, a, b, b, c].map((from, i) => [from, [b, c, d, c, d, d][i]]);
+    pairs.push([a, `${"abcd"[(g + 1) % 4]}2`]);
+    return pairs.map(([from, to]) => `${from},${to},1,${g === 0 ? "home" : "work"}`);
+  });
+  const panel = () =>
+    only(host.querySelectorAll<HTMLElement>(".insp-section"), "Comparison with random graphs");
+  const compared = () => words(panel().querySelector(".metric-rows"));
+  await open(csv(rows));
+  await type(step("Compute").querySelector("input[type=range]"), "2");
+  await press("Run", step("Compute"));
+  await until(() => expect(words(step("Compute"))).toContain("Done in"));
+  await press("Compare with random graphs");
+  await until(() => expect(compared()).toContain("Clustering"));
+  const [clustering] = panel().querySelectorAll(".chance-row");
+  expect(words(clustering)).toMatch(/^Clustering0\.\d+Random graphs: .* Higher than in all 200\.$/);
+  expect(compared()).toContain("Modularity, Louvain at resolution 2");
+  expect(compared()).toContain("Modularity, Leiden0.");
+
+  await press("Add filter");
+  const degree = only(host.querySelectorAll<HTMLElement>(".chain-kind strong"), "Degree range");
+  await act(async () => degree.click());
+  expect(compared()).toContain("Clustering");
+  await type(host.querySelector("input[aria-label='Minimum degree']"), "4");
+  expect(compared()).toBe("");
+});
+
 test("a workspace saved from one window opens in another as it was left", async () => {
   const files = downloads();
   await open(csv());

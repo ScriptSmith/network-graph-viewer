@@ -4288,6 +4288,34 @@ input.swatch::-moz-color-swatch {
   color: var(--ink);
 }
 
+/* A figure set against random graphs has its range under it. */
+.chance-row .metric-row {
+  border-bottom: none;
+}
+
+.chance-row {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.chance-row .note {
+  padding: 0 2px;
+}
+
+.chance-row strong {
+  font-weight: 500;
+}
+
+.chance-apart {
+  color: var(--ink);
+}
+
+.chance-part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .run-status {
   display: grid;
   grid-template-columns: 1fr auto;

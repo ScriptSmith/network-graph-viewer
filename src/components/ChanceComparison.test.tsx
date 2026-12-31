@@ -1,0 +1,163 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * What the comparison with random graphs says, and when it goes away. The runner
+ * answers here as each test tells it to.
+ */
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, type ComponentProps } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { buildDoc, withDirection } from "../lib/doc";
+import { buildBaseGraph } from "../lib/graph";
+import { compareWithChance, type ChanceResult } from "../lib/metrics/chance";
+import type { RunWatch } from "../lib/metrics/runner";
+import { ChanceComparison } from "./ChanceComparison";
+
+type Props = ComponentProps<typeof ChanceComparison>;
+
+const asked: { watch: RunWatch; answer: (result: ChanceResult) => void }[] = [];
+vi.mock("../lib/metrics/runner", () => ({
+  computeChance: (_graph: unknown, _options: unknown, watch: RunWatch) =>
+    new Promise((answer, reject) => {
+      asked.push({ watch, answer });
+      watch.signal?.addEventListener("abort", () => reject(watch.signal?.reason));
+    }),
+}));
+
+let host: HTMLElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  asked.length = 0;
+  host = document.createElement("div");
+  root = createRoot(host);
+});
+afterEach(() => act(() => root.unmount()));
+
+function graphOf(rows: string, undirected = false) {
+  const columns = ["From", "To", "Note"].map((name) => ({ name, type: "text" as const }));
+  const cells = rows.split(" ").map((row) => ({ From: row[0], To: row[1], Note: row.slice(2) }));
+  const doc = buildDoc("test", { name: "Edges", columns, rows: cells });
+  return buildBaseGraph(withDirection(doc, undirected));
+}
+
+// Two triangles and a way between them.
+const RINGS = "ab bc ca cd de ef fd";
+const ANSWER: ChanceResult = {
+  graphs: 200,
+  figures: [
+    { id: "clustering", real: 0.7777, low: 0, high: 0.4, asHigh: 0, asLow: 200 },
+    { id: "assortativity", real: -0.166, low: -0.2, high: 0.1, asHigh: 120, asLow: 90 },
+    { id: "avgPathLength", real: 1.8, low: 1.9, high: 2.4, asHigh: 198, asLow: 2 },
+    { id: "louvain", real: 0.357, low: 0.357, high: 0.357, asHigh: 200, asLow: 200 },
+  ],
+};
+
+const show = (props: Partial<Props> = {}) =>
+  act(() =>
+    root.render(
+      <ChanceComparison
+        base={graphOf(RINGS)}
+        resolutions={{ louvain: 1, leiden: 1 }}
+        hasWeights={false}
+        projected={false}
+        {...props}
+      />,
+    ),
+  );
+const button = (name: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === name);
+const press = (name: string) => act(async () => button(name)?.click());
+const answer = (result: ChanceResult) => act(async () => asked.at(-1)?.answer(result));
+/** What it says, without the explanation that is always there. */
+const said = () => {
+  const copy = host.cloneNode(true) as HTMLElement;
+  copy.querySelector("details")?.remove();
+  return copy.textContent;
+};
+
+test("each figure is shown with its range and where it stands", async () => {
+  show();
+  await press("Compare with random graphs");
+  expect(button("Compare with random graphs")).toBeUndefined();
+  act(() => asked[0].watch.onProgress?.({ on: "Random graphs", share: 0.254 }));
+  expect(said()).toContain("Random graphs: 25%");
+  await answer(ANSWER);
+  expect(said()).toContain("Clustering0.778Random graphs: 0 to 0.4. Higher than in all 200.");
+  expect(said()).toContain(
+    "Degree assortativity-0.166Random graphs: -0.2 to 0.1. Inside the range.",
+  );
+  expect(said()).toContain("Below the range: 2 of 200 are as low.");
+  expect(said()).toContain(
+    "Modularity, Louvain0.357Random graphs: 0.357 to 0.357. The same in all",
+  );
+  expect(said()).toContain("about 1 time in 20, so one that is just");
+  expect(said()).not.toMatch(/weights|projection|estimate|left out/);
+});
+
+test("the answer stays while only cells change, and goes with the graph it was about", async () => {
+  show();
+  await press("Compare with random graphs");
+  await answer(ANSWER);
+  show({ base: graphOf("abx bc ca cd de ef fd") });
+  expect(said()).toContain("Clustering0.778");
+  show({ base: graphOf("ab bc ca cd de ef") });
+  expect(said()).not.toContain("Clustering");
+  expect(button("Compare with random graphs")).toBeDefined();
+
+  await press("Compare with random graphs");
+  await answer(ANSWER);
+  show({ base: graphOf("ab bc ca cd de ef"), resolutions: { louvain: 2, leiden: 1 } });
+  expect(said()).not.toContain("Clustering");
+});
+
+test("a comparison ends when it is stopped, and when the graph changes under it", async () => {
+  show();
+  await press("Compare with random graphs");
+  await press("Stop");
+  expect(asked[0].watch.signal?.aborted).toBe(true);
+  expect(button("Compare with random graphs")).toBeDefined();
+  expect(host.querySelector(".warn")).toBeNull();
+
+  await press("Compare with random graphs");
+  await act(async () => root.render(null));
+  expect(asked[1].watch.signal?.aborted).toBe(true);
+
+  show();
+  await press("Compare with random graphs");
+  await act(async () => show({ base: graphOf("ab bc") }));
+  expect(asked[2].watch.signal?.aborted).toBe(true);
+  expect(button("Stop")).toBeUndefined();
+});
+
+test("it says why there is no answer, or less of one", async () => {
+  const star = graphOf("ax bx cx dx", true);
+  show({ base: star });
+  await press("Compare with random graphs");
+  const rigid = compareWithChance(
+    {
+      ids: ["a", "b", "c", "d", "x"],
+      source: Int32Array.of(0, 1, 2, 3),
+      target: Int32Array.of(4, 4, 4, 4),
+      weight: new Float64Array(4).fill(1),
+    },
+    { louvain: 1, leiden: 1 },
+  );
+  await answer(rigid);
+  expect(said()).toContain("There is nothing to compare with.");
+
+  show();
+  await press("Compare with random graphs");
+  await answer({ graphs: 7, short: "time", figures: [] });
+  expect(said()).toContain("only time for 7 random graphs, which is too few to say anything by");
+
+  show({ base: graphOf(RINGS), hasWeights: true, projected: true });
+  show({ base: graphOf("ab bc ca cd"), hasWeights: true, projected: true });
+  await press("Compare with random graphs");
+  await answer({ ...ANSWER, graphs: 40, short: "time", withoutPaths: true });
+  expect(said()).toContain("There was time for 40 random graphs of 200.");
+  expect(said()).toContain("Edge weights are left out");
+  expect(said()).toContain("Average path length is left out");
+  expect(said()).toContain("In a projection");
+});

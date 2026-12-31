@@ -88,6 +88,8 @@ From tables to a picture:
   is the registry, and `answers.ts` keeps rankings and network figures for each
   structure. `useAnswer` returns null while the worker is on one, and
   `useShownStyle` leaves the picture as it was until the answer is in.
+- `lib/metrics/chance.ts`, `components/ChanceComparison.tsx` - the figures of a
+  graph set against random graphs with the same degrees.
 - `lib/layouts/` - ten layouts. `positions` says where the coordinates come
   from: `physics`, `computed`, `external` (a script) or `renderer` (the GPU
   layout).
@@ -101,9 +103,9 @@ From tables to a picture:
 - `components/` - the panels and controls, each in a file of its name.
 - `workers/`, `lib/script/`, `lib/metrics/runner.ts`, `useRun.ts` - the worker
   file, started once for the panels' rankings and figures and once each for the
-  measures a user runs and for user scripts, so that the page can end one of those
-  without the others, how a panel follows and stops a run, and the QuickJS sandbox
-  that scripts run in.
+  measures a user runs, comparisons with random graphs and user scripts, so that
+  the page can end one of those without the others, how a panel follows and stops
+  a run, and the QuickJS sandbox that scripts run in.
 
 Files in and out:
 

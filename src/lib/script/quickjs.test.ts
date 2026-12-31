@@ -6,7 +6,7 @@
  * styled and exported, and a column that changes on every Run is worse than
  * no column at all.
  */
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { runScript } from "./quickjs";
 
 test("the clock is pinned, constructor and all", async () => {
@@ -118,4 +118,33 @@ test("no way to any of them is left on what a script can reach", async () => {
 
 test("a script that throws says what it threw", async () => {
   await expect(runScript(`throw new Error("nope");`, {})).rejects.toThrow(/threw/);
+});
+
+test("a script that calls itself for ever is told so, and the next one runs", async () => {
+  const console = vi.spyOn(globalThis.console, "error").mockImplementation(() => {});
+  const nested = "let a = [];\nfor (let i = 0; i < 100000; i++) a = [a];\n";
+  const endless = [
+    "const f = () => f();\nreturn f();",
+    "const f = (a) => a.map(() => f(a));\nreturn f([1]);",
+    "class A { constructor() { new A(); } }\nreturn new A();",
+    // One that would get away with it goes no further either.
+    "const f = () => f();\ntry { f(); } catch { return f(); }",
+    `${nested}return a;`,
+    `${nested}throw a;`,
+  ];
+  for (const code of endless) {
+    await expect(runScript(code, {}), code).rejects.toThrow(/^The script called itself too deeply/);
+    expect(await runScript("return graph.n + 1;", { n: 1 })).toBe(2);
+  }
+  expect(console).not.toHaveBeenCalled();
+  console.mockRestore();
+  // A long way down is still allowed.
+  const down = "const f = (n) => (n === 0 ? 0 : 1 + f(n - 1));\nreturn f(1000);";
+  expect(await runScript(down, {})).toBe(1000);
+});
+
+test("a script that takes all of its memory is told that, and the next one runs", async () => {
+  const greedy = "const a = [];\nfor (;;) a.push(new Array(1000).fill(7));";
+  await expect(runScript(greedy, {})).rejects.toMatchObject({ detail: /out of memory/ });
+  expect(await runScript("return 2;", {})).toBe(2);
 });

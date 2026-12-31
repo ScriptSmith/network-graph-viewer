@@ -85,6 +85,9 @@ for (const made of [() => {}, async () => {}, function* () {}, async function* (
 }
 `;
 
+const TOO_DEEP =
+  "The script called itself too deeply, or made something that is nested too deeply, and was stopped.";
+
 export class ScriptError extends Error {
   detail?: string;
 
@@ -124,6 +127,7 @@ export async function runScript<T = unknown>(
   });
 
   const context = runtime.newContext();
+  let spoiled = false;
   try {
     const json = context.newString(JSON.stringify(payload));
     context.setProp(context.global, "__GRAPH__", json);
@@ -144,6 +148,9 @@ ${code}
       if (interrupted) {
         throw new ScriptError(ranTooLong(options.deadlineMs ?? DEFAULT_DEADLINE_MS));
       }
+      if (typeof dumped !== "string" && dumped.message === "stack overflow") {
+        throw new ScriptError(TOO_DEEP);
+      }
       const detail =
         typeof dumped === "string" ? dumped : `${dumped.name ?? "Error"}: ${dumped.message ?? ""}`;
       throw new ScriptError("The script threw.", detail.trim());
@@ -152,8 +159,21 @@ ${code}
     const text = context.getString(result.value);
     result.value.dispose();
     return JSON.parse(text) as T;
+  } catch (e) {
+    if (e instanceof ScriptError) throw e;
+    // The engine's calls take room on the browser's stack as well, and that can
+    // run out before the engine's own limit is reached. This leaves the engine
+    // in the middle of a call, where tidying up would abort. So it is let go of
+    // as it is, and the next script gets another.
+    spoiled = true;
+    modulePromise = null;
+    // Firefox has a name of its own for it.
+    const ranOut = e instanceof Error && ["RangeError", "InternalError"].includes(e.name);
+    throw ranOut ? new ScriptError(TOO_DEEP) : e;
   } finally {
-    context.dispose();
-    runtime.dispose();
+    if (!spoiled) {
+      context.dispose();
+      runtime.dispose();
+    }
   }
 }

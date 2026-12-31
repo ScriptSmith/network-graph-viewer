@@ -28,6 +28,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Open plain edge lists as SNAP and KONECT publish them, separated by tabs or spaces and with comment lines at the top
 - A graph whose file says it is undirected opens as undirected, and so does a GEXF that says nothing, which is what the format takes that to mean. A file with both kinds of edge opens as directed, with a column saying which edges are which
 - Open a `#data=…` link and the graph it carries is already there; nothing is fetched
+- Open a CSV, Parquet or JSON file by its address. It is downloaded straight into the browser, so the server it is on has to allow other sites to read it. A CSV or Parquet file opens on the card for large files whatever its size, and a JSON file opens the way an uploaded one does
 - Load from a public GitHub gist by URL or id, or share a `?gist=…` link that opens straight into the graph
 - A workbook with several sheets can use one as the edges and another as node attributes
 
@@ -37,6 +38,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Say whether the edges have a direction. Without one there are no arrowheads, `a,b` and `b,a` are the same edge, every measure takes an edge both ways, and exported files say the graph is undirected
 - Nodes are first-class: they keep their own attributes and can exist without any edges
 - A data table over both the node and edge tables: search, sort, group with count/sum/average/min/max, hide columns, add and delete rows, and edit any cell. The graph follows each edit
+- "Update data" puts a newer file under the graph you have. The filters, the styling, the layout and your edits to the tables stay, and the computed columns are worked out again on the new rows
 
 ### Styling
 
@@ -62,6 +64,7 @@ neighbourhood_. Reordering the same two steps asks a different question.
 
 - Column values on either the nodes or the edges
 - Degree range, k-core, largest components, ego networks, reciprocated edges only
+- A time window over a column of dates, years or any other numbers. Where a column reads as dates or years there is also a timeline on the graph, which sets the same filter: drag its window, or press play to watch it move along
 - Disparity backbone: keep only the edges carrying more weight than their endpoints' other edges can explain, by a number column on the edges
 
 ### Measures
@@ -127,6 +130,7 @@ access.
 - Graphviz DOT carrying the colours and sizes on screen, and, for a graph that has been laid out, every node pinned where it sits so `neato` draws the same picture. A column named after something Graphviz draws by, such as `label` or `width`, is written as `column_label` and gets its own name back when the file is opened here
 - A `.ngv.json` workspace holding everything: both tables, the filter chain, styling, layout and node positions
 - CSV of the edge table
+- An HTML page with the graph and the whole viewer in one file, to mail to someone or put on a site of your own. It opens without this site and without a connection
 - A link with the whole workspace deflated into its fragment, so sharing the graph is sharing a URL and the data still never reaches a server
 - Save any of it to a GitHub gist with a personal access token, which puts the gist's id in the address bar for a link that stays short whatever the graph weighs
 

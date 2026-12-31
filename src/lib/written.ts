@@ -1,4 +1,4 @@
-import type { CellValue, Column, Row, Table } from "../types";
+import type { CellValue, Column, ColumnText, Row, Table } from "../types";
 import type { ColumnReading } from "./infer";
 
 /**
@@ -213,6 +213,14 @@ function validForm(value: unknown): NumberForm {
   return marks && isCount ? { decimals: decimals as number | null, ...marks } : PLAIN;
 }
 
+/** The same for what a column's commas and dots are. */
+function validMarks(value: unknown): Pick<ColumnText, "marks"> {
+  if (typeof value !== "object" || value === null) return {};
+  const { comma, dotsGroup } = value as Record<string, unknown>;
+  if (comma === "groups") return { marks: { comma } };
+  return comma === "decimal" ? { marks: { comma, dotsGroup: dotsGroup === true } } : {};
+}
+
 /**
  * The other way round. The table can have come from anyone, so whatever isn't
  * shaped like the above is left out.
@@ -226,7 +234,7 @@ export function takeWritten(table: Table): Table {
       ...rest
     }: Omit<SavedColumn, "text" | "form"> & { text?: unknown; form?: unknown } = column;
     if (typeof text !== "object" || text === null) return rest;
-    const { key, id, delimiter, dropFloat } = text as Record<string, unknown>;
+    const { key, id, delimiter, dropFloat, marks, isGiven } = text as Record<string, unknown>;
     if (typeof key !== "string" || typeof id !== "boolean") return rest;
     const texts = new Map(
       (Array.isArray(written) ? (written as unknown[]) : []).filter(
@@ -248,6 +256,8 @@ export function takeWritten(table: Table): Table {
         id,
         ...(typeof delimiter === "string" ? { delimiter } : {}),
         ...(dropFloat === true ? { dropFloat } : {}),
+        ...validMarks(marks),
+        ...(isGiven === true ? { isGiven } : {}),
       },
     };
   });

@@ -15,7 +15,7 @@ import type { RendererId } from "../render";
 import type { EditTarget } from "../lib/edit";
 import type { ProjectionSide } from "../lib/project";
 import { ACCEPTED_EXTENSIONS } from "../lib/parse";
-import { edgeStyleColumns, nodeLabels } from "../lib/doc";
+import { edgeStyleColumns, hasColumn, nodeLabels } from "../lib/doc";
 import { counted } from "../lib/format";
 import { WeightMergeSelect } from "./WeightMergeSelect";
 import type { MetricOptions } from "../lib/metrics";
@@ -641,12 +641,20 @@ export function Sidebar({
               const choices = param.numeric
                 ? fromScope.filter((c) => c.type === "number")
                 : fromScope;
+              // One chosen earlier is still read once its column is an end of
+              // the edges, or of another type.
+              const chosen = String(layoutParams[param.key] ?? param.default);
+              const table = param.scope === "nodes" ? doc?.nodes : doc?.edges;
+              const isHeld =
+                !choices.some((c) => c.name === chosen) &&
+                table !== undefined &&
+                hasColumn(table, chosen);
               return (
                 <label key={param.key} className="field">
                   <span className="field-label">{param.name}</span>
                   <select
                     className="control"
-                    value={String(layoutParams[param.key] ?? param.default)}
+                    value={chosen}
                     onChange={(e) => onLayoutParamChange(param.key, e.target.value)}
                   >
                     <option value="">
@@ -654,6 +662,7 @@ export function Sidebar({
                         ? "Whatever colours the nodes"
                         : "None"}
                     </option>
+                    {isHeld && <option>{chosen}</option>}
                     {choices.map((c) => (
                       <option key={c.name}>{c.name}</option>
                     ))}

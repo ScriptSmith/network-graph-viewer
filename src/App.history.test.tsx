@@ -32,7 +32,7 @@ import { DEFAULT_METRIC_OPTIONS, type ComputedRecipe, type MetricOptions } from 
 import { computeMetrics, runScriptInWorker } from "./lib/metrics/runner";
 import type { ScriptGraph } from "./lib/script/payload";
 import { SAMPLES, type SampleNetwork } from "./samples";
-import { DEFAULT_STYLE, type GraphDoc } from "./types";
+import { DEFAULT_STYLE, type ColumnFilter, type GraphDoc } from "./types";
 
 const panels = vi.hoisted(() => ({
   sidebar: null as unknown,
@@ -1676,4 +1676,162 @@ test("ids are read from the file again when other columns are chosen for the end
   await give(() => sidebar().onUpdateFile(new File([other], "trips.ngv.json")));
   expect(stops()).toEqual(["1.10", "1.1", "2.0", "3.0"]);
   expect(nodes()).toEqual(["1.1", "1.10", "2.0", "3.0"]);
+});
+
+describe("a column that becomes an end, or no longer is one", () => {
+  const header = "Day,Line,Amount,Stop,Next";
+  const trips = [
+    "1,red,$20,1.50,1.5",
+    "2,red,$1.50,1.5,2.0",
+    "3,blue,7,2.0,1.50",
+    "4,green,$3,1.50,2.0",
+  ];
+  const ends = (source: string, target: string) =>
+    go(() => sidebar().onMappingChange({ source, target }));
+  const notices = () =>
+    [...host.querySelectorAll(".toast[role=status] span")].map((el) => el.textContent);
+  const kept = () => sidebar().graph?.rows.length;
+  const only = (column: string, op: ColumnFilter): FilterStep => ({
+    id: column,
+    enabled: true,
+    kind: "column",
+    table: "edges",
+    column,
+    op,
+  });
+
+  beforeEach(() => give(() => sidebar().onFile(csv(trips, header))));
+
+  test("keeps the rows that a range filter on it kept, and nothing is said", async () => {
+    await filter(only("Amount", { kind: "range", min: 2, max: null }));
+    expect(kept()).toBe(3);
+    await ends("Day", "Amount");
+    expect(rows()?.map((row) => row.Amount)).toEqual(["$20", "$1.50", "7", "$3"]);
+    expect(kept()).toBe(3);
+    await ends("Day", "Line");
+    expect(kept()).toBe(3);
+    expect(notices()).toEqual([]);
+  });
+
+  test("says when a filter on its values can only keep others", async () => {
+    await ends("Stop", "Next");
+    // As ids 1.50 and 1.5 are two stops, and as numbers they are one amount.
+    await filter(only("Stop", { kind: "values", excluded: ["1.50"] }));
+    expect(kept()).toBe(2);
+    await ends("Day", "Line");
+    expect(kept()).toBe(1);
+    expect(notices()).toEqual([
+      "The filter on Stop now keeps 1 row where it kept 2, because the column is read as numbers.",
+    ]);
+    await undo();
+    expect(kept()).toBe(2);
+    expect(notices()).toEqual([]);
+
+    // Nor is anything new on the way back there.
+    await redo();
+    expect(kept()).toBe(1);
+    expect(notices()).toEqual([]);
+
+    // Until it has been read, or the filter is another one.
+    const again = async () => {
+      await undo();
+      await ends("Day", "Line");
+      expect(notices()).toHaveLength(1);
+    };
+    await again();
+    await go(() =>
+      host.querySelector<HTMLElement>("[aria-label='Dismiss the note on the filter']")?.click(),
+    );
+    expect(notices()).toEqual([]);
+    await again();
+    await filter(only("Stop", { kind: "range", min: null, max: 1.5 }));
+    expect(notices()).toEqual([]);
+
+    // A filter made since is not what is taken back.
+    await filter(only("Stop", { kind: "values", selected: ["1.5"] }));
+    expect(kept()).toBe(3);
+    await ends("Stop", "Line");
+    await filter(only("Stop", { kind: "values", selected: ["1.50"] }));
+    expect(kept()).toBe(2);
+    await undo();
+    expect(kept()).toBe(3);
+    expect(notices()).toEqual([
+      "The filter on Stop now keeps 3 rows where it kept 2, because the column is read as numbers.",
+    ]);
+  });
+
+  test("filters and weighs the same after an update, and when a measure is run again", async () => {
+    const paid = ["1,red,$20,a,b", "1,blue,$1.50,b,c", "2,red,7,c,a", "2,green,$1.50,a,c"];
+    const again = () => give(() => sidebar().onUpdateFile(csv(paid, header)));
+    const ranks = () => {
+      const { rows = [], columns = [] } = sidebar().doc?.nodes ?? {};
+      const ranked = rows.filter((row) => row.PageRank !== null);
+      return Object.fromEntries(ranked.map((row) => [row[columns[0].name], row.PageRank]));
+    };
+    await give(() => sidebar().onFile(csv(paid, header)));
+    vi.mocked(computeMetrics).mockClear();
+    await compute("Amount");
+    const asNumbers = ranks();
+    await ends("Day", "Amount");
+    await compute();
+    const unweighted = ranks();
+    await compute("Amount");
+    const fresh = ranks();
+    expect(fresh).not.toEqual(unweighted);
+    await filter(only("Amount", { kind: "range", min: 2, max: null }));
+    expect(kept()).toBe(2);
+    await again();
+    expect(rows()?.map((row) => row.Amount)).toEqual(["$20", "$1.50", "7", "$1.50"]);
+    expect(kept()).toBe(2);
+    expect(ranks()).toEqual(fresh);
+
+    // The same run on the ends it had before.
+    await ends("Day", "Line");
+    await again();
+    expect(kept()).toBe(2);
+    expect(ranks()).toEqual(asNumbers);
+    // A worker can only be sent what can be copied.
+    for (const asked of vi.mocked(computeMetrics).mock.calls) {
+      expect(structuredClone(asked[2])).toEqual(asked[2]);
+    }
+  });
+
+  test("no longer draws by it when an update is what makes it one", async () => {
+    await go(() => sidebar().onStyleChange({ edgeWidth: "column:Amount" }));
+    const other = ["20,1,red", "$1.50,2,red", "7,3,blue"];
+    await give(() => sidebar().onUpdateFile(csv(other, "Amount,Day,Colour")));
+    expect(sidebar().doc?.mapping).toMatchObject({ source: "Amount", target: "Day" });
+    expect(sidebar().style.edgeWidth).toBe("uniform");
+    expect(notices().join()).toContain(
+      "Amount is an end of the edges now, and no longer sets the edge width.",
+    );
+    expect(notices().join()).not.toContain("columns not in this file");
+  });
+
+  test("nor when more rows of a source are", async () => {
+    await openSource();
+    await ends("Person", "Since");
+    await go(() => sidebar().onStyleChange({ edgeColor: "column:Friend" }));
+    await give(() => stats().onExpandFrom("ben"));
+    expect(sidebar().doc?.mapping).toMatchObject({ source: "Person", target: "Friend" });
+    expect(sidebar().style.edgeColor).toBe("uniform");
+    expect(notices().join()).toContain("Friend is an end of the edges now");
+  });
+
+  test("says what is no longer drawn by it", async () => {
+    await go(() =>
+      sidebar().onStyleChange({ edgeWidth: "column:Amount", nodeColor: "column:Amount" }),
+    );
+    await ends("Day", "Amount");
+    expect(sidebar().style).toMatchObject({ edgeWidth: "uniform", nodeColor: "none" });
+    expect(notices()).toEqual([
+      "Amount is an end of the edges now, and no longer sets the node color and the edge width.",
+    ]);
+    await undo();
+    expect(sidebar().style).toMatchObject({ edgeWidth: "column:Amount" });
+
+    await go(() => host.querySelector<HTMLElement>("[aria-label='Dismiss notice']")?.click());
+    await ends("Day", "Stop");
+    expect(notices()).toEqual([]);
+  });
 });

@@ -3,7 +3,7 @@ import { cellKey, cellToId, parseCell } from "./cells";
 import { columnNames, hasColumn, reconcileNodes, sameColumns, uniqueColumnName } from "./doc";
 import { coalesceById, tableOf, withTable, type EditTarget } from "./edit";
 import { columnsEdited } from "./methods";
-import { asNumber } from "./parse";
+import { asNumber, numbersIn } from "./parse";
 import { copyWritten, keepWritten, writtenText } from "./written";
 
 /**
@@ -431,9 +431,9 @@ export function setColumnRole(
  * Read a cell the way a column of this type holds it, or null when it cannot be
  * read that way at all.
  */
-export function coerceCell(value: CellValue, type: ColumnType): CellValue {
+export function coerceCell(value: CellValue, type: ColumnType, read = asNumber): CellValue {
   if (value === null) return null;
-  if (type === "number") return asNumber(value);
+  if (type === "number") return read(value);
   if (type === "bool") {
     if (typeof value === "boolean") return value;
     const lowered = String(value).trim().toLowerCase();
@@ -446,14 +446,19 @@ export function coerceCell(value: CellValue, type: ColumnType): CellValue {
 
 /** The same for a cell of a column, which as text is what the file had in it. */
 export const retypedCell = (row: Row, column: Column, type: ColumnType): CellValue =>
-  coerceCell(type === "text" ? writtenText(row, column) : (row[column.name] ?? null), type);
+  coerceCell(
+    type === "text" ? writtenText(row, column) : (row[column.name] ?? null),
+    type,
+    numbersIn(column),
+  );
 
 /** Cells that a retype would empty, because they cannot be read as that type. */
 export function retypeLosses(table: Table, name: string, type: ColumnType): number {
+  const read = numbersIn(table.columns.find((column) => column.name === name));
   let losses = 0;
   for (const row of table.rows) {
     const value = row[name] ?? null;
-    if (value !== null && coerceCell(value, type) === null) losses++;
+    if (value !== null && coerceCell(value, type, read) === null) losses++;
   }
   return losses;
 }
@@ -473,11 +478,17 @@ export function retypeColumn(
   const column = table.columns.find((c) => c.name === name);
   if (!column || column.type === type) return doc;
 
-  // From here on it is of the type it was given, whether or not it is an end.
-  const { text: _text, ...settled } = column;
+  // From here on it is of the type it was given, whether or not it is an end. As
+  // text it says what the file did, which takes the same reading to be a number.
+  const { text, ...settled } = column;
+  const given = {
+    ...settled,
+    type,
+    ...(text && type === "text" ? { text: { ...text, isGiven: true } } : {}),
+  };
   const retyped = withTable(doc, target, {
     ...table,
-    columns: table.columns.map((c) => (c === column ? { ...settled, type } : c)),
+    columns: table.columns.map((c) => (c === column ? given : c)),
     rows: table.rows.map((row) => ({ ...row, [name]: retypedCell(row, column, type) })),
   });
   // Emptying the id column would orphan the edges that still name those nodes,

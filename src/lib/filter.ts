@@ -1,10 +1,10 @@
-import type { BaseGraph, ColumnFilter, GraphDoc, Row, Table } from "../types";
+import type { BaseGraph, Column, ColumnFilter, GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey, edgeKeys } from "./cells";
-import { edgeStyleColumns, presentWeights } from "./doc";
+import { edgeStyleColumns, findColumn, presentWeights } from "./doc";
 import { buildBaseGraph, endpointId } from "./graph";
 import { incidenceOf, nodeIndex } from "./graphIndex";
 import { distinctsOf } from "./stats";
-import { asNumber, asTime } from "./parse";
+import { asNumber, numbersIn, timesIn } from "./parse";
 import { timeColumns } from "./timeline";
 import { isWeightMerge, toMetricGraph } from "./metrics";
 import { disparity } from "./metrics/edges";
@@ -567,6 +567,14 @@ function isNeutral(filter: ColumnFilter): boolean {
 }
 
 /**
+ * Whether a condition is edited as a range and not as a list of values. One that
+ * narrows anything is what it is, whatever its column has become since: the
+ * amounts in a column of ids are still in a range.
+ */
+export const isRangeCondition = (filter: ColumnFilter, { type }: Pick<Column, "type">): boolean =>
+  filter.kind === "range" || (type === "number" && isNeutral(filter));
+
+/**
  * Which half of the working set a kind of step narrows: the edge rows, or the
  * node set. It is a property of the kind, never of what came back.
  *
@@ -631,17 +639,12 @@ function applyStep(
   keepNodes: ReadonlySet<string> | null,
 ): Narrowing {
   switch (step.kind) {
-    case "column": {
-      const test = compileCondition(step.op);
+    case "column":
+    case "timewindow": {
+      const test = compileStep(step, doc);
       return step.table === "edges"
-        ? { rows: rows.filter((row) => test(row, step.column)), keepNodes }
-        : {
-            rows,
-            keepNodes: intersect(
-              keepNodes,
-              nodeIdsWhere(doc, (row) => test(row, step.column)),
-            ),
-          };
+        ? { rows: rows.filter(test), keepNodes }
+        : { rows, keepNodes: intersect(keepNodes, nodeIdsWhere(doc, test)) };
     }
 
     case "degree": {
@@ -701,20 +704,6 @@ function applyStep(
         }),
         keepNodes,
       };
-    }
-
-    case "timewindow": {
-      const { min, max } = step;
-      const inside = (row: Row): boolean => {
-        const t = asTime(row[step.column]);
-        if (t === null) return false;
-        if (min !== null && t < min) return false;
-        if (max !== null && t > max) return false;
-        return true;
-      };
-      return step.table === "edges"
-        ? { rows: rows.filter(inside), keepNodes }
-        : { rows, keepNodes: intersect(keepNodes, nodeIdsWhere(doc, inside)) };
     }
 
     case "backbone": {
@@ -862,6 +851,20 @@ export function narrows(rows: Row[], column: string, filter: ColumnFilter): bool
   return distinctsOf(rows, column).some((v) => !selected.has(v.key));
 }
 
+/** A step over a column as a test over one row, with the column read as it is in the document. */
+export function compileStep(
+  step: Extract<FilterSpec, { kind: "column" | "timewindow" }>,
+  doc: GraphDoc,
+): (row: Row) => boolean {
+  const { column: name } = step;
+  const column = findColumn(step.table === "edges" ? doc.edges : doc.nodes, name);
+  const test =
+    step.kind === "column"
+      ? compileCondition(step.op, numbersIn(column))
+      : compileCondition({ kind: "range", min: step.min, max: step.max }, timesIn(column));
+  return (row) => test(row, name);
+}
+
 /**
  * Compile a condition into a test over one row.
  *
@@ -869,8 +872,13 @@ export function narrows(rows: Row[], column: string, filter: ColumnFilter): bool
  * whatever the reader picked, and searching it per row makes a filter cost
  * rows x values, while the whole chain runs inside a render on every keystroke
  * in a step's number box. Built once per step, the same work is a hash lookup.
+ *
+ * `read` is `numbersIn` of the column, for a range to find the amounts in it.
  */
-export function compileCondition(filter: ColumnFilter): (row: Row, column: string) => boolean {
+export function compileCondition(
+  filter: ColumnFilter,
+  read = asNumber,
+): (row: Row, column: string) => boolean {
   if (filter.kind === "values") {
     if ("excluded" in filter) {
       // The no-constraint case is the one a fresh step is in, so it is worth
@@ -884,7 +892,7 @@ export function compileCondition(filter: ColumnFilter): (row: Row, column: strin
   }
   const { min, max } = filter;
   return (row, column) => {
-    const v = asNumber(row[column]);
+    const v = read(row[column]);
     if (v === null) return false;
     if (min !== null && v < min) return false;
     if (max !== null && v > max) return false;

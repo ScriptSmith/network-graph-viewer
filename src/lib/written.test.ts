@@ -2,14 +2,23 @@
  * Other columns chosen for the ends of the edges, after the file was read: they
  * are read again from what the file said, as if they had been the ends all along.
  */
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { GraphDoc, Mapping } from "../types";
-import { deleteColumn, duplicateColumn, renameColumn, reorderColumns, retypeColumn } from "./bulk";
-import { buildDoc, withMapping } from "./doc";
+import {
+  deleteColumn,
+  duplicateColumn,
+  renameColumn,
+  reorderColumns,
+  retypeColumn,
+  retypeLosses,
+} from "./bulk";
+import { buildDoc, presentWeights, withMapping } from "./doc";
 import { deleteRows, renameNode, setCell } from "./edit";
-import { buildBaseGraph } from "./graph";
+import { applyChain, type FilterSpec } from "./filter";
+import { applyStyle, buildBaseGraph } from "./graph";
 import { parseWorkspace, writeWorkspace } from "./io/ngv";
-import { EMPTY_OVERLAY, mergeWithOverlay, overlayFromJson, recordEdit } from "./overlay";
+import { toMetricGraph } from "./metrics";
+import { EMPTY_OVERLAY, fileEnds, mergeWithOverlay, overlayFromJson, recordEdit } from "./overlay";
 import { parseFile, parsePastedText } from "./parse";
 import { DEFAULT_STYLE } from "../types";
 
@@ -431,4 +440,133 @@ test("a workspace that lies about the text still opens", async () => {
   ]) {
     expect(drawn(between(lie(column), "a", "c"))).toEqual(["1", "x"]);
   }
+});
+
+/** What a column of amounts can look like in a file, and what each of its cells comes to. */
+const AMOUNTS: [what: string, cells: string[], delimiter: string, numbers: (number | null)[]][] = [
+  ["dollars", ["$20", "-$5", "$1.50", "7", ""], ",", [20, -5, 1.5, 7, null]],
+  ["percentages", ["5.50%", "12 %", "0.5%", "3", "1%"], ",", [0.055, 0.12, 0.005, 3, 0.01]],
+  ["thousands", ["1,234.50", "2,000", "$3,500", "12", "n/a"], "\t", [1234.5, 2000, 3500, 12, null]],
+  ["quoted thousands", ['"1,234"', '"20,000"', "5", "6", "7"], ",", [1234, 20000, 5, 6, 7]],
+  ["decimal commas", ["0,8", "1,25", "3", "12,5", "4"], ";", [0.8, 1.25, 3, 12.5, 4]],
+  [
+    "dots that group",
+    ["1.234,56", "1.234", "7,5", "2.000.000", "9"],
+    ";",
+    [1234.56, 1234, 7.5, 2e6, 9],
+  ],
+  ["decimals", ["1.10", "1.1", "2.0", "-3.50", "n/a"], ",", [1.1, 1.1, 2, -3.5, null]],
+];
+
+const RANGES: [min: number | null, max: number | null][] = [
+  [null, null],
+  [1, null],
+  [null, 5],
+  [0.05, 1500],
+  [1234, 1234.56],
+];
+
+describe.each(AMOUNTS)("a column of %s", (_, cellsOf, delimiter, numbers) => {
+  const rows = cellsOf.map((cell, i) => ["abcde"[i], "vwxyz"[i], cell].join(delimiter));
+  const text = [["day", "line", "amount"].join(delimiter), ...rows, ""].join("\n");
+  /** The document with its amounts read as numbers, as ids, as numbers again and as text. */
+  const readings = async () => {
+    const plain = await opened(text);
+    expect(cells(plain, "amount").map((cell) => (cell === "n/a" ? null : cell))).toEqual(numbers);
+    const asEnd = between(plain, "day", "amount");
+    const later = between(asEnd, "day", "line");
+    const asText = retypeColumn(plain, "edges", "amount", "text");
+    const reopened = (doc: GraphDoc) => parseWorkspace(saved(doc), "x").doc;
+    expect(reopened(asText).edges.columns).toEqual(asText.edges.columns);
+    /** What these steps led to, once the same file has been read again under it. */
+    const updated = async (...steps: GraphDoc[]) => {
+      const overlay = steps
+        .slice(1)
+        .reduce((held, step, i) => recordEdit(held, steps[i], step), EMPTY_OVERLAY);
+      const last = steps.at(-1)!;
+      const { source, target } = fileEnds(overlay.columnOps, last.mapping)!;
+      const { doc } = mergeWithOverlay(last, overlay, between(await opened(text), source, target));
+      expect(doc.edges.columns).toEqual(last.edges.columns);
+      return doc;
+    };
+    return {
+      plain,
+      asEnd,
+      later,
+      asText,
+      asEndLater: reopened(asEnd),
+      asEndUpdated: await updated(plain, asEnd),
+      laterUpdated: await updated(plain, asEnd, later),
+      asTextUpdated: await updated(plain, asText),
+    };
+  };
+  const kept = (doc: GraphDoc, step: FilterSpec) => {
+    const chain = [{ id: "a", enabled: true, ...step }];
+    const { graph } = applyChain(doc, chain, { showIsolated: true });
+    return doc.edges.rows.flatMap((row, i) => (graph.rows.includes(row) ? [i] : []));
+  };
+
+  test("is filtered by the same amounts however it is read", async () => {
+    for (const doc of Object.values(await readings())) {
+      // A row whose amount is blank is no edge while the amount is an end.
+      const isEdge = (i: number) => doc.edges.rows[i][doc.mapping.target] !== null;
+      for (const [min, max] of RANGES) {
+        const inside = numbers.flatMap((n, i) =>
+          n !== null && isEdge(i) && (min ?? -Infinity) <= n && n <= (max ?? Infinity) ? [i] : [],
+        );
+        const range = { table: "edges", column: "amount", min, max } as const;
+        expect(kept(doc, { kind: "timewindow", ...range })).toEqual(inside);
+        const op = { kind: "range", min, max } as const;
+        expect(kept(doc, { kind: "column", table: "edges", column: "amount", op })).toEqual(inside);
+      }
+    }
+  });
+
+  test("has a copy that is filtered the same, before an update and after", async () => {
+    const { plain, asEnd } = await readings();
+    const op = { kind: "range", min: 1, max: null } as const;
+    for (const doc of [plain, asEnd]) {
+      const copied = duplicateColumn(doc, "edges", "amount");
+      const fresh = between(await opened(text), doc.mapping.source, doc.mapping.target);
+      const { doc: updated } = mergeWithOverlay(
+        copied,
+        recordEdit(EMPTY_OVERLAY, doc, copied),
+        fresh,
+      );
+      for (const held of [copied, updated]) {
+        const by = (column: string) => kept(held, { kind: "column", table: "edges", column, op });
+        expect(by("amount copy")).toEqual(by("amount"));
+      }
+    }
+  });
+
+  test("weighs the edges and sets their width the same", async () => {
+    const weighed = (doc: GraphDoc) => {
+      const base = buildBaseGraph(doc);
+      const style = { ...DEFAULT_STYLE, edgeWidth: "column:amount", nodeSize: "cell:amount" };
+      const { links, nodes } = applyStyle(base, doc, style);
+      const { weight } = toMetricGraph(base, presentWeights(doc, { weightColumn: "amount" }));
+      return {
+        widths: links.map((link) => link.weight),
+        weights: [...weight],
+        sizes: nodes.map((node) => node.radius),
+      };
+    };
+    const { plain, asEnd, asEndLater, asEndUpdated, ...others } = await readings();
+    const now = weighed(plain);
+    expect(now.widths).toEqual(numbers);
+    for (const doc of Object.values(others)) expect(weighed(doc)).toEqual(now);
+    const filled = numbers.filter((_, i) => cellsOf[i] !== "");
+    for (const doc of [asEnd, asEndLater, asEndUpdated]) {
+      expect(weighed(doc).widths).toEqual(filled);
+      expect(weighed(doc).weights).toEqual(filled.map((n) => (n === null || n < 0 ? NaN : n)));
+    }
+  });
+
+  test("is given back as numbers when it is made text and then numbers", async () => {
+    const { asEnd, asText } = await readings();
+    for (const doc of [asEnd, asText]) {
+      expect(retypeLosses(doc.edges, "amount", "number")).toBe(cellsOf.includes("n/a") ? 1 : 0);
+    }
+  });
 });

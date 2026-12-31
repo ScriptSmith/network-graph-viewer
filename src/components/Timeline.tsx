@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Corner, GraphDoc } from "../types";
+import { findColumn } from "../lib/doc";
 import type { FilterStep } from "../lib/filter";
+import { timesIn } from "../lib/parse";
 import { timeBinsOf } from "../lib/stats";
 import { formatTime, type TimeColumnOption } from "../lib/timeline";
 import { useCornerDrag } from "../useCornerDrag";
@@ -63,7 +65,8 @@ export function Timeline({
   const bins = useMemo(() => {
     if (step === null) return null;
     const rows = step.table === "edges" ? doc.edges.rows : doc.nodes.rows;
-    return timeBinsOf(rows, step.column);
+    const read = timesIn(findColumn(step.table === "edges" ? doc.edges : doc.nodes, step.column));
+    return timeBinsOf(rows, step.column, read);
   }, [doc, step]);
 
   const window_: TimeWindow | null = draft ?? (step ? { min: step.min, max: step.max } : null);
@@ -156,6 +159,10 @@ export function Timeline({
           aria-label="Timeline column"
         >
           <option value="">No timeline</option>
+          {/* A window over a column that isn't offered is still one. */}
+          {step !== null && chosen === null && (
+            <option value={`${step.table}:${step.column}`}>{step.column}</option>
+          )}
           {options.map((o) => (
             <option key={`${o.table}:${o.column}`} value={`${o.table}:${o.column}`}>
               {o.column}

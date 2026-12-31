@@ -1,5 +1,5 @@
-import type { Dataset, GraphDoc, GraphStyle, Table, TypeStyles } from "../types";
-import { DEFAULT_STYLE } from "../types";
+import type { Dataset, GraphDoc, GraphStyle, Mapping, Row, Table, TypeStyles } from "../types";
+import { DEFAULT_STYLE, styleColumn } from "../types";
 import {
   columnNames,
   computedColumnName,
@@ -11,7 +11,7 @@ import {
 import { deleteColumn } from "./bulk";
 import { cellKey, cellToId, compoundKey } from "./cells";
 import { tableOf, type EditTarget } from "./edit";
-import { retargetChain, type FilterStep } from "./filter";
+import { compileStep, compileWhere, retargetChain, type FilterStep } from "./filter";
 import type { SavedSource } from "./io/ngv";
 import { LAYOUTS, type LayoutId, type LayoutParams } from "./layouts";
 import { emptyValues } from "./metrics";
@@ -237,19 +237,24 @@ export function followNodes(
 
 /* ---- Following the cells ---- */
 
+/** Whether a step reads a column another way. It keeps the rows in their places. */
+function isReread(before: Table, after: Table, name: string): boolean {
+  const [was, now] = [findColumn(before, name), findColumn(after, name)];
+  if (was === undefined || now === undefined || before.rows === after.rows) return false;
+  return (
+    was.type !== now.type ||
+    was.text?.id !== now.text?.id ||
+    was.text?.dropFloat !== now.text?.dropFloat
+  );
+}
+
 /**
  * What the cells of a column say in another reading of it, by what they said
  * before: 1.5 can be both 1.5 and 1.50 in the file. Null when it is read the
- * same way. A step that reads a column again keeps its rows in their places.
+ * same way.
  */
 function rereadCells(before: Table, after: Table, name: string): Map<string, Set<string>> | null {
-  const [was, now] = [findColumn(before, name), findColumn(after, name)];
-  if (was === undefined || now === undefined || before.rows === after.rows) return null;
-  const isSame =
-    was.type === now.type &&
-    was.text?.id === now.text?.id &&
-    was.text?.dropFloat === now.text?.dropFloat;
-  if (isSame) return null;
+  if (!isReread(before, after, name)) return null;
   const said = new Map<string, Set<string>>();
   for (let i = 0; i < Math.min(before.rows.length, after.rows.length); i++) {
     const key = cellKey(before.rows[i][name]);
@@ -307,6 +312,104 @@ export function followCells(setup: Setup, before: GraphDoc, after: GraphDoc): Se
   if (style.edgeTypeStyles) style.edgeTypeStyles = followStyles(style.edgeTypeStyles, "edges");
   if ([...cached.values()].every((said) => said === null)) return setup;
   return { ...setup, chain, style };
+}
+
+/** A filter that a step left keeping other rows of its column's table, and how many. */
+export interface ChangedFilter {
+  table: EditTarget;
+  column: string;
+  was: number;
+  now: number;
+}
+
+export const NONE_CHANGED: readonly ChangedFilter[] = [];
+
+/**
+ * The filters that keep other rows once columns are read another way. Two ids
+ * can be one amount, and a filter that told them apart can't any more. One that
+ * is as the step being undone had `reached` it goes back to what it was, which
+ * is no news.
+ */
+export function filtersChanged(
+  from: FilterStep[],
+  to: FilterStep[],
+  before: GraphDoc,
+  after: GraphDoc,
+  reached: FilterStep[] = [],
+): readonly ChangedFilter[] {
+  const changed: ChangedFilter[] = [];
+  for (const step of to) {
+    const had = from.find(({ id }) => id === step.id);
+    if (had === undefined || !had.enabled || !step.enabled) continue;
+    if (reached.some((held) => same(held, had))) continue;
+    const [was, now] = [columnTest(had, before), columnTest(step, after)];
+    if (was === null || now === null) continue;
+    const [then, since] = [tableOf(before, was.table), tableOf(after, now.table)];
+    if (was.column !== now.column || !isReread(then, since, now.column)) continue;
+    const counts = [0, 0];
+    let isChanged = false;
+    for (let i = 0; i < Math.min(then.rows.length, since.rows.length); i++) {
+      const [wasIn, isIn] = [was.test(then.rows[i]), now.test(since.rows[i])];
+      if (wasIn) counts[0]++;
+      if (isIn) counts[1]++;
+      if (wasIn !== isIn) isChanged = true;
+    }
+    const { table, column } = now;
+    if (isChanged) changed.push({ table, column, was: counts[0], now: counts[1] });
+  }
+  return changed.length === 0 ? NONE_CHANGED : changed;
+}
+
+/** The test that a step puts to the rows of one table by one of its columns, if it does. */
+function columnTest(
+  step: FilterStep,
+  doc: GraphDoc,
+): { table: EditTarget; column: string; test: (row: Row) => boolean } | null {
+  if (step.kind === "column" || step.kind === "timewindow") {
+    return { table: step.table, column: step.column, test: compileStep(step, doc) };
+  }
+  if (step.kind !== "ego" || step.where === undefined) return null;
+  const { column } = step.where;
+  const walks = compileWhere(step.where) ?? (() => true);
+  return { table: "edges", column, test: (row) => walks(cellKey(row[column])) };
+}
+
+/* ---- Off the ends ---- */
+
+const CHANNELS = {
+  nodeColor: ["none", "the node color"],
+  nodeSize: ["metric:degree", "the node size"],
+  nodeImage: ["none", "the node image"],
+  edgeWidth: ["uniform", "the edge width"],
+  edgeColor: ["uniform", "the edge color"],
+} as const;
+
+/**
+ * Once the edges have other ends, the style without what goes by one of them,
+ * whose values are the nodes themselves, and what that was by its column.
+ */
+export function styleOffEnds(
+  style: GraphStyle,
+  was: Mapping,
+  { source, target }: Mapping,
+): { style: GraphStyle; dropped: Map<string, string[]> } {
+  const dropped = new Map<string, string[]>();
+  if (source === was.source && target === was.target) return { style, dropped };
+  const next = { ...style };
+  const isEnd = (column: string | null | undefined, what: string): boolean => {
+    if (typeof column !== "string" || (column !== source && column !== target)) return false;
+    dropped.set(column, [...(dropped.get(column) ?? []), what]);
+    return true;
+  };
+  for (const key of Object.keys(CHANNELS) as (keyof typeof CHANNELS)[]) {
+    const [fallback, what] = CHANNELS[key];
+    if (isEnd(styleColumn(style[key]), what)) next[key] = fallback;
+  }
+  if (isEnd(style.typeStyles?.column, "the styles by node type")) next.typeStyles = undefined;
+  if (isEnd(style.edgeTypeStyles?.column, "the styles by edge type")) {
+    next.edgeTypeStyles = undefined;
+  }
+  return { style: next, dropped };
 }
 
 /* ---- Going back and forth ---- */

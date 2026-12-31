@@ -316,7 +316,7 @@ export function tallyOf(counts: number[], delimiter: string): ColumnTally {
   };
 }
 
-/** The number a cell holds, null for a stray: `readNumber` in infer.ts. */
+/** The number a cell holds, null for a stray: `readMarked` in infer.ts. */
 function numberSql(text: string, { marks = {} }: ColumnReading): string {
   let digits = bare(text);
   if (marks.comma === "groups") {

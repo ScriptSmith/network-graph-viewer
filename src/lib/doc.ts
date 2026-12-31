@@ -13,8 +13,9 @@ import type {
 import { styleColumn } from "../types";
 import type { Method } from "./methods";
 import type { ComputedColumn, ComputedRecipe, EdgeWeights, MetricRunResult } from "./metrics";
+import type { ReadWeights } from "./metrics/model";
 import { cellToId, edgeKeys } from "./cells";
-import { guessMapping, readForEnds } from "./parse";
+import { asNumber, guessMapping, numbersIn, readForEnds } from "./parse";
 import { parseColor } from "../theme";
 
 export const DEFAULT_NODE_ID_COLUMN = "Id";
@@ -291,13 +292,16 @@ export function withHoverPicks(doc: GraphDoc, { attrs, nodeAttrs }: Mapping): Gr
 }
 
 /**
- * The weights a saved run or step asks for, less a column the edges no longer
- * have. Every edge would be without a weight then, which is a different thing
- * from asking for none.
+ * The weights a saved run or step asks for, with how to read them, less a
+ * column the edges no longer have. Every edge would be without a weight then,
+ * which is a different thing from asking for none.
  */
-export function presentWeights(doc: GraphDoc, weights: EdgeWeights): EdgeWeights {
-  if (weights.weightColumn === null || hasColumn(doc.edges, weights.weightColumn)) return weights;
-  return { ...weights, weightColumn: null };
+export function presentWeights(doc: GraphDoc, weights: EdgeWeights): ReadWeights {
+  if (weights.weightColumn === null) return weights;
+  const column = findColumn(doc.edges, weights.weightColumn);
+  if (column === undefined) return { ...weights, weightColumn: null };
+  const read = numbersIn(column);
+  return read === asNumber ? weights : { ...weights, read };
 }
 
 /** What each style option falls back to when the column driving it goes away. */

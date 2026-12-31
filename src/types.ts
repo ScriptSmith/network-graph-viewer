@@ -1,4 +1,5 @@
 import type { SimulationLinkDatum, SimulationNodeDatum } from "d3-force";
+import type { NumberMarks } from "./lib/infer";
 import type { Method } from "./lib/methods";
 import type { WeightMerge } from "./lib/metrics/model";
 import { DEFAULT_PALETTE, DEFAULT_RAMP, type PaletteChoice } from "./theme";
@@ -34,7 +35,9 @@ export interface Column {
   /**
    * Set on a column of text that ids and amounts are read out of differently, so
    * that it can be read again when it becomes an end of the edges or stops being
-   * one: see `readForEnds` in parse.ts. Gone once the user has given it a type.
+   * one, and so that $20 is an amount in either case: see `readForEnds` and
+   * `numbersIn` in parse.ts. Gone once the user has given it another type, bar
+   * text.
    */
   text?: ColumnText;
 }
@@ -48,6 +51,10 @@ export interface ColumnText {
   delimiter?: string;
   /** Whether its ids are read without the ".0" of a float: see `floatEnd` in parse.ts. */
   dropFloat?: boolean;
+  /** What the commas and dots in its numbers are. Left out where they are plain. */
+  marks?: NumberMarks;
+  /** Set once the user has made text of it, which it then stays as an end or not. */
+  isGiven?: boolean;
 }
 
 /**

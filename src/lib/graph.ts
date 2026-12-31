@@ -13,7 +13,7 @@ import { cellKey, cellToId, edgeKey } from "./cells";
 import { incidenceOf } from "./graphIndex";
 import { findColumn, hasColumn } from "./doc";
 import { imageSource } from "./images";
-import { asNumber } from "./parse";
+import { asNumber, numbersIn } from "./parse";
 import { extentOf } from "./numbers";
 import { formatMetric } from "./format";
 import { centralityValues, type CentralityKind } from "./metrics";
@@ -214,6 +214,8 @@ export function applyStyle(
   const colorCentrality = CENTRALITY_TOKENS[style.nodeColor];
   const ranking = colorCentrality !== undefined || colorIsNumeric;
 
+  const readWidth = widthCol === null ? asNumber : numbersIn(findColumn(doc.edges, widthCol));
+
   const nodes: GraphNode[] = base.nodes.map((n) => ({ ...n }));
   const byId = new Map(nodes.map((n) => [n.id, n]));
 
@@ -336,7 +338,9 @@ export function applyStyle(
       color: null,
       width: null,
     };
-    if (widthCol) link.weight = mergedNumber(l.rows, widthCol, style.edgeWidthMerge ?? "mean");
+    if (widthCol) {
+      link.weight = mergedNumber(l.rows, widthCol, style.edgeWidthMerge ?? "mean", readWidth);
+    }
     if (edgeColorCol) {
       const value = l.rows.map((r) => cellKey(r[edgeColorCol])).find((k) => k !== "") ?? null;
       if (edgeColorFromCells) link.color = parseColor(value);
@@ -424,15 +428,17 @@ function categoricalAttr(base: BaseGraph, doc: GraphDoc, column: string): Map<st
  */
 function cellNumberAttr(base: BaseGraph, doc: GraphDoc, column: string): Map<string, number> {
   const values = new Map<string, number>();
-  if (hasColumn(doc.nodes, column)) {
+  const onNodes = findColumn(doc.nodes, column);
+  const read = numbersIn(onNodes ?? findColumn(doc.edges, column));
+  if (onNodes) {
     for (const node of base.nodes) {
-      const v = asNumber(node.row[column]);
+      const v = read(node.row[column]);
       if (v !== null) values.set(node.id, v);
     }
     return values;
   }
   for (const row of base.rows) {
-    const v = asNumber(row[column]);
+    const v = read(row[column]);
     if (v === null) continue;
     for (const end of [cellToId(row[doc.mapping.source]), cellToId(row[doc.mapping.target])]) {
       if (end !== null && !values.has(end)) values.set(end, v);
@@ -444,9 +450,11 @@ function cellNumberAttr(base: BaseGraph, doc: GraphDoc, column: string): Map<str
 /** Numeric value per node: node table, else summed over every incident row. */
 function numericAttr(base: BaseGraph, doc: GraphDoc, column: string): Map<string, number> {
   const values = new Map<string, number>();
-  if (hasColumn(doc.nodes, column)) {
+  const onNodes = findColumn(doc.nodes, column);
+  const read = numbersIn(onNodes ?? findColumn(doc.edges, column));
+  if (onNodes) {
     for (const node of base.nodes) {
-      const v = asNumber(node.row[column]);
+      const v = read(node.row[column]);
       if (v !== null) values.set(node.id, v);
     }
     return values;
@@ -455,7 +463,7 @@ function numericAttr(base: BaseGraph, doc: GraphDoc, column: string): Map<string
     if (id !== null) values.set(id, (values.get(id) ?? 0) + v);
   };
   for (const row of base.rows) {
-    const v = asNumber(row[column]);
+    const v = read(row[column]);
     if (v === null) continue;
     add(cellToId(row[doc.mapping.source]), v);
     add(cellToId(row[doc.mapping.target]), v);
@@ -553,11 +561,15 @@ export function distinctValues(rows: Row[], column: string): { key: string; coun
 }
 
 /** Range of a numeric column, ignoring non-numeric cells. */
-export function columnRange(rows: Row[], column: string): { min: number; max: number } | null {
+export function columnRange(
+  rows: Row[],
+  column: string,
+  read = asNumber,
+): { min: number; max: number } | null {
   let min = Infinity;
   let max = -Infinity;
   for (const row of rows) {
-    const v = asNumber(row[column]);
+    const v = read(row[column]);
     if (v === null) continue;
     if (v < min) min = v;
     if (v > max) max = v;

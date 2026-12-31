@@ -4,11 +4,14 @@ import { EMPTY_OVERLAY, recordEdit, type EditsOverlay } from "./lib/overlay";
 import {
   carrySetup,
   EMPTY_SETUP,
+  filtersChanged,
   followCells,
   followColumns,
   followNodes,
   NO_RENAMES,
+  NONE_CHANGED,
   renamesMade,
+  type ChangedFilter,
   type ColumnRename,
   type Setup,
 } from "./lib/setup";
@@ -135,6 +138,8 @@ interface State {
   renames: ReadonlyMap<string, string>;
   /** Whether pictures may be fetched from the web for what the graph holds now. */
   imagesAllowed: boolean;
+  /** The filters that the last step left keeping other rows of the same tables. */
+  changedFilters: readonly ChangedFilter[];
   future: Entry[];
 }
 
@@ -188,6 +193,9 @@ function renamesTo(s: Loaded, { doc, replaced }: Entry, way: "on" | "back") {
   return way === "on" ? renamesMade(s.present, doc, way) : renamesMade(doc, s.present, way);
 }
 
+const changesTo = (s: Loaded, doc: GraphDoc, setup: Setup, reached?: Setup) =>
+  filtersChanged(s.setup.chain, setup.chain, s.present, doc, reached?.chain);
+
 const isLoaded = (s: State): s is Loaded => s.present !== null;
 
 export interface EditOptions {
@@ -222,6 +230,8 @@ export interface DocHistory {
   /** Whether the user said yes to pictures from the web for what is here now. */
   imagesAllowed: boolean;
   allowImages: () => void;
+  /** The filters that the last step left keeping other rows of the same tables. */
+  changedFilters: readonly ChangedFilter[];
   /** Whether undo still reaches back to before the projection in force. */
   canUndoProjection: boolean;
   /** Apply a change, recording the document it replaced. */
@@ -247,6 +257,7 @@ export function useDocHistory(): DocHistory {
     tables: Symbol(),
     renames: NO_RENAMES,
     imagesAllowed: false,
+    changedFilters: NONE_CHANGED,
     future: [],
   });
 
@@ -277,6 +288,7 @@ export function useDocHistory(): DocHistory {
           tables: replaced ? Symbol() : s.tables,
           renames: replaced ? NO_RENAMES : renamesMade(s.present, next, "on"),
           imagesAllowed: s.imagesAllowed && !foreign,
+          changedFilters: replaced ? NONE_CHANGED : changesTo(s, next, setup),
           future: [],
         };
       });
@@ -287,7 +299,9 @@ export function useDocHistory(): DocHistory {
   const changeSetup = useCallback((update: (setup: Setup) => Setup) => {
     setState((s) => {
       const setup = update(s.setup);
-      return setup === s.setup ? s : { ...s, setup };
+      if (setup === s.setup) return s;
+      const isOther = setup.chain !== s.setup.chain;
+      return { ...s, setup, ...(isOther ? { changedFilters: NONE_CHANGED } : {}) };
     });
   }, []);
 
@@ -300,6 +314,7 @@ export function useDocHistory(): DocHistory {
       tables: Symbol(),
       renames: NO_RENAMES,
       imagesAllowed: false,
+      changedFilters: NONE_CHANGED,
       future: [],
     }));
   }, []);
@@ -322,6 +337,7 @@ export function useDocHistory(): DocHistory {
         tables: previous.tables,
         renames: renamesTo(s, previous, "back"),
         imagesAllowed: s.imagesAllowed && !foreign,
+        changedFilters: replaced ? NONE_CHANGED : changesTo(s, doc, setup, previous.setup.reached),
         future: [
           leave(s, { doc, overlay, setup }, { label, replaced, foreign, renamed }),
           ...s.future,
@@ -347,6 +363,7 @@ export function useDocHistory(): DocHistory {
         tables: next.tables,
         renames: renamesTo(s, next, "on"),
         imagesAllowed: s.imagesAllowed && !foreign,
+        changedFilters: replaced ? NONE_CHANGED : changesTo(s, doc, setup, next.setup.reached),
         future: rest,
       };
     });
@@ -361,6 +378,7 @@ export function useDocHistory(): DocHistory {
     renames: state.renames,
     imagesAllowed: state.imagesAllowed,
     allowImages,
+    changedFilters: state.changedFilters,
     canUndoProjection: state.overlay.projected && state.past.some((e) => !e.overlay.projected),
     edit,
     reset,

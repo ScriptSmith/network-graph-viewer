@@ -458,6 +458,41 @@ test("typed over cells and the colours outlast an update of the file behind them
   expect(button("Nothing to undo").disabled).toBe(true);
 });
 
+test("a window in time and a layout's weight still name their column once it is an end", async () => {
+  const trips = ["ana,2001-05-01,ben,$20", "ben,2001-06-01,cat,$3", "cat,2001-07-01,ana,$7"];
+  await open(new File([["From,When,To,Fare", ...trips].join("\n")], "trips.csv"));
+  const strip = () => host.querySelector<HTMLSelectElement>("[aria-label='Timeline column']")!;
+  const time = () => [
+    words(strip().selectedOptions[0]),
+    words(host.querySelector(".timeline-readout")),
+  ];
+  await act(async () => {
+    strip().value = only(strip().options, "When").value;
+    strip().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await layOut("ForceAtlas2");
+  const weight = () =>
+    only(step("Layout").querySelectorAll("label.field"), "Edge weight", (el) =>
+      words(el.querySelector(".field-label")),
+    ).querySelector("select")!;
+  const weigh = (value: string) =>
+    act(async () => {
+      weight().value = value;
+      weight().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await weigh("Fare");
+  const before = time();
+  expect(before).toEqual(["When", "2001-05-01 – 2001-07-01"]);
+
+  await choose("Edge target", "When");
+  expect(time()).toEqual(before);
+  await choose("Edge target", "Fare");
+  expect(weight().value).toBe("Fare");
+  // Nothing goes by it now, so it is not offered.
+  await weigh("");
+  expect([...weight().options].map(words)).toEqual(["None"]);
+});
+
 test("a projection replaces the graph and its filters, and undo puts them back", async () => {
   const bought = ["ana,bread,1,shop", "ben,bread,1,shop", "ben,milk,1,shop", "cat,milk,1,shop"];
   await open(csv(bought));

@@ -298,6 +298,8 @@ test("a filter is told by what it keeps", () => {
       'edges where "Date" is between 2020-02-01 and 2020-12-31 12:30',
     ],
   ];
+  const from = { ...DOC, mapping: { ...DOC.mapping, source: "Date" } };
+  expect(words(cases.at(-1)![0], {}, from)).toEqual([cases.at(-1)![1]]);
   for (const [step, said] of cases) {
     expect(words(step)).toEqual([said]);
     expect(words(step, { invert: true })[0]).toMatch(/^everything except /);

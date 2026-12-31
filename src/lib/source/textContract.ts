@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row } from "../../types";
 import { cellToId } from "../cells";
-import { asNumber, guessMapping, parseFile } from "../parse";
+import { asNumber, guessMapping, numbersIn, parseFile } from "../parse";
 import { nativeSource } from "./native";
 import type { DataSource, EdgeSelection } from "./types";
 
@@ -176,6 +176,12 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
       // Without the text kept beside them, which goes by whether any cell among them needs it.
       const cells = (rows: Row[]) => rows.map((row) => Object.fromEntries(Object.entries(row)));
       const typesOf = ({ edges }: GraphDoc) => edges.columns.map(({ name, type }) => [name, type]);
+      /** What a filter on a range finds in each column, whichever of them are the ends. */
+      const amounts = ({ edges }: GraphDoc) =>
+        edges.columns.map((column) => {
+          const read = numbersIn(column);
+          return [column.name, edges.rows.map((row) => read(row[column.name])).sort()];
+        });
       const ids = (rows: { [column: string]: unknown }[]) => rows.map((r) => r.Id).sort();
 
       const top = await source.materialize(over());
@@ -236,6 +242,7 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
           ]);
           expect(ids(picked.doc.nodes.rows)).toEqual(ids(expected.doc.nodes.rows));
           expect(typesOf(picked.doc)).toEqual(typesOf(expected.doc));
+          if (more === ends) expect(amounts(picked.doc)).toEqual(amounts(expected.doc));
         }
       }
       expect((await source.materialize(over())).doc.edges).toEqual(top.doc.edges);

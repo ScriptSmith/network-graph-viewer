@@ -105,7 +105,9 @@ export interface Endpoints {
 /**
  * A condition pushed down to the source, so rows that cannot survive the
  * filter chain are never read. The same `ColumnFilter` the chain itself uses,
- * so a predicate means exactly what the equivalent step would mean.
+ * so a predicate means what the equivalent step would mean, but for a range over
+ * an end of the edges. A step finds the amounts in cells like $20 there, and the
+ * sources read plain numbers alone. Only a workspace written by hand has one.
  */
 export interface ColumnPredicate {
   column: string;

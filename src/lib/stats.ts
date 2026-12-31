@@ -2,6 +2,7 @@ import type { Row } from "../types";
 import { cellKey } from "./cells";
 import { columnRange, distinctValues } from "./graph";
 import { computeBins, numericValues, type Bins } from "./histogram";
+import type { NumberReader } from "./parse";
 import { timeValues } from "./timeline";
 
 /**
@@ -19,6 +20,9 @@ import { timeValues } from "./timeline";
  * (that is what the copy-on-write transforms in edit.ts and bulk.ts do), so a
  * changed table simply misses. A `WeakMap` means the entries for a table go
  * when the table does, including the undo history's old generations.
+ *
+ * How the numbers in a column are read (`numbersIn` in parse.ts) is no part of the
+ * key: a column that is read another way has new rows.
  *
  * Nothing here changes an answer. These are the same functions from graph.ts
  * and histogram.ts, asked at most once.
@@ -55,24 +59,28 @@ export function distinctsOf(rows: Row[], column: string): { key: string; count: 
 }
 
 /** Range of a numeric column, ignoring non-numeric cells. */
-export function rangeOf(rows: Row[], column: string): { min: number; max: number } | null {
+export function rangeOf(
+  rows: Row[],
+  column: string,
+  read?: NumberReader,
+): { min: number; max: number } | null {
   const stats = statsFor(rows, column);
   // Written rather than `??=`: null is an answer here, not a miss.
-  if (!("range" in stats)) stats.range = columnRange(rows, column);
+  if (!("range" in stats)) stats.range = columnRange(rows, column, read);
   return stats.range ?? null;
 }
 
 /** Histogram bins over a column read as numbers. */
-export function numericBinsOf(rows: Row[], column: string): Bins | null {
+export function numericBinsOf(rows: Row[], column: string, read?: NumberReader): Bins | null {
   const stats = statsFor(rows, column);
-  if (!("numericBins" in stats)) stats.numericBins = computeBins(numericValues(rows, column));
+  if (!("numericBins" in stats)) stats.numericBins = computeBins(numericValues(rows, column, read));
   return stats.numericBins ?? null;
 }
 
 /** Histogram bins over a column read as a time axis. */
-export function timeBinsOf(rows: Row[], column: string): Bins | null {
+export function timeBinsOf(rows: Row[], column: string, read?: NumberReader): Bins | null {
   const stats = statsFor(rows, column);
-  if (!("timeBins" in stats)) stats.timeBins = computeBins(timeValues(rows, column));
+  if (!("timeBins" in stats)) stats.timeBins = computeBins(timeValues(rows, column, read));
   return stats.timeBins ?? null;
 }
 

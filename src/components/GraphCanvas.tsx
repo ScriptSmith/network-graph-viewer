@@ -45,7 +45,7 @@ import {
   type Point,
 } from "../lib/layouts";
 import { cellToId, edgeKey, isBlank } from "../lib/cells";
-import { hasColumn } from "../lib/doc";
+import { hasColumn, presentWeights } from "../lib/doc";
 import { endpointId as endpoint, mergedWidthText, weightScale } from "../lib/graph";
 import { incidenceOf, nodeIndex, sameStructure } from "../lib/graphIndex";
 import { isRemoteSource } from "../lib/images";
@@ -473,6 +473,7 @@ export function GraphCanvas({
 
   // Live values for callbacks created inside effects.
   const liveRef = useRef({
+    doc,
     layout,
     layoutParams,
     scriptedTargets,
@@ -501,6 +502,7 @@ export function GraphCanvas({
     onSimulationRunning,
   });
   liveRef.current = {
+    doc,
     layout,
     layoutParams,
     scriptedTargets,
@@ -837,7 +839,10 @@ export function GraphCanvas({
       if (!amb && current === "forceatlas2") {
         // ForceAtlas2 supplies its own repulsion, attraction and gravity, so
         // it replaces the charge and link forces rather than joining them.
-        sim.force("fa2", forceAtlas2(links, forceAtlas2Params(params), layoutWeights(params)));
+        const { doc } = liveRef.current;
+        const asked = layoutWeights(params);
+        const weights = doc === null ? asked : presentWeights(doc, asked);
+        sim.force("fa2", forceAtlas2(links, forceAtlas2Params(params), weights));
       } else {
         sim
           .force(

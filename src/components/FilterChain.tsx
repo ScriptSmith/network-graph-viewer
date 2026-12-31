@@ -7,6 +7,7 @@ import {
   describeStep,
   FILTER_KINDS,
   isFilterStep,
+  isRangeCondition,
   neutralCondition,
   newStepId,
   splitSeedList,
@@ -14,8 +15,9 @@ import {
   type FilterSpec,
   type FilterStep,
 } from "../lib/filter";
-import { edgeStyleColumns, presentWeights } from "../lib/doc";
+import { edgeStyleColumns, findColumn, presentWeights } from "../lib/doc";
 import { computeBins } from "../lib/histogram";
+import { timesIn } from "../lib/parse";
 import { distinctsOf, timeBinsOf } from "../lib/stats";
 import { formatTime, timeColumns } from "../lib/timeline";
 import { ColumnCondition } from "./ColumnCondition";
@@ -496,13 +498,15 @@ function TimewindowStep({
   step: Extract<FilterStep, { kind: "timewindow" }>;
   onChange: (patch: Partial<FilterStep>) => void;
 }) {
-  const options = useMemo(() => timeColumns(doc), [doc]);
+  const { table, column } = step;
+  const options = useMemo(() => timeColumns(doc, { table, column }), [doc, table, column]);
+  const read = timesIn(findColumn(table === "edges" ? doc.edges : doc.nodes, column));
   const input = useChainInput(doc, chain, step.id, showIsolated, active);
   const bins = useMemo(() => {
     if (!input) return null;
     const rows = step.table === "edges" ? input.rows : input.graph.nodes.map((n) => n.row);
-    return timeBinsOf(rows, step.column);
-  }, [input, step.table, step.column]);
+    return timeBinsOf(rows, step.column, read);
+  }, [input, step.table, step.column, read]);
   const chosen = options.find((o) => o.table === step.table && o.column === step.column);
   const dates = chosen?.dates ?? false;
 
@@ -742,7 +746,8 @@ function EgoWhere({
     () => (where === undefined ? [] : distinctsOf(doc.edges.rows, where.column)),
     [doc.edges.rows, where],
   );
-  if (columns.length === 0) return null;
+  if (columns.length === 0 && where === undefined) return null;
+  const isOffered = where === undefined || columns.some((c) => c.name === where.column);
 
   // Choosing a column starts as no constraint at all, which used to mean
   // reading every distinct value into the step first. The exclusion form says
@@ -780,6 +785,8 @@ function EgoWhere({
           onChange={(e) => setColumn(e.target.value)}
         >
           <option value="">Any edge</option>
+          {/* Chosen before its column was an end of the edges, or of another type. */}
+          {!isOffered && <option>{where.column}</option>}
           {columns.map((c) => (
             <option key={c.name}>{c.name}</option>
           ))}
@@ -895,14 +902,14 @@ function ColumnStep({
 
   // Rows entering this step, which is what a range's histogram should draw:
   // an edge step sees the surviving edge rows, a node step the surviving
-  // nodes' own rows. Only fetched for a numeric column, where there are bars
-  // to draw at all.
+  // nodes' own rows. Only fetched for a range, where there are bars to draw at
+  // all.
   const input = useChainInput(
     doc,
     chain,
     step.id,
     showIsolated,
-    active && column?.type === "number",
+    active && column !== undefined && isRangeCondition(step.op, column),
   );
   const binRows = useMemo(() => {
     if (!input) return undefined;

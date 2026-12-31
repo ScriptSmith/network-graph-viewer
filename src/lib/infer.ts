@@ -79,6 +79,8 @@ export interface ColumnContext {
    * Commas and units inside a cell are only read when this is given.
    */
   delimiter?: string;
+  /** What the marks in its numbers were settled to be when the file was read. */
+  marks?: NumberMarks;
 }
 
 /**
@@ -121,9 +123,7 @@ export interface ColumnReading {
   marks?: NumberMarks;
 }
 
-const asIs = <T>(value: T): T => value;
-
-const TEXT: ColumnReading = { type: "text", read: asIs };
+const TEXT: ColumnReading = { type: "text", read: (value) => value };
 
 const readBoolean = (value: CellValue): CellValue => {
   if (value === "TRUE" || value === "true") return true;
@@ -131,22 +131,31 @@ const readBoolean = (value: CellValue): CellValue => {
   return typeof value === "string" && value.trim() === "" ? null : value;
 };
 
-/** Reads the numbers and leaves the strays, given how to take one down to its digits. */
-const readNumber =
-  (plain: (text: string) => string) =>
+/** Text without the unit that copied cells carry, which only delimited text has. */
+const bareText = (text: string, delimiter: string | undefined): string =>
+  delimiter === undefined ? text : text.replace(UNIT, "$1");
+
+/** Digits as JavaScript writes them, given what the marks in them are. */
+function plainDigits(digits: string, { comma, dotsGroup }: NumberMarks): string {
+  if (comma === "groups") return GROUPED.test(digits) ? digits.replaceAll(",", "") : digits;
+  if (comma === undefined) return digits;
+  return DECIMAL_COMMA.test(digits) || (dotsGroup && DOT_GROUPED.test(digits))
+    ? digits.replaceAll(".", "").replace(",", ".")
+    : digits;
+}
+
+/** Reads the numbers there are in a column and leaves its strays, once its marks are settled. */
+export const readMarked =
+  ({ delimiter, marks = {} }: ColumnContext) =>
   (value: CellValue): CellValue => {
     if (typeof value !== "string") return value;
     const text = value.trim();
     if (text === "") return null;
-    const digits = plain(text);
+    const digits = plainDigits(bareText(text, delimiter), marks);
     const number = digits === "" ? NaN : Number(digits);
     if (!Number.isFinite(number)) return value;
     return digits !== text && text.endsWith("%") ? number / 100 : number;
   };
-
-/** Text without the unit that copied cells carry, which only delimited text has. */
-const bareText = (text: string, delimiter: string | undefined): string =>
-  delimiter === undefined ? text : text.replace(UNIT, "$1");
 
 /** Decide what a column holds, and how to read a cell of it. The rule is above. */
 export function readColumn(
@@ -242,44 +251,29 @@ function tallyColumn(
   };
 }
 
+/** What a comma in a column is, and a dot beside it, as far as the column settles that. */
+function settleMarks(tally: ColumnTally, delimiter: string | undefined): NumberMarks {
+  const { decimal, grouping, dotsGroup, dotsUnclear, groupedCommas } = tally;
+  if (delimiter === undefined || decimal === grouping) return {};
+  if (grouping) return groupedCommas > 0 ? { comma: "groups" } : {};
+  return dotsGroup || !dotsUnclear ? { comma: "decimal", dotsGroup } : {};
+}
+
 /** The rule itself, over what a column's values came to. */
-export function settleColumn(
-  tally: ColumnTally,
-  { id = false, delimiter }: ColumnContext = {},
-): ColumnReading {
+export function settleColumn(tally: ColumnTally, context: ColumnContext = {}): ColumnReading {
   const { filled, booleans, numbers, exact, code, decimalCommas, groupedCommas, longDots } = tally;
-  const { decimal, grouping, dotsGroup, dotsUnclear } = tally;
+  const { id = false, delimiter } = context;
 
   if (filled === 0) return TEXT;
   if (booleans === filled) return { type: "bool", read: readBoolean };
-  if (id) return exact === filled ? { type: "number", read: readNumber(asIs) } : TEXT;
+  if (id) return exact === filled ? { type: "number", read: readMarked({}) } : TEXT;
   if (code) return TEXT;
 
-  const areMost = (count: number): boolean => count / filled >= NUMERIC_SHARE;
-  const numbersBy = (
-    plain: (digits: string) => string,
-    marks: NumberMarks = {},
-  ): ColumnReading => ({
-    type: "number",
-    read: readNumber((text) => plain(bareText(text, delimiter))),
-    marks,
-  });
-  if (delimiter !== undefined && decimal !== grouping) {
-    if (grouping && groupedCommas > 0 && areMost(numbers + groupedCommas)) {
-      return numbersBy((digits) => (GROUPED.test(digits) ? digits.replaceAll(",", "") : digits), {
-        comma: "groups",
-      });
-    }
-    const readable = numbers + decimalCommas + (dotsGroup ? longDots : 0);
-    if (decimal && (dotsGroup || !dotsUnclear) && areMost(readable)) {
-      return numbersBy(
-        (digits) =>
-          DECIMAL_COMMA.test(digits) || (dotsGroup && DOT_GROUPED.test(digits))
-            ? digits.replaceAll(".", "").replace(",", ".")
-            : digits,
-        { comma: "decimal", dotsGroup },
-      );
-    }
-  }
-  return areMost(numbers) ? numbersBy(asIs) : TEXT;
+  const marks = context.marks ?? settleMarks(tally, delimiter);
+  let readable = numbers;
+  if (marks.comma === "groups") readable += groupedCommas;
+  if (marks.comma === "decimal") readable += decimalCommas + (marks.dotsGroup ? longDots : 0);
+  return readable / filled >= NUMERIC_SHARE
+    ? { type: "number", read: readMarked({ delimiter, marks }), marks }
+    : TEXT;
 }

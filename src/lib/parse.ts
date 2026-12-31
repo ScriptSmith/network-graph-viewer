@@ -13,7 +13,7 @@ import type {
 import { DEFAULT_STYLE } from "../types";
 import { parseColor } from "../theme";
 import { imageSource, isRemoteSource } from "./images";
-import { isIdName, readColumn, type ColumnReading } from "./infer";
+import { isIdName, readColumn, readMarked, type ColumnReading } from "./infer";
 import { PARQUET_EXTENSIONS, parseParquet } from "./parquet";
 import { layoutWithoutQuotes, quoteScanner } from "./quotes";
 import { asWritten, readCells, writtenText } from "./written";
@@ -684,8 +684,9 @@ export function typeColumns(
 function typeColumn(rows: Row[], name: string, text: ColumnText): ReadColumn {
   const { dropFloat } = text;
   const values = rows.map((row) => row[name]);
-  const { type, read } = readColumn(dropFloat ? values.map(asWhole) : values, text);
-  const reading = { type, read: dropFloat ? (value: CellValue) => read(asWhole(value)) : read };
+  const reading = readColumn(dropFloat ? values.map(asWhole) : values, text);
+  const { read } = reading;
+  if (dropFloat) reading.read = (value: CellValue) => read(asWhole(value));
   return readAs(rows, name, reading, text);
 }
 
@@ -698,23 +699,26 @@ type ReadColumn = Pick<Column, "type" | "text">;
 export function readAs(
   rows: Row[],
   name: string,
-  { type, read }: ColumnReading,
+  reading: ColumnReading,
   text: ColumnText,
 ): ReadColumn {
+  const { type, read } = reading;
   const values = rows.map((row) => row[name]);
   const isLossy = readCells(rows, name, text.key, read);
-  const isAmount = () =>
-    type === "text" &&
-    !isIdName(text.key) &&
-    readColumn(values, { delimiter: text.delimiter }).type !== "text";
+  // What ids would be as amounts, which nobody has to have asked before.
+  const amounts =
+    text.id && type === "text" && !isIdName(text.key)
+      ? readColumn(values, { ...text, id: false })
+      : undefined;
+  const isAmount = amounts !== undefined && amounts.type !== "text";
   // One word among the numbers of a column of ids makes text of them all.
   const holdsWords = () =>
     type === "bool" || (type === "number" && rows.some((row) => typeof row[name] === "string"));
   // Another end to go with it can make whole numbers of these.
   const holdsFloats = () => text.delimiter !== undefined && allAre(rows, { name }, WHOLE_FLOAT);
-  return isLossy || (text.id ? isAmount() || holdsFloats() : holdsWords())
-    ? { type, text }
-    : { type };
+  if (!isLossy && !(text.id ? isAmount || holdsFloats() : holdsWords())) return { type };
+  const { marks } = amounts ?? reading;
+  return { type, text: marks?.comma === undefined ? text : { ...text, marks } };
 }
 
 /** Whether these are the same two ends, whichever way round. */
@@ -737,7 +741,7 @@ export function readForEnds(table: Table, ends: Ends, was?: Ends): Table {
   const { source, target } = ends;
   const columnOf = (end: string) => table.columns.find(({ name }) => name === end) ?? { name: end };
   const pair: [EndColumn, EndColumn] = [columnOf(source), columnOf(target)];
-  const isDelimited = pair.some(({ text }) => text?.delimiter !== undefined);
+  const isDelimited = pair.some(({ text }) => !text?.isGiven && text?.delimiter !== undefined);
   const float = isDelimited ? floatEnd(table.rows, pair) : undefined;
   const textFor = ({ name }: Column, { dropFloat: _was, ...text }: ColumnText): ColumnText => ({
     ...text,
@@ -747,7 +751,7 @@ export function readForEnds(table: Table, ends: Ends, was?: Ends): Table {
 
   const again = new Map<Column, ColumnText>();
   for (const column of table.columns) {
-    if (column.text === undefined) continue;
+    if (column.text === undefined || column.text.isGiven) continue;
     const text = textFor(column, column.text);
     if (text.id !== column.text.id || text.dropFloat !== column.text.dropFloat) {
       again.set(column, text);
@@ -759,8 +763,7 @@ export function readForEnds(table: Table, ends: Ends, was?: Ends): Table {
   const columns = table.columns.map((column): Column => {
     const text = again.get(column);
     if (text === undefined) return column;
-    const { type } = typeColumn(rows, column.name, text);
-    return { ...column, type, text };
+    return { ...column, text, ...typeColumn(rows, column.name, text) };
   });
   return { ...table, columns, rows };
 }
@@ -835,6 +838,45 @@ export function asNumber(v: CellValue): number | null {
   return null;
 }
 
+/** What a cell is as a number, or null. */
+export type NumberReader = (cell: CellValue) => number | null;
+
+const readers = new WeakMap<ColumnText, NumberReader>();
+
+/**
+ * How to read the numbers in a column. An amount is one in a column of ids or
+ * text as well, where the cell says $20 or 1,234.50 as the file does, so that a
+ * filter or a width by it stays the same when its column becomes an end of the
+ * edges.
+ *
+ * Asked once for a column and then run on its cells. Taking the marks out of a
+ * text costs several times what reading a plain number does, and the chain runs
+ * over every row on every step of a slider, so that is done once for each text.
+ */
+export function numbersIn(column: Column | undefined): NumberReader {
+  const text = column?.text;
+  if (text?.delimiter === undefined) return asNumber;
+  let reader = readers.get(text);
+  if (reader === undefined) {
+    const read = readMarked(text);
+    const known = new Map<string, number | null>();
+    // 1.234 is over a thousand where the dots group.
+    const isPlain = !text.marks?.dotsGroup;
+    reader = (cell) => {
+      const plain = isPlain || typeof cell !== "string" ? asNumber(cell) : null;
+      if (plain !== null || typeof cell !== "string") return plain;
+      let number = known.get(cell);
+      if (number === undefined) {
+        const value = read(cell);
+        known.set(cell, (number = typeof value === "number" ? value : null));
+      }
+      return number;
+    };
+    readers.set(text, reader);
+  }
+  return reader;
+}
+
 /** A zone by its name, or an offset, which is only one after a time. */
 const ZONE =
   /(?<![a-z(])(?:z|ut|utc|gmt|[ecmp][sd]t)(?![a-z])|:\d\d(?:\.\d+)?\s*(?:[ap]m)?\s*[+-]\d/i;
@@ -889,6 +931,12 @@ export function asTime(v: CellValue): number | null {
   }
   const t = Date.parse(stated);
   return isNaN(t) ? null : t;
+}
+
+/** The same for a column that has amounts in it, whose cells can say $20. */
+export function timesIn(column: Column | undefined): NumberReader {
+  const read = numbersIn(column);
+  return read === asNumber ? asTime : (cell) => read(cell) ?? asTime(cell);
 }
 
 const SOURCE_HINTS = /^(source|src|from|supervisor|manager|parent|origin|start|head)$/i;

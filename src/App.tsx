@@ -76,6 +76,7 @@ import {
   buildDoc,
   clearComputedColumns,
   edgeDetailColumnsFor,
+  findColumn,
   hasColumn,
   nameNow,
   nodeDetailColumnsFor,
@@ -95,7 +96,16 @@ import {
   type EditsOverlay,
   type MergeReport,
 } from "./lib/overlay";
-import { EMPTY_SETUP, followColumns, withoutDirected, writtenTo, type Setup } from "./lib/setup";
+import {
+  EMPTY_SETUP,
+  followColumns,
+  NONE_CHANGED,
+  styleOffEnds,
+  withoutDirected,
+  writtenTo,
+  type ChangedFilter,
+  type Setup,
+} from "./lib/setup";
 import { filterWords } from "./lib/methods";
 import { givenTheSame, makeRun, makeRunsAgain } from "./lib/replay";
 import { withRun, type SavedRun, type ScriptRecipe } from "./lib/runs";
@@ -127,7 +137,7 @@ import {
   type ProjectionSide,
 } from "./lib/project";
 import { timeColumns, type TimeColumnOption } from "./lib/timeline";
-import { asTime } from "./lib/parse";
+import { timesIn } from "./lib/parse";
 import { endpointId } from "./lib/graph";
 import { sameStructure } from "./lib/graphIndex";
 import { carryAnswers } from "./lib/metrics/answers";
@@ -279,6 +289,25 @@ function scriptsNotice(scripts: ScriptRecipe[]): string | null {
   return `This graph came with ${came} ${listed([...written])}. ${them} been run, and you are asked before ${are} run on new rows.`;
 }
 
+/** What became of a filter whose column is read another way. */
+function filterChange({ table, column, was, now }: ChangedFilter, doc: GraphDoc | null): string {
+  const { source, target } = doc?.mapping ?? {};
+  const isEnd = table === "edges" && (column === source || column === target);
+  const type = (doc && findColumn(doc[table], column)?.type) ?? "text";
+  const read = isEnd ? "ids" : { text: "text", number: "numbers", bool: "true or false" }[type];
+  const kept =
+    was === now
+      ? "other rows than before"
+      : `${counted(now, "row")} where it kept ${was.toLocaleString()}`;
+  return `The filter on ${column} now keeps ${kept}, because the column is read as ${read}.`;
+}
+
+/** Said once the edges have other ends, of what was drawn by a column that is one now. */
+const drawnOff = (style: GraphStyle, was: Mapping, now: Mapping): string[] =>
+  [...styleOffEnds(style, was, now).dropped].map(
+    ([column, what]) => `${column} is an end of the edges now, and no longer sets ${listed(what)}.`,
+  );
+
 const namesOf = (kinds: CentralityKind[]) => listed(kinds.map((kind) => CENTRALITY_NAMES[kind]));
 
 /** The renderer to suggest over the one in force, or null when that one will do. */
@@ -426,6 +455,7 @@ export default function App({
     renames,
     imagesAllowed: allowRemoteImages,
     allowImages,
+    changedFilters,
     canUndoProjection,
     edit: editDoc,
     reset: resetDoc,
@@ -536,6 +566,9 @@ export default function App({
   // Something worth saying that is not a failure: so far, that a file held
   // more rows than were read.
   const [notice, setNotice] = useState<string | null>(null);
+  /** The changes to the filters that were dismissed, once they had been read. */
+  const [readChanges, setReadChanges] = useState(NONE_CHANGED);
+  const newChanges = changedFilters === readChanges ? NONE_CHANGED : changedFilters;
   const [dragOver, setDragOver] = useState(false);
   // Overlays the user has dismissed, so the graph can be presented or
   // screenshotted clean. Nothing underneath changes: showing them again brings
@@ -1293,13 +1326,18 @@ export default function App({
         const final = inOrderOf(doc, withHoverPicks(again.doc, doc.mapping));
         editDoc("expanding from the source", () => final, {
           overlay: merged.overlay,
-          setup: (s) => ({ ...s, source: s.source && { ...s.source, selection } }),
+          setup: (s) => ({
+            ...s,
+            style: styleOffEnds(s.style, doc.mapping, final.mapping).style,
+            source: s.source && { ...s.source, selection },
+          }),
         });
         const notices = [
           ...(result.truncated ? [clippedNotice(result.truncated)] : []),
           ...editsUnknown(overlay),
           ...typedOver(doc, final),
           ...ofWholeGraph(final, chain),
+          ...drawnOff(style, doc.mapping, final.mapping),
           ...again.lost,
         ];
         if (notices.length > 0) setNotice(notices.join(" "));
@@ -1323,6 +1361,7 @@ export default function App({
       reloadSource,
       setLiveSelection,
       stopSource,
+      style,
     ],
   );
 
@@ -1550,6 +1589,7 @@ export default function App({
             dataset: incomingDataset ?? { fileName: file.name, tables },
             edgeTableIndex: nextEdgeIndex,
             nodeTableIndex: incomingDataset === null ? 1 : nextNodeIndex,
+            style: styleOffEnds(s.style, doc.mapping, final.mapping).style,
             source: null,
           }),
         });
@@ -1578,6 +1618,7 @@ export default function App({
           ...editsUnknown(overlay),
           ...typedOver(doc, final),
           ...ofWholeGraph(final, nextChain),
+          ...drawnOff(nextStyle, doc.mapping, final.mapping),
           ...again.lost,
         );
         if (droppedSteps > 0 || changedChannels > 0) {
@@ -2390,29 +2431,13 @@ export default function App({
       const mapping = { ...doc.mapping, ...patch };
       mapping.attrs = mapping.attrs.filter((c) => c !== mapping.source && c !== mapping.target);
       // Style choices that now point at a structural column stop making sense.
-      const styleFor = (s: GraphStyle): GraphStyle => {
-        const fix = (token: string, fallback: string) => {
-          const col = styleColumn(token);
-          return col === mapping.source || col === mapping.target ? fallback : token;
-        };
-        const structural = (name: string) => name === mapping.source || name === mapping.target;
-        return {
-          ...s,
-          nodeColor: fix(s.nodeColor, "none"),
-          nodeSize: fix(s.nodeSize, "metric:degree"),
-          nodeImage: fix(s.nodeImage, "none"),
-          edgeWidth: fix(s.edgeWidth, "uniform"),
-          edgeColor: fix(s.edgeColor, "uniform"),
-          typeStyles: s.typeStyles && structural(s.typeStyles.column) ? undefined : s.typeStyles,
-          edgeTypeStyles:
-            s.edgeTypeStyles && structural(s.edgeTypeStyles.column) ? undefined : s.edgeTypeStyles,
-        };
-      };
       editDoc("the column mapping", (current) => withMapping(current, mapping), {
-        setup: (s) => ({ ...s, style: styleFor(s.style) }),
+        setup: (s) => ({ ...s, style: styleOffEnds(s.style, doc.mapping, mapping).style }),
       });
+      const said = drawnOff(style, doc.mapping, mapping);
+      if (said.length > 0) setNotice(said.join(" "));
     },
-    [doc, editDoc],
+    [doc, style, editDoc],
   );
 
   const handleStyleChange = useCallback(
@@ -2849,16 +2874,20 @@ export default function App({
     [setChain],
   );
 
-  const timeOptions = useMemo(() => (doc ? timeColumns(doc) : []), [doc]);
+  const timeOptions = useMemo(
+    () => (doc ? timeColumns(doc, lastTimewindow) : []),
+    [doc, lastTimewindow],
+  );
 
   /** The in-flight window as dimming, computed over the visible subgraph. */
   const timelineDim = useMemo<MarkSet | null>(() => {
-    if (timeDraft === null || lastTimewindow === null || base === null) return null;
+    if (timeDraft === null || lastTimewindow === null || base === null || doc === null) return null;
     const { column, table } = lastTimewindow;
+    const read = timesIn(findColumn(table === "edges" ? doc.edges : doc.nodes, column));
     const { min, max } = timeDraft;
     if (min === null && max === null) return null;
     const inside = (v: CellValue): boolean => {
-      const t = asTime(v);
+      const t = read(v);
       if (t === null) return false;
       if (min !== null && t < min) return false;
       if (max !== null && t > max) return false;
@@ -2897,7 +2926,7 @@ export default function App({
       }
     }
     return { nodes, links };
-  }, [timeDraft, lastTimewindow, base]);
+  }, [timeDraft, lastTimewindow, base, doc]);
 
   /**
    * The expansion preview's line checkboxes write the same `where` the Filter
@@ -3742,6 +3771,7 @@ export default function App({
           )}
           {(error ||
             notice ||
+            newChanges.length > 0 ||
             slowRanking ||
             slowRows ||
             scriptsAsked ||
@@ -3827,6 +3857,18 @@ export default function App({
                   </button>
                 </div>
               )}
+              {newChanges.map((changed, i) => (
+                <div key={i} className="toast" role="status">
+                  <span>{filterChange(changed, doc)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setReadChanges(changedFilters)}
+                    aria-label="Dismiss the note on the filter"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
               {notice && (
                 <div className="toast" role="status">
                   <span>{notice}</span>

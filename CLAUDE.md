@@ -149,8 +149,12 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   as ids from the file's text. What a number loses of that text stays on its row
   under a symbol (`written.ts`). A spread copies it, and a row built key by key
   needs `keepWritten`.
-- Read dates with `asTime`, not `Date.parse`, which takes almost any word
-  followed by a number for a date.
+- Read the numbers in a column with `numbersIn(column)`, not `asNumber` alone.
+  While a column is an end of the edges, or text by the user's choice, its cells
+  say $20 or 1,234.50 as the file does, and a filter or a width by it has to come
+  to the same as before.
+- Read dates with `asTime`, or `timesIn(column)` for a whole column, not
+  `Date.parse`, which takes almost any word followed by a number for a date.
 - `undirected` is `true` or absent, and absent means directed. Set it through
   `withDirection`. What a file says of it goes on the document, never on the
   style. A file with both kinds of edge is directed and gets a `Direction`

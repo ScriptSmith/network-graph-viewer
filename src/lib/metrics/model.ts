@@ -1,6 +1,6 @@
 import type { BaseGraph, GraphNode, Row } from "../../types";
 import { nodeIndex } from "../graphIndex";
-import { asNumber } from "../parse";
+import { asNumber, type NumberReader } from "../parse";
 
 /**
  * The compact graph every algorithm in this folder works on: node ids plus
@@ -66,6 +66,11 @@ export interface EdgeWeights {
   weightMeans?: WeightMeaning;
 }
 
+/** The same with how to read the column, which `presentWeights` finds out. */
+export interface ReadWeights extends EdgeWeights {
+  read?: NumberReader;
+}
+
 const endpoint = (e: string | GraphNode): string => (typeof e === "string" ? e : e.id);
 
 /**
@@ -78,12 +83,13 @@ const endpoint = (e: string | GraphNode): string => (typeof e === "string" ? e :
  * rows add up and the weight says how far apart nodes are, the shortest row is
  * kept beside the sum for the path measures.
  */
-export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = null): MetricGraph {
+export function toMetricGraph(graph: BaseGraph, weights: ReadWeights | null = null): MetricGraph {
   // The ids and their lookup come from the graph's own index rather than being
   // derived again here; this is the same interning the ego walk and the
   // component count use, and only the weights depend on the column asked for.
   const { ids, index } = nodeIndex(graph);
   const column = weights?.weightColumn ?? null;
+  const read = weights?.read ?? asNumber;
   const means = column === null ? undefined : weights?.weightMeans;
 
   const source = new Int32Array(graph.links.length);
@@ -102,9 +108,9 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
     source[kept] = s;
     target[kept] = t;
     weight[kept] =
-      column === null ? 1 : mergedWeight(link.rows, column, weights?.weightMerge ?? "mean");
+      column === null ? 1 : mergedWeight(link.rows, column, weights?.weightMerge ?? "mean", read);
     if (distance !== null && column !== null) {
-      distance[kept] = isNaN(weight[kept]) ? NaN : shortestRow(link.rows, column);
+      distance[kept] = isNaN(weight[kept]) ? NaN : shortestRow(link.rows, column, read);
     }
     kept++;
   }
@@ -140,12 +146,17 @@ export function sameMetricGraph(a: MetricGraph, b: MetricGraph): boolean {
 }
 
 /** The one number a column gives for several rows, or null when none holds one. */
-export function mergedNumber(rows: Row[], column: string, merge: WeightMerge): number | null {
+export function mergedNumber(
+  rows: Row[],
+  column: string,
+  merge: WeightMerge,
+  read = asNumber,
+): number | null {
   let sum = 0;
   let max = -Infinity;
   let seen = 0;
   for (const row of rows) {
-    const v = asNumber(row[column]);
+    const v = read(row[column]);
     if (v === null) continue;
     sum += v;
     if (v > max) max = v;
@@ -159,16 +170,21 @@ export function mergedNumber(rows: Row[], column: string, merge: WeightMerge): n
  * The same as a weight. NaN when that is no usable one: no row holds a number,
  * or they come to a negative or infinite one.
  */
-export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): number {
-  const merged = mergedNumber(rows, column, merge);
+export function mergedWeight(
+  rows: Row[],
+  column: string,
+  merge: WeightMerge,
+  read = asNumber,
+): number {
+  const merged = mergedNumber(rows, column, merge, read);
   return merged !== null && isFinite(merged) && merged >= 0 ? merged : NaN;
 }
 
 /** The smallest usable weight of several rows, given that they have one. */
-function shortestRow(rows: Row[], column: string): number {
+function shortestRow(rows: Row[], column: string, read: NumberReader): number {
   let min = Infinity;
   for (const row of rows) {
-    const v = asNumber(row[column]);
+    const v = read(row[column]);
     if (v !== null && v >= 0 && v < min) min = v;
   }
   return min;

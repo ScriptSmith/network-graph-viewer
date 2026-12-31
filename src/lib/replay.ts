@@ -49,8 +49,10 @@ export async function makeRun(
     ...(filters === null ? { filters: [], whole: true as const } : { filters }),
   };
   if ("metrics" in run) {
-    const options = { ...run.options, ...presentWeights(doc, run.options) };
-    const made = await computeMetrics(toMetricGraph(graph, options), run.metrics, options, watch);
+    const weights = presentWeights(doc, run.options);
+    // Not how the column is read, which is a function, and no worker can be sent one.
+    const options = { ...run.options, weightColumn: weights.weightColumn };
+    const made = await computeMetrics(toMetricGraph(graph, weights), run.metrics, options, watch);
     return { ...made, method: (own) => metricMethod(own, options, made.result.summary, subject) };
   }
   const { column: name } = run;
@@ -88,8 +90,8 @@ export function givenTheSame(
   now: BaseGraph,
 ): boolean {
   if ("script" in run) return sameScriptGraph(graph, now, doc);
-  const options = "metrics" in run ? { ...run.options, ...presentWeights(doc, run.options) } : null;
-  return sameMetricGraph(toMetricGraph(graph, options), toMetricGraph(now, options));
+  const weights = "metrics" in run ? presentWeights(doc, run.options) : null;
+  return sameMetricGraph(toMetricGraph(graph, weights), toMetricGraph(now, weights));
 }
 
 const columns = (

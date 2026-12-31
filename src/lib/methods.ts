@@ -269,7 +269,7 @@ function stepWords(step: FilterStep, doc: GraphDoc): string | null {
     case "backbone":
       return `edges in the disparity backbone at an alpha of ${step.alpha}, ${weightWords(presentWeights(doc, step))}`;
     case "timewindow": {
-      const dates = timeColumns(doc).find(
+      const dates = timeColumns(doc, step).find(
         (c) => c.table === step.table && c.column === step.column,
       )?.dates;
       const bounds = within(step.min, step.max, dates ? dateWords : String);

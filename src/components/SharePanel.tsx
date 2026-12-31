@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   clearToken,
+  extractGistId,
   gistLink,
   isTokenRemembered,
   LINK_LIMIT,
@@ -106,6 +107,11 @@ export function SharePanel({
 
   const save = async () => {
     if (token.trim() === "") return;
+    const id = extractGistId(gistId) ?? undefined;
+    if (id === undefined && gistId.trim() !== "") {
+      setError("That does not look like a gist URL or id.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -113,7 +119,7 @@ export function SharePanel({
       if (!files) return;
       if (mayKeep) writeToken(token.trim(), remember);
       const gist = await saveGist({
-        id: gistId.trim() || undefined,
+        id,
         description,
         files,
         isPublic,
@@ -224,7 +230,7 @@ export function SharePanel({
           </label>
         )}
         <label className="field">
-          <span className="field-label">Gist id (blank creates a new one)</span>
+          <span className="field-label">Gist URL or id (blank creates a new one)</span>
           <input
             className="control"
             type="text"

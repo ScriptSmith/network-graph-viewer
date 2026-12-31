@@ -155,20 +155,46 @@ export async function fetchGist(id: string, token = readToken()): Promise<Gist> 
 }
 
 /**
- * The whole text of a file. The API sends about a megabyte for a gist and says
- * where the rest is, which is another host, so the token stays out of the
- * request. Asked for one file at a time, because the raw host does not serve
- * every size and a file nobody is opening should not fail the one they are.
+ * A file from where the whole of it is. The API sends about a megabyte for a
+ * gist and says where the rest is, which is another host, so the token stays
+ * out of the request. Asked for one file at a time, because the raw host does
+ * not serve every size and a file nobody is opening should not fail the one
+ * they are.
  */
-export async function gistFileText(file: GistFile): Promise<string> {
-  if (file.rawUrl === undefined) return file.content;
-  const response = await fetch(file.rawUrl);
-  if (!response.ok) {
-    throw new Error(
-      `Could not load the whole of ${file.name} from that gist (${response.status}).`,
-    );
+async function fetchRaw(name: string, rawUrl: string): Promise<Response> {
+  const response = await fetch(rawUrl);
+  if (response.ok) return response;
+  throw new Error(`Could not load the whole of ${name} from that gist (${response.status}).`);
+}
+
+/** The whole text of a file. */
+export async function gistFileText({ name, content, rawUrl }: GistFile): Promise<string> {
+  return rawUrl === undefined ? content : (await fetchRaw(name, rawUrl)).text();
+}
+
+/**
+ * The whole text of a file GitHub cut short, or null when the first so many
+ * characters show that it isn't wanted. The rest is then not downloaded.
+ */
+export async function gistFileIf(
+  { name, content, rawUrl }: GistFile,
+  isWanted: (opening: string) => boolean,
+  chars: number,
+): Promise<string | null> {
+  const { body } = rawUrl === undefined ? new Response(content) : await fetchRaw(name, rawUrl);
+  if (body === null) return null;
+  const [start, whole] = body.tee();
+  const reader = start.pipeThrough(new TextDecoderStream()).getReader();
+  let opening = "";
+  while (opening.length < chars) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    opening += value;
   }
-  return response.text();
+  void reader.cancel();
+  if (isWanted(opening)) return new Response(whole).text();
+  void whole.cancel();
+  return null;
 }
 
 export interface SaveGistOptions {

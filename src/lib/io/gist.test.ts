@@ -167,7 +167,39 @@ test("a file GitHub sent without its text is read before it is passed over", asy
   const calls = raws(gist, { "a-data.csv": long, "network.xml": GRAPHML, "zebra.xml": GRAPHML });
   expect(await chooseGistFile(gist, null)).toEqual({ name: "network.xml", text: GRAPHML });
   // Asked for once, and for nothing the choice did not turn on.
-  expect(calls.map((c) => c.url)).toEqual(["https://raw/network.xml"]);
+  expect(calls.map((c) => c.url)).toEqual(["https://raw/b-more.csv", "https://raw/network.xml"]);
+});
+
+test("a graph is told by its content whatever its file is called", async () => {
+  const tables = { name: "a-data.csv", sent: "a,b\n1,2" };
+  const sent = gistOf([tables, { name: "network.csv", sent: GRAPHML }]);
+  expect(await chooseGistFile(sent, null)).toEqual({ name: "network.csv", text: GRAPHML });
+
+  const cut = gistOf([tables, { name: "network.csv", sent: "", whole: null }]);
+  raws(cut, { "network.csv": GRAPHML });
+  expect(await chooseGistFile(cut, null)).toEqual({ name: "network.csv", text: GRAPHML });
+});
+
+test("no more of a table is fetched than shows that it is one", async () => {
+  const gist = gistOf([
+    { name: "a-data.csv", sent: long.slice(0, 100), whole: null },
+    { name: "network.xml", sent: "", whole: null },
+  ]);
+  let sent = 0;
+  let brokenOff = false;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(stream) {
+      sent += long.length;
+      stream.enqueue(new TextEncoder().encode(long));
+    },
+    cancel() {
+      brokenOff = true;
+    },
+  });
+  github(({ url }) => new Response(url.endsWith(".csv") ? endless : GRAPHML));
+  expect((await chooseGistFile(gist, null)).name).toBe("network.xml");
+  expect(brokenOff).toBe(true);
+  expect(sent).toBeLessThan(10 * long.length);
 });
 
 test("a file cut off before its first tag is read before it is passed over", async () => {

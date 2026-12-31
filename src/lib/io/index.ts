@@ -5,7 +5,7 @@ import { parsePastedText } from "../parse";
 import { parseDot, writeDot } from "./dot";
 import { parseGexf, writeGexf } from "./gexf";
 import { GML_EXTENSIONS, looksLikeGml, parseGml } from "./gml";
-import { gistFileText, matchesFileHint, type Gist, type GistFile } from "./gist";
+import { gistFileIf, gistFileText, matchesFileHint, type Gist, type GistFile } from "./gist";
 import { parseGraphml, writeGraphml } from "./graphml";
 import { JSON_EXTENSIONS, looksLikeJson, parseJson } from "./json";
 import { looksLikeWorkspace, parseWorkspace, writeWorkspace, type WorkspaceInput } from "./ngv";
@@ -102,37 +102,24 @@ export function detectFormat(name: string, text: string): TextFormat {
  * holds a graph, or failing that the first.
  *
  * GitHub sends about a megabyte of text for a whole gist, so any file after a
- * long one can come with none, and is read here before it is passed over. Only
- * as far as the first graph, though, and not for a name that already says table.
+ * long one can come with none. Those are fetched before they are passed over,
+ * whatever they are called, but only as far as it takes to see what they hold.
  */
 export async function chooseGistFile(
   gist: Gist,
   hint: string | null,
 ): Promise<{ name: string; text: string }> {
-  const read = new Map<GistFile, string>();
-  const open = async (file: GistFile) => {
-    const text = read.get(file) ?? (await gistFileText(file));
-    read.set(file, text);
-    return { name: file.name, text };
-  };
+  const open = async (file: GistFile) => ({ name: file.name, text: await gistFileText(file) });
 
   const named = hint ? gist.files.find((f) => matchesFileHint(f.name, hint)) : undefined;
   if (named) return open(named);
   for (const file of gist.files) {
-    let head = file.content;
-    const unsure = file.rawUrl !== undefined && head.length < HEAD_CHARS;
-    if (
-      unsure &&
-      detectFormat(file.name, head) === "delimited" &&
-      !/\.(csv|tsv)$/i.test(file.name)
-    ) {
-      // One that will not come is passed over: another may be the graph.
-      head = await open(file).then(
-        (whole) => whole.text,
-        () => "",
-      );
-    }
-    if (detectFormat(file.name, head) !== "delimited") return open(file);
+    const isGraph = (text: string) => detectFormat(file.name, text) !== "delimited";
+    if (isGraph(file.content)) return open(file);
+    if (file.rawUrl === undefined || file.content.length >= HEAD_CHARS) continue;
+    // One that will not come is passed over: another may be the graph.
+    const text = await gistFileIf(file, isGraph, HEAD_CHARS).catch(() => null);
+    if (text !== null) return { name: file.name, text };
   }
   return open(gist.files[0]);
 }

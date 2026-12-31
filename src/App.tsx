@@ -286,6 +286,8 @@ export interface EmbedProps {
    * the View menu afterwards.
    */
   renderer?: RendererId;
+  /** The node of `initial` that is selected to begin with. */
+  selected?: string;
   /** Called when the selected node changes, including when it clears. */
   onSelect?: (node: string | null) => void;
   /**
@@ -1905,6 +1907,7 @@ export default function App({
           positions: positions.size > 0 ? positions : undefined,
           workspace: initial,
         });
+        if (embed.selected !== undefined) setSelection({ kind: "node", id: embed.selected });
       }
       return;
     }

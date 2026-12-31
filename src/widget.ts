@@ -6,8 +6,14 @@
  * app's callbacks and the traitlets on the Python side, and the one rule that
  * wiring has to keep: what comes back from the browser must never be echoed
  * out again, or the two ends will talk past each other forever.
+ *
+ * A view opens the graph as it was last reported, whether by itself before the
+ * page was reloaded or by another view, and as Python sent it if nothing has
+ * been. It reads that from this end's copy of the model, which is also what a
+ * notebook saved with its widgets still has when no kernel is running. Views
+ * don't follow each other: one that is open keeps what it shows.
  */
-import { mount, type EmbedHandle } from "./embed";
+import { mount, type EmbedHandle, type EmbedOptions } from "./embed";
 
 interface Model {
   get(key: string): unknown;
@@ -35,12 +41,47 @@ function list(value: unknown): never[] {
   return (Array.isArray(value) ? value : []) as never[];
 }
 
+/**
+ * What a view opens: the reports laid over the workspace that Python sent, as
+ * `to_json` in widget.py does it. They may be there only in part, since the
+ * tables and the places come in messages of their own.
+ */
+function lastSeen(model: Model): Pick<EmbedOptions, "workspace" | "selected"> {
+  const workspace = str(model.get("workspace"));
+  if (model.get("_reported") !== model.get("_opened")) return { workspace };
+  const selected = str(model.get("selected_node"));
+  const [doc, positions, work, view] = ["doc", "positions", "_work", "_view"].map(
+    (key) => model.get(key) as object | null | undefined,
+  );
+  const whole = doc && work && view;
+  if (!whole && !(workspace && (doc || positions))) return { workspace, selected };
+
+  const sent = JSON.parse(workspace ?? "{}");
+  const seen = {
+    ...(whole ? { ...view, ...work, positions: sent.positions } : sent),
+    ...(doc && { doc }),
+    ...(positions && { positions }),
+  };
+  return { workspace: JSON.stringify(seen), selected };
+}
+
+/** What a reader can't do anything in a view without. */
+const TOUCHES = ["pointerdown", "keydown", "click", "drop"];
+
 export default {
   render({ model, el }: RenderContext) {
     let handle: EmbedHandle | null = null;
+    let touched = false;
+    const touch = () => {
+      touched = true;
+    };
+    for (const event of TOUCHES) el.addEventListener(event, touch, true);
 
     const open = () => {
       handle?.destroy();
+      touched = false;
+      /** What this view reported last, by key. */
+      const own: Record<string, unknown> = {};
       // Said with each report, since another workspace may be on its way here.
       const opened = model.get("_opened");
       const report = (values: Record<string, unknown>) => {
@@ -55,12 +96,20 @@ export default {
             model.set(key, null);
           }
         }
-        for (const [key, value] of Object.entries(values)) model.set(key, value);
+        for (const [key, value] of Object.entries(values)) {
+          // A view reports the graph when it opens and wherever its layout comes
+          // to rest. Until somebody does something in it, that is no reason to
+          // write over what another view has reported.
+          const held = model.get(key) ?? null;
+          if (!touched && held !== null && held !== own[key]) continue;
+          own[key] = value;
+          model.set(key, value);
+        }
         model.set("_reported", opened);
         model.save_changes();
       };
       handle = mount(el, {
-        workspace: str(model.get("workspace")),
+        ...lastSeen(model),
         height: str(model.get("height")),
         panels: list(model.get("panels")),
         theme: str(model.get("theme")) as never,
@@ -86,6 +135,7 @@ export default {
 
     return () => {
       for (const key of watched) model.off(`change:${key}`, open);
+      for (const event of TOUCHES) el.removeEventListener(event, touch, true);
       handle?.destroy();
     };
   },

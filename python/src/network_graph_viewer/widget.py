@@ -175,8 +175,8 @@ class GraphWidget(anywidget.AnyWidget):
 
         That is with the edits, the measures, the style, the filters and the
         layout chosen there, and the nodes where they last came to rest. With the
-        graph open in several views, each part is from the view it changed in
-        last, and opening one counts as a change.
+        graph open in several views, each part is from the view it was changed in
+        last.
         """
         workspace = json.loads(self.workspace) if self.workspace else {}
         if self._work is not None and self._view is not None:

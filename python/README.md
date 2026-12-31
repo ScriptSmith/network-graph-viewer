@@ -147,10 +147,11 @@ while it is still moving has the last places the nodes settled in, if they ever
 have. Setting `w.workspace` to another graph makes all of them `None` again, and
 what was changed in the view goes with them.
 
-A view always opens the graph as it went out. Showing `w` in a second cell,
-reloading the page, or setting `w.height`, `w.panels`, `w.theme` or `w.renderer`
-starts from there again, so save first if you want to keep what you changed. To
-go on from a saved graph, open it with
+Showing `w` in a second cell, reloading the page, or setting `w.height`,
+`w.panels`, `w.theme` or `w.renderer` opens the graph as you left it, with the
+same node selected. The steps to undo, the zoom and what you set in the View menu
+start over. Two views of one `w` don't follow each other, and `w` has each part
+from the view you changed it in last. To go on from a saved graph, open it with
 `ngv.GraphWidget(open("graph.ngv.json").read())`.
 
 Ids are always text, in `w.edges`, `w.nodes` and `w.selected_node` alike, even

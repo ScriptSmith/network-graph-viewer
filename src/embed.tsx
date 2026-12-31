@@ -50,6 +50,8 @@ export interface EmbedOptions {
    * the app rather than at whatever page it was running in.
    */
   appUrl?: string;
+  /** The node that is selected to begin with. */
+  selected?: string;
   onSelect?: (node: string | null) => void;
   /** What has changed, once it stops changing: the tables, how they are shown, or both. */
   onChange?: EmbedProps["onChange"];
@@ -105,6 +107,7 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
     panels: (options.panels ?? []).filter((p): p is Panel => PANELS.includes(p)),
     theme: isThemePreference(options.theme) ? options.theme : "auto",
     renderer: isRendererId(options.renderer) ? options.renderer : undefined,
+    selected: options.selected,
     onSelect: options.onSelect,
     onChange: options.onChange,
     onPositions: options.onPositions,

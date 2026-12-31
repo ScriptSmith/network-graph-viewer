@@ -276,9 +276,7 @@ async function cell(model: ReturnType<typeof kernel>["model"]) {
       ),
     layout: () => root.querySelector(".radio-item:has(input:checked) .radio-name")?.textContent,
     async renameColumn(from: string, to: string) {
-      if (!root.querySelector(".data-table")) {
-        await press(() => root.querySelector<HTMLElement>(".drawer [role=tab]")!);
-      }
+      await press(() => root.querySelector<HTMLElement>(".drawer [role=tab]")!);
       await press(() => button(`Edit the ${from} column`));
       await press(() => button("Rename column…"));
       await act(async () => {
@@ -423,4 +421,120 @@ test("a notebook hears where the nodes are when they come to rest, and not befor
   // Heard by nobody on this end, or it would open the graph again each time.
   expect(watched).not.toContain("change:positions");
   await act(async () => close());
+});
+
+/** Where the nodes of a view are. */
+function nodesOf(root: ShadowRoot) {
+  const marks = [...root.querySelectorAll("[data-nodes] circle")];
+  const nodes = marks.map((mark) => (mark as unknown as { __data__: GraphNode }).__data__);
+  return Object.fromEntries(nodes.map(({ id, x, y }) => [id, { x, y }]));
+}
+
+test("a view that is opened again shows the graph as it was left, and that is no news", async () => {
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    panels: ["sidebar", "table", "stats"],
+    _opened: 1,
+    _reported: 0,
+  };
+  const { model, put, sent } = kernel(state);
+  const first = await cell(model);
+  await first.lay("Circle");
+  await first.press(() => first.button("Run"));
+  await first.renameColumn("team", "squad");
+  await act(async () => {
+    const ben = [...first.root.querySelectorAll<SVGElement>("[data-nodes] circle")].find(
+      (mark) => mark.getAttribute("data-id") === "ben",
+    )!;
+    ben.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await vi.waitFor(async () => expect((await sent(), state.positions)).toBeTruthy(), 4_000);
+  const left = JSON.parse(JSON.stringify(state));
+  expect(left).toMatchObject({ selected_node: "ben", _view: { layout: "circle" } });
+
+  const places = Object.fromEntries(
+    Object.entries(left.positions as Record<string, { x: number; y: number }>).map(
+      ([id, { x, y }]) => [id, { x: expect.closeTo(x, 1), y: expect.closeTo(y, 1) }],
+    ),
+  );
+  const expectAsLeft = ({ root, layout }: Awaited<ReturnType<typeof cell>>) => {
+    expect(layout()).toBe("Circle");
+    expect(nodesOf(root)).toEqual(places);
+    expect(root.querySelector(".node-details h3")?.textContent).toBe("ben");
+    expect(root.querySelector(".sidebar")?.textContent).toContain("squad");
+  };
+  await put("height", "420px");
+  expectAsLeft(first);
+  const second = await cell(model);
+  expectAsLeft(second);
+  // As a notebook that was saved with its widgets, and has no kernel to ask.
+  const alone = await cell(kernel(left).model);
+  expectAsLeft(alone);
+  await alone.close();
+  expect(await sent(1_000)).toEqual([]);
+  expect(JSON.parse(JSON.stringify(state))).toEqual({ ...left, height: "420px" });
+
+  // What was done before is still known, whichever view goes on from there.
+  await second.renameColumn("weight", "times");
+  expect((await sent()).filter((m) => m.doc)).toHaveLength(1);
+  expect(saved(state).doc.edges.columns.map((c) => c.name)).toEqual([
+    "from",
+    "to",
+    "times",
+    "squad",
+  ]);
+  expect(saved(state).computed).toEqual(left._work.computed);
+  expect(saved(state).edits?.columnOps).toHaveLength(2);
+  await second.close();
+  await first.close();
+});
+
+test("a view that opens leaves alone what another one reports in the meantime", async () => {
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    panels: ["sidebar"],
+    _opened: 1,
+    _reported: 0,
+  };
+  const { model, sent } = kernel(state);
+  const first = await cell(model);
+  await sent();
+  await first.lay("Grid");
+  const second = await cell(model);
+  expect(second.layout()).toBe("Force");
+  const places = () =>
+    Object.fromEntries(
+      Object.entries(nodesOf(first.root)).map(([id, { x = NaN, y = NaN }]) => [
+        id,
+        { x: expect.closeTo(x, 1), y: expect.closeTo(y, 1) },
+      ]),
+    );
+  await vi.waitFor(async () => expect((await sent(), state.positions)).toEqual(places()), 8_000);
+  // Long enough for the layout of the other one to come to rest as well.
+  await sent(1_500);
+  expect(saved(state).layout).toBe("grid");
+  expect(state.positions).toEqual(places());
+  await first.close();
+  await second.close();
+});
+
+test("a view that has only some of the reports takes those, and sends the rest", async () => {
+  const positions = { ana: { x: 0, y: 0 }, ben: { x: 100, y: 0 }, cleo: { x: 0, y: 100 } };
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    positions,
+    _opened: 1,
+    _reported: 1,
+  };
+  const { model, sent } = kernel(state);
+  const view = await cell(model);
+  expect(nodesOf(view.root)).toEqual(positions);
+  await sent();
+  expect(saved(state)).toMatchObject({ layout: "force", positions });
+  await view.close();
+
+  // Those about a graph that Python has replaced are not for this one.
+  const next = await cell(kernel({ ...state, workspace: other, _opened: 2 }).model);
+  expect(nodesOf(next.root)).not.toEqual(positions);
+  await next.close();
 });

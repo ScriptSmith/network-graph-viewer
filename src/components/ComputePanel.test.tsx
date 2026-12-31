@@ -226,10 +226,10 @@ test("a run past the sampling limit says which columns are estimates", async () 
   expect(el.textContent).toContain("Closeness is an estimate from a sample of 600 nodes.");
 });
 
-test("closeness by weight says when it will take minutes", () => {
+test("a slow run says how long the wait is, whether that is seconds or minutes", () => {
   const doc = docOf([{ From: "a", To: "b", Hours: 1 }], "Hours");
   mount(doc);
-  const show = (nodeCount: number, edgeCount: number) =>
+  const waitAt = (nodeCount: number, edgeCount: number) => {
     act(() =>
       root.render(
         <ComputePanel
@@ -242,18 +242,24 @@ test("closeness by weight says when it will take minutes", () => {
         />,
       ),
     );
-  show(20_000, 100_000);
-  act(() => {
-    [...el.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Closeness"))?.click();
-  });
-  const minutes = "takes minutes at this size";
-  expect(el.textContent).toContain("They can still take a while.");
-  expect(el.textContent).not.toContain(minutes);
+    return el.textContent?.match(/Expect to wait about (.*?),/)?.[1];
+  };
+  expect(waitAt(20_000, 100_000)).toBeUndefined();
+  tick("Betweenness");
+  expect(waitAt(20_000, 100_000)).toBeUndefined();
+  expect(waitAt(100_000, 200_000)).toBe("10 seconds");
+  expect(el.textContent).not.toContain("worked out from every node");
+
+  tick("Closeness");
+  tick("Betweenness");
+  expect(waitAt(3000, 9000)).toBeUndefined();
+  expect(waitAt(20_000, 100_000)).toBe("30 seconds");
+  expect(el.textContent).toContain("Harmonic closeness is worked out from every node.");
   pick("Edge weight", "Hours");
+  expect(waitAt(20_000, 100_000)).toBe("30 seconds");
   pick("Shortest paths", "further");
-  expect(el.textContent).toContain(minutes);
-  show(3000, 9000);
-  expect(el.textContent).not.toContain(minutes);
+  expect(waitAt(12_000, 60_000)).toBe("a minute");
+  expect(waitAt(20_000, 100_000)).toBe("3 minutes");
 });
 
 test("a run says which columns did not settle", async () => {

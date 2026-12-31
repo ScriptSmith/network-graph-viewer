@@ -26,14 +26,35 @@ interface ComputePanelProps {
   onShowColumns: (target: EditTarget) => void;
 }
 
-/** Above this many nodes the all-pairs measures take long enough to say so. */
-const HEAVY_NODE_WARNING = 2000;
-
 /**
- * Harmonic closeness by weight goes along every edge once from each node. Past
- * this many steps that takes a minute or more.
+ * What a search from one node costs for each node and edge of the graph, in
+ * nanoseconds. Closeness is as measured in Chromium with 20,000 nodes and 100,000
+ * edges. On smaller and denser graphs, in node, a run took between 0.4 and 1.5
+ * times what these come to.
  */
-const SLOW_BY_WEIGHT = 1e9;
+const SEARCH_COST = {
+  steps: { betweenness: 50, closeness: 13 },
+  byWeight: { betweenness: 80, closeness: 65 },
+};
+
+/** Roughly how long the slow measures take, or null when that is no wait. */
+function expectedWait(
+  selected: string[],
+  nodeCount: number,
+  edgeCount: number,
+  byWeight: boolean,
+): string | null {
+  const cost = byWeight ? SEARCH_COST.byWeight : SEARCH_COST.steps;
+  const perEntry =
+    (selected.includes("betweenness") ? SAMPLE_LIMIT * cost.betweenness : 0) +
+    // Harmonic closeness comes with the other, and has no sample.
+    (selected.includes("closeness") ? (SAMPLE_LIMIT + nodeCount) * cost.closeness : 0);
+  const seconds = (perEntry * (nodeCount + edgeCount)) / 1e9;
+  if (seconds < 5) return null;
+  if (seconds < 45) return `${Math.round(seconds / 10) * 10} seconds`;
+  const minutes = Math.round(seconds / 60);
+  return minutes === 1 ? "a minute" : `${minutes} minutes`;
+}
 
 interface LastRun {
   nodeColumns: string[];
@@ -91,10 +112,7 @@ export function ComputePanel({
 
   const heavySelected = selected.some((id) => METRICS.find((m) => m.id === id)?.cost === "heavy");
 
-  const slowByWeight =
-    options.weightMeans !== undefined &&
-    selected.includes("closeness") &&
-    nodeCount * (nodeCount + edgeCount) > SLOW_BY_WEIGHT;
+  const wait = expectedWait(selected, nodeCount, edgeCount, options.weightMeans !== undefined);
 
   const run = async () => {
     setRunning(true);
@@ -242,9 +260,9 @@ export function ComputePanel({
       {heavySelected && nodeCount > SAMPLE_LIMIT && (
         <p className="warn">
           On {nodeCount} nodes, betweenness and closeness are estimated from a sample of{" "}
-          {SAMPLE_LIMIT}.{nodeCount > HEAVY_NODE_WARNING && " They can still take a while."}
-          {slowByWeight &&
-            " Harmonic closeness is worked out from every node, which by weight takes minutes at this size."}
+          {SAMPLE_LIMIT}.
+          {selected.includes("closeness") && " Harmonic closeness is worked out from every node."}
+          {wait !== null && ` Expect to wait about ${wait}, depending on your computer.`}
         </p>
       )}
 

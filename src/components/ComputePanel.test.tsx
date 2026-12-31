@@ -334,3 +334,27 @@ test("a run ends when other rows take the place of the ones it is about", async 
   expect(el.querySelector(".warn")?.textContent).toContain("The graph changed while this was");
   held = null;
 });
+
+test("what the panel says of a run goes when other rows come", async () => {
+  mount(docOf([{ From: "a", To: "b", W: 1 }], "W"));
+  const press = (name: string) =>
+    act(async () =>
+      [...el.querySelectorAll("button")].find((b) => b.textContent === name)?.click(),
+    );
+  const replace = () => {
+    tables = Symbol();
+    return act(async () => show(docOf([{ From: "c", To: "d", W: 1 }], "W")));
+  };
+  await press("Run");
+  expect(el.textContent).toContain("Done in 1ms");
+  await replace();
+  expect(el.textContent).not.toContain("Done in");
+
+  held = "next";
+  await press("Run");
+  await press("Stop");
+  held = null;
+  expect(el.textContent).toContain("Stopped. The graph is as it was.");
+  await replace();
+  expect(el.textContent).not.toContain("Stopped");
+});

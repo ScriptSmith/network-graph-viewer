@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { GraphDoc } from "../types";
 import {
   columnsFor,
@@ -83,6 +83,12 @@ export function ComputePanel({
   const [stopped, setStopped] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastRun, setLastRun] = useState<LastRun | null>(null);
+  // None of it is about the rows that came in their place.
+  useEffect(() => {
+    setStopped(false);
+    setError(null);
+    setLastRun(null);
+  }, [tables]);
 
   const weightColumns = useMemo(
     () => edgeStyleColumns(doc).filter((c) => c.type === "number"),

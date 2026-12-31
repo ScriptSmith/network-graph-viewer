@@ -124,22 +124,24 @@ with the graph.
 
 ### Writing your own
 
-Metrics and layouts you write yourself, run in [QuickJS](https://bellard.org/quickjs/)
-compiled to WebAssembly inside a Web Worker. A script gets a 3 second deadline,
-a 64 MB ceiling, seeded randomness, and an empty global scope with no network
-access. It can't run text as code either: there is no `eval` and no `Function`,
-so all that runs is what the script says. What it writes can still be a web address with data from the graph in it,
-so a script from someone else could try to get your data out that way. The app
-asks before it loads pictures from the web, says which columns of addresses a
-script wrote, and asks again once a script has run. It opens a page at such an
-address only when you press it.
+Metrics and layouts you write yourself, run in
+[QuickJS](https://bellard.org/quickjs/) compiled to WebAssembly inside a Web
+Worker. A script gets a 3 second deadline, a 64 MB ceiling, seeded randomness,
+and an empty global scope with no network access. It can't run text as code
+either: there is no `eval` and no `Function`, so all that runs is what the
+script says. What it writes can still be a web address with data from the graph
+in it, so a script from someone else could try to get your data out that way.
+The app asks before it loads pictures from the web, says which columns of
+addresses a script wrote, and asks again once a script has run. It opens a page
+at such an address only when you press it.
 
 The code of a script that writes a column is saved with the graph, so it is in
-workspaces, links, gists and HTML pages. A GEXF or GraphML file says only that a
-script worked the column out. "Update data", or loading more of a large file, runs it again.
-Opening a graph that has scripts in it does not run them. One that you haven't
-run in that graph yourself is shown to you before it is run on new rows, and you
-can go on without it, which costs the graph the column it writes.
+workspaces, links, gists and HTML pages. A GEXF or GraphML file says only that
+a script worked the column out. "Update data", or loading more of a large file,
+runs it again. Opening a graph that has scripts in it does not run them. One
+that you haven't run in that graph yourself is shown to you before it is run on
+new rows, and you can go on without it, which costs the graph the column it
+writes.
 
 ### Getting data out
 

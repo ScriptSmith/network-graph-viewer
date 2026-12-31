@@ -199,6 +199,9 @@ def projected(name: str, matrix: np.ndarray, pairs: list[tuple[int, int]] | None
 
 LADDER = [(0, 1), (1, 2), (0, 2), (2, 3), (3, 4), (4, 5), (3, 5), (5, 6), (6, 7)]
 RETURNED = [(0, 1), (1, 0), (1, 2), (2, 1), (2, 3), (3, 0), (4, 0), (4, 5), (5, 3)]
+# Only four graphs have as many out of each node and into it. How many of the swaps
+# that can be tried would link a pair twice, or a node to itself, differs among them.
+FOUR_WAYS = [(0, 2), (1, 3), (2, 0), (2, 3), (3, 1), (3, 2)]
 # Five people and the six events that they went to.
 GUESTS = [
     (p, 5 + e) for p, went in enumerate(["012", "013", "24", "245", "3"]) for e in map(int, went)
@@ -213,6 +216,7 @@ GROUPS = [
 if __name__ == "__main__":
     ladder = graph_of(nx.Graph, 8, LADDER)
     returned = graph_of(nx.DiGraph, 6, RETURNED)
+    four_ways = graph_of(nx.DiGraph, 4, FOUR_WAYS)
     karate = graph_of(nx.Graph, 34, list(nx.karate_club_graph().edges))
     groups = graph_of(nx.Graph, 24, GROUPS)
     # With every edge from the one kind to the other, no graph with as many out of
@@ -224,6 +228,7 @@ if __name__ == "__main__":
         "writtenOut": [
             compared("ladder", ladder, written_out(ladder)),
             compared("returned", returned, written_out(returned)),
+            compared("four ways", four_ways, written_out(four_ways)),
             compared("two kinds", kinds, {"sides": SIDES, **written_out(kinds, kept_apart)}),
         ],
         "rewired": [

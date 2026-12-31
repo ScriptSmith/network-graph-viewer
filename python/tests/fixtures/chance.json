@@ -47,6 +47,30 @@
       }
     },
     {
+      "name": "four ways",
+      "undirected": false,
+      "nodes": 4,
+      "source": [
+        0, 1, 2, 2, 3, 3
+      ],
+      "target": [
+        2, 3, 0, 3, 1, 2
+      ],
+      "graphs": 4,
+      "asHigh": {
+        "clustering": 1,
+        "assortativity": 1,
+        "avgPathLength": 0.5,
+        "reciprocity": 0.5
+      },
+      "asLow": {
+        "clustering": 0.5,
+        "assortativity": 1,
+        "avgPathLength": 1,
+        "reciprocity": 1
+      }
+    },
+    {
       "name": "two kinds",
       "undirected": true,
       "nodes": 11,

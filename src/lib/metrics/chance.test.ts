@@ -11,7 +11,10 @@ import {
   standing,
   type ChanceFigureId,
   type ChanceResult,
+  type Resolutions,
 } from "./chance";
+import { louvain } from "./community";
+import { leiden } from "./leiden";
 import type { MetricGraph } from "./model";
 
 interface Reference {
@@ -46,7 +49,7 @@ const figure = (result: ChanceResult, id: string) => result.figures.find((f) => 
 test.each(writtenOut)(
   "every graph with the degrees of the $name one is as likely",
   ({ nodes, source, target, undirected, asHigh, asLow, sides }) => {
-    const graphs = 4000;
+    const graphs = 20_000;
     const graph = graphOf(nodes, source, target, undirected);
     const options = { ...STANDARD, ...(sides ? { sides: Int8Array.from(sides) } : {}) };
     if (sides) {
@@ -59,8 +62,8 @@ test.each(writtenOut)(
     expect(result.graphs).toBe(graphs);
     for (const [id, share] of Object.entries(asHigh)) {
       const found = figure(result, id);
-      expect(Math.abs(found.asHigh / graphs - share), id).toBeLessThan(0.03);
-      expect(Math.abs(found.asLow / graphs - asLow[id as ChanceFigureId]!), id).toBeLessThan(0.03);
+      expect(Math.abs(found.asHigh / graphs - share), id).toBeLessThan(0.015);
+      expect(Math.abs(found.asLow / graphs - asLow[id as ChanceFigureId]!), id).toBeLessThan(0.015);
     }
   },
 );
@@ -80,6 +83,33 @@ test.each(rewired)(
     expect(result.figures.some((f) => f.id === "reciprocity")).toBe(!undirected);
   },
 );
+
+test("each modularity is looked for at its own resolution, in the random graphs too", () => {
+  const { nodes, source, target } = rewired[0];
+  const graph = graphOf(nodes, source, target, true);
+  const at = (resolutions: Resolutions) => compareWithChance(graph, resolutions, { graphs: 50 });
+  const one = at(STANDARD);
+  for (const [id, find] of [
+    ["louvain", louvain],
+    ["leiden", leiden],
+  ] as const) {
+    const finer = at({ ...STANDARD, [id]: 3 });
+    expect(figure(finer, id).real).toBe(find(graph, 3).modularity);
+    // Smaller groups keep less inside them, whatever the graph.
+    expect(figure(finer, id).high).toBeLessThan(figure(one, id).low);
+    const other = id === "louvain" ? "leiden" : "louvain";
+    expect(figure(finer, other)).toEqual(figure(one, other));
+  }
+});
+
+test("a figure is outside its range only when it is past the end of it", () => {
+  const at = (real: number) =>
+    standing({ id: "clustering", real, low: 0.2, high: 0.4, asHigh: 0, asLow: 0 });
+  expect([0.2, 0.3, 0.4].map(at)).toEqual(["inside", "inside", "inside"]);
+  expect([0.1999, 0.4001].map(at)).toEqual(["below", "above"]);
+  // The same figure can be added up in another order.
+  expect([0.2 - 1e-16, 0.1 + 0.2 + 0.1 + 1e-16].map(at)).toEqual(["inside", "inside"]);
+});
 
 test("groups that chance would not make stand above their range", () => {
   const { nodes, source, target } = rewired.find((r) => r.name === "four groups")!;

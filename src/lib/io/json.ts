@@ -240,7 +240,6 @@ function toDataset(value: unknown, name: string): Dataset {
 interface NodeLink {
   nodes: unknown[];
   links: unknown[];
-  /** Only an explicit `"directed": false` means undirected. */
   directed: boolean;
 }
 
@@ -248,7 +247,20 @@ function nodeLinkOf(value: unknown): NodeLink | null {
   if (!isRecord(value) || !Array.isArray(value.nodes)) return null;
   const key = LINK_KEYS.find((k) => Array.isArray(value[k]));
   if (key === undefined) return null;
-  return { nodes: value.nodes, links: value[key] as unknown[], directed: value.directed !== false };
+  const links = value[key] as unknown[];
+  return { nodes: value.nodes, links, directed: !saysUndirected(value, links) };
+}
+
+/**
+ * Only a file that says so is undirected: with `"directed": false`, or in the
+ * options that Graphology writes. Its "mixed" is what a graph is unless told
+ * otherwise, so there the edges say.
+ */
+function saysUndirected(value: Record<string, unknown>, links: unknown[]): boolean {
+  if (value.directed === false) return true;
+  const type = isRecord(value.options) ? value.options.type : undefined;
+  if (type !== "mixed") return type === "undirected";
+  return links.length > 0 && links.every((link) => isRecord(link) && link.undirected === true);
 }
 
 function fromNodeLink(source: NodeLink, name: string): ImportedGraph {

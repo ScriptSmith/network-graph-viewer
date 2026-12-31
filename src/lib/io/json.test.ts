@@ -112,6 +112,26 @@ test("a node-link graph that says nothing about direction is directed", () => {
   expect(doc.undirected).toBeUndefined();
 });
 
+test("Graphology names the type of its graph in the options", () => {
+  const read = (type: string, ...edges: object[]) =>
+    parseJson(
+      JSON.stringify({
+        options: { type, multi: false, allowSelfLoops: true },
+        attributes: {},
+        nodes: [{ key: "a" }, { key: "b" }],
+        edges: edges.map((edge, i) => ({ key: `${i}`, source: "a", target: "b", ...edge })),
+      }),
+      "graph.json",
+    ).doc.undirected;
+  expect(read("undirected", { undirected: true })).toBe(true);
+  expect(read("undirected")).toBe(true);
+  expect(read("directed", {})).toBeUndefined();
+  // One that can hold both kinds, which is what it makes unless told otherwise.
+  expect(read("mixed", { undirected: true })).toBe(true);
+  expect(read("mixed", { undirected: true }, {})).toBeUndefined();
+  expect(read("mixed")).toBeUndefined();
+});
+
 test("endpoints written as positions in the nodes array resolve to ids", () => {
   const { doc } = parseJson(
     JSON.stringify({

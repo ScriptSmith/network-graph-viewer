@@ -452,11 +452,21 @@ export default function App({
   } | null>(null);
   // A step can give nodes other names, and whatever goes by a node's id goes
   // along. Done while rendering, so that nothing is drawn under an old one.
-  const [followed, setFollowed] = useState(renames);
-  if (followed !== renames) {
-    setFollowed(renames);
+  const [followed, setFollowed] = useState({ renames, doc });
+  // What was selected in a document before a step out of it moved that. The way
+  // back from a merge can't say which of its nodes it was.
+  const [selectedIn] = useState(
+    () => new WeakMap<GraphDoc, { was: GraphSelection; became: GraphSelection }>(),
+  );
+  if (followed.doc !== doc || followed.renames !== renames) {
+    setFollowed({ renames, doc });
     const now = (id: string) => renames.get(id) ?? id;
-    setSelection((held) => renamedSelection(held, now));
+    const left = doc === null ? undefined : selectedIn.get(doc);
+    const next = left?.became === selection ? left.was : renamedSelection(selection, now);
+    if (selection !== null && next !== null && next !== selection) {
+      if (followed.doc !== null) selectedIn.set(followed.doc, { was: selection, became: next });
+      setSelection(next);
+    }
     setPathFrom((held) => held && now(held));
     setPathResult(
       (held) =>

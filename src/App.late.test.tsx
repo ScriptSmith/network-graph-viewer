@@ -648,6 +648,35 @@ test("undoing a merge gives the pin back to the node that had it", async () => {
   expect(pins()).toEqual(["ben", "cat"]);
 });
 
+test("undoing a merge selects the node that was selected, unless another has been since", async () => {
+  const select = (id: string) => go(() => table().onSelect({ kind: "node", id }));
+  const selected = () => canvas().selection;
+  await open(csv(FIRST));
+  await select("ana");
+  await go(() => table().onEditCell("nodes", 0, "Id", "ben"));
+  expect(selected()).toEqual({ kind: "node", id: "ben" });
+  await go(() => table().onEditCell("nodes", 0, "Id", "bea"));
+  expect(selected()).toEqual({ kind: "node", id: "bea" });
+  await go(() => table().onUndo());
+  await go(() => table().onUndo());
+  expect(selected()).toEqual({ kind: "node", id: "ana" });
+  await go(() => table().onRedo());
+  expect(selected()).toEqual({ kind: "node", id: "ben" });
+
+  // Chosen after the merge, it is that node and no other.
+  await select("cat");
+  await select("ben");
+  await go(() => table().onUndo());
+  expect(selected()).toEqual({ kind: "node", id: "ben" });
+
+  // An edge goes the same way.
+  await go(() => table().onSelect({ kind: "edge", source: "cat", target: "ana" }));
+  await go(() => table().onRedo());
+  expect(selected()).toMatchObject({ source: "cat", target: "ben" });
+  await go(() => table().onUndo());
+  expect(selected()).toMatchObject({ source: "cat", target: "ana" });
+});
+
 test("undoing a rename leaves a node unpinned that was let go since", async () => {
   await open(csv(FIRST));
   await go(() => canvas().onPinNode?.("ben"));

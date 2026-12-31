@@ -23,6 +23,7 @@ import pathlib
 import random
 import textwrap
 from collections.abc import Callable
+from fractions import Fraction
 
 import networkx as nx
 import numpy as np
@@ -185,6 +186,34 @@ def by_node(scores: dict[int, float], graph: nx.Graph) -> list[float]:
     return [scores[v] for v in graph]
 
 
+def by_length(given: nx.Graph, means: str) -> dict[str, list[float]]:
+    """The path measures with an edge as long as its weight says.
+
+    A pair joined in both directions is as close as the two are strong together,
+    and as far apart as the shorter one is long. Lengths are fractions, because
+    networkx takes two routes for equally long only if they are exactly that.
+    """
+    graph = nx.Graph()
+    graph.add_nodes_from(given)
+    for a, b, weight in undirected(given).edges(data="weight"):
+        if means == "closer" and weight > 0:
+            graph.add_edge(a, b, length=1 / Fraction(str(round(weight, 6))))
+        elif means == "further":
+            ways = [given[u][v]["weight"] for u, v in ((a, b), (b, a)) if given.has_edge(u, v)]
+            graph.add_edge(a, b, length=Fraction(str(min(ways))))
+    # networkx can't count routes with edges of no length in them, and a very
+    # short one tells the same routes apart.
+    for _, _, edge in graph.edges(data=True):
+        edge["positive"] = edge["length"] or Fraction(1, 10**9)
+    harmonic = nx.harmonic_centrality(graph, distance="length")
+    scores = {
+        "betweenness": nx.betweenness_centrality(graph, weight="positive"),
+        "closeness": nx.closeness_centrality(graph, distance="length"),
+        "harmonic": {v: score / (len(graph) - 1) for v, score in harmonic.items()},
+    }
+    return {name: [float(score[v]) for v in graph] for name, score in scores.items()}
+
+
 def holes(measure: Callable[..., dict], graph: nx.Graph) -> list[float | None]:
     """A measure of structural holes, or None for a node with nobody to be between.
 
@@ -233,6 +262,8 @@ def expected(given: nx.Graph) -> dict:
         "betweenness": by_node(nx.betweenness_centrality(graph), graph),
         "closeness": by_node(nx.closeness_centrality(graph), graph),
         "harmonic": [score / (n - 1) for score in by_node(nx.harmonic_centrality(graph), graph)],
+        "closer": by_length(given, "closer"),
+        "further": by_length(given, "further"),
         "eigenvector": eigenvector(graph),
         "coreness": by_node(nx.core_number(graph), graph),
         "triangles": by_node(nx.triangles(graph), graph),

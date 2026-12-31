@@ -1,3 +1,4 @@
+import { shortestPaths, type EdgeLengths } from "./paths";
 import {
   bfsDistances,
   directed,
@@ -11,7 +12,8 @@ import {
 
 /**
  * Per-node importance measures. The four classic ones treat edges as
- * undirected and unweighted, which is how they are normally reported;
+ * undirected and unweighted, which is how they are normally reported, though
+ * those that follow paths can go by the length of an edge (`paths.ts`);
  * PageRank and HITS are directed and weighted, because direction is the whole
  * point of both.
  *
@@ -28,6 +30,25 @@ export function degree(graph: MetricGraph): Float64Array {
     scores[graph.target[e]]++;
   }
   return scores;
+}
+
+/**
+ * How far every node is from one of them, and -1 where there is no way. Each
+ * call may fill the same array again.
+ */
+type Distances = (source: number) => ArrayLike<number>;
+
+function inSteps({ n, neighbors }: Undirected): Distances {
+  const dist = new Int32Array(n);
+  return (source) => {
+    bfsDistances(neighbors, source, dist);
+    return dist;
+  };
+}
+
+function byLength(lengths: EdgeLengths): Distances {
+  const from = shortestPaths(lengths);
+  return (source) => from(source).dist;
 }
 
 /** Brandes' algorithm, normalized to [0, 1]; sampled on very large graphs. */
@@ -75,11 +96,55 @@ export function betweenness(u: Undirected): Float64Array {
     }
   }
 
-  // Each undirected pair is counted twice over all sources; scale samples up,
-  // then normalize by the number of possible pairs excluding the node itself.
-  const scale = (n / sources.length / 2) * (n > 2 ? 2 / ((n - 1) * (n - 2)) : 0);
+  return perPair(bc, sources.length);
+}
+
+/**
+ * Each undirected pair is counted twice over all sources; scale samples up,
+ * then normalize by the number of possible pairs excluding the node itself.
+ */
+function perPair(bc: Float64Array, sources: number): Float64Array {
+  const n = bc.length;
+  const scale = (n / sources / 2) * (n > 2 ? 2 / ((n - 1) * (n - 2)) : 0);
   for (let i = 0; i < n; i++) bc[i] *= scale;
   return bc;
+}
+
+/** The same, with routes compared by their length rather than their steps. */
+export function betweennessByLength(lengths: EdgeLengths): Float64Array {
+  const { n, first, to, length } = lengths;
+  const bc = new Float64Array(n);
+  const sources = sampleSources(n);
+  const from = shortestPaths(lengths);
+  const sigma = new Float64Array(n);
+  const delta = new Float64Array(n);
+  // Which nodes a shortest route can reach each one from, one after the other.
+  const via = new Int32Array(to.length);
+  const viaEnd = new Int32Array(n);
+
+  for (const s of sources) {
+    const { order, reached, leadsTo } = from(s);
+    let end = 0;
+    for (let i = 0; i < reached; i++) {
+      const w = order[i];
+      let routes = i === 0 ? 1 : 0;
+      for (let j = first[w]; j < first[w + 1]; j++) {
+        if (!leadsTo(to[j], w, length[j])) continue;
+        routes += sigma[to[j]];
+        via[end++] = to[j];
+      }
+      sigma[w] = routes;
+      viaEnd[i] = end;
+      delta[w] = 0;
+    }
+    for (let i = reached - 1; i > 0; i--) {
+      const w = order[i];
+      const share = (1 + delta[w]) / sigma[w];
+      for (let j = viaEnd[i - 1]; j < viaEnd[i]; j++) delta[via[j]] += sigma[via[j]] * share;
+      bc[w] += delta[w];
+    }
+  }
+  return perPair(bc, sources.length);
 }
 
 /**
@@ -100,19 +165,17 @@ export function betweenness(u: Undirected): Float64Array {
  * makes the unsampled case the textbook formula exactly rather than an estimate
  * that merely converges on it.
  */
-export function closeness(u: Undirected): Float64Array {
-  const { n, neighbors } = u;
+export function closeness(n: number, from: Distances): Float64Array {
   const sources = sampleSources(n);
   const sum = new Float64Array(n);
   const reached = new Float64Array(n);
   const denom = new Float64Array(n).fill(sources.length);
-  const dist = new Int32Array(n);
 
   for (const s of sources) {
-    bfsDistances(neighbors, s, dist);
+    const dist = from(s);
     denom[s] -= 1;
     for (let w = 0; w < n; w++) {
-      if (dist[w] > 0) {
+      if (dist[w] !== -1 && w !== s) {
         sum[w] += dist[w];
         reached[w] += 1;
       }
@@ -139,12 +202,10 @@ export function closeness(u: Undirected): Float64Array {
  * away the near neighbours is approximating away the measure. So this one is
  * O(n(n+m)) on purpose, and belongs in the worker rather than on a render path.
  */
-export function harmonic(u: Undirected): Float64Array {
-  const { n, neighbors } = u;
+export function harmonic(n: number, from: Distances): Float64Array {
   const scores = new Float64Array(n);
-  const dist = new Int32Array(n);
   for (let v = 0; v < n; v++) {
-    bfsDistances(neighbors, v, dist);
+    const dist = from(v);
     let sum = 0;
     for (let w = 0; w < n; w++) {
       if (dist[w] > 0) sum += 1 / dist[w];
@@ -386,12 +447,21 @@ export function centrality(graph: MetricGraph, kind: CentralityKind): Float64Arr
     case "betweenness":
       return betweenness(u);
     case "closeness":
-      return closeness(u);
+      return closeness(u.n, inSteps(u));
     case "harmonic":
-      return harmonic(u);
+      return harmonic(u.n, inSteps(u));
     case "eigenvector":
       return eigenvector(u).scores;
   }
+}
+
+/** The three that go by shortest paths, by the length of the edges. */
+export function centralityByLength(
+  lengths: EdgeLengths,
+  kind: "betweenness" | "closeness" | "harmonic",
+): Float64Array {
+  if (kind === "betweenness") return betweennessByLength(lengths);
+  return (kind === "closeness" ? closeness : harmonic)(lengths.n, byLength(lengths));
 }
 
 /** The same, with a time limit on the one that has to settle and whether it did. */

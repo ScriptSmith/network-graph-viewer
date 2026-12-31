@@ -12,7 +12,7 @@ import { edgeKey } from "../cells";
 import { buildDoc, withDirection } from "../doc";
 import { buildBaseGraph } from "../graph";
 import { louvain, modularity } from "./community";
-import { METRIC_IDS, runMetrics } from "./index";
+import { DEFAULT_METRIC_OPTIONS, METRIC_IDS, runMetrics, type WeightMeaning } from "./index";
 import { likeness } from "./mixing";
 import type { MetricGraph } from "./model";
 import { networkMetrics } from "./structure";
@@ -31,8 +31,11 @@ interface Reference {
    * Null where there is no answer. HITS has none where several are as good as
    * each other, and none of what goes by direction has one without it.
    */
-  expected: Record<string, number | (number | null)[] | null>;
+  expected: Record<string, number | (number | null)[] | null> & Record<WeightMeaning, ByLength>;
 }
+
+/** The path measures, with edges as long as their weight says. */
+type ByLength = Record<"betweenness" | "closeness" | "harmonic", number[]>;
 
 const REFERENCES = JSON.parse(text) as Reference[];
 
@@ -117,6 +120,17 @@ for (const reference of REFERENCES) {
         expect(firstGap(ours, expected[key] as number[])).toBeNull();
       });
     }
+
+    test.each(["closer", "further"] as const)("paths where a larger weight is %s", (means) => {
+      const options = { ...DEFAULT_METRIC_OPTIONS, weightColumn: "weight", weightMeans: means };
+      const run = runMetrics(graph, ["betweenness", "closeness"], options);
+      for (const { name, values } of run.nodeColumns) {
+        const key = NODE_COLUMNS[name as keyof typeof NODE_COLUMNS] as keyof ByLength;
+        const ours = graph.ids.map((id) => values[id] as number);
+        expect(firstGap(ours, expected[means][key]), name).toBeNull();
+      }
+      expect(run.nodeColumns).toHaveLength(3);
+    });
 
     for (const [name, key] of Object.entries(EDGE_COLUMNS)) {
       test(name, () => {

@@ -123,6 +123,34 @@ test("choosing a weight says which measures use it and how repeated rows combine
   expect(asked[1].weightMerge).toBe("max");
 });
 
+test("paths count steps until the user says what a larger weight means", async () => {
+  mount(docOf(PAYMENTS, "Amount"));
+  expect(field("Shortest paths")).toBeNull();
+  pick("Edge weight", "Amount");
+  expect(field("Shortest paths")?.value).toBe("");
+  expect(el.textContent).not.toContain("Used by PageRank, Hub, Authority, Betweenness");
+  await run();
+  expect(asked[0].weightMeans).toBeUndefined();
+
+  const used = "Used by PageRank, Hub, Authority, Betweenness, Closeness, Harmonic closeness,";
+  pick("Shortest paths", "closer");
+  expect(el.textContent).toContain(used);
+  expect(el.textContent).toContain("length is 1 divided by its weight");
+  pick("Shortest paths", "further");
+  expect(el.textContent).toContain(used);
+  expect(el.textContent).toContain("Of several rows between two nodes, paths take the shortest");
+  pick("Rows from one node", "mean");
+  expect(el.textContent).toContain("Of the two directions of a pair, paths take the shorter.");
+  await run();
+  expect(asked[1].weightMeans).toBe("further");
+
+  // Without a weight there is nothing for it to mean.
+  pick("Edge weight", "");
+  await run();
+  expect(asked[2]).toMatchObject({ weightColumn: null });
+  expect(asked[2].weightMeans).toBeUndefined();
+});
+
 test("a measure that goes by direction is not offered or run where there is none", async () => {
   const doc = docOf(PAYMENTS, "Amount");
   const names = () => [...el.querySelectorAll(".check-list .check-name")].map((n) => n.textContent);
@@ -173,6 +201,36 @@ test("a run past the sampling limit says which columns are estimates", async () 
   expect(el.textContent).toContain("betweenness and closeness are estimated from a sample of 600");
   await run();
   expect(el.textContent).toContain("Closeness is an estimate from a sample of 600 nodes.");
+});
+
+test("closeness by weight says when it will take minutes", () => {
+  const doc = docOf([{ From: "a", To: "b", Hours: 1 }], "Hours");
+  mount(doc);
+  const show = (nodeCount: number, edgeCount: number) =>
+    act(() =>
+      root.render(
+        <ComputePanel
+          doc={doc}
+          nodeCount={nodeCount}
+          edgeCount={edgeCount}
+          onCompute={() => Promise.reject(new Error("not run here"))}
+          onClearComputed={() => {}}
+          onShowColumns={() => {}}
+        />,
+      ),
+    );
+  show(20_000, 100_000);
+  act(() => {
+    [...el.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Closeness"))?.click();
+  });
+  const minutes = "takes minutes at this size";
+  expect(el.textContent).toContain("They can still take a while.");
+  expect(el.textContent).not.toContain(minutes);
+  pick("Edge weight", "Hours");
+  pick("Shortest paths", "further");
+  expect(el.textContent).toContain(minutes);
+  show(3000, 9000);
+  expect(el.textContent).not.toContain(minutes);
 });
 
 test("a run says which columns did not settle", async () => {

@@ -1,6 +1,7 @@
 import type { BaseGraph, CellValue, ColumnType } from "../../types";
 import {
   centrality,
+  centralityByLength,
   CENTRALITY_NAMES,
   eigenvector,
   hits,
@@ -22,6 +23,7 @@ import {
   type EdgeWeights,
   type MetricGraph,
 } from "./model";
+import { edgeLengths } from "./paths";
 import { edgeKey } from "../cells";
 
 export {
@@ -35,6 +37,7 @@ export {
 export { likeness, type Likeness } from "./mixing";
 export { networkMetrics, type NetworkMetrics } from "./structure";
 export {
+  isWeightMeaning,
   isWeightMerge,
   SAMPLE_LIMIT,
   shortestRoutes,
@@ -42,6 +45,7 @@ export {
   WEIGHT_MERGES,
   type EdgeWeights,
   type MetricGraph,
+  type WeightMeaning,
   type WeightMerge,
 } from "./model";
 
@@ -80,6 +84,8 @@ export interface MetricDefinition {
   columns: string[];
   /** Which of those go by the chosen edge weight. The rest count an edge as 1. */
   weighted?: string[];
+  /** Which go by it once the user has said what it means for shortest paths. */
+  byPath?: string[];
   /**
    * Which of those need edges with a direction. Without one they say nothing,
    * or the same as another column, and are not written.
@@ -128,6 +134,7 @@ export const METRICS: MetricDefinition[] = [
     name: "Betweenness",
     target: "nodes",
     columns: ["Betweenness"],
+    byPath: ["Betweenness"],
     cost: "heavy",
     blurb: "How often a node sits on the shortest path between two others.",
   },
@@ -136,8 +143,9 @@ export const METRICS: MetricDefinition[] = [
     name: "Closeness",
     target: "nodes",
     columns: ["Closeness", "Harmonic closeness"],
+    byPath: ["Closeness", "Harmonic closeness"],
     cost: "heavy",
-    blurb: "How few steps a node needs to reach everyone else.",
+    blurb: "How short the way is from a node to everyone else.",
   },
   {
     id: "eigenvector",
@@ -208,6 +216,12 @@ export const METRIC_IDS = METRICS.map((m) => m.id);
 export function columnsFor(metric: MetricDefinition, undirected?: boolean): string[] {
   const without = undirected === true ? (metric.directed ?? []) : [];
   return metric.columns.filter((name) => !without.includes(name));
+}
+
+/** The columns of a metric that go by the chosen weight, given how it is read. */
+export function weightedColumns(metric: MetricDefinition, { weightMeans }: EdgeWeights): string[] {
+  const { weighted = [], byPath = [] } = metric;
+  return weightMeans === undefined ? weighted : [...weighted, ...byPath];
 }
 
 /** Written beside the modularity class when a run asks for the estimate. */
@@ -377,14 +391,24 @@ export function runMetrics(
     if (!settled) unsettled.push("Hub", "Authority");
   }
 
+  const { weightColumn, weightMeans } = options;
+  const lengths =
+    weightColumn !== null &&
+    weightMeans !== undefined &&
+    (wanted.has("betweenness") || wanted.has("closeness"))
+      ? edgeLengths(graph, weightMeans)
+      : null;
+  const byPath = (kind: "betweenness" | "closeness" | "harmonic") =>
+    lengths === null ? centrality(graph, kind) : centralityByLength(lengths, kind);
+
   if (wanted.has("betweenness")) {
-    const scores = centrality(graph, "betweenness");
+    const scores = byPath("betweenness");
     nodeColumn("Betweenness", "number", (i) => scores[i]);
   }
 
   if (wanted.has("closeness")) {
-    const close = centrality(graph, "closeness");
-    const harm = centrality(graph, "harmonic");
+    const close = byPath("closeness");
+    const harm = byPath("harmonic");
     nodeColumn("Closeness", "number", (i) => close[i]);
     nodeColumn("Harmonic closeness", "number", (i) => harm[i]);
   }
@@ -445,7 +469,10 @@ export function runMetrics(
   }
 
   const leftOut = graph.source.length - weighted(graph).source.length;
-  if (leftOut > 0 && METRICS.some((m) => m.weighted !== undefined && wanted.has(m.id))) {
+  if (
+    leftOut > 0 &&
+    METRICS.some((m) => wanted.has(m.id) && weightedColumns(m, options).length > 0)
+  ) {
     summary.edgesLeftOut = leftOut;
   }
 

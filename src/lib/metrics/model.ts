@@ -16,6 +16,11 @@ export interface MetricGraph {
    * on `weighted(graph)`, which has none of those.
    */
   weight: Float64Array;
+  /**
+   * How long each edge is, where that is not the weight. See `toMetricGraph`.
+   * NaN where the weight is.
+   */
+  distance?: Float64Array;
   /** Set when an edge's source and target are only its two ends. */
   undirected?: true;
 }
@@ -32,6 +37,15 @@ export const WEIGHT_MERGES: { id: WeightMerge; name: string }[] = [
 export const isWeightMerge = (value: unknown): value is WeightMerge =>
   WEIGHT_MERGES.some((m) => m.id === value);
 
+/**
+ * What a larger weight says of two nodes, for the measures that go by shortest
+ * paths.
+ */
+export type WeightMeaning = "closer" | "further";
+
+export const isWeightMeaning = (value: unknown): value is WeightMeaning =>
+  value === "closer" || value === "further";
+
 export interface EdgeWeights {
   /** Numeric edge column used as the weight, or null for unweighted. */
   weightColumn: string | null;
@@ -40,6 +54,11 @@ export interface EdgeWeights {
    * choice was made with. Anything new writes its choice down.
    */
   weightMerge?: WeightMerge;
+  /**
+   * Absent means that paths count steps and the weight has no part in them,
+   * which is how everything saved before there was a choice was worked out.
+   */
+  weightMeans?: WeightMeaning;
 }
 
 export const endpoint = (e: string | GraphNode): string => (typeof e === "string" ? e : e.id);
@@ -49,6 +68,10 @@ export const endpoint = (e: string | GraphNode): string => (typeof e === "string
  * edge weighs 1. With one, an edge whose number is missing or negative has no
  * weight, since neither says how strong it is. Zero is a weight like any other:
  * it says the edge carries nothing.
+ *
+ * Two roads between the same places are not as long as both together, so where
+ * rows add up and the weight says how far apart nodes are, the shortest row is
+ * kept beside the sum for the path measures.
  */
 export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = null): MetricGraph {
   // The ids and their lookup come from the graph's own index rather than being
@@ -60,6 +83,10 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
   const source = new Int32Array(graph.links.length);
   const target = new Int32Array(graph.links.length);
   const weight = new Float64Array(graph.links.length);
+  const distance =
+    column !== null && weights?.weightMeans === "further" && weights.weightMerge === "sum"
+      ? new Float64Array(graph.links.length)
+      : null;
 
   let kept = 0;
   for (const link of graph.links) {
@@ -70,6 +97,9 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
     target[kept] = t;
     weight[kept] =
       column === null ? 1 : mergedWeight(link.rows, column, weights?.weightMerge ?? "mean");
+    if (distance !== null && column !== null) {
+      distance[kept] = isNaN(weight[kept]) ? NaN : shortestRow(link.rows, column);
+    }
     kept++;
   }
 
@@ -78,6 +108,7 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
     source: source.slice(0, kept),
     target: target.slice(0, kept),
     weight: weight.slice(0, kept),
+    ...(distance !== null ? { distance: distance.slice(0, kept) } : {}),
     ...(graph.undirected ? { undirected: true } : {}),
   };
 }
@@ -102,6 +133,16 @@ export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): n
   return isFinite(merged) && merged >= 0 ? merged : NaN;
 }
 
+/** The smallest usable weight of several rows, given that they have one. */
+function shortestRow(rows: Row[], column: string): number {
+  let min = Infinity;
+  for (const row of rows) {
+    const v = asNumber(row[column]);
+    if (v !== null && v >= 0 && v < min) min = v;
+  }
+  return min;
+}
+
 /**
  * The graph as the weighted measures see it: every node, and the edges that
  * have a weight. The same object back when they all do.
@@ -109,6 +150,7 @@ export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): n
 export function weighted(graph: MetricGraph): MetricGraph {
   const cached = weightedGraphs.get(graph);
   if (cached !== undefined) return cached;
+  const { distance } = graph;
   const kept: number[] = [];
   for (let e = 0; e < graph.weight.length; e++) if (!isNaN(graph.weight[e])) kept.push(e);
   const built =
@@ -119,6 +161,9 @@ export function weighted(graph: MetricGraph): MetricGraph {
           source: Int32Array.from(kept, (e) => graph.source[e]),
           target: Int32Array.from(kept, (e) => graph.target[e]),
           weight: Float64Array.from(kept, (e) => graph.weight[e]),
+          ...(distance !== undefined
+            ? { distance: Float64Array.from(kept, (e) => distance[e]) }
+            : {}),
         };
   weightedGraphs.set(graph, built);
   return built;
@@ -172,7 +217,11 @@ export function undirected(graph: MetricGraph): Undirected {
   return built;
 }
 
-function buildUndirected(graph: MetricGraph): Undirected {
+/** `merge` makes one weight of those of two edges between the same nodes. */
+export function buildUndirected(
+  graph: MetricGraph,
+  merge = (a: number, b: number): number => a + b,
+): Undirected {
   const n = graph.ids.length;
   const merged: Map<number, number>[] = Array.from({ length: n }, () => new Map());
 
@@ -180,9 +229,10 @@ function buildUndirected(graph: MetricGraph): Undirected {
     const s = graph.source[e];
     const t = graph.target[e];
     if (s === t) continue;
-    const w = graph.weight[e];
-    merged[s].set(t, (merged[s].get(t) ?? 0) + w);
-    merged[t].set(s, (merged[t].get(s) ?? 0) + w);
+    const held = merged[s].get(t);
+    const w = held === undefined ? graph.weight[e] : merge(held, graph.weight[e]);
+    merged[s].set(t, w);
+    merged[t].set(s, w);
   }
 
   const neighbors: number[][] = [];

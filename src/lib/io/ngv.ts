@@ -13,6 +13,7 @@ import { isLayoutId, type LayoutId, type LayoutParams } from "../layouts";
 import {
   columnsWritten,
   DEFAULT_METRIC_OPTIONS,
+  isWeightMeaning,
   isWeightMerge,
   METRIC_IDS,
   type ComputedRecipe,
@@ -328,6 +329,8 @@ function validComputed(value: unknown): ComputedRecipe[] | undefined {
         weightColumn: typeof raw.weightColumn === "string" ? raw.weightColumn : null,
         // Left off when a run names none: that is what says it averaged.
         ...(isWeightMerge(raw.weightMerge) ? { weightMerge: raw.weightMerge } : {}),
+        // Left off likewise, which says that paths counted steps.
+        ...(isWeightMeaning(raw.weightMeans) ? { weightMeans: raw.weightMeans } : {}),
         resolution:
           typeof raw.resolution === "number" && isFinite(raw.resolution)
             ? raw.resolution

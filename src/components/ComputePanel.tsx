@@ -5,8 +5,10 @@ import {
   DEFAULT_METRIC_OPTIONS,
   METRICS,
   SAMPLE_LIMIT,
+  weightedColumns,
   type MetricOptions,
   type MetricRunResult,
+  type WeightMeaning,
 } from "../lib/metrics";
 import type { MetricRun } from "../lib/metrics/runner";
 import { edgeStyleColumns } from "../lib/doc";
@@ -26,6 +28,12 @@ interface ComputePanelProps {
 
 /** Above this many nodes the all-pairs measures take long enough to say so. */
 const HEAVY_NODE_WARNING = 2000;
+
+/**
+ * Harmonic closeness by weight goes along every edge once from each node. Past
+ * this many steps that takes a minute or more.
+ */
+const SLOW_BY_WEIGHT = 1e9;
 
 interface LastRun {
   nodeColumns: string[];
@@ -57,7 +65,7 @@ export function ComputePanel({
   // The choice outlives the document it was made on, and its column may not.
   const options = weightColumns.some((c) => c.name === chosen.weightColumn)
     ? chosen
-    : { ...chosen, weightColumn: null };
+    : { ...chosen, weightColumn: null, weightMeans: undefined };
 
   const computedColumns = useMemo(
     () => [...doc.nodes.columns, ...doc.edges.columns].filter((c) => c.computed),
@@ -71,7 +79,10 @@ export function ComputePanel({
 
   /** Named beside the weight, since nothing else shows which measures use it. */
   const weighted = listed(
-    offered.flatMap((m) => columnsFor(m, doc.undirected).filter((c) => m.weighted?.includes(c))),
+    offered.flatMap((m) => {
+      const byWeight = weightedColumns(m, options);
+      return columnsFor(m, doc.undirected).filter((c) => byWeight.includes(c));
+    }),
   );
 
   const toggle = (id: string) => {
@@ -79,6 +90,11 @@ export function ComputePanel({
   };
 
   const heavySelected = selected.some((id) => METRICS.find((m) => m.id === id)?.cost === "heavy");
+
+  const slowByWeight =
+    options.weightMeans !== undefined &&
+    selected.includes("closeness") &&
+    nodeCount * (nodeCount + edgeCount) > SLOW_BY_WEIGHT;
 
   const run = async () => {
     setRunning(true);
@@ -149,6 +165,38 @@ export function ComputePanel({
             undirected={doc.undirected}
             onChange={(weightMerge) => setOptions((o) => ({ ...o, weightMerge }))}
           />
+          <label className="field">
+            <span className="field-label">Shortest paths</span>
+            <select
+              className="control"
+              value={options.weightMeans ?? ""}
+              onChange={(e) =>
+                setOptions((o) => ({
+                  ...o,
+                  weightMeans: (e.target.value || undefined) as WeightMeaning | undefined,
+                }))
+              }
+            >
+              <option value="">Count steps</option>
+              <option value="closer">A larger weight is closer</option>
+              <option value="further">A larger weight is further apart</option>
+            </select>
+          </label>
+          {options.weightMeans === "closer" && (
+            <p className="note">
+              An edge&apos;s length is 1 divided by its weight, and a weight of 0 is no connection.
+              {!doc.undirected && " The two directions of a pair are added up first."}
+            </p>
+          )}
+          {options.weightMeans === "further" && (
+            <p className="note">
+              An edge&apos;s length is its weight, and a weight of 0 is no distance at all.{" "}
+              {options.weightMerge === "sum"
+                ? "Of several rows between two nodes, paths take the shortest and never the sum. "
+                : !doc.undirected && "Of the two directions of a pair, paths take the shorter. "}
+              Other measures still take a larger weight for a stronger connection.
+            </p>
+          )}
           <p className="note">
             Used by {weighted}. The other measures ignore it and count every edge once.
           </p>
@@ -189,6 +237,8 @@ export function ComputePanel({
         <p className="warn">
           On {nodeCount} nodes, betweenness and closeness are estimated from a sample of{" "}
           {SAMPLE_LIMIT}.{nodeCount > HEAVY_NODE_WARNING && " They can still take a while."}
+          {slowByWeight &&
+            " Harmonic closeness is worked out from every node, which by weight takes minutes at this size."}
         </p>
       )}
 

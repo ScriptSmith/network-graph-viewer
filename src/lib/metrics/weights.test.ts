@@ -9,7 +9,7 @@ import { edgeKey } from "../cells";
 import { applyChain, defaultStep, isFilterStep, type FilterStep } from "../filter";
 import { buildBaseGraph } from "../graph";
 import { parseWorkspace, writeWorkspace } from "../io/ngv";
-import { METRIC_IDS, runMetrics, toMetricGraph, type MetricOptions } from "./index";
+import { METRIC_IDS, runMetrics, SAMPLE_LIMIT, toMetricGraph, type MetricOptions } from "./index";
 import { undirected, weighted } from "./model";
 
 function docOf(edges: [string, string, CellValue][]): GraphDoc {
@@ -147,6 +147,134 @@ test("a node whose edges all lack a weight is still scored", () => {
   expect(nodeColumns[0].values.c).toBeGreaterThan(0);
 });
 
+/** A path measure of a document's nodes, in the order they are first named. */
+function byPath(
+  doc: GraphDoc,
+  metric: "betweenness" | "closeness",
+  chosen: Partial<MetricOptions>,
+): number[] {
+  const all: MetricOptions = { ...options, ...chosen };
+  const graph = toMetricGraph(buildBaseGraph(doc), all);
+  const { values } = runMetrics(graph, [metric], all).nodeColumns[0];
+  return graph.ids.map((id) => values[id] as number);
+}
+
+/** How long the one edge between a and b is taken to be. */
+const lengthOf = (rows: [string, string, CellValue][], chosen: Partial<MetricOptions>) =>
+  1 / byPath(docOf(rows), "closeness", chosen)[0];
+
+test("repeated rows and the two directions add up as strengths, never as lengths", () => {
+  const rows: [string, string, CellValue][] = [
+    ["a", "b", 4],
+    ["a", "b", 6],
+    ["b", "a", 5],
+  ];
+  expect(lengthOf(rows, { weightMeans: "closer" })).toBeCloseTo(1 / 15, 12);
+  expect(lengthOf(rows, { weightMeans: "closer", weightMerge: "max" })).toBeCloseTo(1 / 11, 12);
+  expect(lengthOf(rows, { weightMeans: "further" })).toBeCloseTo(4, 12);
+  // An average or the largest is what was asked for, and can be a length.
+  expect(lengthOf(rows, { weightMeans: "further", weightMerge: "max" })).toBeCloseTo(5, 12);
+  const oneWay = rows.slice(0, 2);
+  expect(lengthOf(oneWay, { weightMeans: "further", weightMerge: "mean" })).toBeCloseTo(5, 12);
+  expect(lengthOf(oneWay, { weightMeans: "further", weightMerge: "max" })).toBeCloseTo(6, 12);
+
+  // One row of three has no number, and one is below zero.
+  rows.push(["a", "b", null], ["b", "a", -1]);
+  expect(lengthOf(rows, { weightMeans: "further" })).toBeCloseTo(4, 12);
+  const undirectedDoc = { ...docOf(rows), undirected: true as const };
+  expect(1 / byPath(undirectedDoc, "closeness", { weightMeans: "further" })[0]).toBeCloseTo(4, 12);
+});
+
+test("a weight of zero is no connection where larger is closer, and no distance otherwise", () => {
+  const doc = docOf([
+    ["a", "b", 0],
+    ["b", "c", 2],
+  ]);
+  // Apart from b by an edge that carries nothing, a reaches no one.
+  expect(byPath(doc, "closeness", { weightMeans: "closer" })).toEqual([0, 1, 1]);
+  // In one place with b, it is as far from c as b is.
+  expect(byPath(doc, "closeness", { weightMeans: "further" })).toEqual([1, 1, 0.5]);
+
+  // Two in one place, with everything else at a distance: both are on the way,
+  // and neither detour between them makes a route longer.
+  const loop = docOf([
+    ["start", "a", 1],
+    ["a", "b", 0],
+    ["b", "c", 0],
+    ["c", "a", 0],
+    ["c", "end", 1],
+  ]);
+  const scores = byPath(loop, "betweenness", { weightMeans: "further" });
+  // start, a, b, c, end: b is on no route, as when the zeros are only small.
+  expect(scores).toEqual([0, 1 / 2, 0, 1 / 2, 0]);
+  const small = docOf(loop.edges.rows.map((r) => [r.From, r.To, r.Amount || 0.001]) as never);
+  expect(byPath(small, "betweenness", { weightMeans: "further" })).toEqual(scores);
+});
+
+test("routes that are equally long share, although adding them up rounds differently", () => {
+  expect(0.1 + 0.2).not.toBe(0.3);
+  const doc = docOf([
+    ["a", "x", 0.1],
+    ["x", "b", 0.2],
+    ["a", "y", 0.15],
+    ["y", "b", 0.15],
+  ]);
+  const scores = byPath(doc, "betweenness", { weightMeans: "further" });
+  expect(scores[1]).toBeCloseTo(1 / 6, 12);
+  expect(scores[3]).toBeCloseTo(1 / 6, 12);
+  // A route that is longer by any amount in the data has no part.
+  doc.edges.rows[3].Amount = 0.150001;
+  const longer = byPath({ ...doc }, "betweenness", { weightMeans: "further" });
+  expect([longer[1], longer[3]]).toEqual([1 / 3, 0]);
+});
+
+test("nor does rounding change the routes between nodes in one place", () => {
+  let seed = 5;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let round = 0; round < 200; round++) {
+    const tenths: [string, string, number][] = [];
+    for (let a = 1; a < 12; a++) {
+      for (let b = 0; b < a; b++) {
+        if (random() > 0.3) continue;
+        tenths.push([`${a}`, `${b}`, random() < 0.2 ? 0 : Math.ceil(random() * 9)]);
+      }
+    }
+    const by = (scale: number) =>
+      byPath(docOf(tenths.map(([a, b, w]) => [a, b, w / scale])), "betweenness", {
+        weightMeans: "further",
+      });
+    // Whole numbers add up exactly.
+    by(10).forEach((score, i) => expect(score).toBeCloseTo(by(1)[i], 10));
+  }
+});
+
+test("a weight of 1 everywhere gives what counting steps does, sampled or not", () => {
+  for (const n of [SAMPLE_LIMIT / 4, SAMPLE_LIMIT * 2 + 7]) {
+    const rows: [string, string, CellValue][] = [];
+    for (let i = 1; i < n; i++) {
+      rows.push([`n${i}`, `n${(i * 7919) % i}`, 1], [`n${i}`, `n${Math.floor(i / 3)}`, 1]);
+    }
+    const doc = docOf(rows);
+    for (const metric of ["betweenness", "closeness"] as const) {
+      const steps = byPath(doc, metric, {});
+      // The two directions of a pair would weigh 2, so only the longer reading.
+      const weighed = byPath(doc, metric, { weightMeans: "further", weightMerge: "mean" });
+      for (let i = 0; i < n; i++) expect(weighed[i]).toBeCloseTo(steps[i], 12);
+    }
+  }
+});
+
+test("path measures count the edges left out once they go by weight", () => {
+  const all: MetricOptions = { ...options, weightMeans: "further" };
+  const graph = toMetricGraph(buildBaseGraph(docOf(PATCHY)), all);
+  expect(runMetrics(graph, ["closeness"], all).summary.edgesLeftOut).toBe(3);
+  expect(runMetrics(graph, ["degree"], all).summary.edgesLeftOut).toBeUndefined();
+  // A run whose weight column has gone has weights of 1, which are steps.
+  const gone = { ...all, weightColumn: null };
+  const steps = toMetricGraph(buildBaseGraph(docOf(PATCHY)));
+  expect(runMetrics(steps, ["closeness"], gone)).toEqual(runMetrics(steps, ["closeness"]));
+});
+
 test("the count is not raised by measures that ignore the weight", () => {
   const graph = toMetricGraph(buildBaseGraph(docOf(PATCHY)), options);
   expect(runMetrics(graph, ["degree", "closeness"], options).summary.edgesLeftOut).toBeUndefined();
@@ -213,6 +341,11 @@ test("a saved run keeps the rule it was made with", () => {
   };
   const old = { weightColumn: "Amount", resolution: 1 };
   expect(runs([{ metrics: ["pagerank"], options }])).toEqual([options]);
+  const byLength = { ...options, weightMeans: "closer" };
+  expect(runs([{ metrics: ["closeness"], options: byLength }])).toEqual([byLength]);
+  // Without the choice paths count steps, and an unknown one is no choice.
+  const unknown = { ...options, weightMeans: "similar" };
+  expect(runs([{ metrics: ["closeness"], options: unknown }])).toEqual([options]);
   // No field is the mean, and so is a field that says something unknown.
   expect(runs([{ metrics: ["pagerank"], options: old }])).toEqual([old]);
   expect(runs([{ metrics: ["pagerank"], options: { ...old, weightMerge: "median" } }])).toEqual([

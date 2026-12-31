@@ -145,7 +145,8 @@ export function writtenPositions(
   const extent = Math.max(xs.max - xs.min, ys.max - ys.min);
   const digits = extent > 0 ? Math.ceil(Math.log10(steps / extent)) : 2;
   const decimals = Math.max(0, Math.min(digits, 15));
-  const round = (value: number) => Number(value.toFixed(decimals));
+  // Without a zero's sign, which JSON leaves out as well.
+  const round = (value: number) => Number(value.toFixed(decimals)) + 0;
   for (const [id, at] of placed) written[id] = { x: round(at.x), y: round(at.y) };
   return written;
 }

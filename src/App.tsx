@@ -294,14 +294,18 @@ export interface EmbedProps {
    * Called once the changes to a graph pause, so a host can read them back.
    * Without the half of the workspace that is still as it was last time, since
    * one of them holds every row. Both are there if one step changed both, as
-   * renaming a column that the style goes by does.
+   * renaming a column that the style goes by does. With no places when another
+   * layout was chosen, since the last ones have nothing to do with that.
    */
-  onChange?: (changed: { tables?: WorkspaceTables; view?: WorkspaceView }) => void;
+  onChange?: (changed: {
+    tables?: WorkspaceTables;
+    view?: WorkspaceView;
+    positions?: Record<string, Position>;
+  }) => void;
   /**
    * Called with where every node is, once the layout has come to rest or the
    * tables were edited, and not while it moves: a host pays for a message each
-   * time. With no places when another layout is chosen, since the last ones have
-   * nothing to do with that.
+   * time.
    */
   onPositions?: (positions: Record<string, Position>) => void;
 }
@@ -2778,17 +2782,16 @@ export default function App({
       if (!input) return;
       const reported = reportedRef.current;
       reportedRef.current = { made, shownAs, layoutParams };
-      // The nodes are on their way to where another layout wants them.
-      if (reported.shownAs && reported.layoutParams !== layoutParams && layoutMovingRef.current) {
-        onPositions?.({});
-      }
+      const rearranging =
+        reported.shownAs && reported.layoutParams !== layoutParams && layoutMovingRef.current;
       onChange({
         ...(reported.made === made ? {} : { tables: writtenTables(input) }),
         ...(reported.shownAs === shownAs ? {} : { view: writtenView(input) }),
+        ...(rearranging ? { positions: {} } : {}),
       });
     }, 250);
     return () => clearTimeout(timer);
-  }, [made, shownAs, layoutParams, onChange, onPositions, exportInputNow]);
+  }, [made, shownAs, layoutParams, onChange, exportInputNow]);
 
   /** The current session as a link, built on demand because packing costs. */
   const buildLink = useCallback(async () => {

@@ -331,7 +331,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   in both lists in `widget.py`, for being let go and for being dropped, and in
   `REPORTS` in `widget.ts`, for starting again from nothing.
 - The tables are most of a workspace, so the notebook is sent the tables or the
-  rest, whichever changed, and both in one message if a step changed both. A new
+  rest, whichever changed, and both in one message if a step changed both. When
+  another view is changed than the last time, it sends all that it shows. A new
   setting in `writtenView` or `writtenTables` (`lib/io/ngv.ts`) gets there and
   into a saved file by itself.
 - Whatever goes to a host has to be JSON already. A bigint or a Date breaks both

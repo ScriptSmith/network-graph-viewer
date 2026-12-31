@@ -55,10 +55,7 @@ export interface EmbedOptions {
   onSelect?: (node: string | null) => void;
   /** What has changed, once it stops changing: the tables, how they are shown, or both. */
   onChange?: EmbedProps["onChange"];
-  /**
-   * Where every node is, each time the layout comes to rest or an edit is made,
-   * and nowhere from when another layout is chosen until the nodes get there.
-   */
+  /** Where every node is, each time the layout comes to rest or an edit is made. */
   onPositions?: (positions: Record<string, Position>) => void;
 }
 

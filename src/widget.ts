@@ -7,13 +7,19 @@
  * wiring has to keep: what comes back from the browser must never be echoed
  * out again, or the two ends will talk past each other forever.
  *
- * A view opens the graph as it was last reported, whether by itself before the
- * page was reloaded or by another view, and as Python sent it if nothing has
- * been. It reads that from this end's copy of the model, which is also what a
- * notebook saved with its widgets still has when no kernel is running. Views
- * don't follow each other: one that is open keeps what it shows.
+ * What the notebook holds is the graph as the view that was changed last shows
+ * it, all of it. Two views of one widget don't follow each other, so a view that
+ * is changed after another sends whatever it shows differently, down to the
+ * tables. Which one was changed last goes by `_touched`: when somebody last did
+ * something in the view that reported last. A view that nobody has touched since
+ * then keeps to itself what its layout comes to.
+ *
+ * A view opens the graph as the notebook holds it, or as Python sent it if no
+ * view has reported on it. It reads that from this end's copy of the model, which
+ * is also what a notebook saved with its widgets still has when no kernel is
+ * running.
  */
-import { mount, type EmbedHandle, type EmbedOptions } from "./embed";
+import { mount, type EmbedHandle } from "./embed";
 
 interface Model {
   get(key: string): unknown;
@@ -41,93 +47,91 @@ function list(value: unknown): never[] {
   return (Array.isArray(value) ? value : []) as never[];
 }
 
-/**
- * What a view opens: the reports laid over the workspace that Python sent, as
- * `to_json` in widget.py does it. They may be there only in part, since the
- * tables and the places come in messages of their own.
- */
-function lastSeen(model: Model): Pick<EmbedOptions, "workspace" | "selected"> {
-  const workspace = str(model.get("workspace"));
-  if (model.get("_reported") !== model.get("_opened")) return { workspace };
-  const selected = str(model.get("selected_node"));
-  const [doc, positions, work, view] = ["doc", "positions", "_work", "_view"].map(
-    (key) => model.get(key) as object | null | undefined,
-  );
-  const whole = doc && work && view;
-  if (!whole && !(workspace && (doc || positions))) return { workspace, selected };
+type Reports = Record<string, unknown>;
 
-  const sent = JSON.parse(workspace ?? "{}");
-  const seen = {
-    ...(whole ? { ...view, ...work, positions: sent.positions } : sent),
+/**
+ * The reports laid over the workspace that Python sent, as `to_json` in widget.py
+ * does it. They may be there only in part, since the places come later than the
+ * tables.
+ */
+function lastSeen(sent: string | undefined, reports: Reports): string | undefined {
+  const { doc, positions, _work, _view } = reports as Record<string, object | null>;
+  const whole = doc && _work && _view;
+  if (!whole && !(sent && (doc || positions))) return sent;
+
+  const workspace = JSON.parse(sent ?? "{}");
+  return JSON.stringify({
+    ...(whole ? { ..._view, ..._work, positions: workspace.positions } : workspace),
     ...(doc && { doc }),
     ...(positions && { positions }),
-  };
-  return { workspace: JSON.stringify(seen), selected };
+  });
 }
 
-/** Whether a value has yet to be reported, as the places have on their way to a new layout. */
-function isUnknown(key: string, held: unknown): boolean {
-  return (
-    (held ?? null) === null || (key === "positions" && Object.keys(held as object).length === 0)
-  );
-}
-
-/** What a reader can't do anything in a view without. */
-const TOUCHES = ["pointerdown", "keydown", "click", "drop"];
+/** What can't be missing when somebody does something in a view. */
+const TOUCHES = ["pointerdown", "pointerup", "keydown", "click", "drop"];
 
 export default {
   render({ model, el }: RenderContext) {
     let handle: EmbedHandle | null = null;
-    let touched = false;
+    /** When somebody last did something in this view, or in the one it goes on from. */
+    let touched = 0;
     const touch = () => {
-      touched = true;
+      touched = Date.now();
     };
     for (const event of TOUCHES) el.addEventListener(event, touch, true);
 
     const open = () => {
       handle?.destroy();
-      touched = false;
-      /** What this view reported last, by key. */
-      const own: Record<string, unknown> = {};
       // Said with each report, since another workspace may be on its way here.
       const opened = model.get("_opened");
-      const report = (values: Record<string, unknown>) => {
+      const isReported = () => model.get("_reported") === opened;
+      const lastTouched = () => Number(model.get("_touched") ?? 0);
+      touched = isReported() ? lastTouched() : 0;
+      /** What this view shows, by the key that it is reported under. */
+      const own: Reports = {};
+      for (const key of REPORTS) own[key] = (isReported() && model.get(key)) || null;
+      // The app says what it shows once it has opened a graph. That is no news if
+      // the graph is as it was reported before and nobody has touched it yet.
+      let known = Boolean(own.doc && own._work && own._view);
+      const before = touched;
+
+      const report = (values: Reports) => {
+        Object.assign(own, values);
+        if (own.doc === null || (isReported() && touched < lastTouched())) return;
         // The first about a workspace says what there is of everything, if only
         // that it is nothing. ipywidgets sends what is not as it was before, and
         // puts it into one message with what is still waiting to go, so a value
         // of the last workspace would be missed here or taken for one of this.
         // Setting it to something else first is what makes it send a null again.
-        if (model.get("_reported") !== opened) {
-          for (const key of REPORTS) {
-            model.set(key, undefined);
-            model.set(key, null);
-          }
-        }
-        for (const [key, value] of Object.entries(values)) {
-          // A view reports the graph when it opens and wherever its layout comes
-          // to rest. Until somebody does something in it, that is no reason to
-          // write over what another view has reported.
-          const held = model.get(key);
-          if (!touched && !isUnknown(key, held) && held !== own[key]) continue;
-          own[key] = value;
-          model.set(key, value);
-        }
+        if (!isReported()) for (const key of REPORTS) model.set(key, undefined);
+        for (const key of REPORTS) if (own[key] !== model.get(key)) model.set(key, own[key]);
+        model.set("_touched", touched);
         model.set("_reported", opened);
         model.save_changes();
       };
       handle = mount(el, {
-        ...lastSeen(model),
+        workspace: lastSeen(str(model.get("workspace")), own),
+        selected: str(own.selected_node),
         height: str(model.get("height")),
         panels: list(model.get("panels")),
         theme: str(model.get("theme")) as never,
         renderer: str(model.get("renderer")) as never,
         appUrl: str(model.get("app_url")),
-        onSelect: (selected_node) => report({ selected_node }),
-        onChange: ({ tables, view }) => {
+        onSelect: (selected_node) => {
+          if (!known || touched !== before) report({ selected_node });
+        },
+        onChange: ({ tables, view, positions }) => {
+          const news = !known || touched !== before;
+          known = false;
+          if (!news) return;
           const { doc, ...work } = tables ?? {};
           // In one message. Between two, a graph could be saved with a column
           // renamed in one and not yet in the other.
-          report({ ...(tables && { doc, _work: work }), ...(view && { _view: view }) });
+          report({
+            ...(tables && { doc, _work: work }),
+            ...(view && { _view: view }),
+            ...(positions && { positions }),
+          });
         },
         onPositions: (positions) => report({ positions }),
       });

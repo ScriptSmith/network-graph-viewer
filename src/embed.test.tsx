@@ -404,7 +404,7 @@ test("a notebook hears where the nodes are when they come to rest, and not befor
   await vi.waitFor(
     async () => {
       await waited();
-      expect(sent).toContain("positions");
+      expect(state.positions).toBeTruthy();
     },
     { timeout: 4_000 },
   );
@@ -417,7 +417,8 @@ test("a notebook hears where the nodes are when they come to rest, and not befor
   }
   expect(Object.keys(places).sort()).toEqual(["ana", "ben", "cleo"]);
   expect(state.positions).toEqual(places);
-  expect(sent.filter((key) => key === "positions")).toHaveLength(1);
+  // Once to say that there are none so far, and once with all of them.
+  expect(sent.filter((key) => key === "positions")).toHaveLength(2);
   // Heard by nobody on this end, or it would open the graph again each time.
   expect(watched).not.toContain("change:positions");
   await act(async () => close());
@@ -514,6 +515,34 @@ test("a view that opens leaves alone what another one reports in the meantime", 
   await sent(1_500);
   expect(saved(state).layout).toBe("grid");
   expect(state.positions).toEqual(places());
+  await first.close();
+  await second.close();
+});
+
+test("a view that goes on after another was changed takes its own tables along", async () => {
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    panels: ["sidebar", "table"],
+    _opened: 1,
+    _reported: 0,
+  };
+  const { model, sent } = kernel(state);
+  const first = await cell(model);
+  await sent();
+  const second = await cell(model);
+  await sent();
+  await first.renameColumn("team", "squad");
+  await sent();
+  expect(saved(state).style.nodeColor).toBe("column:squad");
+
+  await second.lay("Grid");
+  expect((await sent()).some((m) => m.doc && m._view && m._work)).toBe(true);
+  const { style, layout, doc, edits } = saved(state);
+  expect([style.nodeColor, layout, edits]).toEqual(["column:team", "grid", undefined]);
+  expect(doc.edges.columns.map((c) => c.name)).toContain("team");
+  // The tables have gone out, and don't have to again.
+  await second.lay("Circle");
+  expect((await sent()).some((m) => m.doc)).toBe(false);
   await first.close();
   await second.close();
 });

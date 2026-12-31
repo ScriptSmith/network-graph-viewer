@@ -104,6 +104,9 @@ class GraphWidget(anywidget.AnyWidget):
     #: about. A report can be on its way when another workspace is set.
     _opened = traitlets.Int(0).tag(sync=True)
     _reported = traitlets.Int(0).tag(sync=True)
+    #: When somebody last did something in the view that reported last, so that
+    #: another view can tell whether it is the one that was changed since.
+    _touched = traitlets.Float(0).tag(sync=True)
 
     def __init__(self, workspace: dict[str, Any] | str, **kwargs: Any) -> None:
         if not BUNDLE.exists():  # pragma: no cover - only in a half-built tree
@@ -176,8 +179,8 @@ class GraphWidget(anywidget.AnyWidget):
 
         That is with the edits, the measures, the style, the filters and the
         layout chosen there, and the nodes where they last came to rest in that
-        layout. With the graph open in several views, each part is from the view
-        it was changed in last.
+        layout. With the graph open in several views, it is all as the view that
+        was changed last shows it.
         """
         workspace = json.loads(self.workspace) if self.workspace else {}
         if self._work is not None and self._view is not None:

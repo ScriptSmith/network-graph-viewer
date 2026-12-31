@@ -509,6 +509,37 @@ test("a script's result is left out when a cell or an edge that it was given has
   ).toBeNull();
 });
 
+test("a yes to pictures holds through a measure and a projection, and ends with a script", async () => {
+  await open(csv(FIRST));
+  const picture = { image: "https://pictures.example/ana.png" };
+  await go(() =>
+    sidebar().onStyleChange({ typeStyles: { column: "Id", styles: { ana: picture } } }),
+  );
+  await go(() => only("Load images").click());
+  const methods = () => sidebar().doc?.nodes.columns.map((c) => c.method?.by);
+  const later = (name: string) => () =>
+    table().onBulkEdit("a new column", (doc) => addColumn(doc, "nodes", name, "text"));
+
+  // Each of the runs lands on a graph that was edited while it was out.
+  expect(await during(later("One"))).toBe("landed");
+  expect(methods()).toEqual([undefined, undefined, "metric"]);
+  expect(canvas().allowRemoteImages).toBe(true);
+
+  await go(() => sidebar().onProject("source"));
+  expect(canvas().allowRemoteImages).toBe(true);
+  await go(() => table().onUndo());
+  expect(canvas().allowRemoteImages).toBe(true);
+
+  held.script = { ana: 4 };
+  const run = told(() => sidebar().onScript({ code: "", mode: "node", column: "Mine" }));
+  await settle();
+  await go(later("Two"));
+  await answer();
+  expect(run.is).toBeNull();
+  expect(methods()).toEqual([undefined, undefined, "metric", undefined, "script"]);
+  expect(canvas().allowRemoteImages).toBe(false);
+});
+
 test("metrics are dropped once other rows are under the same graph, and not after an undo", async () => {
   await open(csv(FIRST));
   const before = told(compute);

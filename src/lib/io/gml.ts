@@ -25,7 +25,7 @@ export function looksLikeGml(head: string): boolean {
   return GML_HEADER.test(head.replace(/^[ \t]*#.*$/gm, ""));
 }
 
-/** How yEd draws an edge's bends and a label's box, which is not data. */
+/** The lists yEd keeps an edge's bends and a label's box in, which are not data. */
 const DRAWING = /^(LabelGraphics|Line|edgeAnchor)$/i;
 
 /** What NetworkX puts first in a list of one, so that it is read back as a list. */
@@ -132,8 +132,9 @@ function attributes(list: GmlList, skip: Set<string>): Row {
   const collect = (entries: GmlList, prefix: string): void => {
     for (const [name, value] of entries) {
       const path = prefix + name;
-      if (skip.has(path.toLowerCase()) || DRAWING.test(name)) continue;
+      if (skip.has(path.toLowerCase())) continue;
       if (isList(value)) {
+        if (DRAWING.test(name)) continue;
         collect(value, `${path}.`);
         continue;
       }

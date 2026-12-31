@@ -211,6 +211,13 @@ test("yEd's coordinates point down already, and its label boxes are not data", (
   expect(doc.nodes.rows).toEqual([{ Id: "München", "Original id": 0, "graphics.w": 21 }]);
 });
 
+test("a column called line is a column, where yEd has a list of bends", () => {
+  const { edges } = rowsOf(
+    `graph [ node [ id 0 ] node [ id 1 ] edge [ source 0 target 1 line "Victoria" ] ]`,
+  );
+  expect(edges).toEqual([{ Source: "0", Target: "1", line: "Victoria" }]);
+});
+
 test("comments, named entities and long numbers", () => {
   const { nodes } = rowsOf(
     `# made by hand\ngraph [ # the only one\n node [ id 12345678901234567891 label "&Eacute;lan &amp; &lt;co&gt; # 1" ]\n` +

@@ -54,7 +54,9 @@ export function edgeLengths(graph: MetricGraph, means: WeightMeaning): EdgeLengt
  * How far apart two lengths may be and still count as equal, as a share of the
  * shorter. Adding the same lengths up in another order, or 0.1 and 0.2 against
  * 0.3, comes out a digit or two off in the sixteenth place. Compared exactly,
- * as networkx does, one of two equally short routes is lost at random.
+ * as networkx does, one of two equally short routes is lost at random. It takes
+ * routes that really differ for equal only where weights are a factor of about
+ * 1e12 apart.
  */
 const SAME = 1e-12;
 

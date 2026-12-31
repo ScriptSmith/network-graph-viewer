@@ -12,7 +12,8 @@ import type { Undirected } from "./model";
  *
  * A tie of weight 0 is no contact. networkx agrees when asked about a whole
  * graph and not when asked about some of its nodes. A node that others only
- * point at has contacts like any other, where networkx 3.7 gives no answer.
+ * point at has contacts like any other. networkx 3.7 says so too of a whole
+ * graph, and gives no answer when asked about that node.
  */
 export interface StructuralHoles {
   /**

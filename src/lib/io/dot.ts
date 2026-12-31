@@ -67,12 +67,12 @@ const DRAWN_NODE_ATTRS = [
 
 /**
  * What pydot, which networkx reads DOT with, calls the arguments it makes a node
- * and an edge from. It passes the attributes along with them, by name, so one of
- * these stops it from opening the file. A column of such a name is written the
- * way one of the drawing's is.
+ * and an edge from, and then what networkx calls its own. Both pass the
+ * attributes along with them, by name, so one of these stops them from opening
+ * the file. A column of such a name is written the way one of the drawing's is.
  */
-const PYDOT_NODE_ARGS = ["self", "name", "obj_dict"];
-const PYDOT_EDGE_ARGS = ["self", "src", "dst", "obj_dict"];
+const PYDOT_NODE_ARGS = ["self", "name", "obj_dict", "node_for_adding"];
+const PYDOT_EDGE_ARGS = ["self", "src", "dst", "obj_dict", "u_for_edge", "v_for_edge"];
 
 /** Attributes whose text Graphviz expands `\N` and its kin in. */
 const EXPANDED_ATTRS =

@@ -195,17 +195,17 @@ test("edges between the same two nodes aren't drawn as one for sharing a key", (
   }
 });
 
-test("no column has a name that pydot takes for an argument of its own", () => {
+test("no column has a name that networkx takes for an argument of its own", () => {
   // It passes the attributes on by name, and stops at one it has given already.
   const { doc } = parseDot(
-    `digraph { a [name=Ada, self=1, column_name=x]; b [name=Bob];
-      a -> b [src=census, dst=diary, name=knows]; }`,
+    `digraph { a [name=Ada, self=1, column_name=x]; b [name=Bob, node_for_adding=1];
+      a -> b [src=census, dst=diary, name=knows, u_for_edge=1, v_for_edge=2]; }`,
     "x",
   );
   const text = write(doc);
   const [nodes, edges] = [/^  [ab] \[.*/gm, /^  a -> b \[.*/gm].map((line) => text.match(line));
-  expect(nodes?.join()).not.toMatch(/[[ ](name|self|obj_dict)=/);
-  expect(edges?.join()).not.toMatch(/[[ ](src|dst|self|obj_dict)=/);
+  expect(nodes?.join()).not.toMatch(/[[ ](name|self|obj_dict|node_for_adding)=/);
+  expect(edges?.join()).not.toMatch(/[[ ](src|dst|self|obj_dict|[uv]_for_edge)=/);
   expect(edges?.join()).toMatch(/[[ ]name=/);
   expect(parseDot(text, "x").doc).toEqual(doc);
 

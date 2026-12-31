@@ -85,6 +85,11 @@ function pick(label: string, value: string): void {
   });
 }
 
+const tick = (label: string) =>
+  act(() => {
+    [...el.querySelectorAll("label")].find((l) => l.textContent?.startsWith(label))?.click();
+  });
+
 const run = () =>
   act(async () => {
     [...el.querySelectorAll("button")].find((b) => b.textContent === "Run")?.click();
@@ -153,10 +158,6 @@ test("paths count steps until the user says what a larger weight means", async (
 
 test("Leiden goes by the resolution too, and both say how good their groups are", async () => {
   mount(docOf(PAYMENTS, "Amount"));
-  const tick = (label: string) =>
-    act(() => {
-      [...el.querySelectorAll("label")].find((l) => l.textContent?.startsWith(label))?.click();
-    });
   await run();
   expect(el.textContent).toContain("Modularity0Communities1");
 
@@ -164,6 +165,12 @@ test("Leiden goes by the resolution too, and both say how good their groups are"
   await run();
   expect(el.textContent).toContain("Modularity (Louvain)0Communities (Louvain)1");
   expect(el.textContent).toContain("Modularity (Leiden)0Communities (Leiden)1");
+
+  // An option taken back leaves the run as it was before.
+  tick("Estimate modularity stability");
+  tick("Estimate modularity stability");
+  await run();
+  expect(JSON.stringify(asked[2])).toBe(JSON.stringify(asked[1]));
 
   tick("Modularity class");
   expect(el.textContent).toContain("Community resolution");
@@ -203,15 +210,9 @@ test("a weight chosen on one document is not asked of the next", async () => {
 test("a run past the sampling limit says which columns are estimates", async () => {
   const chain = (n: number) =>
     Array.from({ length: n - 1 }, (_, i) => ({ From: `n${i}`, To: `n${i + 1}`, Hours: 1 }));
-  const tick = () =>
-    act(() => {
-      [...el.querySelectorAll("label")]
-        .find((l) => l.textContent?.startsWith("Closeness"))
-        ?.click();
-    });
 
   mount(docOf(chain(SAMPLE_LIMIT), "Hours"));
-  tick();
+  tick("Closeness");
   expect(el.textContent).not.toContain("estimated");
   await run();
   expect(el.textContent).not.toContain("estimate");

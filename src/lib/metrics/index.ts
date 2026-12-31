@@ -254,10 +254,17 @@ export interface RunOptions {
 /** What the user chooses: how to weigh the graph, and what to do with it then. */
 export interface MetricOptions extends EdgeWeights, RunOptions {}
 
+/**
+ * Every option is named here, in the order that `validComputed` reads them in.
+ * Runs are compared as JSON text, and one chosen by spreading over this keeps
+ * the order whichever option was chosen first.
+ */
 export const DEFAULT_METRIC_OPTIONS: MetricOptions = {
   weightColumn: null,
   weightMerge: "sum",
+  weightMeans: undefined,
   resolution: DEFAULT_RESOLUTION,
+  louvainStability: undefined,
 };
 
 /**

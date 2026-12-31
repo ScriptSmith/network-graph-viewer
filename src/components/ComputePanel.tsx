@@ -225,7 +225,9 @@ export function ComputePanel({
           <input
             type="checkbox"
             checked={options.louvainStability === true}
-            onChange={(e) => setOptions((o) => ({ ...o, louvainStability: e.target.checked }))}
+            onChange={(e) =>
+              setOptions((o) => ({ ...o, louvainStability: e.target.checked || undefined }))
+            }
           />
           <span className="check-name">Estimate modularity stability (slower)</span>
         </label>

@@ -15,7 +15,7 @@ import type { SourceCard } from "./components/SourceCard";
 import type { TableDrawer } from "./components/TableDrawer";
 import type { FilterStep } from "./lib/filter";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
-import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
+import { DEFAULT_METRIC_OPTIONS, type MetricOptions } from "./lib/metrics";
 import { computeMetrics } from "./lib/metrics/runner";
 import { SAMPLES, type SampleNetwork } from "./samples";
 import { DEFAULT_STYLE } from "./types";
@@ -445,6 +445,26 @@ test("paths count steps again when an update has no column for their length", as
     await go(() => sidebar().onCompute(measures, { ...byWeight, weightMeans }));
     await give(() => sidebar().onUpdateFile(bare));
     expect(values()).toEqual(steps);
+  }
+});
+
+test("the same run made again after reopening is still one run", async () => {
+  const byLength = { ...DEFAULT_METRIC_OPTIONS, weightColumn: "Weight", weightMeans: "further" };
+  // In the order they can be chosen in, either of the two extras comes first.
+  const orders = [
+    { ...byLength, louvainStability: true },
+    { ...DEFAULT_METRIC_OPTIONS, louvainStability: true, ...byLength },
+    byLength,
+  ] as MetricOptions[];
+  for (const options of orders) {
+    const again = () => go(() => sidebar().onCompute(["closeness", "louvain"], options));
+    await open();
+    await again();
+    const before = runs();
+    expect(before).toHaveLength(1);
+    await reopen(saved());
+    await again();
+    expect(runs()).toEqual(before);
   }
 });
 

@@ -126,6 +126,14 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
     "driver,constructor,toString,valueOf,toJSON,length\nham,merc,a,1,x,4\nver,bull,b,2,y,5\n",
   ],
   ["colours and links", "source,target,c\na,b,#ff0000\nb,c,steelblue\n"],
+  [
+    "amounts that begin with a word among them",
+    `from,to,a,b\na,b,"12,000",$20\nb,c,n/a,-\nc,d,"5,000",$5\n${lines(12, (i) => `d${i},e${i},"${i + 1},500",$${i}`)}`,
+  ],
+  [
+    "words that begin with amounts",
+    `from,to,a,b\na,b,"12,000",$20\nb,c,"3,000",$1\nc,d,"5,000",$5\n${lines(12, (i) => `d${i},e${i},x${i},y${i}`)}`,
+  ],
   ["a column with nothing in it", "source,target,w\na,b,\nb,c,\n"],
   ["a byte order mark", "\ufeffsource,target\né,b\nb,é\n"],
   ["UTF-16", utf16("\ufeffsource,target\né,b\nb,é\n", true)],
@@ -176,12 +184,13 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
       // Without the text kept beside them, which goes by whether any cell among them needs it.
       const cells = (rows: Row[]) => rows.map((row) => Object.fromEntries(Object.entries(row)));
       const typesOf = ({ edges }: GraphDoc) => edges.columns.map(({ name, type }) => [name, type]);
-      /** What a filter on a range finds in each column, whichever of them are the ends. */
-      const amounts = ({ edges }: GraphDoc) =>
-        edges.columns.map((column) => {
-          const read = numbersIn(column);
-          return [column.name, edges.rows.map((row) => read(row[column.name])).sort()];
-        });
+      /** What a filter on a range finds in a column, whether or not it is an end. */
+      const amountsIn = ({ edges }: GraphDoc, name: string) => {
+        const read = numbersIn(edges.columns.find((column) => column.name === name));
+        return edges.rows.map((row) => read(row[name]));
+      };
+      const amounts = (doc: GraphDoc) =>
+        doc.edges.columns.map(({ name }) => [name, amountsIn(doc, name).sort()]);
       const ids = (rows: { [column: string]: unknown }[]) => rows.map((r) => r.Id).sort();
 
       const top = await source.materialize(over());
@@ -242,7 +251,14 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
           ]);
           expect(ids(picked.doc.nodes.rows)).toEqual(ids(expected.doc.nodes.rows));
           expect(typesOf(picked.doc)).toEqual(typesOf(expected.doc));
-          if (more === ends) expect(amounts(picked.doc)).toEqual(amounts(expected.doc));
+          if (more !== ends) continue;
+          expect(amounts(picked.doc)).toEqual(amounts(expected.doc));
+          // The whole of the file says what is an amount, however little of it is here.
+          const part = await source.materialize(over({ ...ends, edgeLimit: 3 }));
+          expect([column, amountsIn(part.doc, column)]).toEqual([
+            column,
+            amountsIn(expected.doc, column).slice(0, 3),
+          ]);
         }
       }
       expect((await source.materialize(over())).doc.edges).toEqual(top.doc.edges);

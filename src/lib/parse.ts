@@ -695,12 +695,14 @@ type ReadColumn = Pick<Column, "type" | "text">;
 /**
  * Put what a column's text is read as in its cells. The answer says how to read
  * it again, if it comes out any different for being an end or not being one.
+ * `known` is what ids would be as amounts where these are not all of the rows.
  */
 export function readAs(
   rows: Row[],
   name: string,
   reading: ColumnReading,
   text: ColumnText,
+  known?: ColumnReading,
 ): ReadColumn {
   const { type, read } = reading;
   const values = rows.map((row) => row[name]);
@@ -708,7 +710,7 @@ export function readAs(
   // What ids would be as amounts, which nobody has to have asked before.
   const amounts =
     text.id && type === "text" && !isIdName(text.key)
-      ? readColumn(values, { ...text, id: false })
+      ? (known ?? readColumn(values, { ...text, id: false }))
       : undefined;
   const isAmount = amounts !== undefined && amounts.type !== "text";
   // One word among the numbers of a column of ids makes text of them all.

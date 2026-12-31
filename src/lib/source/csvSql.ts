@@ -143,6 +143,8 @@ export interface TextColumn {
   untidy: boolean;
   /** Its ids are whole numbers written as floats, and match the other end's without. */
   dropFloat: boolean;
+  /** What it is where it is no end, once its cells have been counted as amounts. */
+  amounts?: ColumnReading;
 }
 
 /**

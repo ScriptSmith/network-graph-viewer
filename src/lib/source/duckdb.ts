@@ -88,7 +88,11 @@ const MAX_DECLARED = 100_000;
 
 /** What came out of opening delimited text. */
 interface OpenedText {
-  columns: (Csv.WrittenColumn & { reading: ColumnReading; text: ColumnText })[];
+  columns: (Csv.WrittenColumn & {
+    reading: ColumnReading;
+    text: ColumnText;
+    amounts?: ColumnReading;
+  })[];
   /** What was taken for the ends. */
   ends: Ends;
   rowCount: number;
@@ -351,6 +355,7 @@ export function duckdbSource(
       id: isIdName(column) || column === source || column === to,
       untidy: chosen?.seen.columns[i].untidy ?? false,
       dropFloat: false,
+      amounts: chosen?.seen.columns[i].amounts,
     }));
     const hasBlankRows = chosen?.seen.hasBlankRows ?? false;
     const table = { fileName: name, layout, columns, quoted, hasBlankRows };
@@ -381,6 +386,10 @@ export function duckdbSource(
 
     const tallies = kinds.map((counts) => Csv.tallyOf(counts, delimiter));
     const readings = columns.map(({ id }, i) => settleColumn(tallies[i], { id, delimiter }));
+    // Cells are counted as ids or as amounts, and to count both would slow the
+    // pass down for every file. So an end that has never been anything else is
+    // settled by the rows that are loaded.
+    for (const [i, column] of columns.entries()) if (!column.id) column.amounts = readings[i];
     await run(target, Csv.createTextView(view, table, readings, tallies));
     const written = Csv.writtenColumns(columns, readings);
     return {
@@ -395,6 +404,7 @@ export function duckdbSource(
           delimiter,
           ...(columns[i].dropFloat ? { dropFloat: true } : {}),
         },
+        amounts: columns[i].amounts,
       })),
       ends: { source, target: to },
       rowCount,
@@ -520,8 +530,8 @@ export function duckdbSource(
   const tableBy = async (query: Query, columns: Column[]): Promise<Table> => {
     if (delimited === null) return { name: view, columns, rows: await ask(query) };
     const rows = await ask(Csv.asWritten(query, delimited.columns));
-    const read = delimited.columns.map(({ name, reading, text }, i): Column => {
-      return { ...columns[i], name, ...readAs(rows, name, reading, text) };
+    const read = delimited.columns.map(({ name, reading, text, amounts }, i): Column => {
+      return { ...columns[i], name, ...readAs(rows, name, reading, text, amounts) };
     });
     return { name: view, columns: read, rows };
   };

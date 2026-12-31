@@ -536,6 +536,9 @@ function narrow(
   if (step.invert !== true && step.kind === "column" && isNeutral(step.op)) {
     return { rows, keepNodes };
   }
+  // An undirected edge is its own reverse, so there is nothing to tell apart
+  // and the step stands down whichever way round it is.
+  if (step.kind === "mutual" && graph.undirected) return { rows, keepNodes };
 
   const narrowed = applyStep(step, graph, doc, rows, keepNodes);
   if (step.invert !== true) return narrowed;
@@ -687,8 +690,6 @@ function applyStep(
     }
 
     case "mutual": {
-      // An undirected edge is its own reverse.
-      if (graph.undirected) return { rows, keepNodes };
       const present = new Set(
         graph.links.map((l) => edgeKey(endpointId(l.source), endpointId(l.target))),
       );

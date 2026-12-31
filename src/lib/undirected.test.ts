@@ -49,7 +49,7 @@ const KITE: Edge[] = [
   ["d", "e", 1],
 ];
 
-const step = (spec: FilterSpec, doc: GraphDoc) =>
+const step = (spec: FilterSpec & { invert?: boolean }, doc: GraphDoc) =>
   applyChain(doc, [{ id: "s", enabled: true, ...spec }], { showIsolated: false }).graph;
 
 test("the setting is there or it is not, and setting it to what it is changes nothing", () => {
@@ -191,7 +191,9 @@ describe("the filters", () => {
   });
 
   test("every edge is its own reverse, so keeping the reciprocated keeps them all", () => {
-    expect(step({ kind: "mutual" }, docOf(KITE)).links).toHaveLength(KITE.length);
+    for (const invert of [undefined, true]) {
+      expect(step({ kind: "mutual", invert }, docOf(KITE)).links).toHaveLength(KITE.length);
+    }
   });
 
   test("the backbone keeps every row of a pair or none of them", () => {

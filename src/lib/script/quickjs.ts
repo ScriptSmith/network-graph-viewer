@@ -1,10 +1,12 @@
 import type { QuickJSWASMModule } from "quickjs-emscripten-core";
+import { DEFAULT_DEADLINE_MS, DEFAULT_MEMORY_BYTES, ranTooLong } from "./limits";
 
 /**
  * User scripts run inside QuickJS compiled to WebAssembly, not in this realm.
  *
  * That buys three things `new Function` cannot: an interrupt handler, so an
- * infinite loop unwinds at a deadline instead of wedging the thread; a memory
+ * infinite loop unwinds at a deadline instead of wedging the thread (one endless
+ * call to a built-in never gets that far, and is the page's to end); a memory
  * ceiling, so a runaway allocation throws instead of taking the tab with it;
  * and a global scope that starts empty, so there is no `fetch`, no DOM and no
  * storage to reach for rather than a list of globals to remember to delete.
@@ -13,8 +15,6 @@ import type { QuickJSWASMModule } from "quickjs-emscripten-core";
  * paste and run. It stops accidents and exfiltration, and that is the claim.
  */
 
-const DEFAULT_DEADLINE_MS = 3000;
-const DEFAULT_MEMORY_BYTES = 64 * 1024 * 1024;
 const MAX_STACK_BYTES = 1024 * 1024;
 
 let modulePromise: Promise<QuickJSWASMModule> | null = null;
@@ -44,6 +44,8 @@ async function engine(): Promise<QuickJSWASMModule> {
 export interface ScriptOptions {
   deadlineMs?: number;
   memoryBytes?: number;
+  /** Called when the engine is loaded and the deadline starts to count. */
+  onStart?: () => void;
 }
 
 /**
@@ -89,6 +91,7 @@ export async function runScript<T = unknown>(
   options: ScriptOptions = {},
 ): Promise<T> {
   const QuickJS = await engine();
+  options.onStart?.();
   const runtime = QuickJS.newRuntime();
   runtime.setMemoryLimit(options.memoryBytes ?? DEFAULT_MEMORY_BYTES);
   runtime.setMaxStackSize(MAX_STACK_BYTES);
@@ -120,9 +123,7 @@ ${code}
       const dumped = context.dump(result.error) as { name?: string; message?: string } | string;
       result.error.dispose();
       if (interrupted) {
-        throw new ScriptError(
-          `The script ran longer than ${(options.deadlineMs ?? DEFAULT_DEADLINE_MS) / 1000}s and was stopped.`,
-        );
+        throw new ScriptError(ranTooLong(options.deadlineMs ?? DEFAULT_DEADLINE_MS));
       }
       const detail =
         typeof dumped === "string" ? dumped : `${dumped.name ?? "Error"}: ${dumped.message ?? ""}`;

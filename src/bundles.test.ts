@@ -13,10 +13,18 @@ import standalone from "../public/standalone.js?raw";
 /** Both are about 3.6 MB. The engine alone is more than 40. */
 const SIZE_LIMIT = 6_000_000;
 
-test.each([
+const BUNDLES = [
   ["widget", widget],
   ["standalone", standalone],
-])("the %s bundle does not carry the query engine", (_name, bundle) => {
+];
+
+test.each(BUNDLES)("the %s bundle carries the script engine once", (_name, bundle) => {
+  // How WebAssembly starts when it is written as base64. Scripts run in a second
+  // worker, and a worker file of their own would bring a second engine.
+  expect(bundle.match(/AGFzbQEAAAA/g)).toHaveLength(1);
+});
+
+test.each(BUNDLES)("the %s bundle does not carry the query engine", (_name, bundle) => {
   expect(bundle.length).toBeLessThan(SIZE_LIMIT);
   // The stub's own name is the one mention there may be.
   const mentions = bundle.match(/[\w.@/-]{0,40}duckdb[\w.@/-]{0,40}/gi) ?? [];

@@ -13,10 +13,14 @@ import {
 import { runScript, ScriptError } from "../lib/script/quickjs";
 
 /**
- * One worker serves the built-in metrics, the rankings the marks are sized and
- * coloured by, the information panel's figures and user scripts. Louvain on a
- * large graph, harmonic closeness on one, and a slow script are the same problem
- * from the main thread's point of view: work that must not happen on it.
+ * The built-in metrics, the rankings the marks are sized and coloured by, the
+ * information panel's figures and user scripts. Louvain on a large graph,
+ * harmonic closeness on one, and a slow script are the same problem from the
+ * main thread's point of view: work that must not happen on it.
+ *
+ * The page starts this twice, once for scripts alone (see `runner.ts`). It is
+ * one file all the same, because the embed build carries it in the bundle and
+ * would carry two whole.
  */
 
 export interface MetricsRequest {
@@ -61,7 +65,14 @@ export type WorkerResponse =
   | { id: number; ok: true; kind: "centrality"; ranked: Settling; elapsedMs: number }
   | { id: number; ok: true; kind: "figures"; figures: NetworkMetrics; elapsedMs: number }
   | { id: number; ok: true; kind: "script"; result: unknown; elapsedMs: number }
-  | { id: number; ok: false; error: string; detail?: string };
+  | { id: number; ok: false; error: string; detail?: string }
+  | ScriptStarted;
+
+/** Sent ahead of a script's answer: the engine is loaded, and its time counts. */
+export interface ScriptStarted {
+  id: number;
+  started: true;
+}
 
 /**
  * The project compiles against the DOM lib, where `self` is a Window and
@@ -95,7 +106,7 @@ function work(request: Exclude<WorkerRequest, ScriptRequest>) {
 
 ctx.addEventListener("message", (event) => {
   const request = event.data;
-  const started = performance.now();
+  let started = performance.now();
 
   if (request.kind !== "script") {
     try {
@@ -119,6 +130,10 @@ ctx.addEventListener("message", (event) => {
   void runScript(request.code, request.payload, {
     deadlineMs: request.deadlineMs,
     memoryBytes: request.memoryBytes,
+    onStart: () => {
+      started = performance.now();
+      ctx.postMessage({ id: request.id, started: true });
+    },
   })
     .then((result) => {
       ctx.postMessage({

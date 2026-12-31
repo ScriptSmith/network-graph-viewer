@@ -37,7 +37,7 @@ export function toScriptGraph(graph: BaseGraph, doc: GraphDoc): ScriptGraph {
     const target = endpointId(link.target);
 
     const row = link.rows[0] ?? {};
-    const attrs: Record<string, CellValue> = {};
+    const attrs = emptyValues();
     for (const column of doc.edges.columns) {
       if (column.name === doc.mapping.source || column.name === doc.mapping.target) continue;
       attrs[column.name] = row[column.name] ?? null;
@@ -46,7 +46,7 @@ export function toScriptGraph(graph: BaseGraph, doc: GraphDoc): ScriptGraph {
   }
 
   const nodes: ScriptGraph["nodes"] = graph.nodes.map((node) => {
-    const attrs: Record<string, CellValue> = {};
+    const attrs = emptyValues();
     for (const column of doc.nodes.columns) {
       if (column.name === doc.nodeIdColumn) continue;
       attrs[column.name] = node.row[column.name] ?? null;
@@ -81,8 +81,9 @@ export function interpretResult(mode: ScriptMode, raw: unknown): ScriptOutcome {
   const entries = Object.entries(raw as Record<string, unknown>);
   if (entries.length === 0) throw new Error("The script returned an empty object.");
 
+  // Null-prototyped: a script keys by node id, and a node id can be `__proto__`.
   if (mode === "layout") {
-    const positions: Record<string, { x: number; y: number }> = {};
+    const positions = emptyValues<{ x: number; y: number }>();
     for (const [id, value] of entries) {
       const point = value as { x?: unknown; y?: unknown } | null;
       const x = Number(point?.x);
@@ -95,7 +96,6 @@ export function interpretResult(mode: ScriptMode, raw: unknown): ScriptOutcome {
     return { positions };
   }
 
-  // Null-prototyped: a script keys by node id, and a node id can be `__proto__`.
   const values = emptyValues();
   for (const [key, value] of entries) {
     if (value === null || typeof value === "number" || typeof value === "string") {

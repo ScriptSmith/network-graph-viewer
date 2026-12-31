@@ -1,5 +1,6 @@
 import type { WorkerRequest, WorkerResponse } from "../../workers/compute.worker";
 import { spawnComputeWorker } from "#worker";
+import { DEFAULT_DEADLINE_MS, DEFAULT_MEMORY_BYTES, GRACE_MS, ranTooLong } from "../script/limits";
 import {
   asCentrality,
   networkMetrics,
@@ -25,62 +26,88 @@ export interface ScriptRun {
   elapsedMs: number;
 }
 
+type Answer = Extract<WorkerResponse, { ok: true }>;
+
 interface Pending {
-  resolve: (message: Extract<WorkerResponse, { ok: true }>) => void;
+  resolve: (message: Answer) => void;
   reject: (error: Error) => void;
+  onStarted?: () => void;
 }
 
-let worker: Worker | null = null;
-let workerUnavailable = false;
 let nextId = 1;
-const pending = new Map<number, Pending>();
 
-function ensureWorker(): Worker | null {
-  if (worker || workerUnavailable) return worker;
-  try {
-    worker = spawnComputeWorker();
-    worker.addEventListener("message", (event: MessageEvent<WorkerResponse>) => {
-      const message = event.data;
-      const entry = pending.get(message.id);
-      if (!entry) return;
-      pending.delete(message.id);
-      if (message.ok) entry.resolve(message);
-      else {
-        const error = new Error(message.error);
-        if (message.detail) error.cause = message.detail;
-        entry.reject(error);
+/**
+ * A worker that is started when something is first asked of it. One that fails
+ * is not started again, so later runs fall back to the main thread rather than
+ * hanging forever, unless it `restarts` because there is no falling back.
+ */
+function openLine({ restarts }: { restarts: boolean }) {
+  let worker: Worker | null = null;
+  let unavailable = false;
+  const pending = new Map<number, Pending>();
+
+  /** Stop the worker, and with it every request that it was carrying. */
+  const end = (error: Error) => {
+    worker?.terminate();
+    worker = null;
+    for (const entry of pending.values()) entry.reject(error);
+    pending.clear();
+  };
+
+  const ensureWorker = (): Worker | null => {
+    if (worker || unavailable) return worker;
+    try {
+      worker = spawnComputeWorker();
+      worker.addEventListener("message", (event: MessageEvent<WorkerResponse>) => {
+        const message = event.data;
+        const entry = pending.get(message.id);
+        if (!entry) return;
+        if ("started" in message) {
+          entry.onStarted?.();
+          return;
+        }
+        pending.delete(message.id);
+        if (message.ok) entry.resolve(message);
+        else {
+          const error = new Error(message.error);
+          if (message.detail) error.cause = message.detail;
+          entry.reject(error);
+        }
+      });
+      worker.addEventListener("error", (event) => {
+        end(new Error(event.message || "The compute worker failed."));
+        unavailable = !restarts;
+      });
+    } catch {
+      unavailable = true;
+      worker = null;
+    }
+    return worker;
+  };
+
+  const send = (request: WorkerRequest, onStarted?: () => void): Promise<Answer> => {
+    const active = ensureWorker();
+    if (!active) return Promise.reject(new Error("no-worker"));
+    return new Promise((resolve, reject) => {
+      pending.set(request.id, { resolve, reject, onStarted });
+      try {
+        active.postMessage(request);
+      } catch (e) {
+        pending.delete(request.id);
+        reject(e instanceof Error ? e : new Error(String(e)));
       }
     });
-    worker.addEventListener("error", (event) => {
-      // A worker-level failure kills every request it was carrying; later runs
-      // fall back to the main thread rather than hanging forever.
-      const error = new Error(event.message || "The compute worker failed.");
-      for (const entry of pending.values()) entry.reject(error);
-      pending.clear();
-      worker?.terminate();
-      worker = null;
-      workerUnavailable = true;
-    });
-  } catch {
-    workerUnavailable = true;
-    worker = null;
-  }
-  return worker;
+  };
+
+  return { send, end };
 }
 
-function send(request: WorkerRequest): Promise<Extract<WorkerResponse, { ok: true }>> {
-  const active = ensureWorker();
-  if (!active) return Promise.reject(new Error("no-worker"));
-  return new Promise((resolve, reject) => {
-    pending.set(request.id, { resolve, reject });
-    try {
-      active.postMessage(request);
-    } catch (e) {
-      pending.delete(request.id);
-      reject(e instanceof Error ? e : new Error(String(e)));
-    }
-  });
-}
+/**
+ * Scripts have a worker to themselves. One that never comes back has to be
+ * ended from here, and ending it must not take the measures along.
+ */
+const measures = openLine({ restarts: false });
+const scripts = openLine({ restarts: true });
 
 /**
  * Compute metrics off the main thread when the browser allows it. Louvain and
@@ -94,7 +121,7 @@ export async function computeMetrics(
 ): Promise<MetricRun> {
   const request: WorkerRequest = { kind: "metrics", id: nextId++, graph, metrics, options };
   try {
-    const message = await send(request);
+    const message = await measures.send(request);
     if (message.kind !== "metrics") throw new Error("Unexpected reply from the compute worker.");
     return { result: message.result, elapsedMs: message.elapsedMs, offMainThread: true };
   } catch {
@@ -118,7 +145,12 @@ export async function computeCentrality(
   kind: CentralityKind,
 ): Promise<Centrality> {
   try {
-    const message = await send({ kind: "centrality", id: nextId++, graph, centrality: kind });
+    const message = await measures.send({
+      kind: "centrality",
+      id: nextId++,
+      graph,
+      centrality: kind,
+    });
     if (message.kind !== "centrality") throw new Error("Unexpected reply from the compute worker.");
     return asCentrality(graph, message.ranked);
   } catch (e) {
@@ -130,7 +162,7 @@ export async function computeCentrality(
 /** The network figures, on the same terms. */
 export async function computeFigures(graph: MetricGraph): Promise<NetworkMetrics> {
   try {
-    const message = await send({ kind: "figures", id: nextId++, graph });
+    const message = await measures.send({ kind: "figures", id: nextId++, graph });
     if (message.kind !== "figures") throw new Error("Unexpected reply from the compute worker.");
     return message.figures;
   } catch (e) {
@@ -146,27 +178,50 @@ export interface RunScriptOptions {
   memoryBytes?: number;
 }
 
+/** The last script asked for, which the next one waits out. */
+let lastScript: Promise<unknown> = Promise.resolve();
+
 /**
  * Run a user script. Unlike metrics this has no main-thread fallback: the
  * whole point of the deadline and the memory cap is that the script cannot
  * take the page with it, and running it here would give both up.
+ *
+ * Scripts go to their worker one at a time, so that ending it for one of them
+ * never costs another its answer.
  */
-export async function runScriptInWorker(
+export function runScriptInWorker(
   code: string,
   payload: unknown,
   options: RunScriptOptions = {},
 ): Promise<ScriptRun> {
+  const run = lastScript.then(() => runAlone(code, payload, options));
+  lastScript = run.catch(() => {});
+  return run;
+}
+
+async function runAlone(
+  code: string,
+  payload: unknown,
+  options: RunScriptOptions,
+): Promise<ScriptRun> {
+  const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
   const request: WorkerRequest = {
     kind: "script",
     id: nextId++,
     code,
     payload,
-    deadlineMs: options.deadlineMs ?? 3000,
-    memoryBytes: options.memoryBytes ?? 64 * 1024 * 1024,
+    deadlineMs,
+    memoryBytes: options.memoryBytes ?? DEFAULT_MEMORY_BYTES,
   };
-  let message: Extract<WorkerResponse, { ok: true }>;
+  let overdue: ReturnType<typeof setTimeout> | undefined;
+  let message: Answer;
   try {
-    message = await send(request);
+    message = await scripts.send(request, () => {
+      overdue = setTimeout(
+        () => scripts.end(new Error(ranTooLong(deadlineMs))),
+        deadlineMs + GRACE_MS,
+      );
+    });
   } catch (e) {
     if (hasNoWorker(e)) {
       throw new Error(
@@ -174,6 +229,8 @@ export async function runScriptInWorker(
       );
     }
     throw e;
+  } finally {
+    clearTimeout(overdue);
   }
   if (message.kind !== "script") throw new Error("Unexpected reply from the compute worker.");
   return { result: message.result, elapsedMs: message.elapsedMs };

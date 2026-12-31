@@ -95,8 +95,9 @@ From tables to a picture:
 - `lib/stats.ts`, `lib/pivot.ts`, `lib/histogram.ts`, `lib/timeline.ts` - what
   the panels, the range brackets and the time strip show of a column.
 - `components/` - the panels and controls, each in a file of its name.
-- `workers/`, `lib/script/` - the worker for measures, rankings, figures and
-  user scripts, and the QuickJS sandbox the scripts run in.
+- `workers/`, `lib/script/`, `lib/metrics/runner.ts` - the worker file, started
+  once for measures, rankings and figures and once for user scripts, so that the
+  page can end a script that won't stop, and the QuickJS sandbox they run in.
 
 Files in and out:
 
@@ -326,9 +327,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   (`infer_column_type` and `infer.ts`) and `endpoint_columns.json`
   (`_guess_ends` and `guessMapping`). Change both ends and add a case.
 - Nothing holds together the lists that both ends have: layouts, roles and
-  weight merges in `workspace.py`, and panels, themes and renderers in `widget.py`.
-  `BRIDGE_LAYOUTS` in `hostBridge.ts` is one more list of the layouts. Change
-  them by hand.
+  weight merges in `workspace.py`, and panels, themes and renderers in
+  `widget.py`. `BRIDGE_LAYOUTS` in `hostBridge.ts` is one more list of the
+  layouts. Change them by hand.
 
 ### Writing files
 

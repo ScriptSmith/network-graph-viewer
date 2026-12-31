@@ -9,7 +9,7 @@ import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { buildDoc, withDirection } from "../lib/doc";
 import { applyStyle, buildBaseGraph } from "../lib/graph";
-import { DEFAULT_STYLE, type Table } from "../types";
+import { DEFAULT_STYLE, type GraphStyle, type Table } from "../types";
 import { resolvePalette } from "../theme";
 import { EdgeDetails } from "./EdgeDetails";
 import { NodeDetails } from "./NodeDetails";
@@ -112,4 +112,33 @@ test("an edge row that is missing a cell does not list it", () => {
   );
   expect(el.querySelectorAll(".edge-attr")).toHaveLength(0);
   expect(el.textContent).not.toContain("undefined");
+});
+
+test("the details say what the rows of an edge make of its width", () => {
+  const rows = [1, 2, 6].map((since) => ({ source: "a", target: "b", since }));
+  const doc = buildDoc("often", { ...edges, rows });
+  const details = (style: GraphStyle) => {
+    const given = { doc, graph: applyStyle(buildBaseGraph(doc), doc, style), style };
+    const edge = render(
+      <EdgeDetails
+        {...shared}
+        {...given}
+        edge={{ source: "a", target: "b" }}
+        edgeColors={new Map()}
+        onSelectNode={nothing}
+        onClear={nothing}
+      />,
+    );
+    const node = inspect("a", given);
+    return [edge.querySelector(".insp-meta"), node.querySelector(".edge-card .note")].map(
+      (el) => el?.textContent,
+    );
+  };
+  const width: GraphStyle = { ...DEFAULT_STYLE, edgeWidth: "column:since" };
+  expect(details(DEFAULT_STYLE)).toEqual(["3 rows", "+2 more rows"]);
+  expect(details(width)).toEqual(["3 rows · since averages 3", "+2 more rows · since averages 3"]);
+  expect(details({ ...width, edgeWidthMerge: "sum" })).toEqual([
+    "3 rows · since adds up to 9",
+    "+2 more rows · since adds up to 9",
+  ]);
 });

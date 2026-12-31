@@ -375,7 +375,13 @@ test("how repeated rows make one width is only asked where there are some, and i
 
   const line = host.querySelector(".graph-canvas:not(.ambient) [data-hits] path");
   await act(async () => void line!.dispatchEvent(new MouseEvent("mouseenter")));
-  expect(words(host.querySelector(".graph-tooltip"))).toMatch(/\+1 more row.*Weight adds up to 6/);
+  const tip = () => words(host.querySelector(".graph-tooltip"));
+  expect(tip()).toMatch(/\+1 more row.*Weight adds up to 6/);
+  // Said beside the column's own value, and not to a reader who turned that off.
+  await act(async () => field("Weight").click());
+  await act(async () => void line!.dispatchEvent(new MouseEvent("mouseleave")));
+  await act(async () => void line!.dispatchEvent(new MouseEvent("mouseenter")));
+  expect(tip()).toMatch(/\+1 more row$/);
 
   await layOut("ForceAtlas2");
   expect(asked("Layout")).toEqual([]);

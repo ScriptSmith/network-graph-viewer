@@ -30,7 +30,7 @@ import type {
   GraphSelection,
   Table,
 } from "../types";
-import { isCellStyle } from "../types";
+import { isCellStyle, styleColumn } from "../types";
 import {
   computeTargets,
   forceAtlas2,
@@ -1154,7 +1154,9 @@ export function GraphCanvas({
       l.rows.length > 1
         ? `<div class="tip-meta">+${counted(l.rows.length - 1, "more row")}</div>`
         : "";
-    const drawnBy = mergedWidthText(l, style);
+    const widthColumn = styleColumn(style.edgeWidth);
+    const picked = widthColumn !== null && attrs.includes(widthColumn);
+    const drawnBy = picked ? mergedWidthText(l, style) : null;
     const width = drawnBy === null ? "" : `<div class="tip-meta">${escapeHtml(drawnBy)}</div>`;
     return head + lines + more + width;
   };

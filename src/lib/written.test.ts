@@ -29,6 +29,17 @@ const between = (doc: GraphDoc, source: string, target: string): GraphDoc =>
 const cells = (doc: GraphDoc, column: string) => doc.edges.rows.map((row) => row[column]);
 const typeOf = (doc: GraphDoc, name: string) =>
   doc.edges.columns.find((column) => column.name === name)?.type;
+const saved = (doc: GraphDoc) =>
+  writeWorkspace({
+    doc,
+    graph: null,
+    style: DEFAULT_STYLE,
+    chain: [],
+    layout: "force",
+    layoutParams: {},
+    showIsolated: false,
+    preventOverlap: false,
+  });
 const drawn = (doc: GraphDoc) =>
   buildBaseGraph(doc, { showIsolated: false })
     .nodes.map((node) => node.id)
@@ -297,6 +308,50 @@ test("and so does the table of nodes", async () => {
   expect(back.nodes.rows.map((row) => row.zone)).toEqual(["1.10", "2"]);
 });
 
+test("texts that a rule gives back are not written one by one", async () => {
+  const open = (cells: string[], delimiter = ";") =>
+    opened(
+      `from;to;w\n${cells.map((cell, i) => `a${i};b${i};${cell}`).join("\n")}\n`.replaceAll(
+        ";",
+        delimiter,
+      ),
+    );
+  const column = (doc: GraphDoc) => JSON.parse(saved(doc)).doc.edges.columns[2];
+  for (const [texts, form, written] of [
+    [["1.50", "2.00", "0.25", "-10.10"], { decimals: 2, point: ".", group: "" }, undefined],
+    [["1,234.50", "12.00", "-1,000,000.25"], { decimals: 2, point: ".", group: "," }, undefined],
+    [["0,5", "12,25", "3"], { decimals: null, point: ",", group: "" }, undefined],
+    [["1.234,50", "0,50", "7,00"], { decimals: 2, point: ",", group: "." }, undefined],
+    // Those it gets wrong are written, whole numbers among them.
+    [
+      ["1.50", "2.50", "3", "+4.50", "$5.00"],
+      { decimals: 2, point: ".", group: "" },
+      [
+        [2, "3"],
+        [3, "+4.50"],
+        [4, "$5.00"],
+      ],
+    ],
+    // No rule is better than the number itself.
+    [["1", "2", "3", "4.50"], undefined, [[3, "4.50"]]],
+  ] as const) {
+    const doc = await open([...texts], texts.some((text) => text.includes(",")) ? ";" : ",");
+    expect(typeOf(doc, "w")).toBe("number");
+    expect([column(doc).form, column(doc).written]).toEqual([form, written]);
+    const back = parseWorkspace(saved(doc), "x").doc;
+    expect(back.edges).toEqual(doc.edges);
+    expect(cells(retypeColumn(back, "edges", "w", "text"), "w")).toEqual(texts);
+    // An edited cell and an empty one are what they say there too.
+    const edited = setCell(setCell(doc, "edges", 0, "w", 9), "edges", 1, "w", null);
+    const again = parseWorkspace(saved(edited), "x").doc;
+    expect(cells(retypeColumn(again, "edges", "w", "text"), "w")).toEqual([
+      "9",
+      null,
+      ...texts.slice(2),
+    ]);
+  }
+});
+
 test("a workspace that lies about the text still opens", async () => {
   const lie = (column: Record<string, unknown>) =>
     parseWorkspace(
@@ -327,6 +382,9 @@ test("a workspace that lies about the text still opens", async () => {
     { text: 3 },
     { text: { key: 3, id: false } },
     { text, written: "1.0" },
+    { text, form: "2" },
+    { text, form: { decimals: 1e9, point: ".", group: "" } },
+    { text, form: { decimals: 2, point: "<b>", group: 7 } },
     { text, written: [null, [0], [5, "1.0"], ["length", "1.0"], ["0", 7], [0, { a: 1 }]] },
   ]) {
     expect(drawn(between(lie(column), "a", "c"))).toEqual(["1", "x"]);

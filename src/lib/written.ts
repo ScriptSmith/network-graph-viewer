@@ -110,8 +110,68 @@ export function copyWritten(table: Table, from: Column, to: string): Table {
   };
 }
 
+/* ---- In a workspace ---- */
+
+/** How a column writes its numbers: 1234.5 as 1,234.50, say. */
+interface NumberForm {
+  /** How many digits follow the decimal mark, or null for those the number has. */
+  decimals: number | null;
+  point: string;
+  /** What goes between the thousands. */
+  group: string;
+}
+
+const PLAIN: NumberForm = { decimals: null, point: ".", group: "" };
+
+/** The two marks a number can have, with and without grouping. */
+const MARKS = [
+  { point: ".", group: "" },
+  { point: ".", group: "," },
+  { point: ",", group: "" },
+  { point: ",", group: "." },
+];
+
+function inForm(value: CellValue, { decimals, point, group }: NumberForm): string {
+  if (typeof value !== "number") return String(value);
+  const digits = decimals === null ? String(value) : value.toFixed(decimals);
+  if (point === "." && group === "") return digits;
+  const [whole, rest] = digits.split(".");
+  const grouped = group === "" ? whole : whole.replace(/\B(?=(?:\d{3})+$)/g, group);
+  return rest === undefined ? grouped : grouped + point + rest;
+}
+
+/** How many cells to work out the form of a column from. */
+const SAMPLE = 200;
+
+/** The form that gives back the most of a column's texts, going by its first ones. */
+function formOf(rows: Row[], column: Column): NumberForm {
+  const sample: [value: CellValue, text: string][] = [];
+  const decimals = new Set<number | null>([null]);
+  for (const row of rows) {
+    const text = writtenText(row, column);
+    if (text === null) continue;
+    sample.push([row[column.name], text]);
+    decimals.add(/[.,](\d{1,20})$/.exec(text)?.[1].length ?? 0);
+    if (sample.length === SAMPLE) break;
+  }
+  const given = (form: NumberForm) =>
+    sample.filter(([value, text]) => inForm(value, form) === text).length;
+  let best = PLAIN;
+  let most = given(PLAIN);
+  for (const digits of decimals) {
+    for (const marks of MARKS) {
+      const form = { decimals: digits, ...marks };
+      const count = given(form);
+      if (count > most) [best, most] = [form, count];
+    }
+  }
+  return best;
+}
+
 /** A column as a workspace has it, with the texts that JSON leaves out of the rows. */
 interface SavedColumn extends Column {
+  /** Gives back the texts of the cells that aren't in `written`. Plain when absent. */
+  form?: NumberForm;
   /** By the row they are in. */
   written?: [row: number, text: string][];
 }
@@ -119,13 +179,30 @@ interface SavedColumn extends Column {
 export function withWritten(table: Table): Table {
   const columns = table.columns.map((column): SavedColumn => {
     if (column.text === undefined) return column;
-    const written = table.rows.flatMap((row, i): [number, string][] => {
+    const form = formOf(table.rows, column);
+    const written: [number, string][] = [];
+    table.rows.forEach((row, i) => {
       const text = writtenText(row, column);
-      return text === null || text === String(row[column.name]) ? [] : [[i, text]];
+      if (text !== null && text !== inForm(row[column.name], form)) written.push([i, text]);
     });
-    return written.length === 0 ? column : { ...column, written };
+    return {
+      ...column,
+      ...(form === PLAIN ? {} : { form }),
+      ...(written.length === 0 ? {} : { written }),
+    };
   });
   return { ...table, columns };
+}
+
+/** A form that can have come from anyone, or the plain one if it isn't one of the above. */
+function validForm(value: unknown): NumberForm {
+  if (typeof value !== "object" || value === null) return PLAIN;
+  const { decimals, point, group } = value as Record<string, unknown>;
+  const marks = MARKS.find((known) => known.point === point && known.group === group);
+  const isCount =
+    decimals === null ||
+    (Number.isInteger(decimals) && Number(decimals) >= 0 && Number(decimals) <= 20);
+  return marks && isCount ? { decimals: decimals as number | null, ...marks } : PLAIN;
 }
 
 /**
@@ -134,7 +211,12 @@ export function withWritten(table: Table): Table {
  */
 export function takeWritten(table: Table): Table {
   const columns = table.columns.map((column): Column => {
-    const { text, written, ...rest }: Omit<SavedColumn, "text"> & { text?: unknown } = column;
+    const {
+      text,
+      form: saved,
+      written,
+      ...rest
+    }: Omit<SavedColumn, "text" | "form"> & { text?: unknown; form?: unknown } = column;
     if (typeof text !== "object" || text === null) return rest;
     const { key, id, delimiter, dropFloat } = text as Record<string, unknown>;
     if (typeof key !== "string" || typeof id !== "boolean") return rest;
@@ -143,7 +225,14 @@ export function takeWritten(table: Table): Table {
         (cell): cell is [unknown, string] => Array.isArray(cell) && typeof cell[1] === "string",
       ),
     );
-    if (texts.size > 0) keepTexts(table.rows, rest.name, key, (_, i) => texts.get(i));
+    const form = validForm(saved);
+    if (texts.size > 0 || form !== PLAIN) {
+      keepTexts(table.rows, rest.name, key, (row, i) => {
+        const value = row[rest.name] ?? null;
+        const cell = value === null ? undefined : (texts.get(i) ?? inForm(value, form));
+        return cell === String(value) ? undefined : cell;
+      });
+    }
     return {
       ...rest,
       text: {

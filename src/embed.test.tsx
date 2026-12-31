@@ -332,7 +332,7 @@ test("a notebook hears how the graph is shown, and of the tables only when they 
   await view.renameColumn("team", "squad");
   expect(await parts()).toEqual([["_view", "_work", "doc"]]);
   expect(saved(state).style.nodeColor).toBe("column:squad");
-  expect(saved(state).edits).toBeDefined();
+  expect(saved(state).edits?.columnOps).toHaveLength(1);
 
   // Heard by nobody on this end, or it would open the graph again each time.
   for (const key of ["doc", "_work", "_view", "positions"]) {
@@ -364,7 +364,7 @@ test("a notebook hears all of the next graph, whatever is as it was in the last"
   const { model, put, sent } = kernel(state);
   const view = await cell(model);
   await sent();
-  expect(state._work).toEqual({});
+  expect(state._work).toEqual({ edits: null });
 
   // Python has dropped that report as one that came too late, so it has nothing
   // to take back, and nothing in this end's copy changes but the workspace.
@@ -538,7 +538,7 @@ test("a view that goes on after another was changed takes its own tables along",
   await second.lay("Grid");
   expect((await sent()).some((m) => m.doc && m._view && m._work)).toBe(true);
   const { style, layout, doc, edits } = saved(state);
-  expect([style.nodeColor, layout, edits]).toEqual(["column:team", "grid", undefined]);
+  expect([style.nodeColor, layout, edits]).toEqual(["column:team", "grid", null]);
   expect(doc.edges.columns.map((c) => c.name)).toContain("team");
   // The tables have gone out, and don't have to again.
   await second.lay("Circle");

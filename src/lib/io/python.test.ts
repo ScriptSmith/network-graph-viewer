@@ -27,6 +27,12 @@ test("a workspace written by the Python package opens as a document", () => {
   expect(doc.nodes.rows.map((r) => r.Id)).toEqual(["ana", "ben", "cleo"]);
 });
 
+test("a workspace from Python says that nothing has been edited in it yet", () => {
+  for (const written of [text, undirectedText]) {
+    expect(parseWorkspace(written, "fallback").workspace.edits).toBeNull();
+  }
+});
+
 test("and draws the graph it describes, styled the way it asked", () => {
   const { doc, workspace } = parseWorkspace(text, "fallback");
   const graph = applyStyle(buildBaseGraph(doc), doc, workspace.style);

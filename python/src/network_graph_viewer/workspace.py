@@ -971,6 +971,8 @@ def build_workspace(
         "showIsolated": declared if show_isolated is None else show_isolated,
         "preventOverlap": False,
         "positions": _read_positions({} if positions is None else positions),
+        # That nothing has been edited, which the app wouldn't take its absence for.
+        "edits": None,
         # Written the way the app writes it: only when something is pinned.
         **({} if not pinned else {"pinned": [_cell_to_id(to_cell(p)) for p in pinned]}),
     }

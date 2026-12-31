@@ -343,9 +343,9 @@ def test_what_is_saved_is_the_graph_as_the_view_shows_it():
         "layout": "circle",
         "layoutParams": {"gap": 2},
     }
-    work = {"computed": [{"metrics": ["betweenness"]}]}
+    work = {"computed": [{"metrics": ["betweenness"]}], "edits": None}
     a_report(widget, doc=workspace["doc"], _work=work, _view=view)
-    # The pin was let go and the edit undone, which only their absence says.
+    # The pin was let go, which only its absence says, and the edit undone.
     kept = {"doc": workspace["doc"], "positions": workspace["positions"]}
     assert json.loads(widget.to_json()) == {**view, **kept, **work}
 
@@ -353,6 +353,15 @@ def test_what_is_saved_is_the_graph_as_the_view_shows_it():
     saved = json.loads(widget.to_json())
     assert (saved["layout"], saved["positions"]) == ("grid", {"ana": {"x": 5, "y": 5}})
     assert saved["computed"] == work["computed"]
+
+
+def test_a_graph_that_nobody_edited_says_so_before_the_view_has_reported_and_after():
+    widget = ngv.show(EDGES, source="from", target="to")
+    assert json.loads(widget.to_json())["edits"] is None
+    # What the app reports of it, which is what it writes to a file.
+    work = {"edits": None}
+    a_report(widget, doc=json.loads(widget.workspace)["doc"], _work=work, _view={"chain": []})
+    assert json.loads(widget.to_json())["edits"] is None
 
 
 def test_another_workspace_starts_without_the_edits_and_places_of_the_last():

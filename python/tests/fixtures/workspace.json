@@ -90,5 +90,6 @@
   "layoutParams": {},
   "showIsolated": false,
   "preventOverlap": false,
-  "positions": {}
+  "positions": {},
+  "edits": null
 }

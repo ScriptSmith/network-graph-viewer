@@ -74,5 +74,6 @@
   "layoutParams": {},
   "showIsolated": true,
   "preventOverlap": false,
-  "positions": {}
+  "positions": {},
+  "edits": null
 }

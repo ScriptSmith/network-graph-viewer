@@ -1,4 +1,5 @@
 import type { SimulationLinkDatum, SimulationNodeDatum } from "d3-force";
+import type { Method } from "./lib/methods";
 import type { WeightMerge } from "./lib/metrics/model";
 import { DEFAULT_PALETTE, DEFAULT_RAMP, type PaletteChoice } from "./theme";
 
@@ -27,6 +28,8 @@ export interface Column {
   type: ColumnType;
   /** Set on columns written by the metrics compute step. */
   computed?: boolean;
+  /** How it was computed. One from before the app kept this has none. */
+  method?: Method;
   role?: ColumnRole;
   /**
    * Set on a column of text that ids and amounts are read out of differently, so

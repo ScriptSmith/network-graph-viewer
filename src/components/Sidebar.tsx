@@ -23,6 +23,7 @@ import type { MetricRun } from "../lib/metrics/runner";
 import { exportAs, TEXT_EXTENSIONS, type ExportFormat, type ExportInput } from "../lib/io";
 import { BipartiteProjection } from "./BipartiteProjection";
 import { ComputePanel } from "./ComputePanel";
+import { CopyMethods } from "./CopyMethods";
 import { ScriptPanel, type ScriptRunRequest } from "./ScriptPanel";
 import { GistLoad } from "./GistLoad";
 import { UrlLoad } from "./UrlLoad";
@@ -804,6 +805,9 @@ export function Sidebar({
               HTML page
             </button>
           </div>
+          {doc && [...doc.nodes.columns, ...doc.edges.columns].some((c) => c.computed) && (
+            <CopyMethods doc={doc} />
+          )}
           <span className="field-label export-share-label">Share</span>
           <SharePanel
             ready={doc !== null}

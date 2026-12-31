@@ -10,14 +10,15 @@ import type {
 import { DEFAULT_STYLE, isColumnRole, isStyleCurve, type ColumnFilter } from "../../types";
 import { isColumnFilter, isEgoWhere, isFilterStep, type FilterStep } from "../filter";
 import { isLayoutId, type LayoutId, type LayoutParams } from "../layouts";
+import { validMethod } from "../methods";
 import {
-  columnsWritten,
   DEFAULT_METRIC_OPTIONS,
+  emptyValues,
   isWeightMeaning,
   isWeightMerge,
   METRIC_IDS,
-  type ComputedRecipe,
 } from "../metrics";
+import { columnsOf, type SavedRun } from "../runs";
 import { cellToId } from "../cells";
 import { withDirection } from "../doc";
 import { extentOf } from "../numbers";
@@ -63,10 +64,11 @@ export interface Workspace {
   /** Nodes held where they were put, layout after layout. */
   pinned?: string[];
   /**
-   * The compute runs the user made, as instructions: "update data" re-runs
-   * them against the new file rather than trusting the snapshotted values.
+   * The runs that wrote the computed columns, as instructions: "update data"
+   * makes them again on the new file rather than trusting the values here. One
+   * that was a script has its code.
    */
-  computed?: ComputedRecipe[];
+  computed?: SavedRun[];
   /** The user's table edits, so a future reload can lay them back on top. */
   edits?: OverlayJson;
   /**
@@ -106,7 +108,7 @@ export interface WorkspaceInput {
   showIsolated: boolean;
   preventOverlap: boolean;
   pinned?: string[];
-  computed?: ComputedRecipe[];
+  computed?: SavedRun[];
   edits?: EditsOverlay;
   source?: SavedSource;
 }
@@ -217,15 +219,21 @@ function isTable(value: unknown): value is Table {
   return value.rows.every(isRecord);
 }
 
-/** Roles come off an enum; anything else written in their place is dropped. */
-function cleanRoles(table: Table): Table {
-  if (table.columns.every((c) => c.role === undefined || isColumnRole(c.role))) return table;
+/**
+ * Roles come off an enum, and a method has the shape its sentences are written
+ * from. Anything else written in their place is dropped.
+ */
+function cleanColumns(table: Table): Table {
+  if (table.columns.every((c) => c.role === undefined && c.method === undefined)) return table;
   return {
     ...table,
-    columns: table.columns.map((c) => {
-      if (c.role === undefined || isColumnRole(c.role)) return c;
-      const { role: _dropped, ...rest } = c;
-      return rest;
+    columns: table.columns.map(({ role, method: raw, ...column }) => {
+      const method = column.computed ? validMethod(raw) : null;
+      return {
+        ...column,
+        ...(method === null ? {} : { method }),
+        ...(isColumnRole(role) ? { role } : {}),
+      };
     }),
   };
 }
@@ -336,44 +344,55 @@ function validStyle(value: unknown): GraphStyle {
 }
 
 /**
- * Compute recipes arrive naming metric ids; unknown ids drop, and an entry
- * with nothing left is not a run. Options are rebuilt field by field.
+ * Runs arrive naming metric ids; unknown ids drop, and an entry with nothing
+ * left is not a run. Options are rebuilt field by field. A script is any text
+ * at all, and is only kept here: see `runs.ts` for when it is run.
  */
-function validComputed(value: unknown): ComputedRecipe[] | undefined {
+function validComputed(value: unknown): SavedRun[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const out: ComputedRecipe[] = [];
+  const out: SavedRun[] = [];
   for (const entry of value) {
-    if (!isRecord(entry) || !Array.isArray(entry.metrics)) continue;
-    const metrics = entry.metrics.filter(
-      (m): m is string => typeof m === "string" && METRIC_IDS.includes(m),
-    );
-    if (metrics.length === 0) continue;
-    const raw = isRecord(entry.options) ? entry.options : {};
-    const run: ComputedRecipe = {
-      metrics,
-      options: {
-        weightColumn: typeof raw.weightColumn === "string" ? raw.weightColumn : null,
-        // Left off when a run names none: that is what says it averaged.
-        ...(isWeightMerge(raw.weightMerge) ? { weightMerge: raw.weightMerge } : {}),
-        // Left off likewise, which says that paths counted steps.
-        ...(isWeightMeaning(raw.weightMeans) ? { weightMeans: raw.weightMeans } : {}),
-        resolution:
-          typeof raw.resolution === "number" && isFinite(raw.resolution)
-            ? raw.resolution
-            : DEFAULT_METRIC_OPTIONS.resolution,
-        ...(raw.louvainStability === true ? { louvainStability: true } : {}),
-      },
-    };
+    const run = isRecord(entry) ? validRun(entry) : null;
+    if (run === null) continue;
     const names = isRecord(entry.renamed) ? entry.renamed : {};
-    const renamed = [...columnsWritten(run, "nodes"), ...columnsWritten(run, "edges")].flatMap(
-      (own): [string, string | null][] => {
-        const name = names[own];
-        return name === null || (typeof name === "string" && name !== "") ? [[own, name]] : [];
-      },
-    );
-    out.push(renamed.length > 0 ? { ...run, renamed: Object.fromEntries(renamed) } : run);
+    const renamed = emptyValues<string | null>();
+    for (const own of [...columnsOf(run, "nodes"), ...columnsOf(run, "edges")]) {
+      const name = Object.hasOwn(names, own) ? names[own] : undefined;
+      if (name === null || (typeof name === "string" && name !== "")) renamed[own] = name;
+    }
+    out.push(Object.keys(renamed).length > 0 ? { ...run, renamed } : run);
   }
   return out.length > 0 ? out : undefined;
+}
+
+function validRun(entry: Record<string, unknown>): SavedRun | null {
+  if (!Array.isArray(entry.metrics)) {
+    const { script, target, distancesFrom, column } = entry;
+    if (typeof column !== "string" || column === "") return null;
+    if (typeof distancesFrom === "string") return { distancesFrom, column };
+    if (typeof script !== "string" || (target !== "nodes" && target !== "edges")) return null;
+    return { script, target, column };
+  }
+  const metrics = entry.metrics.filter(
+    (m): m is string => typeof m === "string" && METRIC_IDS.includes(m),
+  );
+  if (metrics.length === 0) return null;
+  const raw = isRecord(entry.options) ? entry.options : {};
+  return {
+    metrics,
+    options: {
+      weightColumn: typeof raw.weightColumn === "string" ? raw.weightColumn : null,
+      // Left off when a run names none: that is what says it averaged.
+      ...(isWeightMerge(raw.weightMerge) ? { weightMerge: raw.weightMerge } : {}),
+      // Left off likewise, which says that paths counted steps.
+      ...(isWeightMeaning(raw.weightMeans) ? { weightMeans: raw.weightMeans } : {}),
+      resolution:
+        typeof raw.resolution === "number" && isFinite(raw.resolution)
+          ? raw.resolution
+          : DEFAULT_METRIC_OPTIONS.resolution,
+      ...(raw.louvainStability === true ? { louvainStability: true } : {}),
+    },
+  };
 }
 
 /**
@@ -564,8 +583,8 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
     ...tables,
     name: workspace.doc.name || name,
     nodesDeclared: workspace.doc.nodesDeclared === true,
-    edges: takeWritten(cleanRoles(workspace.doc.edges)),
-    nodes: takeWritten(cleanRoles(workspace.doc.nodes)),
+    edges: takeWritten(cleanColumns(workspace.doc.edges)),
+    nodes: takeWritten(cleanColumns(workspace.doc.nodes)),
     mapping: {
       source: mapping.source,
       target: mapping.target,

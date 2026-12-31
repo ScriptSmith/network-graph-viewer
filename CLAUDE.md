@@ -70,6 +70,9 @@ The document and edits to it:
 - `useDocHistory.ts`, `lib/setup.ts`, `lib/overlay.ts` - undo, what an edit
   takes along with it, and the user's edits kept apart from the tables so that
   "Update data" can lay them over a new file.
+- `lib/runs.ts`, `lib/replay.ts`, `lib/methods.ts` - the runs that wrote the
+  computed columns (measures, scripts, distances from a node), making them again
+  on new rows, and what each column says of how it was made.
 - `lib/project.ts` - projecting a bipartite graph onto one of its sides.
 
 From tables to a picture:
@@ -164,8 +167,12 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   the old name for a deleted column and drops the style, filters and runs that
   use it.
 - State in `App.tsx` that holds a node's id (the selection, the traced path, a
-  script's places) follows `renames` where that is read, just below it. Pins and
-  filter centres are in the setup, and `followNodes` moves those.
+  script's places) follows `renames` where that is read, just below it. Pins,
+  filter centres and the node a distance is from are in the setup, and
+  `followNodes` moves those.
+- A computed column's `method` is made with the column and never worked out
+  later. An option that changes a measure needs its line in `settingsOf`
+  (`lib/methods.ts`), or columns made with it won't say so.
 - A step that replaces the data passes its own `overlay` to `edit`, because
   recording it as an edit would add the new rows to the user's work. After a
   projection nothing is recorded, and "Update data" and loading more from a
@@ -267,6 +274,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   read `?data=` as well.
 - Whatever reaches `parseWorkspace` may come from a link that a stranger wrote.
   Check shapes there and drop steps, layouts and style tokens it doesn't know.
+- A workspace can hold scripts. One runs when the user runs it, updates the data
+  or loads more rows, and never because the workspace was opened. A column's
+  `method` is a stranger's text too, so it is only shown as text.
 - No credential goes into a workspace or a link. `validSource` and `checkUrl`
   refuse URLs that hold one, and only `plainUrl`, the part before `?`, is saved.
 - `http(s)` node images wait for the user's yes, since fetching one tells its

@@ -710,6 +710,63 @@ test("a workspace saved by version 0.3.0 opens with its work in it, and can be u
   expect(drawn().sort()).toEqual(["Anna", "cat", "dan"]);
 });
 
+test("a script's column says how it was made, and an update runs the script again", async () => {
+  await open(csv());
+  // The clipboard takes it, and then it doesn't.
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  onTestFinished(() => void Reflect.deleteProperty(navigator, "clipboard"));
+  expect(words(step("Export"))).not.toContain("Copy methods");
+
+  const code = `const out = {};
+for (const { id } of graph.nodes) out[id] = "<b>" + graph.neighbors[id].length + "</b>";
+return out;`;
+  const box = step("Compute").querySelector("textarea")!;
+  await act(async () => {
+    const { set } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
+    set!.call(box, code);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Run script");
+  const ties = async () => {
+    await showTable("Nodes");
+    return tableRows();
+  };
+  await until(() => expect(words(step("Compute"))).toContain('Wrote "Root degree"'));
+  const tied = (id: string, n: number) => `${id},<b>${n}</b>`;
+  expect(await ties()).toEqual(["ana", "ben", "cat", "dan"].map((id) => tied(id, 2)));
+
+  await press("Edit the Root degree column");
+  await press("How it was made…");
+  const said = () => words(document.querySelector(".dt-col-pop"));
+  expect(said()).toContain("Worked out by a script.");
+  expect(said()).toContain("The graph had 4 nodes and 4 edges.");
+  expect(said()).toContain(code);
+  // The reader's own text is only ever text.
+  expect(document.querySelector(".dt-col-pop b")).toBeNull();
+
+  await press("Copy methods");
+  expect(writeText).toHaveBeenCalledOnce();
+  expect(writeText.mock.calls[0][0]).toContain(
+    "Root degree (node column). Worked out by a script.",
+  );
+  expect(writeText.mock.calls[0][0]).toContain(code);
+  writeText.mockRejectedValueOnce(new Error("Not allowed."));
+  await press("Copied");
+  const shown = document.querySelector<HTMLTextAreaElement>(
+    "[aria-label='How the computed columns were made']",
+  );
+  expect(shown?.value).toBe(writeText.mock.calls[0][0]);
+
+  await update(csv([...ROWS, "eve,ana,5,work"], "more.csv"));
+  await until(() => expect(message()).toContain('Updated the data from "more.csv"'));
+  expect(await ties()).toEqual([
+    tied("ana", 3),
+    ...["ben", "cat", "dan"].map((id) => tied(id, 2)),
+    tied("eve", 1),
+  ]);
+});
+
 test("part of a large file can be updated from a file that fits, and undone", async () => {
   const rows = Array.from({ length: 150 }, (_, i) => `p${i},p${i + 1},${i},work`);
   await hand(csv(rows, "large.csv"));

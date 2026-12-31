@@ -2,6 +2,7 @@ import type { CellValue, Column, ColumnRole, ColumnType, GraphDoc, Row, Table } 
 import { cellKey, cellToId, parseCell } from "./cells";
 import { columnNames, hasColumn, reconcileNodes, uniqueColumnName } from "./doc";
 import { coalesceById, tableOf, withTable, type EditTarget } from "./edit";
+import { columnsEdited } from "./methods";
 import { asNumber } from "./parse";
 import { copyWritten, keepWritten, writtenText } from "./written";
 
@@ -48,15 +49,16 @@ export function mapColumn(
   });
   if (!changed) return doc;
 
+  const columns = columnsEdited(table.columns, column);
   if (target === "edges") {
-    const next = withTable(doc, "edges", { ...table, rows });
+    const next = withTable(doc, "edges", { ...table, columns, rows });
     return column === doc.mapping.source || column === doc.mapping.target
       ? reconcileNodes(next)
       : next;
   }
 
   if (column !== doc.nodeIdColumn) {
-    return withTable(doc, "nodes", { ...table, rows });
+    return withTable(doc, "nodes", { ...table, columns, rows });
   }
 
   const renames = new Map<string, string>();

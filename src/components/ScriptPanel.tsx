@@ -153,6 +153,12 @@ export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
       </div>
 
       <p className="note script-limits">3s deadline · 64 MB · no network · seeded randomness</p>
+      {mode !== "layout" && (
+        <p className="note">
+          The code is kept with the graph, for "Update data" to run it again. It also goes into
+          workspaces, links and exports.
+        </p>
+      )}
 
       {error && <p className="warn script-error">{error}</p>}
       {message && !error && <p className="note">{message}</p>}

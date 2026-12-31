@@ -78,7 +78,6 @@ import {
   edgeDetailColumnsFor,
   hasColumn,
   nodeDetailColumnsFor,
-  presentWeights,
   withDirection,
   withMapping,
   withHoverPicks,
@@ -94,7 +93,10 @@ import {
   type EditsOverlay,
   type MergeReport,
 } from "./lib/overlay";
-import { EMPTY_SETUP, followColumns, withoutDirected, type Setup } from "./lib/setup";
+import { EMPTY_SETUP, followColumns, withoutDirected, writtenTo, type Setup } from "./lib/setup";
+import { filterWords } from "./lib/methods";
+import { makeRun, makeRunsAgain } from "./lib/replay";
+import { withRun, type SavedRun } from "./lib/runs";
 import { deleteColumn, inOrderOf, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
 import { isRemoteSource } from "./lib/images";
@@ -109,11 +111,9 @@ import {
 import { addRow, deleteRows, setCell, type EditTarget } from "./lib/edit";
 import {
   CENTRALITY_NAMES,
-  hopsColumn,
   shortestRoutes,
   toMetricGraph,
   type CentralityKind,
-  type ComputedRecipe,
   type MetricOptions,
 } from "./lib/metrics";
 import { edgeKey } from "./lib/cells";
@@ -128,8 +128,8 @@ import { asTime } from "./lib/parse";
 import { endpointId } from "./lib/graph";
 import { sameStructure } from "./lib/graphIndex";
 import { carryAnswers } from "./lib/metrics/answers";
-import { computeMetrics, runScriptInWorker } from "./lib/metrics/runner";
-import { interpretResult, normalizeEdgeKeys, toScriptGraph } from "./lib/script/payload";
+import { runScriptInWorker } from "./lib/metrics/runner";
+import { interpretResult, toScriptGraph } from "./lib/script/payload";
 import type { ScriptRunRequest } from "./components/ScriptPanel";
 import { activeWithin, listen, useRootNode } from "./RootContext";
 import { GRAPH_THEMES, type ThemeMode } from "./theme";
@@ -1116,16 +1116,7 @@ export default function App({
         const merged = overlayIsEmpty(overlay)
           ? { doc: result.doc, overlay: EMPTY_OVERLAY }
           : mergeWithOverlay(doc, overlay, result.doc);
-        let final = withDirection(merged.doc, doc.undirected);
-        for (const run of computedRuns) {
-          const graphNow = buildBaseGraph(final, { showIsolated: true });
-          const computed = await computeMetrics(
-            toMetricGraph(graphNow, presentWeights(final, run.options)),
-            run.metrics,
-            run.options,
-          );
-          final = applyComputedColumns(final, computed.result, run.renamed);
-        }
+        const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns);
         if (arrivalsRef.current !== arrivals) return;
         // An edit made in the meantime is not in the merge, nor may it be lost.
         if (docRef.current !== doc) {
@@ -1133,14 +1124,16 @@ export default function App({
           keepHeld();
           return;
         }
-        final = inOrderOf(doc, withHoverPicks(final, doc.mapping));
+        const final = inOrderOf(doc, withHoverPicks(again.doc, doc.mapping));
         editDoc("expanding from the source", () => final, {
           overlay: merged.overlay,
           setup: (s) => ({ ...s, source: s.source && { ...s.source, selection } }),
         });
-        if (result.truncated) {
-          setNotice(clippedNotice(result.truncated));
-        }
+        const notices = [
+          ...(result.truncated ? [clippedNotice(result.truncated)] : []),
+          ...again.lost,
+        ];
+        if (notices.length > 0) setNotice(notices.join(" "));
       } catch (e) {
         if (arrivalsRef.current !== arrivals) return;
         setError(e instanceof Error ? e.message : "The metrics could not be re-run.");
@@ -1325,19 +1318,8 @@ export default function App({
 
         // Whether edges have a direction is part of the setup, like the style:
         // the reader may have set it, and a CSV has no way to say.
-        let final = withDirection(merged.doc, doc.undirected);
-
-        // The compute recipe re-runs against the new data, over the whole
-        // graph: the chain may name the very columns being recomputed.
-        for (const run of computedRuns) {
-          const graphNow = buildBaseGraph(final, { showIsolated: true });
-          const computed = await computeMetrics(
-            toMetricGraph(graphNow, presentWeights(final, run.options)),
-            run.metrics,
-            run.options,
-          );
-          final = applyComputedColumns(final, computed.result, run.renamed);
-        }
+        const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns);
+        let final = again.doc;
 
         // The hover pickers are refiltered only now, against the merged
         // tables, because the overlay may have just restored user-added
@@ -1411,6 +1393,7 @@ export default function App({
           }
           parts.push(`${kept.join(", ")}.`);
         }
+        parts.push(...again.lost);
         if (droppedSteps > 0 || changedChannels > 0) {
           const what: string[] = [];
           if (droppedSteps > 0) {
@@ -2334,28 +2317,36 @@ export default function App({
   }, [layout, layoutParams, doc, base, setParamsByLayout]);
 
   /**
-   * Metrics run over the graph as currently filtered, matching what the user
-   * can see, and land in the document as computed columns.
+   * Make a run over the graph as currently filtered, matching what the user
+   * can see, and put what it writes in the document as computed columns. The
+   * instruction is kept as well as the values, for "Update data" to follow.
    */
+  const writeRun = useCallback(
+    async (label: string, run: SavedRun) => {
+      if (!base || !doc) throw new Error("Load data before computing columns.");
+      const filters = filterWords(doc, effectiveChain, {
+        showIsolated,
+        nodes: base.nodes.length,
+      });
+      const made = await makeRun(run, base, doc, filters);
+      if (rowsReplaced()) throw new Error(ROWS_REPLACED);
+      editDoc(
+        label,
+        (current) => applyComputedColumns(current, made.result, undefined, made.method),
+        { setup: (s) => ({ ...s, computedRuns: withRun(s.computedRuns, run) }) },
+      );
+      return made;
+    },
+    [base, doc, effectiveChain, showIsolated, editDoc, rowsReplaced],
+  );
+
   const handleCompute = useCallback(
     async (metrics: string[], options: MetricOptions) => {
-      if (!base) throw new Error("Load data before computing metrics.");
-      const run = await computeMetrics(toMetricGraph(base, options), metrics, options);
-      if (rowsReplaced()) throw new Error(ROWS_REPLACED);
-      // Remember the instruction, not just the values: the recipe half of
-      // the workspace, replayed by "update data". Identical runs fold.
-      const entry: ComputedRecipe = { metrics, options };
-      const key = JSON.stringify(entry);
-      editDoc("computing metrics", (current) => applyComputedColumns(current, run.result), {
-        setup: (s) => ({
-          ...s,
-          computedRuns: [...s.computedRuns.filter((r) => JSON.stringify(r) !== key), entry],
-        }),
-      });
+      const made = await writeRun("computing metrics", { metrics, options });
       setNotice((current) => (current === COLUMNS_FROM_BEFORE ? null : current));
-      return run;
+      return made;
     },
-    [base, editDoc, rowsReplaced],
+    [writeRun],
   );
 
   const handleEditCell = useCallback(
@@ -2414,11 +2405,10 @@ export default function App({
   const handleScript = useCallback(
     async ({ code, mode, column }: ScriptRunRequest) => {
       if (!base || !doc) throw new Error("Load data before running a script.");
-      const { result, elapsedMs } = await runScriptInWorker(code, toScriptGraph(base, doc));
-      if (rowsReplaced()) throw new Error(ROWS_REPLACED);
-      const outcome = interpretResult(mode, result);
-
       if (mode === "layout") {
+        const { result, elapsedMs } = await runScriptInWorker(code, toScriptGraph(base, doc));
+        if (rowsReplaced()) throw new Error(ROWS_REPLACED);
+        const outcome = interpretResult(mode, result);
         const positions = new Map(Object.entries(outcome.positions ?? {}));
         setScriptedTargets(positions);
         setLayout("script");
@@ -2426,19 +2416,18 @@ export default function App({
       }
 
       const name = column.trim();
-      const values =
-        mode === "edge" ? normalizeEdgeKeys(outcome.values ?? {}) : (outcome.values ?? {});
-      const runResult = {
-        nodeColumns: mode === "node" ? [{ name, type: "number" as const, values }] : [],
-        edgeColumns: mode === "edge" ? [{ name, type: "number" as const, values }] : [],
-        summary: {},
-      };
-      editDoc(`writing "${name}"`, (current) => applyComputedColumns(current, runResult));
+      const target = mode === "edge" ? "edges" : "nodes";
+      const { result, elapsedMs } = await writeRun(`writing "${name}"`, {
+        script: code,
+        target,
+        column: name,
+      });
+      const [{ values }] = [...result.nodeColumns, ...result.edgeColumns];
       // Send the user where the column actually landed.
-      setTableTab(mode === "edge" ? "edges" : "nodes");
+      setTableTab(target);
       return `Wrote "${name}" over ${counted(Object.keys(values).length, "row")} in ${Math.round(elapsedMs)}ms.`;
     },
-    [base, doc, editDoc, rowsReplaced],
+    [base, doc, writeRun, rowsReplaced],
   );
 
   const handleClearComputed = useCallback(() => {
@@ -2462,18 +2451,18 @@ export default function App({
    * range filters all compose with the answer without knowing it is special.
    */
   const handleDistancesFrom = useCallback(
-    (id: string) => {
-      if (!base || !doc) return;
+    async (id: string) => {
       const name = `Hops from ${labelFor(id)}`;
-      const column = hopsColumn(toMetricGraph(base), id, name);
-      if (!column) return;
-      editDoc(`writing "${name}"`, (current) =>
-        applyComputedColumns(current, { nodeColumns: [column], edgeColumns: [], summary: {} }),
-      );
+      try {
+        await writeRun(`writing "${name}"`, { distancesFrom: id, column: name });
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "The distances could not be worked out.");
+        return;
+      }
       handleShowColumns("nodes");
       setLiveMessage(`Wrote "${name}" onto the node table.`);
     },
-    [base, doc, labelFor, editDoc, handleShowColumns],
+    [labelFor, writeRun, handleShowColumns],
   );
 
   /**
@@ -2556,10 +2545,16 @@ export default function App({
    */
   const distancesColumn = useMemo(() => {
     if (!doc || selectedId === null) return null;
+    for (const run of computedRuns) {
+      if (!("distancesFrom" in run) || run.distancesFrom !== selectedId) continue;
+      const written = writtenTo(run, run.column, doc.nodes);
+      if (written !== null) return written;
+    }
+    // One from a workspace that didn't keep its run goes by its name alone.
     const name = `Hops from ${labelFor(selectedId)}`;
     const column = doc.nodes.columns.find((c) => c.computed && c.name === name);
     return column?.name ?? null;
-  }, [doc, selectedId, labelFor]);
+  }, [doc, computedRuns, selectedId, labelFor]);
 
   const handleEgoDepthChange = useCallback(
     (depth: number) => {

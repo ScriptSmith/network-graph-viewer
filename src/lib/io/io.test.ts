@@ -32,6 +32,7 @@ import {
 } from "./index";
 import { compoundKey } from "../cells";
 import { EMPTY_OVERLAY } from "../overlay";
+import { methodText, scriptMethod } from "../methods";
 
 const table = SAMPLE_DATASET.tables[0];
 const doc = buildDoc("sample", table);
@@ -830,7 +831,7 @@ test("the compute recipe rides the workspace, unknown metric ids dropped", () =>
   written.computed.push({ metrics: ["astrology"], options: {} });
   const cleaned = parseWorkspace(JSON.stringify(written), "x").workspace;
   expect(cleaned.computed).toHaveLength(1);
-  expect(cleaned.computed?.[0].metrics).toEqual(["degree", "louvain"]);
+  expect(cleaned.computed?.[0]).toMatchObject({ metrics: ["degree", "louvain"] });
 
   // The names its columns were given come too, if they are names of its own.
   written.computed[0].renamed = {
@@ -1038,4 +1039,95 @@ test("a saved source is validated the way every other workspace field is", () =>
   });
   expect(wild?.selection.depth).toBe(6);
   expect(wild?.selection.edgeLimit).toBe(200_000);
+});
+
+describe("how a computed column was made", () => {
+  const code = "// <b>& more</b>\nreturn {};";
+  const method = scriptMethod(code, { nodes: 4, edges: 3, filters: [] });
+  const mine: Column = { name: "Mine", type: "number", computed: true, method };
+  const old: Column = { name: "Old", type: "number", computed: true };
+  const made: GraphDoc = {
+    ...doc,
+    nodes: {
+      ...doc.nodes,
+      columns: [...doc.nodes.columns, mine, old],
+      rows: doc.nodes.rows.map((row, i) => ({ ...row, Mine: i, Old: i })),
+    },
+  };
+  const input = {
+    doc: made,
+    graph: null,
+    style: DEFAULT_STYLE,
+    chain: [],
+    layout: "force" as const,
+    layoutParams: {},
+    showIsolated: false,
+    preventOverlap: false,
+  };
+
+  test("is in a GEXF file and a GraphML one, and opens as nothing but the columns", () => {
+    const graph = styled(made);
+    const colors = groupColorMap(graph.groups);
+    const gexf = writeGexf({ doc: made, graph, style, colors });
+    const xml = new DOMParser().parseFromString(gexf, "application/xml");
+    const about = xml.querySelector("meta > description")?.textContent ?? "";
+    expect(about).toMatch(/^sample\n\nHow the computed columns of "sample" were made.*\n\nMine/);
+    expect(about).toContain(code);
+    expect(about).toContain("Old (node column). How this column was made isn't known.");
+
+    const graphml = writeGraphml(made);
+    const keys = [
+      ...new DOMParser().parseFromString(graphml, "application/xml").querySelectorAll("key"),
+    ];
+    const said = (name: string) =>
+      keys.find((k) => k.getAttribute("attr.name") === name)?.querySelector("desc")?.textContent;
+    expect(said("Mine")).toBe(methodText(mine));
+    expect(said("Old")).toBe(methodText(old));
+    expect(said(doc.edges.columns.at(-1)!.name)).toBeUndefined();
+
+    for (const back of [parseGexf(gexf, "x"), parseGraphml(graphml, "x")]) {
+      const names = back.doc.nodes.columns.map((c) => c.name);
+      expect(names.slice(-2)).toEqual(["Mine", "Old"]);
+      expect(back.doc.nodes.rows.map((row) => row.Mine)).toEqual(made.nodes.rows.map((_, i) => i));
+    }
+    // A file with nothing computed in it says what it did before.
+    const plain = writeGexf({ doc, graph: styled(doc), style, colors });
+    expect(plain).toContain("<description>sample</description>");
+    expect(writeGraphml(doc).match(/<desc>/g)).toHaveLength(1);
+  });
+
+  test("is in a workspace, which may be anyone's and is read as such", () => {
+    const computed = [
+      { script: code, target: "nodes" as const, column: "Mine", renamed: { Mine: "Ours" } },
+      { distancesFrom: "Alex Rivera", column: "Hops" },
+    ];
+    const written = JSON.parse(writeWorkspace({ ...input, computed }));
+    const open = () => parseWorkspace(JSON.stringify(written), "x").workspace;
+    expect(open().computed).toEqual(computed);
+    expect(open().doc.nodes.columns.slice(-2)).toEqual([mine, old]);
+
+    // What is not a run is none, and a name that is no name is left out.
+    written.computed = [
+      { script: 5, target: "nodes", column: "Mine" },
+      { script: code, target: "both", column: "Mine" },
+      { script: code, target: "nodes", column: "" },
+      { script: code, target: "nodes" },
+      { distancesFrom: ["a"], column: "Hops" },
+      { distancesFrom: "a", column: "toString" },
+      { script: code, target: "edges", column: "__proto__", renamed: { Mine: "x" } },
+    ];
+    expect(open().computed).toEqual([
+      { distancesFrom: "a", column: "toString" },
+      { script: code, target: "edges", column: "__proto__" },
+    ]);
+
+    const columns = written.doc.nodes.columns;
+    const [ours] = columns.slice(-2);
+    ours.method.nodes = "many";
+    expect(open().doc.nodes.columns.at(-2)).toEqual({ ...old, name: "Mine" });
+    // A column that wasn't computed has nothing to say about it.
+    ours.method = method;
+    delete ours.computed;
+    expect(open().doc.nodes.columns.at(-2)).toEqual({ name: "Mine", type: "number" });
+  });
 });

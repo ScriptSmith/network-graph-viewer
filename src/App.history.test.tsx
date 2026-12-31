@@ -17,9 +17,11 @@ import type { TableDrawer } from "./components/TableDrawer";
 import type { FilterStep } from "./lib/filter";
 import { exportAs, type ExportInput } from "./lib/io";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
-import { addColumn, duplicateColumn, renameValues, reorderColumns } from "./lib/bulk";
-import { DEFAULT_METRIC_OPTIONS, type MetricOptions } from "./lib/metrics";
-import { computeMetrics } from "./lib/metrics/runner";
+import { addColumn, duplicateColumn, fillColumn, renameValues, reorderColumns } from "./lib/bulk";
+import { methodSentences } from "./lib/methods";
+import { DEFAULT_METRIC_OPTIONS, type ComputedRecipe, type MetricOptions } from "./lib/metrics";
+import { computeMetrics, runScriptInWorker } from "./lib/metrics/runner";
+import type { ScriptGraph } from "./lib/script/payload";
 import { SAMPLES, type SampleNetwork } from "./samples";
 import { DEFAULT_STYLE, type GraphDoc } from "./types";
 
@@ -471,7 +473,7 @@ test("a measure's column stays deleted, or under its new name, through an update
   }
   expect(runs()).toEqual([]);
   await undo();
-  expect(runs()?.[0].metrics).toEqual(["degree", "pagerank"]);
+  expect(runs()?.[0]).toMatchObject({ metrics: ["degree", "pagerank"] });
 });
 
 test("undoing the rename of a measure's column gives an update its old name", async () => {
@@ -493,7 +495,10 @@ test("a saved run and a layout follow the weight they use to its new name", asyn
   await go(() => sidebar().onLayoutParamChange("weightColumn", "Weight"));
   const strengths = () => sidebar().doc?.nodes.rows.map((row) => Object.values(row).at(-1));
   const weighted = strengths();
-  const weight = () => [runs()?.[0].options.weightColumn, sidebar().layoutParams.weightColumn];
+  const weight = () => {
+    const [run] = runs() as ComputedRecipe[];
+    return [run.options.weightColumn, sidebar().layoutParams.weightColumn];
+  };
 
   await go(() => table().onRenameColumn("edges", "Weight", "Load"));
   expect(weight()).toEqual(["Load", "Load"]);
@@ -625,6 +630,210 @@ describe("a reopened graph is updated the way it was before it was saved", () =>
 
     await update();
     expect(sidebar().doc?.mapping).toMatchObject({ source: "Person", target: "Club" });
+  });
+});
+
+describe("the columns that no measure wrote", () => {
+  /** The scripts there are, by their code. */
+  const SCRIPTS: Record<string, (graph: ScriptGraph) => unknown> = {
+    ties: ({ nodes, neighbors }) =>
+      Object.fromEntries(nodes.map(({ id }) => [id, neighbors[id].length])),
+    twice: ({ nodes }) => Object.fromEntries(nodes.map((n) => [n.id, Number(n.Ties) * 2 || null])),
+    heavy: ({ edges }) =>
+      Object.fromEntries(edges.map((e) => [`${e.source}->${e.target}`, Number(e.Weight) * 10])),
+    ana: ({ neighbors }) => ({ ana: neighbors.ana.length }),
+  };
+  const ran = vi.mocked(runScriptInWorker);
+  beforeEach(() => {
+    ran.mockReset();
+    ran.mockImplementation(async (code, graph) => ({
+      result: SCRIPTS[code](graph as ScriptGraph),
+      elapsedMs: 1,
+    }));
+  });
+
+  const script = (code: string, column: string, mode: "node" | "edge" = "node") =>
+    go(() => sidebar().onScript({ code, mode, column }));
+  const distances = (from: string) => go(() => stats().onDistancesFrom(from));
+  const values = (column: string, table: "nodes" | "edges" = "nodes") => {
+    const { nodeIdColumn: id, mapping } = sidebar().doc!;
+    return Object.fromEntries(
+      sidebar().doc![table].rows.map((row) => [
+        row[table === "nodes" ? id : mapping.source],
+        row[column],
+      ]),
+    );
+  };
+
+  test("are worked out again on an update, in the order they were made", async () => {
+    await open(["ana,chess,1,a", "ben,chess,2,b"]);
+    await script("ties", "Ties");
+    await script("twice", "Twice");
+    await script("heavy", "Heavy", "edge");
+    await distances("ana");
+    await go(() => table().onRenameColumn("nodes", "Twice", "Double"));
+    expect(values("Hops from ana")).toEqual({ ana: 0, chess: 1, ben: 2 });
+
+    await update(["ana,chess,1,a", "ben,chess,2,b", "cat,chess,3,b"]);
+    expect(values("Ties")).toEqual({ ana: 1, chess: 3, ben: 1, cat: 1 });
+    expect(values("Double")).toEqual({ ana: 2, chess: 6, ben: 2, cat: 2 });
+    expect(values("Heavy", "edges")).toEqual({ ana: 10, ben: 20, cat: 30 });
+    expect(values("Hops from ana")).toEqual({ ana: 0, chess: 1, ben: 2, cat: 2 });
+    expect(told()).not.toContain("could not be worked out");
+
+    // A deleted one stays deleted.
+    await go(() => table().onDeleteColumn("nodes", "Ties"));
+    await update();
+    expect(nodeColumns()).not.toContain("Ties");
+  });
+
+  test("cost an update no more than themselves when they no longer work", async () => {
+    await open();
+    await compute();
+    await script("ana", "Ana");
+    await script("twice", "Twice");
+    await script("ties", "Ties");
+    await distances("ana");
+    await colour("column:Ana");
+    await update(["ben,chess,2,b"]);
+    expect(rows()).toHaveLength(1);
+    expect(nodeColumns()).toEqual(["Id", "PageRank", "Ties"]);
+    expect(told()).toContain('"Ana" could not be worked out on the new rows and is gone.');
+    expect(told()).toContain('"Twice" could not be worked out');
+    expect(told()).toContain("The script gave no values for this graph.");
+    expect(told()).toContain('There is no "ana" in the graph.');
+    expect(sidebar().style.nodeColor).toBe("none");
+
+    await undo();
+    expect(nodeColumns()).toContain("Ana");
+    expect(runs()).toHaveLength(5);
+  });
+
+  test("are not run because the workspace they are in was opened", async () => {
+    await open();
+    await script("ties", "Ties");
+    await distances("ana");
+    const kept = saved();
+    ran.mockClear();
+    await reopen(kept);
+    expect(nodeColumns()).toContain("Ties");
+    expect(runs()).toHaveLength(2);
+    expect(ran).not.toHaveBeenCalled();
+
+    await update();
+    expect(ran).toHaveBeenCalledOnce();
+    expect(nodeColumns()).toEqual(["Id", "Ties", "Hops from ana"]);
+  });
+
+  test("follow the node they are from to its new name, and back", async () => {
+    await open();
+    await distances("ana");
+    const written = async (id: string) => {
+      await go(() => canvas().onSelect({ kind: "node", id }));
+      return stats().distancesColumn;
+    };
+    await rename("ana", "anna");
+    expect(await written("anna")).toBe("Hops from ana");
+    await update();
+    expect(values("Hops from ana")).toMatchObject({ anna: 0, chess: 1 });
+    await undo();
+    await undo();
+    expect(await written("ana")).toBe("Hops from ana");
+
+    await go(() => table().onRenameColumn("nodes", "Hops from ana", "Steps"));
+    expect(await written("ana")).toBe("Steps");
+    await go(() => table().onDeleteColumn("nodes", "Steps"));
+    expect(await written("ana")).toBeNull();
+    expect(runs()).toEqual([]);
+  });
+
+  test("leave their script out of an update once another has written the column", async () => {
+    await open();
+    await script("ana", "Ties");
+    await script("ties", "Ties");
+    expect(runs()).toEqual([{ script: "ties", target: "nodes", column: "Ties" }]);
+  });
+
+  test("come back with more rows from a source", async () => {
+    await openSource();
+    await script("ties", "Ties");
+    await script("twice", "Twice");
+    await go(() => table().onDeleteColumn("nodes", "Ties"));
+    await give(() => stats().onExpandFrom("ben"));
+    expect(rows()).toHaveLength(2);
+    expect(nodeColumns()).not.toContain("Twice");
+    expect(told()).toContain('"Twice" could not be worked out on the new rows and is gone.');
+  });
+});
+
+describe("a computed column says how it was made", () => {
+  const column = (name: string) => {
+    const { nodes, edges } = sidebar().doc!;
+    return [...nodes.columns, ...edges.columns].find((c) => c.name === name)!;
+  };
+  const how = (name: string) => methodSentences(column(name)).join(" ");
+
+  test("with the filters, the weight and the graph of the time", async () => {
+    await open();
+    await filter(only("Kind", "a"));
+    await compute("Weight");
+    const made = column("PageRank").method;
+    expect(made).toEqual({
+      by: "metric",
+      metric: "pagerank",
+      own: "PageRank",
+      weight: { column: "Weight", merge: "sum" },
+      settings: [["damping factor", 0.85]],
+      nodes: 4,
+      edges: 2,
+      direction: "used",
+      filters: ['edges where "Kind" is "a"', "nodes with an edge"],
+    });
+
+    // Nothing that is done afterwards has anything to do with it.
+    await filter();
+    await go(() => table().onRenameColumn("edges", "Weight", "Load"));
+    await go(() => table().onRenameColumn("nodes", "PageRank", "Clout"));
+    await go(() => sidebar().onDirectedChange(false));
+    expect(column("Clout").method).toEqual(made);
+    await undo();
+    await undo();
+    expect(column("PageRank").method).toEqual(made);
+    await redo();
+    await reopen(saved());
+    expect(column("Clout").method).toEqual(made);
+
+    // Working it out again does, and an undo of that takes it back.
+    await update();
+    const again = column("Clout").method!;
+    expect(again).toMatchObject({ nodes: 5, edges: 4, filters: [], weight: { column: "Load" } });
+    await undo();
+    expect(column("Clout").method).toEqual(made);
+  });
+
+  test("and that a value was changed by hand, until it is worked out again", async () => {
+    await open();
+    await compute();
+    expect(how("PageRank")).not.toContain("by hand");
+    await go(() => table().onEditCell("nodes", 0, "PageRank", 1));
+    expect(how("PageRank")).toContain("Some of the values have been changed by hand since.");
+    await undo();
+    expect(how("PageRank")).not.toContain("by hand");
+    await bulk((doc) => fillColumn(doc, "nodes", "PageRank", 1, false, null));
+    expect(how("PageRank")).toContain("by hand");
+    await compute();
+    expect(how("PageRank")).not.toContain("by hand");
+  });
+
+  test("and that it isn't known where the workspace is from before it was kept", async () => {
+    await open();
+    await compute();
+    const old = JSON.parse(saved());
+    for (const c of old.doc.nodes.columns) delete c.method;
+    await reopen(JSON.stringify(old));
+    expect(how("PageRank")).toContain("isn't known");
+    await update();
+    expect(how("PageRank")).toContain('The measure "PageRank".');
   });
 });
 

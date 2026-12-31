@@ -9,7 +9,14 @@ import { edgeKey } from "../cells";
 import { applyChain, defaultStep, isFilterStep, type FilterStep } from "../filter";
 import { buildBaseGraph } from "../graph";
 import { parseWorkspace, writeWorkspace } from "../io/ngv";
-import { METRIC_IDS, runMetrics, SAMPLE_LIMIT, toMetricGraph, type MetricOptions } from "./index";
+import {
+  METRIC_IDS,
+  runMetrics,
+  SAMPLE_LIMIT,
+  toMetricGraph,
+  type ComputedRecipe,
+  type MetricOptions,
+} from "./index";
 import { undirected, weighted } from "./model";
 
 function docOf(edges: [string, string, CellValue][]): GraphDoc {
@@ -352,7 +359,8 @@ test("a saved run keeps the rule it was made with", () => {
       preventOverlap: false,
       computed: computed as never,
     });
-    return parseWorkspace(text, "x").workspace.computed?.map((run) => run.options);
+    const { computed: read } = parseWorkspace(text, "x").workspace;
+    return (read as ComputedRecipe[] | undefined)?.map((run) => run.options);
   };
   const old = { weightColumn: "Amount", resolution: 1 };
   expect(runs([{ metrics: ["pagerank"], options }])).toEqual([options]);

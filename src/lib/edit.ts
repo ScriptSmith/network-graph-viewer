@@ -1,6 +1,7 @@
 import type { CellValue, GraphDoc, Row, Table } from "../types";
 import { cellToId } from "./cells";
 import { reconcileNodes } from "./doc";
+import { columnsEdited } from "./methods";
 
 /**
  * Table edits, as pure transforms. The graph is derived from these two tables,
@@ -115,7 +116,8 @@ export function setCell(
   }
 
   const rows = table.rows.map((r, i) => (i === rowIndex ? { ...r, [column]: value } : r));
-  const next = withTable(doc, target, { ...table, rows });
+  const columns = columnsEdited(table.columns, column);
+  const next = withTable(doc, target, { ...table, columns, rows });
   return target === "edges" ? reconcileNodes(next) : next;
 }
 

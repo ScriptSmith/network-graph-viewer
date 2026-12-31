@@ -11,7 +11,8 @@ import type {
   TypeStyles,
 } from "../types";
 import { styleColumn } from "../types";
-import type { ComputedRecipe, EdgeWeights, MetricRunResult } from "./metrics";
+import type { Method } from "./methods";
+import type { ComputedColumn, ComputedRecipe, EdgeWeights, MetricRunResult } from "./metrics";
 import { cellToId, edgeKeys } from "./cells";
 import { guessMapping, readForEnds } from "./parse";
 import { parseColor } from "../theme";
@@ -482,24 +483,39 @@ export function computedColumnName(table: Table, wanted: string): string {
 }
 
 /**
+ * What a run's own name for a column has become, which is null once the column
+ * is deleted. By own property, since a script's column can be called anything.
+ */
+export const nameNow = (renamed: ComputedRecipe["renamed"], own: string): string | null =>
+  renamed !== undefined && Object.hasOwn(renamed, own) ? renamed[own] : own;
+
+/**
  * Write metric results into the document as ordinary columns, under the names
- * they have since been given, and without the ones deleted since.
+ * they have since been given, and without the ones deleted since. Each says how
+ * it was made, where the caller knows.
  */
 export function applyComputedColumns(
   doc: GraphDoc,
   result: MetricRunResult,
-  renamed: ComputedRecipe["renamed"] = {},
+  renamed?: ComputedRecipe["renamed"],
+  methodOf?: (own: string) => Method,
 ): GraphDoc {
   const nameIn = (table: Table, own: string) => {
-    const wanted = renamed[own] === undefined ? own : renamed[own];
+    const wanted = nameNow(renamed, own);
     return wanted === null ? null : computedColumnName(table, wanted);
   };
+  const columnFor = (name: string, { name: own, type }: ComputedColumn): Column => ({
+    name,
+    type,
+    computed: true,
+    ...(methodOf && { method: methodOf(own) }),
+  });
 
   let nodes = doc.nodes;
   for (const column of result.nodeColumns) {
     const name = nameIn(nodes, column.name);
     if (name === null) continue;
-    nodes = withColumn(nodes, { name, type: column.type, computed: true }, (row) => {
+    nodes = withColumn(nodes, columnFor(name, column), (row) => {
       const id = cellToId(row[doc.nodeIdColumn]);
       // By own property: a node id is whatever a cell said, and a cell saying
       // "toString" would otherwise read a function off the prototype.
@@ -511,7 +527,7 @@ export function applyComputedColumns(
   for (const column of result.edgeColumns) {
     const name = nameIn(edges, column.name);
     if (name === null) continue;
-    edges = withColumn(edges, { name, type: column.type, computed: true }, (row) => {
+    edges = withColumn(edges, columnFor(name, column), (row) => {
       const source = cellToId(row[doc.mapping.source]);
       const target = cellToId(row[doc.mapping.target]);
       if (source === null || target === null) return null;

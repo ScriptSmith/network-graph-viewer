@@ -3358,6 +3358,13 @@ input.swatch::-moz-color-swatch {
   color: var(--ink);
 }
 
+.cm-code {
+  flex-shrink: 0;
+  max-height: 200px;
+  margin: 0;
+  overflow-y: auto;
+}
+
 .cm-list {
   display: flex;
   flex-direction: column;

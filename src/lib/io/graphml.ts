@@ -1,6 +1,7 @@
 import { type Column, DEFAULT_STYLE, type GraphDoc, type Row, styleColumn } from "../../types";
 import { cellToId } from "../cells";
 import { DEFAULT_NODE_ID_COLUMN, reconcileNodes } from "../doc";
+import { methodText } from "../methods";
 import {
   cellToText,
   childrenNamed,
@@ -241,6 +242,11 @@ export function writeGraphml(doc: GraphDoc, style = DEFAULT_STYLE): string {
       key.setAttribute("for", scope);
       key.setAttribute("attr.name", column.name);
       key.setAttribute("attr.type", declaredTypeFor(column, rows));
+      if (column.computed) {
+        const how = make("desc");
+        how.textContent = methodText(column);
+        key.appendChild(how);
+      }
       root.appendChild(key);
     });
   };

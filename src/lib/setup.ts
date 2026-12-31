@@ -1,14 +1,22 @@
 import type { Dataset, GraphDoc, GraphStyle, Table, TypeStyles } from "../types";
 import { DEFAULT_STYLE } from "../types";
-import { columnNames, computedColumnName, findColumn, hasColumn, retargetStyle } from "./doc";
+import {
+  columnNames,
+  computedColumnName,
+  findColumn,
+  hasColumn,
+  nameNow,
+  retargetStyle,
+} from "./doc";
 import { deleteColumn } from "./bulk";
 import { cellKey, cellToId, compoundKey } from "./cells";
 import { tableOf, type EditTarget } from "./edit";
 import { retargetChain, type FilterStep } from "./filter";
 import type { SavedSource } from "./io/ngv";
 import { LAYOUTS, type LayoutId, type LayoutParams } from "./layouts";
-import { columnsWritten, needsDirection, type ComputedRecipe } from "./metrics";
+import { emptyValues } from "./metrics";
 import { renamedNodes } from "./overlay";
+import { columnsOf, leftOutUndirected, type SavedRun } from "./runs";
 
 /**
  * What stands around the tables and an edit to them can change: everything
@@ -18,11 +26,8 @@ import { renamedNodes } from "./overlay";
 export interface Setup {
   style: GraphStyle;
   chain: FilterStep[];
-  /**
-   * The compute runs made so far, as instructions rather than values, so
-   * "update data" can run the same metrics against whatever arrives next.
-   */
-  computedRuns: ComputedRecipe[];
+  /** What wrote the computed columns, for "Update data" to work them out again. */
+  computedRuns: SavedRun[];
   /** Kept per layout, so switching away and back is lossless. */
   paramsByLayout: Partial<Record<LayoutId, LayoutParams>>;
   showIsolated: boolean;
@@ -57,9 +62,9 @@ export interface ColumnRename {
 
 /* ---- Following the columns ---- */
 
-/** Where a run has written the column its metric calls `own`, if it is there. */
-function writtenTo(run: ComputedRecipe, own: string, table: Table): string | null {
-  const wanted = run.renamed?.[own] === undefined ? own : run.renamed[own];
+/** Where a run has written the column it calls `own`, if it is there. */
+export function writtenTo(run: SavedRun, own: string, table: Table): string | null {
+  const wanted = nameNow(run.renamed, own);
   const name = wanted === null ? null : computedColumnName(table, wanted);
   return name !== null && findColumn(table, name)?.computed === true ? name : null;
 }
@@ -75,18 +80,18 @@ function writtenTo(run: ComputedRecipe, own: string, table: Table): string | nul
  * its own under the plain name, and nothing is gone.
  */
 function retargetRuns(
-  runs: ComputedRecipe[],
+  runs: SavedRun[],
   before: GraphDoc,
   after: GraphDoc,
   table: EditTarget,
   from: string,
   to: string | null,
-): ComputedRecipe[] {
+): SavedRun[] {
   const [held, now] = [tableOf(before, table), tableOf(after, table)];
   return runs.flatMap((run) => {
-    const { renamed: had = {}, ...plain } = run;
-    const renamed = { ...had };
-    for (const own of columnsWritten(run, table)) {
+    const { renamed: had, ...plain } = run;
+    const renamed = Object.assign(emptyValues<string | null>(), had);
+    for (const own of columnsOf(run, table)) {
       const name = writtenTo(run, own, held);
       if (name === null) continue;
       const nowIn = writtenTo(run, own, now);
@@ -94,11 +99,12 @@ function retargetRuns(
         if (nowIn !== name && findColumn(now, name)?.computed) renamed[own] = name;
         continue;
       }
-      if (to === null && (nowIn !== null || (after.undirected && needsDirection(own)))) continue;
+      if (to === null && (nowIn !== null || (after.undirected && leftOutUndirected(run, own))))
+        continue;
       if (to === own) delete renamed[own];
       else renamed[own] = to;
     }
-    const written = [...columnsWritten(run, "nodes"), ...columnsWritten(run, "edges")];
+    const written = [...columnsOf(run, "nodes"), ...columnsOf(run, "edges")];
     if (written.every((own) => renamed[own] === null)) return [];
     return [Object.keys(renamed).length > 0 ? { ...plain, renamed } : plain];
   });
@@ -109,13 +115,13 @@ function retargetRuns(
  * have a direction. They would say what is no longer so, and running the
  * measures again would leave them as they are.
  */
-export function withoutDirected(doc: GraphDoc, runs: ComputedRecipe[]): GraphDoc {
+export function withoutDirected(doc: GraphDoc, runs: SavedRun[]): GraphDoc {
   let next = doc;
   for (const target of ["nodes", "edges"] as const) {
     const table = tableOf(doc, target);
     for (const run of runs) {
-      for (const own of columnsWritten(run, target)) {
-        const name = needsDirection(own) ? writtenTo(run, own, table) : null;
+      for (const own of columnsOf(run, target)) {
+        const name = leftOutUndirected(run, own) ? writtenTo(run, own, table) : null;
         if (name !== null) next = deleteColumn(next, target, name);
       }
     }
@@ -145,7 +151,7 @@ function retarget(
     style: retargetStyle(setup.style, next, from, to),
     chain: retargetChain(setup.chain, table, from, to),
     computedRuns: retargetRuns(setup.computedRuns, before, next, table, from, to).map((run) =>
-      table === "edges" && run.options.weightColumn === from
+      table === "edges" && "metrics" in run && run.options.weightColumn === from
         ? { ...run, options: { ...run.options, weightColumn: to } }
         : run,
     ),
@@ -201,7 +207,7 @@ export function renamesMade(
 /**
  * The setup once the nodes that an edit renamed or merged go by their new
  * names, or on the way back by the ones they had. A filter names the nodes it
- * is drawn around, and a pin the node it holds.
+ * is drawn around, a pin the node it holds, and a run the one it goes from.
  */
 export function followNodes(
   setup: Setup,
@@ -210,7 +216,10 @@ export function followNodes(
   way: "on" | "back",
 ): Setup {
   const names = (step: FilterStep) => (step.kind === "ego" ? step.centers : []);
-  const named = [...setup.pinned, ...setup.chain.flatMap(names)];
+  const origins = setup.computedRuns.flatMap((run) =>
+    "distancesFrom" in run ? [run.distancesFrom] : [],
+  );
+  const named = [...setup.pinned, ...origins, ...setup.chain.flatMap(names)];
   if (named.length === 0) return setup;
   const renames = renamesMade(before, after, way);
   if (!named.some((id) => renames.has(id))) return setup;
@@ -218,7 +227,12 @@ export function followNodes(
   const chain = setup.chain.map((step) =>
     step.kind === "ego" ? { ...step, centers: renamed(step.centers) } : step,
   );
-  return { ...setup, chain, pinned: renamed(setup.pinned) };
+  const computedRuns = setup.computedRuns.map((run) =>
+    "distancesFrom" in run
+      ? { ...run, distancesFrom: renames.get(run.distancesFrom) ?? run.distancesFrom }
+      : run,
+  );
+  return { ...setup, chain, computedRuns, pinned: renamed(setup.pinned) };
 }
 
 /* ---- Following the cells ---- */

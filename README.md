@@ -85,6 +85,12 @@ travel into an export.
 - Whole-graph metrics with plain-language explanations: density, diameter, average path length, clustering, reciprocity, assortativity by degree
 - Whether like connects to like, by any column of the nodes: Newman's assortativity for groups or for numbers
 
+A computed column keeps a record of how it was made: the measure, the weight,
+the settings, the filters in force, and how many nodes and edges there were. It
+is in the column's menu under "How it was made", and "Copy methods" in the Export
+step copies it for every computed column, as text for a paper. "Update data"
+works the columns out again on the new rows, without any filters.
+
 ### Layouts
 
 Ten layouts that morph into one another rather than jumping:
@@ -123,14 +129,19 @@ compiled to WebAssembly inside a Web Worker. A script gets a 3 second deadline,
 a 64 MB ceiling, seeded randomness, and an empty global scope with no network
 access.
 
+The code of a script that writes a column is saved with the graph, so it is in
+workspaces, links, gists and HTML pages, and in the notes that GEXF and GraphML
+files carry. "Update data", or loading more of a large file, runs it again.
+Opening a graph that has scripts in it does not run them.
+
 ### Getting data out
 
 - SVG and PNG of the whole graph as it is drawn, whatever part of it is on screen. Node images from the web are left out of a PNG
-- GEXF including positions and colours, so Gephi opens it looking like it did here
-- GraphML with typed attribute keys, and a note of the column the nodes are shown by
+- GEXF including positions and colours, so Gephi opens it looking like it did here, and how the computed columns were made in its description
+- GraphML with typed attribute keys, each computed one described by how it was made, and a note of the column the nodes are shown by
 - Graphviz DOT carrying the colours and sizes on screen, and, for a graph that has been laid out, every node pinned where it sits so `neato` draws the same picture. A column named after something Graphviz draws by, such as `label` or `width`, is written as `column_label` and gets its own name back when the file is opened here
-- A `.ngv.json` workspace holding everything: both tables, the filter chain, styling, layout and node positions
-- CSV of the edge table
+- A `.ngv.json` workspace holding everything: both tables, the filter chain, styling, layout, node positions and the runs behind the computed columns
+- CSV of the edge table. Like DOT, it has the values of the computed columns and not how they were made
 - An HTML page with the graph and the whole viewer in one file, to mail to someone or put on a site of your own. It opens without this site and without a connection
 - A link with the whole workspace deflated into its fragment, so sharing the graph is sharing a URL and the data still never reaches a server
 - Save any of it to a GitHub gist with a personal access token, which puts the gist's id in the address bar for a link that stays short whatever the graph weighs

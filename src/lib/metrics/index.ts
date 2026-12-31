@@ -92,6 +92,8 @@ export interface MetricDefinition {
    * or the same as another column, and are not written.
    */
   directed?: string[];
+  /** Which others go by the direction where there is one. The rest never do. */
+  oriented?: string[];
   cost: MetricCost;
   blurb: string;
 }
@@ -117,6 +119,7 @@ export const METRICS: MetricDefinition[] = [
     target: "nodes",
     columns: ["PageRank"],
     weighted: ["PageRank"],
+    oriented: ["PageRank"],
     cost: "moderate",
     blurb: "Influence passed on along the edges; scores sum to 1.",
   },
@@ -239,7 +242,7 @@ export function weightedColumns(
 }
 
 /** Written beside the modularity class when a run asks for the estimate. */
-const STABILITY_COLUMN = "Modularity stability";
+export const STABILITY_COLUMN = "Modularity stability";
 
 export interface RunOptions {
   /** For Louvain and Leiden: higher finds more, smaller communities. */

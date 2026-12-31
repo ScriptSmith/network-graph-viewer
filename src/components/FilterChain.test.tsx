@@ -41,6 +41,7 @@ function editorFor(
         labels={new Map()}
         showIsolated
         active
+        remember
         onChange={() => {}}
       />,
     );

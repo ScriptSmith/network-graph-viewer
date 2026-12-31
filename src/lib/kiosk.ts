@@ -17,13 +17,17 @@
  */
 import { isThemePreference, type ThemePreference } from "./hostTheme";
 import { isRendererId, type RendererId } from "../render";
+import type { LayoutId } from "./layouts";
 
 export const KIOSK_LEVELS = ["display", "touch", "panels", "app"] as const;
 export type KioskLevel = (typeof KIOSK_LEVELS)[number];
 
 export interface KioskOptions {
   level: KioskLevel;
+  /** What the address names, and then the last that the host asked for. */
   theme?: ThemePreference;
+  /** The last that the host asked for. Both are here to outlive a crash. */
+  layout?: LayoutId;
   renderer?: RendererId;
   /** Whether the page draws its own card for the selected node. */
   card: boolean;

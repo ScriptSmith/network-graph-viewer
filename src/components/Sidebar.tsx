@@ -103,6 +103,8 @@ interface SidebarProps {
   appUrl?: string;
   /** Inside a host, which drops the product title and the file-loading step. */
   embedded?: boolean;
+  /** Whether saved filter steps and scripts are for later visits as well. */
+  remember: boolean;
   exportInput: () => ExportInput | null;
   /** Waits for the rankings the picture goes by; false if there is no going on. */
   onceRanked: () => Promise<boolean>;
@@ -175,6 +177,7 @@ export function Sidebar({
   buildLink,
   appUrl,
   embedded = false,
+  remember,
   exportInput,
   onceRanked,
 }: SidebarProps) {
@@ -475,6 +478,7 @@ export function Sidebar({
               labels={nodeLabels(doc, styleColumn(style.nodeLabel))}
               showIsolated={showIsolated}
               active={visible}
+              remember={remember}
               onChange={onChainChange}
             />
           ) : (
@@ -703,7 +707,7 @@ export function Sidebar({
           {doc && graph && (
             <details className="script-block">
               <summary>Write your own</summary>
-              <ScriptPanel onRun={onScript} />
+              <ScriptPanel onRun={onScript} remember={remember} />
             </details>
           )}
         </div>

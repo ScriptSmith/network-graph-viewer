@@ -20,6 +20,16 @@ interface Props {
   children: ReactNode;
   /** Run before remounting; should clear whatever the crash came in on. */
   onReset?: () => void;
+  /**
+   * Told of a crash, with a way to mount the app again that isn't the reader's
+   * button. What it returns is run once the crash is over with.
+   */
+  onCrash?: (error: Error, restart: () => void) => () => void;
+  /**
+   * Leaves the reader the message and no button, where starting over would be
+   * an empty graph that they have no way to fill.
+   */
+  messageOnly?: boolean;
 }
 
 interface State {
@@ -29,19 +39,32 @@ interface State {
 
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null, attempts: 0 };
+  private settle: (() => void) | undefined;
 
   static getDerivedStateFromError(error: unknown): Partial<State> {
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    // Nothing is reported anywhere, so the console is the only record there is.
+    // Nothing is sent to us, so the console is the only record we have.
     console.error("Network Graph Viewer crashed while rendering.", error, info.componentStack);
+    // For something else than what crashed it, so the attempts start over.
+    this.settle = this.props.onCrash?.(error, () => this.remount(0));
+  }
+
+  componentWillUnmount(): void {
+    this.settle?.();
+  }
+
+  private remount(attempts: number): void {
+    this.settle?.();
+    this.settle = undefined;
+    this.setState({ error: null, attempts });
   }
 
   private reset = (): void => {
     this.props.onReset?.();
-    this.setState((s) => ({ error: null, attempts: s.attempts + 1 }));
+    this.remount(this.state.attempts + 1);
   };
 
   render(): ReactNode {
@@ -52,7 +75,7 @@ export class ErrorBoundary extends Component<Props, State> {
         <div className="crash-card">
           <h2 className="crash-title">Something in that graph could not be drawn</h2>
           <p className="crash-detail">{error.message}</p>
-          {attempts < 2 ? (
+          {this.props.messageOnly ? null : attempts < 2 ? (
             <>
               <button type="button" className="btn btn-primary" onClick={this.reset}>
                 Start over

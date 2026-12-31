@@ -119,6 +119,7 @@ The app inside something else:
   embed in an exported HTML file.
 - `lib/kiosk.ts`, `lib/hostBridge.ts` - kiosk mode: `?kiosk=` with a step from
   `display` to `app`, and the `postMessage` protocol for the page around it.
+  `Page.tsx` answers that page while the app is down after a crash.
 - `python/` - the notebook package. `workspace.py` builds the same `.ngv.json` a
   dropped file would hold, and `widget.py` is the traitlets around it.
 
@@ -206,7 +207,7 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   version, work it out with `openssl dgst -sha512 -binary <tgz> | base64 -w0`
   and put `sha512-` before it.
 - License texts for the fonts and DuckDB are in `public/licenses/`, which
-  `licenses.test.ts` looks for in both site builds.
+  `sites.test.ts` looks for in both site builds.
 
 ### Canvas and export
 
@@ -294,8 +295,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - `#duckdb` is the engine in the page build only. The other three alias it to
   `duckdb.absent.ts`: the widget and standalone builds are library builds, which
   would inline all of it, and a kiosk opens no files. `bundles.test.ts` checks
-  the widget and standalone files, at about 3.6 MB each. Nothing checks the
-  kiosk build for it.
+  the widget and standalone files, at about 3.6 MB each, and `sites.test.ts` the
+  page and kiosk builds.
 - `#worker` is a chunk in the page and kiosk builds and inlined in the other
   two.
 - `python/src/network_graph_viewer/static/widget.js` and `public/standalone.js`
@@ -311,9 +312,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - Nothing can be brought into a kiosk from inside it, at any step: no paste,
   drop or file picker. A new way in has to check `kiosk`. A kiosk picks the
   renderer by the graph's size, without asking, unless its address names one.
-- A kiosk doesn't remember the theme, the motion setting or the renderer. Panel
-  sizes, saved filter steps and scripts go to localStorage as they do in the
-  page.
+- A kiosk writes nothing to localStorage and reads nothing from it, apart from a
+  gist token that the reader asks to keep. Anything new that is remembered has
+  to check `kiosk` too.
 - The protocol is written down in `hostBridge.ts` and in `README.md`. Change
   both.
 - What the browser reports to the notebook is never sent out again, or the two

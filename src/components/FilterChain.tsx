@@ -34,6 +34,8 @@ interface FilterChainProps {
   showIsolated: boolean;
   /** Whether the pane is on screen; the histograms stand down while it is not. */
   active: boolean;
+  /** False in a kiosk, where a saved step lasts as long as the page. */
+  remember: boolean;
   onChange: (chain: FilterStep[]) => void;
 }
 
@@ -99,18 +101,22 @@ export function FilterChain({
   labels,
   showIsolated,
   active,
+  remember,
   onChange,
 }: FilterChainProps) {
   const [adding, setAdding] = useState(false);
-  const [savedSteps, setSavedSteps] = useState<SavedStep[]>(loadSavedSteps);
+  const [savedSteps, setSavedSteps] = useState<SavedStep[]>(() =>
+    remember ? loadSavedSteps() : [],
+  );
 
   useEffect(() => {
+    if (!remember) return;
     try {
       localStorage.setItem(SAVED_STEPS_KEY, JSON.stringify(savedSteps));
     } catch {
       // Storage may be unavailable; the chain still works, saves just don't keep.
     }
-  }, [savedSteps]);
+  }, [remember, savedSteps]);
 
   const resultFor = useMemo(() => new Map(results.map((r) => [r.id, r])), [results]);
   // Steps name themselves with the labels on screen. The library's entries are

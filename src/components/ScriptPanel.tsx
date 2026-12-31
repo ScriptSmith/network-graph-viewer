@@ -11,6 +11,8 @@ export interface ScriptRunRequest {
 
 interface ScriptPanelProps {
   onRun: (request: ScriptRunRequest) => Promise<string>;
+  /** False in a kiosk, where a saved script lasts as long as the page. */
+  remember: boolean;
 }
 
 const EXAMPLES: Record<ScriptMode, { column: string; code: string }> = {
@@ -59,23 +61,24 @@ function loadSaved(): Record<string, string> {
   }
 }
 
-export function ScriptPanel({ onRun }: ScriptPanelProps) {
+export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
   const [mode, setMode] = useState<ScriptMode>("node");
   const [code, setCode] = useState(EXAMPLES.node.code);
   const [column, setColumn] = useState(EXAMPLES.node.column);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<Record<string, string>>(loadSaved);
+  const [saved, setSaved] = useState<Record<string, string>>(() => (remember ? loadSaved() : {}));
   const [saveName, setSaveName] = useState("");
 
   useEffect(() => {
+    if (!remember) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
     } catch {
       // Storage may be unavailable; scripts still run, they just do not persist.
     }
-  }, [saved]);
+  }, [remember, saved]);
 
   const switchMode = (next: ScriptMode) => {
     setMode(next);

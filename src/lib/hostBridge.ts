@@ -25,11 +25,15 @@
  *                                see into this window)
  *   { type: "error", message }   once for each `load`, `link`, `sample`, `select`, `layout` or
  *                                `theme` that could not be carried out, and for a graph in the
- *                                address that would not open
+ *                                address that would not open. Also when drawing the graph
+ *                                fails, which may be some time after its `loaded`. Nothing is
+ *                                on screen then, and the next `load`, `link` or `sample` opens
+ *                                as usual
  *
  * A message that is not one of the commands above is ignored, without an error:
  * a host that sent one back would otherwise be answered forever.
  */
+import { SAMPLES } from "../samples";
 import { isThemePreference, type ThemePreference } from "./hostTheme";
 import type { LayoutId } from "./layouts";
 
@@ -144,3 +148,7 @@ export function sendToHost(message: AppMessage): void {
   if (typeof window === "undefined" || window.parent === window) return;
   window.parent.postMessage({ ngv: BRIDGE_VERSION, ...message }, "*");
 }
+
+/** Say that commands are heard here, and which samples there are to ask for. */
+export const sendReady = (): void =>
+  sendToHost({ type: "ready", samples: SAMPLES.map((n) => n.id) });

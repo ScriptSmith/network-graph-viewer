@@ -152,8 +152,8 @@ import { TableDrawer } from "./components/TableDrawer";
 import { Legend } from "./components/Legend";
 import { ViewMenu } from "./components/ViewMenu";
 import iconUrl from "../docs/icon.svg";
-import { kioskAllows, readKiosk } from "./lib/kiosk";
-import { parseHostCommand, sendToHost, type HostCommand } from "./lib/hostBridge";
+import { kioskAllows, readKiosk, type KioskOptions } from "./lib/kiosk";
+import { parseHostCommand, sendReady, sendToHost, type HostCommand } from "./lib/hostBridge";
 
 const AMBIENT_TABLE = SAMPLE_DATASET.tables[0];
 const AMBIENT_DOC = buildDoc(SAMPLE_DATASET.fileName, AMBIENT_TABLE);
@@ -162,7 +162,7 @@ const AMBIENT_BASE = buildBaseGraph(AMBIENT_DOC);
 const AMBIENT_GRAPH = applyStyle(AMBIENT_BASE, AMBIENT_DOC, AMBIENT_STYLE);
 const AMBIENT_COLORS = groupColorMap(AMBIENT_GRAPH.groups);
 
-const SIDEBAR_SIZE: PanelSizeOptions = {
+const SIDEBAR_SIZE: Omit<PanelSizeOptions, "remember"> = {
   storageKey: "ngv:sidebar-width",
   edge: "right",
   fallback: 316,
@@ -170,7 +170,7 @@ const SIDEBAR_SIZE: PanelSizeOptions = {
   max: () => 680,
 };
 
-const DRAWER_SIZE: PanelSizeOptions = {
+const DRAWER_SIZE: Omit<PanelSizeOptions, "remember"> = {
   storageKey: "ngv:drawer-height",
   edge: "top",
   fallback: 200,
@@ -179,7 +179,7 @@ const DRAWER_SIZE: PanelSizeOptions = {
   max: () => Math.max(120, window.innerHeight - 160),
 };
 
-const STATS_SIZE: PanelSizeOptions = {
+const STATS_SIZE: Omit<PanelSizeOptions, "remember"> = {
   storageKey: "ngv:stats-width",
   edge: "left",
   fallback: 340,
@@ -293,7 +293,17 @@ export interface EmbedProps {
   onPositions?: (positions: Record<string, Position>) => void;
 }
 
-export default function App({ embed }: { embed?: EmbedProps } = {}) {
+export default function App({
+  embed,
+  kiosk: given,
+}: {
+  embed?: EmbedProps;
+  /** The page's own reading of its address, which outlives the app (see `Page.tsx`). */
+  kiosk?: KioskOptions | null;
+} = {}) {
+  // A kiosk is read from the address once and stays what it was: nothing in
+  // the page can turn it off, so the panels it keeps shut never come back.
+  const [kiosk] = useState(() => (embed ? null : (given ?? readKiosk())));
   /**
    * Every source engine's lifetime, owned in one place. `pending` is a file
    * too large to open whole, waiting for the reader's selection; `live` is
@@ -365,7 +375,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const setShowIsolated = useSetupPart(changeSetup, "showIsolated");
   const setPinned = useSetupPart(changeSetup, "pinned");
   const pinned = useMemo<ReadonlySet<string>>(() => new Set(pinnedIds), [pinnedIds]);
-  const [layout, setLayout] = useState<LayoutId>("force");
+  const [layout, setLayout] = useState<LayoutId>(kiosk?.layout ?? "force");
   const [preventOverlap, setPreventOverlap] = useState(false);
   // Positions from a layout script, used as targets by the "script" layout.
   const [scriptedTargets, setScriptedTargets] = useState<Map<string, Position> | null>(null);
@@ -417,9 +427,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   // Overlays the user has dismissed, so the graph can be presented or
   // screenshotted clean. Nothing underneath changes: showing them again brings
   // each one back as it was.
-  // A kiosk is read from the address once and stays what it was: nothing in
-  // the page can turn it off, so the panels below never come back.
-  const [kiosk] = useState(() => (embed ? null : readKiosk()));
   const [hiddenOverlaysState, setHiddenOverlays] = useState<ReadonlySet<Overlay>>(() => new Set());
   const hiddenOverlays: ReadonlySet<Overlay> = !kioskAllows(kiosk, "panels")
     ? KIOSK_OVERLAYS
@@ -442,9 +449,11 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     if (!kioskAllows(kiosk, "panels")) return KIOSK_PANELS;
     return new Set([...collapsedState, ...KIOSK_EDIT_PANELS]);
   }, [kiosk, collapsedState]);
-  const sidebar = usePanelSize(SIDEBAR_SIZE);
-  const drawer = usePanelSize(DRAWER_SIZE);
-  const stats = usePanelSize(STATS_SIZE);
+  // A kiosk keeps nothing a visitor did, for the next one or for the page.
+  const remember = kiosk === null;
+  const sidebar = usePanelSize({ ...SIDEBAR_SIZE, remember });
+  const drawer = usePanelSize({ ...DRAWER_SIZE, remember });
+  const stats = usePanelSize({ ...STATS_SIZE, remember });
   const resizing = sidebar.resizing || drawer.resizing || stats.resizing;
   const toolbarDrag = useCornerDrag(toolbarCorner, setToolbarCorner);
 
@@ -2008,12 +2017,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           break;
         case "layout":
           setLayout(command.id);
+          kiosk.layout = command.id;
           break;
         case "theme":
           setThemePref(command.theme);
+          kiosk.theme = command.theme;
           break;
         case "ping":
-          sendToHost({ type: "ready", samples: SAMPLES.map((n) => n.id) });
+          sendReady();
           break;
       }
     };
@@ -2027,7 +2038,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     window.addEventListener("message", onMessage);
     window.addEventListener("pointerdown", onActivity, true);
     window.addEventListener("pointermove", onActivity, true);
-    sendToHost({ type: "ready", samples: SAMPLES.map((n) => n.id) });
     return () => {
       window.removeEventListener("message", onMessage);
       window.removeEventListener("pointerdown", onActivity, true);
@@ -3004,6 +3014,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         buildLink={buildLink}
         appUrl={embed?.appUrl}
         embedded={embedded || kiosk !== null}
+        remember={remember}
         exportInput={exportInputNow}
         onceRanked={onceRanked}
       />

@@ -366,6 +366,52 @@ test("a message that is not a command is left alone", async () => {
   expect(host.errors()).toEqual([]);
 });
 
+test("a kiosk keeps nothing of its visitors, and shows nothing the page kept", async () => {
+  const kept = {
+    "ngv:sidebar-width": "500",
+    "ngv.scripts": '{"mine":"return {}"}',
+    "ngv.filterSteps": '[{"name":"Mutual","spec":{"kind":"mutual"}}]',
+  };
+  localStorage.clear();
+  for (const [key, value] of Object.entries(kept)) localStorage.setItem(key, value);
+  try {
+    const host = hostPage();
+    const el = await openAt("/?kiosk=app");
+    await host.post({ type: "load", workspace: fixture });
+    const press = (find: string) =>
+      act(async () => {
+        const found = [...el.querySelectorAll<HTMLElement>("button, [role=separator]")].filter(
+          (b) => (b.getAttribute("aria-label") ?? b.title ?? "") === find || b.textContent === find,
+        );
+        expect([find, found.length]).toEqual([find, 1]);
+        found[0].click();
+        const grow = { key: "ArrowRight", bubbles: true };
+        if (find === "Sidebar width") found[0].dispatchEvent(new KeyboardEvent("keydown", grow));
+      });
+    const width = () => (el.querySelector(".app") as HTMLElement).style.cssText;
+    expect(width()).toContain("--sidebar-width: 316px");
+    expect(el.querySelector(".script-saved summary")?.textContent).toBe("Saved scripts (0)");
+
+    await press("Sidebar width");
+    expect(width()).toContain("--sidebar-width: 332px");
+    await press("Add filter");
+    expect(el.textContent).not.toContain("Saved steps");
+    await press("Largest componentsKeep the biggest islands, drop the rest.");
+    await press("Save Giant component for reuse");
+    const name = el.querySelector<HTMLInputElement>(".script-save-row input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "x");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("Save");
+    // Kept for this visit, and no longer.
+    expect(el.querySelector(".script-saved summary")?.textContent).toBe("Saved scripts (1)");
+    expect({ ...localStorage }).toEqual(kept);
+  } finally {
+    localStorage.clear();
+  }
+});
+
 test("a graph past the first megabyte of a gist is still the file that opens", async () => {
   const graphml =
     '<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><graph edgedefault="directed">' +

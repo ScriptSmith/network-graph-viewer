@@ -3,7 +3,8 @@ import { edgeKeys } from "./cells";
 import { applyComputedColumns, nameNow, presentWeights } from "./doc";
 import { buildBaseGraph, endpointId } from "./graph";
 import { distanceMethod, metricMethod, scriptMethod, type Method } from "./methods";
-import { hopsColumn, toMetricGraph, type MetricRunResult } from "./metrics";
+import { listed } from "./format";
+import { hopsColumn, METRICS, toMetricGraph, type MetricRunResult } from "./metrics";
 import { computeMetrics, runScriptInWorker, type MetricRun } from "./metrics/runner";
 import type { SavedRun } from "./runs";
 import { interpretResult, normalizeEdgeKeys, toScriptGraph } from "./script/payload";
@@ -74,18 +75,34 @@ function gaveValues({ nodeColumns, edgeColumns }: MetricRunResult, graph: BaseGr
       );
 }
 
+/** How many measures are said by name while they are being worked out. */
+const MOST_NAMED = 3;
+
+/** What a run works out, in words. */
+function wordsFor(run: SavedRun): string {
+  if (!("metrics" in run)) return `"${nameNow(run.renamed, run.column) ?? run.column}"`;
+  const names = METRICS.filter((m) => run.metrics.includes(m.id)).map((m) => m.name);
+  const rest = names.length - MOST_NAMED;
+  return listed(rest > 1 ? [...names.slice(0, MOST_NAMED), `${rest} more`] : names);
+}
+
 /**
  * Make the runs again on other rows, over the whole graph: the filters may name
  * the very columns being worked out. A script or a distance that no longer
- * works costs its own column and no more, and `lost` says which and why.
+ * works costs its own column and no more, and `lost` says which and why. Each
+ * run is said as it begins, and none begins once the signal has been given.
  */
 export async function makeRunsAgain(
   doc: GraphDoc,
   runs: SavedRun[],
+  { signal, say }: { signal?: AbortSignal; say?: (what: string) => void } = {},
 ): Promise<{ doc: GraphDoc; lost: string[] }> {
   let next = doc;
   const lost: string[] = [];
-  for (const run of runs) {
+  for (const [i, run] of runs.entries()) {
+    signal?.throwIfAborted();
+    const place = runs.length > 1 ? ` (${i + 1} of ${runs.length})` : "";
+    say?.(`Working out ${wordsFor(run)}${place}…`);
     const graph = buildBaseGraph(next, { showIsolated: true });
     try {
       const { result, method } = await makeRun(run, graph, next, []);

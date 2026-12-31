@@ -823,6 +823,42 @@ export default function App({
   }, []);
 
   /**
+   * Other rows for the open graph take a while too: the file is read, and then
+   * every measure is worked out again. The window says what it is on, and can be
+   * told to stop. Nothing of the graph changes before the end, so to stop is not
+   * to go on, though the worker still finishes the measure it was given. Asking
+   * for others stops the ones that are on their way.
+   */
+  const [rowsComing, setRowsComing] = useState<string | null>(null);
+  const rowsComingRef = useRef<AbortController | null>(null);
+  const stopRows = useCallback(() => {
+    rowsComingRef.current?.abort();
+    rowsComingRef.current = null;
+    setRowsComing(null);
+  }, []);
+  const bringRows = useCallback(
+    (what: string) => {
+      stopRows();
+      const controller = new AbortController();
+      rowsComingRef.current = controller;
+      setRowsComing(what);
+      const { signal } = controller;
+      return {
+        signal,
+        say: (doing: string) => {
+          if (!signal.aborted) setRowsComing(`${what} ${doing}`);
+        },
+        done: () => {
+          if (rowsComingRef.current !== controller) return;
+          rowsComingRef.current = null;
+          setRowsComing(null);
+        },
+      };
+    },
+    [stopRows],
+  );
+
+  /**
    * One document is making way for another, or for nothing. Only the positions
    * that came with the new one go to the canvas, and a script placed the nodes
    * of the old one.
@@ -834,8 +870,9 @@ export default function App({
       setLayout((current) => (current === "script" ? "force" : current));
       setArrivals(++arrivalsRef.current);
       releaseExports(false);
+      stopRows();
     },
-    [releaseExports],
+    [releaseExports, stopRows],
   );
 
   /**
@@ -1119,8 +1156,6 @@ export default function App({
       setError(null);
       const selection = walkFor(wanted, doc.undirected);
       const asked = liveSourceRef.current?.selection;
-      const result = await reloadSource(selection);
-      if (result === null) return;
       // When the rows don't come, the recipe goes back to that of the ones
       // here, unless it was set in the card and can be loaded from there.
       const keepHeld = () => {
@@ -1129,12 +1164,21 @@ export default function App({
           setLiveSelection(held);
         }
       };
+      const { signal, say, done } = bringRows("Loading more rows.");
+      signal.addEventListener("abort", keepHeld);
+      const result = await reloadSource(selection);
+      if (signal.aborted) return keepHeld();
+      if (result === null) return done();
       try {
         const merged = overlayIsEmpty(overlay)
           ? { doc: result.doc, overlay: EMPTY_OVERLAY }
           : mergeWithOverlay(doc, overlay, result.doc);
-        const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns);
-        if (arrivalsRef.current !== arrivals) return;
+        const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns, {
+          signal,
+          say,
+        });
+        if (signal.aborted) return;
+        done();
         // An edit made in the meantime is not in the merge, nor may it be lost.
         if (docRef.current !== doc) {
           setError("The tables changed while more rows were being read. Load them again.");
@@ -1152,13 +1196,14 @@ export default function App({
         ];
         if (notices.length > 0) setNotice(notices.join(" "));
       } catch (e) {
-        if (arrivalsRef.current !== arrivals) return;
+        if (signal.aborted) return;
+        done();
         setError(e instanceof Error ? e.message : "The metrics could not be re-run.");
         keepHeld();
       }
     },
     [
-      arrivals,
+      bringRows,
       computedRuns,
       doc,
       editDoc,
@@ -1249,6 +1294,7 @@ export default function App({
   const handleUpdateFile = useCallback(
     async (file: File) => {
       if (!doc || refuseProjected("The data can't be updated")) return;
+      const { signal, say, done } = bringRows(`Updating the data from "${file.name}".`);
       try {
         // Parse the way a fresh load would, but keep everything around it.
         let incomingDataset: Dataset | null = null;
@@ -1335,7 +1381,10 @@ export default function App({
 
         // Whether edges have a direction is part of the setup, like the style:
         // the reader may have set it, and a CSV has no way to say.
-        const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns);
+        const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns, {
+          signal,
+          say,
+        });
         let final = again.doc;
 
         // The hover pickers are refiltered only now, against the merged
@@ -1361,7 +1410,8 @@ export default function App({
           (style.typeStyles !== undefined && nextStyle.typeStyles === undefined ? 1 : 0) +
           (style.edgeTypeStyles !== undefined && nextStyle.edgeTypeStyles === undefined ? 1 : 0);
 
-        if (arrivalsRef.current !== arrivals) return;
+        if (signal.aborted) return;
+        done();
         // Everything above was computed against the tables as they stood
         // before the parse and the metrics awaited; an edit made in that
         // window must not be steamrolled by a merge that never saw it.
@@ -1443,12 +1493,13 @@ export default function App({
         setNotice(parts.join(" "));
         setError(null);
       } catch (e) {
-        if (arrivalsRef.current !== arrivals) return;
+        if (signal.aborted) return;
+        done();
         setError(e instanceof Error ? e.message : "Could not read that file.");
       }
     },
     [
-      arrivals,
+      bringRows,
       doc,
       overlay,
       setup,
@@ -2805,6 +2856,7 @@ export default function App({
    */
   const ranking = shown.working.length > 0;
   const slowRanking = useSlow(ranking) || exportHeld;
+  const slowRows = useSlow(rowsComing !== null);
   const rankingFault =
     shown.failed.length > 0
       ? `${namesOf(shown.failed)} could not be worked out for this graph.`
@@ -3535,6 +3587,7 @@ export default function App({
           {(error ||
             notice ||
             slowRanking ||
+            slowRows ||
             heldBackImages > 0 ||
             (src.opening && doc !== null) ||
             (rendererPrompt !== null && !rendererGate)) && (
@@ -3568,6 +3621,14 @@ export default function App({
                     aria-label="Keep the current renderer"
                   >
                     ×
+                  </button>
+                </div>
+              )}
+              {slowRows && (
+                <div className="toast" role="status">
+                  <span>{rowsComing}</span>
+                  <button type="button" className="toast-action" onClick={stopRows}>
+                    Stop
                   </button>
                 </div>
               )}

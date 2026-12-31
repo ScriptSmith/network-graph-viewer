@@ -453,6 +453,98 @@ test("an update that is ready after another graph was opened says nothing and do
   }
 });
 
+/** Everything the window says but its faults. */
+const notice = () =>
+  [...host.querySelectorAll(".toast:not(.error) span")].map((s) => s.textContent).join(" ");
+const stop = () => go(() => only("Stop").click());
+const only = (name: string) => {
+  const found = [...host.querySelectorAll("button")].filter((b) => b.textContent === name);
+  expect(found).toHaveLength(1);
+  return found[0];
+};
+/** Long enough for the window to say what it is waiting for. */
+const linger = () => go(() => new Promise((done) => setTimeout(done, 450)));
+
+/** Work out the degrees, for the next update to do again. */
+async function measured() {
+  void told(compute);
+  await settle();
+  await answer();
+  expect(nodeColumns()).toContain("Degree");
+}
+
+test("an update says what it is working out, and can be stopped", async () => {
+  await open(csv(FIRST));
+  await measured();
+  const before = sidebar().doc;
+  await go(() => sidebar().onUpdateFile(csv(SECOND, "second.csv")));
+  await linger();
+  expect(notice()).toBe('Updating the data from "second.csv". Working out Degree…');
+  await stop();
+  expect(notice()).toBe("");
+  await answer();
+  expect(sidebar().doc).toBe(before);
+  expect([notice(), error()]).toEqual(["", null]);
+
+  // One asked for while another is at work takes its place.
+  await go(() => sidebar().onUpdateFile(csv(SECOND, "second.csv")));
+  await settle();
+  await go(() => sidebar().onUpdateFile(csv([...FIRST, "ana,dan,4"], "third.csv")));
+  await linger();
+  expect(notice()).toContain('"third.csv"');
+  await answer();
+  expect(stage()).toBe(`${ON_FIRST}, ana dan`);
+  expect(notice()).toContain('Updated the data from "third.csv"');
+  expect(error()).toBeNull();
+});
+
+/** Open the large file behind a link, and the one edge at ana out of it. */
+async function openPart() {
+  await go(() => sidebar().onOpenUrl("https://example.org/far.csv"));
+  await vi.waitFor(async () => {
+    await settle();
+    expect(sidebar().sourcePanel).not.toBeNull();
+  });
+  await go(() => card().onSelectionChange({ ...card().selection, seeds: ["ana"] }));
+  await go(() => card().onLoad());
+  await settle();
+  expect(sidebar().doc?.edges.rows).toHaveLength(1);
+}
+
+test("loading more rows says what it is working out, and can be stopped", async () => {
+  await open(csv(FIRST));
+  await openPart();
+  await measured();
+  const before = sidebar().doc;
+  await go(() => stats().onExpandFrom("ben"));
+  await linger();
+  expect(notice()).toBe("Loading more rows. Working out Degree…");
+  await stop();
+  // The card says what the rows here are again, without waiting for the worker.
+  expect(card().selection.seeds).toEqual(["ana"]);
+  await answer();
+  expect(sidebar().doc).toBe(before);
+  expect([notice(), error()]).toEqual(["", null]);
+
+  // Stopped before the rows have come.
+  let arrive = () => {};
+  held.rows = new Promise((done) => (arrive = done));
+  await go(() => stats().onExpandFrom("ben"));
+  await linger();
+  expect(notice()).toBe("Loading more rows.");
+  await stop();
+  await go(() => arrive());
+  await settle();
+  expect(card().selection.seeds).toEqual(["ana"]);
+  expect(sidebar().doc).toBe(before);
+
+  await go(() => stats().onExpandFrom("ben"));
+  await settle();
+  await answer();
+  expect(card().selection.seeds).toEqual(["ana", "ben"]);
+  expect(sidebar().doc?.edges.rows).toHaveLength(2);
+});
+
 test("a colour and a filter chosen while an update is prepared are kept", async () => {
   await open(csv(FIRST));
   const late = slow(csv([...FIRST, "ana,dan,4"]));
@@ -471,20 +563,10 @@ test("a colour and a filter chosen while an update is prepared are kept", async 
 
 test("rows from a source that come after another graph was opened are not spoken of", async () => {
   await open(csv(FIRST));
-  await go(() => sidebar().onOpenUrl("https://example.org/far.csv"));
-  await vi.waitFor(async () => {
-    await settle();
-    expect(sidebar().sourcePanel).not.toBeNull();
-  });
-  await go(() => card().onSelectionChange({ ...card().selection, seeds: ["ana"] }));
-  await go(() => card().onLoad());
-  await settle();
-  expect(sidebar().doc?.edges.rows).toHaveLength(1);
+  await openPart();
 
   // Held in the metrics that follow the rows, where the source has done its part.
-  void told(compute);
-  await settle();
-  await answer();
+  await measured();
   await go(() => card().onLoad());
   await settle();
   await open(csv(SECOND));
@@ -604,8 +686,6 @@ const placed = (lat: string, lon: string) =>
     ],
     "placed.json",
   );
-const notice = () =>
-  [...host.querySelectorAll(".toast:not(.error) span")].map((s) => s.textContent).join(" ");
 
 test("the map asks for its columns only while it has none", async () => {
   await open(placed("Lat", "Lon"));

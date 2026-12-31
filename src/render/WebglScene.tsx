@@ -16,8 +16,9 @@
  *
  * Known divergences, all deliberate: no in-graph labels, no per-node images,
  * reciprocal-pair arcs draw straight, an arrowhead takes its edge's own
- * colour, and the pin's dashed ring has no GPU equivalent. The tooltip, the
- * legend, the keyboard and the exports behave the same as everywhere else.
+ * colour, an edge is as wide on screen at any zoom, and the pin's dashed ring
+ * has no GPU equivalent. The tooltip, the legend, the keyboard and the exports
+ * behave the same as everywhere else.
  *
  * cosmos.gl is imported dynamically: the page build serves it as a chunk
  * nobody pays for until they pick this renderer; the single-file builds fold

@@ -1992,7 +1992,12 @@ body.resizing-y {
    panels stop taking a column and take the window instead: one thing at a
    time, the way a screen this size shows anything. The columns still describe
    how wide they are, which is what keeps everything that reads them working,
-   and a collapsed panel zeroes its width the same way it always did. */
+   and a collapsed panel zeroes its width the same way it always did. The width
+   itself is in narrow.ts too.
+
+   This section stands above the ones that style the components, so where both
+   set a property the component's own rule is the later one and wins. A rule
+   here that has to win names one more class, as `.app .drawer` does. */
 @media (max-width: 900px) {
   .app {
     --sidebar-col: 100%;
@@ -2033,8 +2038,7 @@ body.resizing-y {
   }
 
   /* And the data pane stops taking a slice off the bottom and takes the window
-     too. Qualified, because its own box is declared further down the file than
-     this and would otherwise be the last word on its height. */
+     too. */
   .app .drawer {
     position: absolute;
     inset: 0;
@@ -2108,7 +2112,8 @@ body.resizing-y {
      the later rule of two that match is the one that wins: the sidebar comes
      first, the data pane is painted over it, the statistics panel over both.
      So whichever of them the reader is actually looking at is the one holding
-     the cross that puts it away. */
+     the cross that puts it away, and there is always one. A fourth panel's
+     rules go in here where the panel is painted, not after the rest. */
   .app:not(.app-sidebar-collapsed) .sidebar-toggle {
     display: grid;
   }
@@ -2170,10 +2175,9 @@ body.resizing-y {
   }
 
   /* Which leaves the illustration the widest thing on the page: it gives up
-     its padding first, and only scrolls if that was not enough. Qualified,
-     because the cells are styled further down the file than this, and the
-     header and the body only, because the row above them is not cells at all
-     but the arrow drawn across two of them, which has no padding to give. */
+     its padding first, and only scrolls if that was not enough. The header and
+     the body only, because the row above them is not cells at all but the arrow
+     drawn across two of them, which has no padding to give. */
   .app-empty .example-table th,
   .app-empty .example-table tbody td {
     padding: 5px 6px;
@@ -2250,8 +2254,6 @@ body.resizing-y {
     --drawer-shown: min(var(--drawer-height, 200px), 40dvh);
   }
 
-  /* Qualified, because the pane's own height is declared further down the
-     file than this and would otherwise be the last word. */
   .app .drawer {
     height: var(--drawer-shown);
   }

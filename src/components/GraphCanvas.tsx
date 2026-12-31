@@ -284,6 +284,19 @@ function coordinatesEdited(
   });
 }
 
+/**
+ * The controller behind every renderer: the simulation, the layout forces, the
+ * keyboard, the tooltips and the announcements, whichever one paints.
+ *
+ * One d3-force simulation runs all the layouts. A physics layout is left to its
+ * forces, and a computed one pulls each node towards its target, so changing
+ * layout is seen as movement. The exception is a layout whose positions are the
+ * renderer's: there the WebGL renderer runs the physics, and hands the places
+ * back when it has settled.
+ *
+ * One node at a time is in the tab order, the arrow keys walk the graph from it
+ * and Enter selects. A mark that is new needs an `aria-label`.
+ */
 export function GraphCanvas({
   graph,
   base,

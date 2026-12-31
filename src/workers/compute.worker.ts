@@ -14,9 +14,9 @@ import { runScript, ScriptError } from "../lib/script/quickjs";
 
 /**
  * One worker serves the built-in metrics, the rankings the marks are sized and
- * coloured by, the information panel's figures and user scripts. Louvain on a large graph, harmonic closeness on one, and a slow
- * script are the same problem from the main thread's point of view: work that
- * must not happen on it.
+ * coloured by, the information panel's figures and user scripts. Louvain on a
+ * large graph, harmonic closeness on one, and a slow script are the same problem
+ * from the main thread's point of view: work that must not happen on it.
  */
 
 export interface MetricsRequest {

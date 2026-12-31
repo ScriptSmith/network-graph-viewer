@@ -10,7 +10,7 @@ import type {
 } from "../types";
 import { isColumnRole } from "../types";
 import { cellToId, compoundKey, splitKey } from "./cells";
-import { hasColumn, reconcileNodes } from "./doc";
+import { DEFAULT_NODE_ID_COLUMN, DERIVED_NODES, hasColumn, reconcileNodes } from "./doc";
 import { fillHoles, foldedInto, tableOf, type EditTarget } from "./edit";
 import { readForEnds } from "./parse";
 import { PROJECTION_TABLE, SHARED_COUNT } from "./project";
@@ -279,6 +279,25 @@ export function fileEnds(ops: readonly ColumnOp[], mapping: Mapping): EditsOverl
   const source = fileColumn(ops, "edges", mapping.source);
   const target = fileColumn(ops, "edges", mapping.target);
   return source === null || target === null ? null : { source, target };
+}
+
+/**
+ * Whether a file had a table of nodes for this document. Otherwise the table
+ * was put together here from the ends of the edges, whatever was added since.
+ */
+export function nodesFromFile(ops: readonly ColumnOp[], doc: GraphDoc): boolean {
+  if (!doc.nodesDeclared) return false;
+  if (doc.nodes.name !== DERIVED_NODES) return true;
+  const theirs = (before: readonly ColumnOp[], name: string) => {
+    const own = fileColumn(before, "nodes", name);
+    return own !== null && own !== DEFAULT_NODE_ID_COLUMN;
+  };
+  return (
+    doc.nodes.columns.some((c) => !c.computed && theirs(ops, c.name)) ||
+    ops.some(
+      (op, i) => op.op === "delete" && op.table === "nodes" && theirs(ops.slice(0, i), op.name),
+    )
+  );
 }
 
 /** The keys a document's rows would have if none of them had been touched. */

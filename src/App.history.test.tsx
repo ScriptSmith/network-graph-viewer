@@ -15,6 +15,7 @@ import type { StatsPanel } from "./components/StatsPanel";
 import type { DetachedSourceCard, SourceCard } from "./components/SourceCard";
 import type { TableDrawer } from "./components/TableDrawer";
 import type { FilterStep } from "./lib/filter";
+import { exportAs, type ExportInput } from "./lib/io";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
 import { addColumn, duplicateColumn, renameValues, reorderColumns } from "./lib/bulk";
 import { DEFAULT_METRIC_OPTIONS, type MetricOptions } from "./lib/metrics";
@@ -161,6 +162,7 @@ async function openSource() {
 
 const links = () => sidebar().graph?.links.length;
 const message = () => host.querySelector(".toast.error span")?.textContent ?? null;
+const told = () => host.querySelector(".toast:not(.error) span")?.textContent ?? null;
 const rows = () => sidebar().doc?.edges.rows;
 
 /** The workspace saved from here, as a file to open. */
@@ -559,6 +561,73 @@ test("undoing an update goes back to the file before it", async () => {
   expect(sidebar().dataset?.tables[0].rows).toHaveLength(5);
 });
 
+describe("a reopened graph is updated the way it was before it was saved", () => {
+  type Records = Record<string, string | number>[];
+  const workbook = (tables: Record<string, Records>) =>
+    new File([JSON.stringify(tables)], "clubs.json", { type: "application/json" });
+  const TIES: Records = [
+    { from: "ana", to: "ben" },
+    { from: "ben", to: "cat" },
+  ];
+  const PEOPLE: Records = [
+    { name: "ana", team: "red" },
+    { name: "ben", team: "red" },
+    { name: "dan", team: "blue" },
+  ];
+  const teams = () =>
+    Object.fromEntries((sidebar().doc?.nodes.rows ?? []).map((row) => [row.name, row.team]));
+
+  test("its node sheet is found by name, wherever it is in the file", async () => {
+    await give(() => sidebar().onFile(workbook({ ties: TIES, people: PEOPLE })));
+    await go(() => sidebar().onTableChange(0, 1));
+    await go(() => table().onEditCell("nodes", 0, "team", "green"));
+    await reopen(saved());
+    expect(teams()).toEqual({ ana: "green", ben: "red", dan: "blue", cat: null });
+
+    const people = [
+      ...PEOPLE.map((row) => ({ ...row, team: "grey" })),
+      { name: "eve", team: "grey" },
+    ];
+    await give(() => sidebar().onUpdateFile(workbook({ notes: TIES, people, ties: TIES })));
+    expect(teams()).toEqual({ ana: "green", ben: "grey", dan: "grey", eve: "grey", cat: null });
+    expect(told()).not.toContain("No sheet");
+    expect([sidebar().edgeTableIndex, sidebar().nodeTableIndex]).toEqual([2, 1]);
+
+    // And said to be missing where there is none.
+    await undo();
+    await give(() => sidebar().onUpdateFile(csv(["ana,ben"], "from,to")));
+    expect(told()).toContain('No sheet named "people" in this file');
+  });
+
+  test("a sheet of nodes that was never used stays out of it", async () => {
+    await give(() => sidebar().onFile(workbook({ ties: TIES, Nodes: PEOPLE })));
+    await rename("ana", "Anna");
+    await reopen(saved());
+    await give(() => sidebar().onUpdateFile(workbook({ ties: TIES, Nodes: PEOPLE })));
+    expect(nodeColumns()).toEqual(["Id"]);
+    expect(told()).not.toContain("No sheet");
+  });
+
+  test("one from a graph file keeps the hover details and the ends that were chosen", async () => {
+    await open();
+    const { content } = exportAs("gexf", sidebar().exportInput() as ExportInput);
+    const file = () => new File([content], "clubs.gexf");
+    await give(() => sidebar().onFile(file()));
+    const { source, target, attrs } = sidebar().doc!.mapping;
+    expect(attrs).toHaveLength(2);
+    await go(() =>
+      sidebar().onMappingChange({ source: target, target: source, attrs: ["Kind"], nodeAttrs: [] }),
+    );
+    const chosen = sidebar().doc!.mapping;
+    await give(() => sidebar().onUpdateFile(file()));
+    expect(sidebar().doc?.mapping).toEqual(chosen);
+    expect(rows()).toHaveLength(4);
+
+    await update();
+    expect(sidebar().doc?.mapping).toMatchObject({ source: "Person", target: "Club" });
+  });
+});
+
 const edgeColumns = () => sidebar().doc?.edges.columns.map((c) => c.name);
 const bulk = (what: (doc: GraphDoc) => GraphDoc) => go(() => table().onBulkEdit("an edit", what));
 
@@ -835,7 +904,6 @@ test("undoing an added node hides the unconnected ones again", async () => {
 
 const undirected = () => sidebar().doc?.undirected === true;
 const directed = (on: boolean) => go(() => sidebar().onDirectedChange(on));
-const told = () => host.querySelector(".toast:not(.error) span")?.textContent ?? null;
 
 test("taking the direction off the edges is one step, and stays through new rows", async () => {
   await open([...CLUBS, "chess,ana,5,a"]);

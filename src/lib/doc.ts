@@ -17,6 +17,8 @@ import { guessMapping, readForEnds } from "./parse";
 import { parseColor } from "../theme";
 
 export const DEFAULT_NODE_ID_COLUMN = "Id";
+/** What a node table is called when the edges are all it was made from. */
+export const DERIVED_NODES = "Nodes";
 
 /** Column names that look like a node identifier in a supplied node table. */
 const ID_HINTS = /^(id|name|label|node|node id|key)$/i;
@@ -93,7 +95,7 @@ export function deriveNodeTable(
       }
     }
   }
-  return { name: "Nodes", columns: [{ name: idColumn, type: "text" }], rows };
+  return { name: DERIVED_NODES, columns: [{ name: idColumn, type: "text" }], rows };
 }
 
 /** The column of a supplied node table most likely to hold the node id. */

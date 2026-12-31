@@ -188,6 +188,12 @@ async function hand(file: File, picker = "Upload a spreadsheet") {
   await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
 }
 
+/** Give "Update data" its file, by the button that asks for one. */
+async function update(file: File) {
+  await press("Update data", step("Data"));
+  await hand(file, "Update the data from a file");
+}
+
 async function open(file: File) {
   await hand(file);
   await until(() => expect(words(host.querySelector(".file-name"))).toBe(file.name));
@@ -418,7 +424,7 @@ test("typed over cells and the colours outlast an update of the file behind them
   expect(tableRows()).toEqual(edited);
 
   const fresh = ["ana,ben,11,work", "ben,cat,12,work", "cat,dan,13,home", "dan,eve,14,home"];
-  await hand(csv(fresh), "Update the data from a file");
+  await update(csv(fresh));
   await until(() => expect(message()).toContain("your 2 edits kept"));
   expect(tableRows()).toEqual([
     "ana,ben,11,school",
@@ -524,9 +530,19 @@ test("a workspace saved from one window opens in another as it was left", async 
   expectSamePlaces(placesOf(marks()), stood);
 
   // What was done to the tables is still known for that, and done again.
-  await hand(csv([...ROWS, "ana,cat,5,home"]), "Update the data from a file");
+  await update(csv([...ROWS, "ana,cat,5,home"]));
   await until(() => expect(message()).toMatch(/your 1 edits? kept/));
   expect(tableRows()).toEqual(["cat,dan,30,home", "dan,ana,4,home", "ana,cat,5,home"]);
+  const now = seen();
+  expect(now.nodes.filter((name) => name.includes("pinned"))).toEqual([
+    expect.stringMatching(/^dan,/),
+  ]);
+  expect({ ...now, nodes: [], rows: [] }).toEqual({
+    ...before,
+    nodes: [],
+    rows: [],
+    filters: ["Kind: 3n · 3e"],
+  });
   await showTable("Nodes");
   const at = tableHeads().indexOf("Degree");
   expect(tableRows().map((row) => row.split(",")[at])).toEqual(["3", "3", "2"]);
@@ -644,11 +660,11 @@ test("the notice of an update counts one of a thing as one", async () => {
     [...drawer().querySelectorAll<HTMLElement>("[aria-label='Delete this row']")][1].click();
   });
 
-  await hand(csv(["ana,ben,11,work", "ben,cat,12,work"]), "Update the data from a file");
+  await update(csv(["ana,ben,11,work", "ben,cat,12,work"]));
   await until(() => expect(message()).toContain("1 edge row, 3 nodes."));
   expect(message()).toContain("4 rows updated, 0 new, your 1 edit kept, 1 deletion held.");
 
-  await hand(csv(["ben,ben,13,work"]), "Update the data from a file");
+  await update(csv(["ben,ben,13,work"]));
   await until(() => expect(message()).toContain("1 row updated, 1 new, 1 edited row"));
 });
 
@@ -674,15 +690,50 @@ test("a workspace saved by version 0.3.0 opens with its work in it, and can be u
   expect(layoutChosen()).toBe("Circle");
   expect(message()).toBe("");
 
+  expect(words(host.querySelector(".file-meta"))).toBe("4 edge rows · 4 nodes");
+
   // The name and the cell it had typed over hold, and its measure is run again.
   const fresh = ["ana,ben,11,work", "cat,dan,13,home", "dan,ana,14,home", "ana,eve,15,home"];
-  await hand(csv(fresh), "Update the data from a file");
+  await update(csv(fresh));
   await until(() => expect(message()).toContain("your 1 edit kept"));
   expect(tableRows()).toEqual(["cat,dan,30,home", "dan,Anna,14,home", "Anna,eve,15,home"]);
   expect(chosen("Color edges by")).toBe("Kind");
   await showTable("Nodes");
   expect(tableHeads()).toEqual(["Id", "Degree", "In-degree", "Out-degree"]);
   expect(tableRows().sort()).toEqual(["Anna,3,1,2", "cat,1,0,1", "dan,2,1,1", "eve,1,1,0"]);
+  expect(layoutChosen()).toBe("Circle");
+  // The nodes were put together from the edges there, so no sheet of them is missing.
+  expect(message()).not.toContain("No sheet");
+
+  await undo();
+  expect(tableHeads()).toEqual(["Id", "Degree", "In-degree", "Out-degree"]);
+  expect(drawn().sort()).toEqual(["Anna", "cat", "dan"]);
+});
+
+test("part of a large file can be updated from a file that fits, and undone", async () => {
+  const rows = Array.from({ length: 150 }, (_, i) => `p${i},p${i + 1},${i},work`);
+  await hand(csv(rows, "large.csv"));
+  await until(() => expect(host.querySelector(".source-card")).not.toBeNull());
+  const card = () => host.querySelector(".source-card")!;
+  await type(card().querySelector("[aria-label='Find a node to start from']"), "p70");
+  await until(() => button("p70", card()));
+  await press("p70", card());
+  await press("Load", card());
+  await until(() => expect(tableRows()).toEqual(rows.slice(69, 71)));
+
+  // Read whole, a file this size is what the card is there to prevent.
+  await update(csv(rows, "larger.csv"));
+  await until(() => expect(message()).toContain("larger.csv has 150 rows"));
+  expect(message()).toContain("Open it instead and choose the part to load.");
+  expect(tableRows()).toEqual(rows.slice(69, 71));
+
+  await update(csv(["p69,p70,7,home"], "small.csv"));
+  await until(() => expect(message()).toContain('Updated the data from "small.csv"'));
+  expect(tableRows()).toEqual(["p69,p70,7,home"]);
+  expect(host.querySelector(".source-card")).toBeNull();
+  await undo();
+  expect(tableRows()).toEqual(rows.slice(69, 71));
+  expect(words(card())).toContain("large.csv");
 });
 
 test("a large file opens a piece at a time, and an edit holds while more is read", async () => {

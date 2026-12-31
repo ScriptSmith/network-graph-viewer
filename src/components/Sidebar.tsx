@@ -63,6 +63,8 @@ interface SidebarProps {
   sourcePanel?: ReactNode;
   /** New rows under the same setup: the update-data flow. */
   onUpdateFile: (file: File) => void;
+  /** Whether that is on offer, which it is not while another file is being opened. */
+  canUpdate: boolean;
   onSample: (network: SampleNetwork) => void;
   onClear: () => void;
   onTableChange: (edgeIndex: number, nodeIndex: number | null) => void;
@@ -143,6 +145,7 @@ export function Sidebar({
   onEdgeStyleScopeChange,
   onFile,
   sourcePanel,
+  canUpdate,
   onUpdateFile,
   onSample,
   onClear,
@@ -202,8 +205,21 @@ export function Sidebar({
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
+  const updateButton = (
+    <button
+      type="button"
+      className="btn"
+      onClick={() => updateInputRef.current?.click()}
+      title="New rows under this setup: filters, style, layout, computed columns and your table edits all stay"
+    >
+      Update data
+    </button>
+  );
+
   const activeFilterCount = chain.filter((s) => s.enabled).length;
   const multiTable = (dataset?.tables.length ?? 0) > 1;
+  // A workspace, a link and a graph file leave no dataset, only the document.
+  const fileName = dataset?.fileName ?? doc?.name;
   // Embedded, the data came from the kernel: there is no file to choose,
   // and a product title inside somebody's notebook is just noise.
   const steps = embedded ? STEPS.filter((k) => k !== "data") : STEPS;
@@ -236,36 +252,39 @@ export function Sidebar({
             onChange={(e) => handleFiles(e.target.files)}
             aria-label="Upload a spreadsheet"
           />
-          <input
-            ref={updateInputRef}
-            className="visually-hidden"
-            type="file"
-            accept={ACCEPT}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) onUpdateFile(file);
-              if (updateInputRef.current) updateInputRef.current.value = "";
-            }}
-            aria-label="Update the data from a file"
-          />
+          {doc && canUpdate && (
+            <input
+              ref={updateInputRef}
+              className="visually-hidden"
+              type="file"
+              accept={ACCEPT}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onUpdateFile(file);
+                if (updateInputRef.current) updateInputRef.current.value = "";
+              }}
+              aria-label="Update the data from a file"
+            />
+          )}
           <div className="step-body">
             {sourcePanel}
             {sourcePanel && doc ? (
               <div className="btn-row">
+                {canUpdate && updateButton}
                 <button type="button" className="btn btn-quiet" onClick={onClear}>
                   Clear
                 </button>
               </div>
-            ) : dataset && doc ? (
+            ) : doc ? (
               <>
-                <div className="file-chip" title={dataset.fileName}>
-                  <span className="file-name">{dataset.fileName}</span>
+                <div className="file-chip" title={fileName}>
+                  <span className="file-name">{fileName}</span>
                   <span className="file-meta">
                     {counted(doc.edges.rows.length, "edge row")} ·{" "}
                     {counted(doc.nodes.rows.length, "node")}
                   </span>
                 </div>
-                {multiTable && (
+                {dataset && multiTable && (
                   <>
                     <label className="field">
                       <span className="field-label">Edge sheet</span>
@@ -306,14 +325,7 @@ export function Sidebar({
                   </>
                 )}
                 <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => updateInputRef.current?.click()}
-                    title="New rows under this setup: filters, style, layout, computed columns and your table edits all stay"
-                  >
-                    Update data
-                  </button>
+                  {updateButton}
                   <button
                     type="button"
                     className="btn"

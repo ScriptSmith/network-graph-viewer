@@ -21,6 +21,7 @@ import type {
   GraphStyle,
   LabelMode,
   Mapping,
+  Table,
   Corner,
   GraphSelection,
   Overlay,
@@ -37,7 +38,7 @@ import {
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
 import { connections, counted, listed } from "./lib/format";
-import { clippedNotice, fetchFile, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
+import { clippedNotice, fetchFile, probeFile, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
 import { isWholeUrl, useSource } from "./useSource";
 import { DetachedSourceCard, SourceCard } from "./components/SourceCard";
@@ -86,6 +87,7 @@ import {
   EMPTY_OVERLAY,
   fileEnds,
   mergeWithOverlay,
+  nodesFromFile,
   overlayFromJson,
   overlayIsEmpty,
   PROJECTED_OVERLAY,
@@ -1243,6 +1245,14 @@ export default function App({
         let incoming: GraphDoc;
         let fileNotice: string | undefined;
         const lowered = file.name.toLowerCase();
+        if (SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
+          const { rows, exact, overLimit } = await probeFile(file);
+          if (overLimit) {
+            throw new Error(
+              `${file.name} has ${exact ? "" : "about "}${rows.toLocaleString()} rows, which is too many to put under this graph. Open it instead and choose the part to load.`,
+            );
+          }
+        }
         if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
           const imported = await parseText(await readText(file), file.name);
           incomingDataset = imported.dataset ?? null;
@@ -1256,6 +1266,14 @@ export default function App({
         let nextNodeIndex: number | null = null;
         let lostNodeSheet: string | null = null;
         let guessedEdgeSheet: string | null = null;
+        // The recipe keeps the mapping wherever the new file still answers to
+        // it; otherwise the columns are guessed the way a fresh load guesses
+        // them. A column renamed here still has its first name there.
+        const ends = fileEnds(overlay.columnOps, doc.mapping);
+        const mappingFor = (edges: Table): Mapping | undefined =>
+          ends !== null && hasColumn(edges, ends.source) && hasColumn(edges, ends.target)
+            ? { ...doc.mapping, ...ends }
+            : undefined;
         let keptMapping = false;
         if (incomingDataset !== null) {
           const tables = incomingDataset.tables;
@@ -1264,8 +1282,12 @@ export default function App({
           // standing in for either table would merge nonsense silently. An
           // edge sheet that lost its name falls back to the first sheet that
           // is not the node sheet, so a rename alone cannot strand the update.
-          const namedNode =
-            nodeTableIndex !== null ? tables.findIndex((t) => t.name === doc.nodes.name) : -1;
+          // A graph that wasn't opened from a table file in this window, but
+          // from a workspace of one, has only its node table to say that
+          // there was a sheet of them.
+          const hadNodeSheet =
+            dataset === null ? nodesFromFile(overlay.columnOps, doc) : nodeTableIndex !== null;
+          const namedNode = hadNodeSheet ? tables.findIndex((t) => t.name === doc.nodes.name) : -1;
           const namedEdge = tables.findIndex((t) => t.name === doc.edges.name);
           nextEdgeIndex =
             namedEdge !== -1
@@ -1277,7 +1299,7 @@ export default function App({
           const edges = tables[nextEdgeIndex];
           if (namedEdge === -1 && tables.length > 1) guessedEdgeSheet = edges.name;
           let nodes;
-          if (nodeTableIndex !== null) {
+          if (hadNodeSheet) {
             if (namedNode !== -1 && namedNode !== nextEdgeIndex) {
               nodes = tables[namedNode];
               nextNodeIndex = namedNode;
@@ -1285,16 +1307,13 @@ export default function App({
               lostNodeSheet = doc.nodes.name;
             }
           }
-          // The recipe keeps the mapping wherever the new file still answers
-          // to it; otherwise the columns are guessed the way a fresh load
-          // guesses them. A column renamed here still has its first name there.
-          const ends = fileEnds(overlay.columnOps, doc.mapping);
-          const mapping =
-            ends !== null && hasColumn(edges, ends.source) && hasColumn(edges, ends.target)
-              ? { ...doc.mapping, ...ends }
-              : undefined;
+          const mapping = mappingFor(edges);
           keptMapping = mapping !== undefined;
           incoming = buildDoc(file.name, edges, { nodes, mapping });
+        } else {
+          const mapping = mappingFor(incoming.edges);
+          keptMapping = mapping !== undefined;
+          if (mapping !== undefined) incoming = withMapping(incoming, mapping);
         }
 
         // The user's table work rides on top of whatever arrived.
@@ -1323,7 +1342,7 @@ export default function App({
         // The hover pickers are refiltered only now, against the merged
         // tables, because the overlay may have just restored user-added
         // columns the early guess against the raw file could not see.
-        if (incomingDataset !== null && keptMapping) final = withHoverPicks(final, doc.mapping);
+        if (keptMapping) final = withHoverPicks(final, doc.mapping);
         final = inOrderOf(doc, final);
 
         // Steps and tokens naming columns the new data lacks degrade exactly
@@ -1436,6 +1455,7 @@ export default function App({
       computedRuns,
       style,
       chain,
+      dataset,
       nodeTableIndex,
       editDoc,
       forgetUrlSource,
@@ -3070,6 +3090,7 @@ export default function App({
         onFile={(f) => void handleFile(f)}
         sourcePanel={sourcePanel}
         onUpdateFile={(f) => void handleUpdateFile(f)}
+        canUpdate={src.pending === null}
         onSample={handleSample}
         onClear={handleClear}
         onTableChange={handleTableChange}

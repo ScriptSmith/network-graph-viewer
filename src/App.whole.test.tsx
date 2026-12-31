@@ -834,7 +834,7 @@ test("a script that came with a file runs on new rows only when the user lets it
 /** Every address that a picture on the page is loaded from. */
 const fetched = () => [
   ...new Set(
-    [...host.querySelectorAll("image, img.insp-image")].map(
+    [...host.querySelectorAll("image, img")].map(
       (el) => el.getAttribute("href") ?? el.getAttribute("src"),
     ),
   ),
@@ -867,6 +867,42 @@ test("a yes to pictures doesn't cover which of them other rows would ask for", a
   expect(fetched()).toEqual(["https://pictures.example/ana.png"]);
   await press("Redo updating the data", drawer());
   expect(fetched()).toEqual([]);
+});
+
+test("an image column that a graph file came with asks before it loads any", async () => {
+  const at = (id: string) => `https://pictures.example/${id}.png`;
+  const gexf = (...ids: string[]) =>
+    new File(
+      [
+        `<gexf xmlns="http://gexf.net/1.3" version="1.3"><graph defaultedgetype="directed">
+<attributes class="node"><attribute id="0" title="photo" type="string"/></attributes><nodes>`,
+        ...ids.map(
+          (id) =>
+            `<node id="${id}"><attvalues><attvalue for="0" value="${at(id)}"/></attvalues></node>`,
+        ),
+        `</nodes><edges><edge source="ana" target="ben"/></edges></graph></gexf>`,
+      ],
+      "faces.gexf",
+    );
+  await hand(gexf("ana", "ben"));
+  await until(() => expect(tableRows()).toEqual(["ana,ben"]));
+  expect(fetched()).toEqual([]);
+  // The column says that it holds pictures, and its cells wait like the rest.
+  const files = downloads();
+  await press("Workspace", step("Export"));
+  const file = JSON.parse(await files[0].text());
+  expect(file.doc.nodes.columns.at(-1)).toMatchObject({ name: "photo", role: "image" });
+  file.style.nodeImage = "column:photo";
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
+  await until(() => expect(messages()).toContain("points at 2 pictures on the web"));
+  expect(fetched()).toEqual([]);
+  await press("Load images");
+  expect(fetched()).toEqual(["ana", "ben"].map(at));
+
+  await update(gexf("ana", "ben", "cat"));
+  await until(() => expect(messages()).toContain('Updated the data from "faces.gexf"'));
+  expect(fetched()).toEqual([]);
+  expect(messages()).toContain("points at 3 pictures on the web");
 });
 
 test("a sample's pictures are loaded until a script has run", async () => {

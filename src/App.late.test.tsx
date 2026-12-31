@@ -14,11 +14,12 @@ import type { Sidebar } from "./components/Sidebar";
 import type { DetachedSourceCard, SourceCard } from "./components/SourceCard";
 import type { StatsPanel } from "./components/StatsPanel";
 import type { TableDrawer } from "./components/TableDrawer";
-import { addColumn } from "./lib/bulk";
+import { addColumn, retypeColumn } from "./lib/bulk";
 import { encodePayload } from "./lib/io";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
 import { SAMPLES } from "./samples";
+import type { CellValue, GraphDoc } from "./types";
 import type { WorkerRequest } from "./workers/compute.worker";
 
 const panels = vi.hoisted(() => ({
@@ -555,6 +556,24 @@ test("a run is kept through edits that it has nothing to do with", async () => {
   expect(await during(() => sidebar().onChainChange([]))).toBe("landed");
   await heavy();
   expect(await during(cells)).toBe("left out");
+});
+
+test("a run weighted by amounts goes by what they come to, however they are written", async () => {
+  const amount = (value: CellValue) => () => table().onEditCell("edges", 1, "Weight", value);
+  const opened = async () => {
+    await open(csv(["ana,ben,$1.50", "ben,cat,2", "cat,ana,3"]));
+    await go(amount("$20"));
+  };
+  await opened();
+  expect(await during(amount("$30"), "Weight")).toBe("left out");
+  await opened();
+  expect(await during(amount(20), "Weight")).toBe("landed");
+  await opened();
+  const asText = (doc: GraphDoc) => retypeColumn(doc, "edges", "Weight", "text");
+  expect(await during(() => table().onBulkEdit("making text of it", asText), "Weight")).toBe(
+    "landed",
+  );
+  expect(sidebar().doc?.edges.rows.map((row) => row.Weight)).toEqual(["$1.50", "$20", "3"]);
 });
 
 test("a script's result is left out when a cell or an edge that it was given has changed", async () => {

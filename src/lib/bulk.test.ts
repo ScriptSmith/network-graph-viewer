@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, GraphStyle, Row, Table } from "../types";
 import { DEFAULT_STYLE } from "../types";
-import { buildDoc, retargetStyle } from "./doc";
+import { buildDoc, columnNames, retargetStyle } from "./doc";
 import { buildBaseGraph } from "./graph";
 import { retargetChain, type FilterStep } from "./filter";
 import {
@@ -10,6 +10,7 @@ import {
   deleteColumn,
   duplicateColumn,
   fillColumn,
+  inOrderOf,
   renameColumn,
   renameValues,
   reorderColumns,
@@ -254,6 +255,39 @@ test("reordering leaves names the order missed at the end", () => {
   const next = reorderColumns(doc(), "edges", ["Kind", "Source"]);
   expect(next.edges.columns.map((c) => c.name)).toEqual(["Kind", "Source", "Target", "Weight"]);
   expect(Object.keys(next.edges.rows[0])).toEqual(["Kind", "Source", "Target", "Weight"]);
+});
+
+test("new tables take the order the columns had, and put their own where the file has them", () => {
+  const was = reorderColumns(doc(), "edges", ["Kind", "Source", "Weight", "Target"]);
+  const text = (...names: string[]) => names.map((name) => ({ name, type: "text" as const }));
+  const later = buildDoc("later.csv", {
+    name: "Edges",
+    columns: text("First", "Source", "Target", "Seen", "Until", "Weight", "Kind"),
+    rows: [{ Source: "Alex", Target: "Priya" }],
+  });
+  expect(columnNames(inOrderOf(was, later).edges)).toEqual([
+    "First",
+    "Kind",
+    "Source",
+    "Weight",
+    "Target",
+    "Seen",
+    "Until",
+  ]);
+
+  // The two ends and the id are known by what they are for.
+  const renamed = {
+    ...later,
+    edges: { ...later.edges, columns: text("From", "To", "Kind") },
+    mapping: { ...later.mapping, source: "From", target: "To" },
+    nodes: { ...later.nodes, columns: text("Team", "Name", "Note") },
+    nodeIdColumn: "Name",
+  };
+  const kept = inOrderOf(was, renamed);
+  expect(columnNames(kept.edges)).toEqual(["Kind", "From", "To"]);
+  expect(columnNames(kept.nodes)).toEqual(["Name", "Team", "Note"]);
+  expect(kept.nodesDeclared).toBe(later.nodesDeclared);
+  expect(inOrderOf(kept, kept)).toBe(kept);
 });
 
 test("a duplicate carries the values and takes a free name", () => {

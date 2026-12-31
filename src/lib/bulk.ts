@@ -1,6 +1,6 @@
 import type { CellValue, Column, ColumnRole, ColumnType, GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, parseCell } from "./cells";
-import { hasColumn, reconcileNodes, uniqueColumnName } from "./doc";
+import { columnNames, hasColumn, reconcileNodes, uniqueColumnName } from "./doc";
 import { coalesceById, tableOf, withTable, type EditTarget } from "./edit";
 import { asNumber } from "./parse";
 import { copyWritten, keepWritten, writtenText } from "./written";
@@ -337,6 +337,33 @@ export function reorderColumns(doc: GraphDoc, target: EditTarget, order: string[
       return keepWritten(row, next);
     }),
   });
+}
+
+/**
+ * New tables with their columns in the order that the ones before them had. A
+ * column that wasn't there stays behind the one it stands behind now. The id
+ * and the two ends are the same columns whatever they are called.
+ */
+export function inOrderOf(was: GraphDoc, doc: GraphDoc): GraphDoc {
+  const order = (target: EditTarget, sameAs: ReadonlyMap<string, string>) => {
+    const now = columnNames(tableOf(doc, target));
+    const names = columnNames(tableOf(was, target))
+      .map((name) => sameAs.get(name) ?? name)
+      .filter((name) => now.includes(name));
+    now.forEach((name, i) => {
+      if (!names.includes(name)) names.splice(i === 0 ? 0 : names.indexOf(now[i - 1]) + 1, 0, name);
+    });
+    return names;
+  };
+  const ends = new Map([
+    [was.mapping.source, doc.mapping.source],
+    [was.mapping.target, doc.mapping.target],
+  ]);
+  const id = new Map([[was.nodeIdColumn, doc.nodeIdColumn]]);
+  const edges = reorderColumns(doc, "edges", order("edges", ends));
+  const next = reorderColumns(edges, "nodes", order("nodes", id));
+  // Only what the user does to the node table makes it one of its own.
+  return next.nodes === doc.nodes ? next : { ...next, nodesDeclared: doc.nodesDeclared };
 }
 
 /** A new empty column at the end of the table. */

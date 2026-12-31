@@ -93,7 +93,7 @@ import {
   type MergeReport,
 } from "./lib/overlay";
 import { EMPTY_SETUP, followColumns, withoutDirected, type Setup } from "./lib/setup";
-import { deleteColumn, renameColumn } from "./lib/bulk";
+import { deleteColumn, inOrderOf, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
 import { isRemoteSource } from "./lib/images";
 import { applyChain, findValueStep, newStepId, type EgoWhere } from "./lib/filter";
@@ -1132,7 +1132,8 @@ export default function App({
           keepHeld();
           return;
         }
-        editDoc("expanding from the source", () => withHoverPicks(final, doc.mapping), {
+        final = inOrderOf(doc, withHoverPicks(final, doc.mapping));
+        editDoc("expanding from the source", () => final, {
           overlay: merged.overlay,
           setup: (s) => ({ ...s, sourceSelection: selection }),
         });
@@ -1325,6 +1326,7 @@ export default function App({
         // tables, because the overlay may have just restored user-added
         // columns the early guess against the raw file could not see.
         if (incomingDataset !== null && keptMapping) final = withHoverPicks(final, doc.mapping);
+        final = inOrderOf(doc, final);
 
         // Steps and tokens naming columns the new data lacks degrade exactly
         // like a deleted column does, and the shortfall is counted.

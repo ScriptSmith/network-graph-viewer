@@ -16,11 +16,11 @@ import type { SourceCard } from "./components/SourceCard";
 import type { TableDrawer } from "./components/TableDrawer";
 import type { FilterStep } from "./lib/filter";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
-import { renameValues } from "./lib/bulk";
+import { addColumn, duplicateColumn, renameValues, reorderColumns } from "./lib/bulk";
 import { DEFAULT_METRIC_OPTIONS, type MetricOptions } from "./lib/metrics";
 import { computeMetrics } from "./lib/metrics/runner";
 import { SAMPLES, type SampleNetwork } from "./samples";
-import { DEFAULT_STYLE } from "./types";
+import { DEFAULT_STYLE, type GraphDoc } from "./types";
 
 const panels = vi.hoisted(() => ({
   sidebar: null as unknown,
@@ -557,6 +557,42 @@ test("undoing an update goes back to the file before it", async () => {
   expect(sidebar().dataset?.tables[0].rows).toHaveLength(4);
   await redo();
   expect(sidebar().dataset?.tables[0].rows).toHaveLength(5);
+});
+
+const edgeColumns = () => sidebar().doc?.edges.columns.map((c) => c.name);
+const bulk = (what: (doc: GraphDoc) => GraphDoc) => go(() => table().onBulkEdit("an edit", what));
+
+test("an update leaves the columns in the order they were in", async () => {
+  await open();
+  await compute();
+  // Nothing but the order, so there are no edits for the update to lay back.
+  await bulk((doc) => reorderColumns(doc, "edges", ["Kind", "Person", "Weight", "Club"]));
+  await bulk((doc) => reorderColumns(doc, "nodes", ["PageRank", "Id"]));
+  await update();
+  expect(edgeColumns()).toEqual(["Kind", "Person", "Weight", "Club"]);
+  expect(nodeColumns()?.slice(0, 2)).toEqual(["PageRank", "Id"]);
+
+  await bulk((doc) => duplicateColumn(doc, "edges", "Kind"));
+  await bulk((doc) => addColumn(doc, "edges", "Mine"));
+  const order = ["Mine", "Kind", "Kind copy", "Person", "Weight", "Club"];
+  await bulk((doc) => reorderColumns(doc, "edges", order));
+  expect(edgeColumns()).toEqual(order);
+  await update();
+  expect(edgeColumns()).toEqual(order);
+
+  // One that is new in the file goes behind the column it stands behind there.
+  await give(() =>
+    sidebar().onUpdateFile(csv(["ana,2001,chess,1,a"], "Person,Since,Club,Weight,Kind")),
+  );
+  expect(edgeColumns()).toEqual([...order.slice(0, 4), "Since", ...order.slice(4)]);
+});
+
+test("more rows from a source leave the columns in the order they were in", async () => {
+  await openSource();
+  await bulk((doc) => reorderColumns(doc, "edges", ["Since", "Person", "Friend"]));
+  await give(() => stats().onExpandFrom("ben"));
+  expect(rows()).toHaveLength(2);
+  expect(edgeColumns()).toEqual(["Since", "Person", "Friend"]);
 });
 
 test("undoing an expansion leaves the source as ready to expand again", async () => {

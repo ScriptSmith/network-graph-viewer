@@ -5,6 +5,7 @@ import { buildBaseGraph } from "../graph";
 import { centrality, hits, pagerank } from "./centrality";
 import { louvain, louvainStability, modularity } from "./community";
 import { disparity, embeddedness, simmelian } from "./edges";
+import { structuralHoles } from "./holes";
 import { likeness } from "./mixing";
 import { components, coreness, networkMetrics, triangles } from "./structure";
 import {
@@ -14,6 +15,7 @@ import {
   sampleSources,
   shortestRoutes,
   undirected,
+  weighted,
   type MetricGraph,
 } from "./model";
 import { hopsColumn, METRIC_IDS, runMetrics } from "./index";
@@ -349,6 +351,75 @@ test("a pair joined only to each other keeps its edge", () => {
     ["x", "y", 5],
   ]);
   expect([...disparity(g)]).toEqual([0, 0]);
+});
+
+test("a broker is less constrained than its contacts, and a node with none has no answer", () => {
+  const { nodeColumns } = runMetrics(
+    graphOf(
+      [
+        ["broker", "a"],
+        ["broker", "b"],
+        ["broker", "c"],
+        ["a", "b"],
+        ["d", "e", 0],
+      ],
+      ["alone"],
+    ),
+    ["holes"],
+  );
+  const [constraint, size] = nodeColumns.map((c) => c.values);
+  // Two thirds of c's share is its own, and a and b each reach the other.
+  expect(constraint.broker).toBeCloseTo(2 * (1 / 3 + 1 / 6) ** 2 + 1 / 9, 10);
+  expect(constraint.c).toBe(1);
+  expect(size.broker).toBeCloseTo(3 - 2 / 3, 10);
+  expect(size.c).toBe(1);
+  for (const id of ["alone", "d", "e"]) {
+    expect([constraint[id], size[id]]).toEqual([null, null]);
+  }
+});
+
+test("structural holes come to what their definition does, on graphs of any shape", () => {
+  let seed = 11;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let round = 0; round < 30; round++) {
+    const n = 3 + Math.floor(random() * 12);
+    const edges: [string, string, number][] = [];
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < n; b++) {
+        if (a !== b && random() < 0.3) edges.push([`${a}`, `${b}`, Math.floor(random() * 5)]);
+      }
+    }
+    const u = undirected(weighted(graphOf(edges)));
+    const tie = (i: number, j: number) => u.weights[i][u.neighbors[i].indexOf(j)] ?? 0;
+    const all = Array.from({ length: u.n }, (_, i) => i);
+    const { constraint, effectiveSize } = structuralHoles(u);
+    for (const i of all) {
+      const contacts = all.filter((j) => tie(i, j) > 0);
+      const share = (a: number, b: number) => tie(a, b) / u.strength[a];
+      const strongest = (a: number) => Math.max(...u.weights[a]);
+      let constrained = 0;
+      let size = 0;
+      for (const j of contacts) {
+        const others = contacts.filter((q) => q !== j);
+        constrained += others.reduce((s, q) => s + share(i, q) * share(q, j), share(i, j)) ** 2;
+        size += others.reduce((s, q) => s - (share(i, q) * tie(j, q)) / strongest(j), 1);
+      }
+      if (contacts.length === 0) expect([constraint[i], effectiveSize[i]]).toEqual([NaN, NaN]);
+      else {
+        expect(constraint[i]).toBeCloseTo(constrained, 10);
+        expect(effectiveSize[i]).toBeCloseTo(size, 10);
+      }
+    }
+  }
+});
+
+test("a hub of 100,000 contacts does not hold structural holes up", () => {
+  const spokes = Array.from({ length: 100_000 }, (_, i): [string, string] => ["hub", `s${i}`]);
+  // Pairs of contacts, so that there are triangles at the hub to go through.
+  for (let i = 0; i < 100_000; i += 2) spokes.push([`s${i}`, `s${i + 1}`]);
+  const { constraint, effectiveSize } = structuralHoles(undirected(graphOf(spokes)));
+  expect(constraint[0]).toBeCloseTo(100_000 * (1.5 / 100_000) ** 2, 10);
+  expect(effectiveSize[0]).toBeCloseTo(100_000 - 1, 6);
 });
 
 /**

@@ -109,7 +109,14 @@ test("an edge with no usable weight is left out of the weighted measures only", 
   expect(whole.summary.edgesLeftOut).toBeUndefined();
   expect(usable.summary.edgesLeftOut).toBeUndefined();
 
-  const weightedColumns = ["PageRank", "Hub", "Authority", "Modularity class"];
+  const weightedColumns = [
+    "PageRank",
+    "Hub",
+    "Authority",
+    "Modularity class",
+    "Constraint",
+    "Effective size",
+  ];
   for (const name of weightedColumns)
     expect(patchy.columns.get(name)).toEqual(usable.columns.get(name));
 

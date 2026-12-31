@@ -31,7 +31,7 @@ interface Reference {
    * Null where there is no answer. HITS has none where several are as good as
    * each other, and none of what goes by direction has one without it.
    */
-  expected: Record<string, number | number[] | null>;
+  expected: Record<string, number | (number | null)[] | null>;
 }
 
 const REFERENCES = JSON.parse(text) as Reference[];
@@ -50,6 +50,8 @@ const NODE_COLUMNS = {
   Eigenvector: "eigenvector",
   Coreness: "coreness",
   Triangles: "triangles",
+  Constraint: "constraint",
+  "Effective size": "effectiveSize",
   "Component size": "componentSize",
 };
 const EDGE_COLUMNS = { Embeddedness: "embeddedness" };
@@ -92,9 +94,12 @@ function baseOf({ source, target, group, size, undirected }: Reference): BaseGra
 }
 
 /** The two answers side by side, for the first place they part by more than 1e-6. */
-function firstGap(ours: number[], theirs: number[]): string | null {
+function firstGap(ours: (number | null)[], theirs: (number | null)[]): string | null {
   if (ours.length !== theirs.length) return `${ours.length} values against ${theirs.length}`;
-  const at = ours.findIndex((v, i) => !(Math.abs(v - theirs[i]) < 1e-6));
+  const at = ours.findIndex((v, i) => {
+    const other = theirs[i];
+    return v === null || other === null ? v !== other : !(Math.abs(v - other) < 1e-6);
+  });
   return at === -1 ? null : `at ${at}: ${ours[at]} against ${theirs[at]}`;
 }
 

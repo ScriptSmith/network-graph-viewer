@@ -109,7 +109,7 @@ test("choosing a weight says which measures use it and how repeated rows combine
   pick("Edge weight", "Amount");
   expect(field("Rows from one node")?.value).toBe("sum");
   expect(el.textContent).toContain(
-    "Used by PageRank, Hub, Authority, Modularity class and Disparity alpha. The other measures ignore it",
+    "Used by PageRank, Hub, Authority, Modularity class, Constraint, Effective size and Disparity alpha. The other measures ignore it",
   );
   expect(el.textContent).toContain("Rows from one node to the same other node");
   expect(el.textContent).toContain("they then add the two directions of a pair together");
@@ -136,7 +136,7 @@ test("a measure that goes by direction is not offered or run where there is none
   show({ ...doc, undirected: true });
   expect(names()).not.toContain(hits);
   pick("Edge weight", "Amount");
-  expect(el.textContent).toContain("Used by PageRank, Modularity class and Disparity alpha.");
+  expect(el.textContent).toContain("Used by PageRank, Modularity class, Constraint,");
   expect(el.textContent).toContain("Rows between the same two nodes");
   expect(el.textContent).not.toContain("two directions of a pair");
   await run();

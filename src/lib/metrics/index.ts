@@ -11,6 +11,7 @@ import {
 } from "./centrality";
 import { DEFAULT_RESOLUTION, louvain, louvainStability } from "./community";
 import { edgeMetrics } from "./edges";
+import { structuralHoles } from "./holes";
 import { components, coreness, triangles } from "./structure";
 import {
   bfsDistances,
@@ -170,6 +171,16 @@ export const METRICS: MetricDefinition[] = [
     columns: ["Triangles"],
     cost: "moderate",
     blurb: "Closed triads a node takes part in.",
+  },
+  {
+    id: "holes",
+    name: "Structural holes",
+    target: "nodes",
+    columns: ["Constraint", "Effective size"],
+    weighted: ["Constraint", "Effective size"],
+    cost: "moderate",
+    blurb:
+      "Burt's constraint, high where a node's contacts know each other, and effective size, how many contacts it has less their overlap.",
   },
   {
     id: "components",
@@ -411,6 +422,13 @@ export function runMetrics(
   if (wanted.has("triangles")) {
     const scores = triangles(shared());
     nodeColumn("Triangles", "number", (i) => scores[i]);
+  }
+
+  if (wanted.has("holes")) {
+    const { constraint, effectiveSize } = structuralHoles(undirected(weighted(graph)));
+    const orBlank = (value: number) => (isNaN(value) ? null : value);
+    nodeColumn("Constraint", "number", (i) => orBlank(constraint[i]));
+    nodeColumn("Effective size", "number", (i) => orBlank(effectiveSize[i]));
   }
 
   if (wanted.has("components")) {

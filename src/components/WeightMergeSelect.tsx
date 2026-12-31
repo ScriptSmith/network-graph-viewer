@@ -32,8 +32,8 @@ export function WeightMergeSelect({
       </label>
       {!undirected && (
         <p className="note">
-          The modularity and disparity measures ignore direction, so they then add the two
-          directions of a pair together.
+          The modularity, structural hole and disparity measures ignore direction, so they then add
+          the two directions of a pair together.
         </p>
       )}
     </>

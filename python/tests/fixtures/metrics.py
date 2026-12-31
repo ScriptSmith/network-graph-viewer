@@ -185,6 +185,18 @@ def by_node(scores: dict[int, float], graph: nx.Graph) -> list[float]:
     return [scores[v] for v in graph]
 
 
+def holes(measure: Callable[..., dict], graph: nx.Graph) -> list[float | None]:
+    """A measure of structural holes, or None for a node with nobody to be between.
+
+    Asked node by node, because effective_size over a whole weighted graph takes
+    the wrong maximum in networkx 3.7 (networkx#8906). That way round it takes a
+    neighbour of weight 0 for a contact, so those edges are left out first.
+    """
+    ties = graph.edge_subgraph([(a, b) for a, b, w in graph.edges(data="weight") if w > 0])
+    scores = measure(ties, nodes=list(ties), weight="weight")
+    return [scores.get(v) for v in graph]
+
+
 def expected(given: nx.Graph) -> dict:
     """The measures of a graph, by its direction where it has one."""
     directed = given.is_directed()
@@ -224,6 +236,8 @@ def expected(given: nx.Graph) -> dict:
         "eigenvector": eigenvector(graph),
         "coreness": by_node(nx.core_number(graph), graph),
         "triangles": by_node(nx.triangles(graph), graph),
+        "constraint": holes(nx.constraint, graph),
+        "effectiveSize": holes(nx.effective_size, graph),
         "componentSize": [len(part_of[v]) for v in graph],
         "embeddedness": [len(nx.common_neighbors(graph, a, b)) for a, b in given.edges],
         "grouping": by_node(grouping, graph),

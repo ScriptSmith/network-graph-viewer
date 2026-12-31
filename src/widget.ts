@@ -67,16 +67,22 @@ function lastSeen(sent: string | undefined, reports: Reports): string | undefine
   });
 }
 
-/** What can't be missing when somebody does something in a view. */
-const TOUCHES = ["pointerdown", "pointerup", "keydown", "click", "drop"];
+/**
+ * What can't be missing when somebody does something in a view. A slider that is
+ * set through the accessibility interface has `input` alone.
+ */
+const TOUCHES = ["pointerdown", "pointerup", "keydown", "click", "input", "drop"];
 
 export default {
   render({ model, el }: RenderContext) {
     let handle: EmbedHandle | null = null;
     /** When somebody last did something in this view, or in the one it goes on from. */
     let touched = 0;
+    /** To report a change that was made here after another view was touched. */
+    let catchUp: (() => void) | null = null;
     const touch = () => {
       touched = Date.now();
+      catchUp?.();
     };
     for (const event of TOUCHES) el.addEventListener(event, touch, true);
 
@@ -92,12 +98,20 @@ export default {
       for (const key of REPORTS) own[key] = (isReported() && model.get(key)) || null;
       // The app says what it shows once it has opened a graph. That is no news if
       // the graph is as it was reported before and nobody has touched it yet.
-      let known = Boolean(own.doc && own._work && own._view);
+      const known = Boolean(own.doc && own._work && own._view);
       const before = touched;
+      let heard = false;
+      const isNews = () => heard || !known || touched !== before;
+      catchUp = null;
 
-      const report = (values: Reports) => {
+      const report = (values: Reports, changed: boolean) => {
         Object.assign(own, values);
-        if (own.doc === null || (isReported() && touched < lastTouched())) return;
+        if (own.doc === null) return;
+        if (isReported() && touched < lastTouched()) {
+          if (changed) catchUp = () => report({}, true);
+          return;
+        }
+        catchUp = null;
         // The first about a workspace says what there is of everything, if only
         // that it is nothing. ipywidgets sends what is not as it was before, and
         // puts it into one message with what is still waiting to go, so a value
@@ -118,22 +132,21 @@ export default {
         renderer: str(model.get("renderer")) as never,
         appUrl: str(model.get("app_url")),
         onSelect: (selected_node) => {
-          if (!known || touched !== before) report({ selected_node });
+          if (isNews()) report({ selected_node }, heard);
         },
         onChange: ({ tables, view, positions }) => {
-          const news = !known || touched !== before;
-          known = false;
-          if (!news) return;
           const { doc, ...work } = tables ?? {};
           // In one message. Between two, a graph could be saved with a column
           // renamed in one and not yet in the other.
-          report({
+          const values = {
             ...(tables && { doc, _work: work }),
             ...(view && { _view: view }),
             ...(positions && { positions }),
-          });
+          };
+          if (isNews()) report(values, heard);
+          heard = true;
         },
-        onPositions: (positions) => report({ positions }),
+        onPositions: (positions) => report({ positions }, false),
       });
     };
 

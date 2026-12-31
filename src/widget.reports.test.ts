@@ -125,7 +125,7 @@ test("a layout at work is not stopped from reporting by a view that only opens o
   expect(held(state)).toEqual(["one's", "grid", 3, null]);
 });
 
-test.each(["pointerdown", "pointerup", "keydown", "click", "drop"])(
+test.each(["pointerdown", "pointerup", "keydown", "click", "input", "drop"])(
   "a %s inside a view counts",
   (event) => {
     const state: Record<string, unknown> = { workspace: "{}", _opened: 1, _reported: 0 };
@@ -145,6 +145,36 @@ test.each(["pointerdown", "pointerup", "keydown", "click", "drop"])(
     expect(state.selected_node).toBe("ben");
   },
 );
+
+test("what a view kept to itself is said once somebody touches it", () => {
+  const state: Record<string, unknown> = { workspace: "{}", _opened: 1, _reported: 0 };
+  const show = notebook(state);
+  const one = show();
+  const two = show();
+  touch(two.el);
+  shows(two.view, "two");
+
+  // Opening and coming to rest are not something that was done to it, so a click
+  // on it to look around changes nothing.
+  shows(one.view, "one");
+  one.view.onPositions!(at(1));
+  touch(one.el);
+  expect(held(state)).toEqual(["two's", "two", undefined, null]);
+
+  // By a way in that none of the events tells of, or by a clock it was playing.
+  touch(two.el);
+  two.view.onSelect!("ben");
+  one.view.onChange!({ view: { layout: "grid" } } as never);
+  expect(held(state)).toEqual(["two's", "two", undefined, "ben"]);
+  touch(one.el);
+  expect(held(state)).toEqual(["one's", "grid", 1, null]);
+
+  // That was all it had to say.
+  touch(two.el);
+  two.view.onSelect!("cat");
+  touch(one.el);
+  expect(held(state)).toEqual(["two's", "two", undefined, "cat"]);
+});
 
 test("a view opens the reports there are, over the workspace that was sent", () => {
   const sent = { layout: "force", chain: [], doc: "sent", pinned: ["ana"], positions: "sent" };

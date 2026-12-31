@@ -538,3 +538,34 @@ test("a view that has only some of the reports takes those, and sends the rest",
   expect(nodesOf(next.root)).not.toEqual(positions);
   await next.close();
 });
+
+test("the places of one layout are not kept with another", async () => {
+  const state: Record<string, unknown> = {
+    workspace: JSON.stringify({
+      ...JSON.parse(fixture),
+      positions: { ana: { x: 0, y: 0 }, ben: { x: 100, y: 0 }, cleo: { x: 0, y: 100 } },
+    }),
+    panels: ["sidebar"],
+    _opened: 1,
+    _reported: 0,
+  };
+  const { model, sent } = kernel(state);
+  const first = await cell(model);
+  await sent();
+  expect(state.positions).toMatchObject({ ben: { x: 100, y: 0 } });
+  await first.lay("Grid");
+  await sent();
+  expect(saved(state)).toMatchObject({ layout: "grid", positions: {} });
+  expect(state.positions).toEqual({});
+  await first.close();
+
+  // So a view opened now arranges the graph again, and says where it came to.
+  const second = await cell(model);
+  expect(second.layout()).toBe("Grid");
+  await vi.waitFor(
+    async () => expect(Object.keys((await sent(), state.positions as object))).toHaveLength(3),
+    8_000,
+  );
+  expect(state.positions).not.toMatchObject({ ben: { x: 100, y: 0 } });
+  await second.close();
+});

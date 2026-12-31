@@ -318,6 +318,9 @@ def test_a_saved_workspace_has_the_nodes_where_the_browser_left_them(tmp_path):
     # As show() takes them, so a layout can go back out as it came.
     again = ngv.show(EDGES, source="from", target="to", positions=widget.positions)
     assert json.loads(again.workspace)["positions"] == widget.positions
+    # On their way to another layout they are not where they went out either.
+    widget.positions = {}
+    assert json.loads(widget.to_json())["positions"] == {}
 
 
 def a_report(widget, **state):

@@ -300,7 +300,8 @@ export interface EmbedProps {
   /**
    * Called with where every node is, once the layout has come to rest or the
    * tables were edited, and not while it moves: a host pays for a message each
-   * time.
+   * time. With no places when another layout is chosen, since the last ones have
+   * nothing to do with that.
    */
   onPositions?: (positions: Record<string, Position>) => void;
 }
@@ -2751,7 +2752,7 @@ export default function App({
   const exportInputNow = useCallback(() => rankingRef.current.exportInput(), []);
 
   const onChange = embed?.onChange;
-  const reportedRef = useRef<{ made?: unknown; shownAs?: unknown }>({});
+  const reportedRef = useRef<{ made?: unknown; shownAs?: unknown; layoutParams?: unknown }>({});
   // Only compared, to tell which half of the workspace has changed.
   const made = useMemo(
     () => [doc, computedRuns, overlay, src.live, src.detached, sourceSelection],
@@ -2767,14 +2768,18 @@ export default function App({
       const input = exportInputNow();
       if (!input) return;
       const reported = reportedRef.current;
-      reportedRef.current = { made, shownAs };
+      reportedRef.current = { made, shownAs, layoutParams };
+      // The nodes are on their way to where another layout wants them.
+      if (reported.shownAs && reported.layoutParams !== layoutParams && layoutMovingRef.current) {
+        onPositions?.({});
+      }
       onChange({
         ...(reported.made === made ? {} : { tables: writtenTables(input) }),
         ...(reported.shownAs === shownAs ? {} : { view: writtenView(input) }),
       });
     }, 250);
     return () => clearTimeout(timer);
-  }, [made, shownAs, onChange, exportInputNow]);
+  }, [made, shownAs, layoutParams, onChange, onPositions, exportInputNow]);
 
   /** The current session as a link, built on demand because packing costs. */
   const buildLink = useCallback(async () => {

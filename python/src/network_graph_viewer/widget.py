@@ -89,7 +89,8 @@ class GraphWidget(anywidget.AnyWidget):
     doc = traitlets.Dict(default_value=None, allow_none=True).tag(**REPORT)
     #: Where each node sits in the browser, by id, as ``{"x": ..., "y": ...}``.
     #: Reported each time the layout comes to rest or the tables are edited, so
-    #: it is None until then.
+    #: it is None until then. It is empty from when another layout is chosen until
+    #: the nodes have got there.
     positions = traitlets.Dict(default_value=None, allow_none=True).tag(**REPORT)
 
     #: The rest of the workspace as it stands in the browser. The tables come with
@@ -174,9 +175,9 @@ class GraphWidget(anywidget.AnyWidget):
         """The workspace as ``.ngv.json`` text, as it now stands in the browser.
 
         That is with the edits, the measures, the style, the filters and the
-        layout chosen there, and the nodes where they last came to rest. With the
-        graph open in several views, each part is from the view it was changed in
-        last.
+        layout chosen there, and the nodes where they last came to rest in that
+        layout. With the graph open in several views, each part is from the view
+        it was changed in last.
         """
         workspace = json.loads(self.workspace) if self.workspace else {}
         if self._work is not None and self._view is not None:
@@ -186,7 +187,7 @@ class GraphWidget(anywidget.AnyWidget):
             workspace = {**self._view, **self._work, "positions": places}
         if self.doc:
             workspace["doc"] = self.doc
-        if self.positions:
+        if self.positions is not None:
             workspace["positions"] = self.positions
         return json.dumps(workspace, indent=indent)
 

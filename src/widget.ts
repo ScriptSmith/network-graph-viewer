@@ -65,6 +65,13 @@ function lastSeen(model: Model): Pick<EmbedOptions, "workspace" | "selected"> {
   return { workspace: JSON.stringify(seen), selected };
 }
 
+/** Whether a value has yet to be reported, as the places have on their way to a new layout. */
+function isUnknown(key: string, held: unknown): boolean {
+  return (
+    (held ?? null) === null || (key === "positions" && Object.keys(held as object).length === 0)
+  );
+}
+
 /** What a reader can't do anything in a view without. */
 const TOUCHES = ["pointerdown", "keydown", "click", "drop"];
 
@@ -100,8 +107,8 @@ export default {
           // A view reports the graph when it opens and wherever its layout comes
           // to rest. Until somebody does something in it, that is no reason to
           // write over what another view has reported.
-          const held = model.get(key) ?? null;
-          if (!touched && held !== null && held !== own[key]) continue;
+          const held = model.get(key);
+          if (!touched && !isUnknown(key, held) && held !== own[key]) continue;
           own[key] = value;
           model.set(key, value);
         }

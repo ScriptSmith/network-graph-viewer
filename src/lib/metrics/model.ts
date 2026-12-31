@@ -66,7 +66,7 @@ export interface EdgeWeights {
   weightMeans?: WeightMeaning;
 }
 
-export const endpoint = (e: string | GraphNode): string => (typeof e === "string" ? e : e.id);
+const endpoint = (e: string | GraphNode): string => (typeof e === "string" ? e : e.id);
 
 /**
  * Project a built graph into the metric form. Without a weight column every

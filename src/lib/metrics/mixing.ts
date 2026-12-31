@@ -1,7 +1,7 @@
 import type { BaseGraph, Column, Row } from "../../types";
 import { cellToId } from "../cells";
+import { incidenceOf } from "../graphIndex";
 import { asNumber } from "../parse";
-import { endpoint } from "./model";
 
 /**
  * Newman's assortativity: whether edges join nodes that are alike, from 1 when
@@ -107,11 +107,13 @@ export interface Likeness {
  * networkx makes a group of the nodes that have no value. Here they are left
  * out, since nothing says that two of them are alike.
  *
- * One pass over the nodes and one over the edges, so a panel can ask for it as
- * it renders.
+ * One pass over the nodes and one over the edges, by the index that the count of
+ * components has built already, so a panel can ask for it as it renders.
  */
 export function likeness(graph: BaseGraph, column: Column): Likeness {
-  const values = new Map<string, number>();
+  const n = graph.nodes.length;
+  const values = new Float64Array(n).fill(NaN);
+  let leftOut = 0;
   const groups = new Map<string, number>();
   const groupOf = (name: string | null): number | null => {
     if (name === null) return null;
@@ -119,17 +121,21 @@ export function likeness(graph: BaseGraph, column: Column): Likeness {
     if (group === undefined) groups.set(name, (group = groups.size));
     return group;
   };
-  for (const { id, row } of graph.nodes) {
-    const cell = row[column.name];
+  for (let v = 0; v < n; v++) {
+    const cell = graph.nodes[v].row[column.name];
     const value = column.type === "number" ? asNumber(cell) : groupOf(cellToId(cell));
-    if (value !== null) values.set(id, value);
+    if (value === null) leftOut++;
+    else values[v] = value;
   }
 
   const mixing = column.type === "number" ? numberMixing() : groupMixing(groups.size);
-  for (const link of graph.links) {
-    const one = values.get(endpoint(link.source));
-    const other = values.get(endpoint(link.target));
-    if (one !== undefined && other !== undefined) mixing.add(one, other);
+  const { offsets, neighbor, forward } = incidenceOf(graph);
+  for (let v = 0; v < n; v++) {
+    if (isNaN(values[v])) continue;
+    for (let p = offsets[v]; p < offsets[v + 1]; p++) {
+      const other = values[neighbor[p]];
+      if (forward[p] === 1 && !isNaN(other)) mixing.add(values[v], other);
+    }
   }
-  return { value: mixing.result(), leftOut: graph.nodes.length - values.size };
+  return { value: mixing.result(), leftOut };
 }

@@ -176,9 +176,9 @@ test("a new link in the address opens after a crash too", async () => {
   expect(window.location.hash).toMatch(/^#data=/);
 });
 
-test("a crashed kiosk still answers, and keeps what the host set", async () => {
+test("a crashed kiosk still answers", async () => {
   await openAt("/?kiosk=display");
-  await post({ type: "theme", theme: "light" }, load(BAD));
+  await post(load(BAD));
   expect(crashed()).toBe(true);
 
   sent.length = 0;
@@ -190,11 +190,27 @@ test("a crashed kiosk still answers, and keeps what the host set", async () => {
     expect.stringMatching(/needs a workspace/),
   ]);
   expect(crashed()).toBe(true);
+});
 
-  await post(load(fixture));
-  expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-  await post(load(BAD), { type: "theme", theme: "dark" }, { type: "layout", id: "circle" });
-  expect(errors()).toHaveLength(3);
-  await post({ type: "sample", id: "supervision" });
-  expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+test("the layout and the theme that the host set outlive a crash", async () => {
+  const table = await link("cleo,dev");
+  const set = () => [
+    document.documentElement.getAttribute("data-theme"),
+    [...el.querySelectorAll(".radio-item")]
+      .find((item) => item.querySelector("input")!.checked)
+      ?.querySelector(".radio-name")?.textContent,
+  ];
+  await openAt("/?kiosk=display");
+  // Set while it was down. The page is dark if nobody says.
+  await post(load(BAD), { type: "theme", theme: "light" }, { type: "layout", id: "circle" });
+  expect(crashed()).toBe(true);
+  await post(table);
+  await vi.waitFor(() => expect(el.textContent).toContain("cleo"));
+  expect(set()).toEqual(["light", "Circle"]);
+
+  // And before it went down.
+  await post({ type: "theme", theme: "dark" }, { type: "layout", id: "grid" }, load(BAD), table);
+  await vi.waitFor(() => expect(crashed()).toBe(false));
+  await vi.waitFor(() => expect(el.textContent).toContain("cleo"));
+  expect(set()).toEqual(["dark", "Grid"]);
 });

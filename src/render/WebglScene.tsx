@@ -109,12 +109,10 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
    * extent is read back and assigned a world extent sized the way our own
    * force layout would size it. Everything downstream (mark sizes, sync,
    * drags, tooltips) reads the mapping, so it all agrees at once.
-   */
-  /**
-   * The settled run assigned a world extent sized the way our own force
-   * layout would size it. Only worth calling once the simulation has stopped
-   * moving: mid-flight the extent is still travelling, and normalizing
-   * against it would swing every mark's size around for nothing.
+   *
+   * Only worth calling once the simulation has stopped moving: mid-flight the
+   * extent is still travelling, and normalizing against it would swing every
+   * mark's size around for nothing.
    */
   const remapFromSpace = () => {
     const graph = graphRef.current;

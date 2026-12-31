@@ -565,12 +565,6 @@ export function GraphCanvas({
   describeNodeRef.current = describeNode;
 
   /**
-   * Everything the renderers share: the scene, the way to read the current
-   * appearance, and the callbacks that carry interaction back up. One object
-   * for the component's whole life, mutated rather than replaced, because a
-   * renderer holds it in handlers installed once.
-   */
-  /**
    * One voice for "the layout is moving", whichever engine moves it: the d3
    * simulation's restarts and end event, or the WebGL renderer's own
    * lifecycle. The ambient backdrop never speaks; its drifting is decoration,
@@ -583,6 +577,12 @@ export function GraphCanvas({
     liveRef.current.onSimulationRunning?.(running);
   };
 
+  /**
+   * Everything the renderers share: the scene, the way to read the current
+   * appearance, and the callbacks that carry interaction back up. One object
+   * for the component's whole life, mutated rather than replaced, because a
+   * renderer holds it in handlers installed once.
+   */
   const [shared] = useState<SharedScene>(() => {
     const view = (): ViewState => {
       const live = liveRef.current;

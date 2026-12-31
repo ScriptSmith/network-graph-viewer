@@ -48,11 +48,6 @@ function addArrowhead(path: Path2D, g: LinkGeometry): void {
   path.lineTo(bx + uy * ARROW_HALF_WIDTH, by - ux * ARROW_HALF_WIDTH);
 }
 
-/**
- * Paint the whole scene in world coordinates. The caller owns the transform
- * and the clear, which is how the same code serves the live canvas and the
- * offscreen export.
- */
 interface LinkBatch {
   stroke: string;
   width: number;
@@ -62,6 +57,11 @@ interface LinkBatch {
   arrows: Path2D | null;
 }
 
+/**
+ * Paint the whole scene in world coordinates. The caller owns the transform
+ * and the clear, which is how the same code serves the live canvas and the
+ * offscreen export.
+ */
 export function paintScene(
   ctx: CanvasRenderingContext2D,
   nodes: GraphNode[],

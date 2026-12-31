@@ -99,13 +99,6 @@ export interface GraphDoc {
 }
 
 /**
- * Appearance settings, Gephi style. Column-driven options are encoded as
- * "column:<name>" so they can't collide with the built-in metric tokens, or as
- * "cell:<name>" when the column already holds the answer rather than a value to
- * map. The palette fields come from `PaletteChoice`: a shipped set by id, or
- * "custom" with the colors carried here, so styling travels with the workspace.
- */
-/**
  * What a node of one type wears. A type is a value of the chosen type column,
  * and every channel here replaces what the global rules computed for the
  * nodes carrying that value; the ones left unset keep the rule's answer.
@@ -144,6 +137,13 @@ export interface TypeStyles<T> {
   styles: Record<string, T>;
 }
 
+/**
+ * Appearance settings, Gephi style. Column-driven options are encoded as
+ * "column:<name>" so they can't collide with the built-in metric tokens, or as
+ * "cell:<name>" when the column already holds the answer rather than a value to
+ * map. The palette fields come from `PaletteChoice`: a shipped set by id, or
+ * "custom" with the colors carried here, so styling travels with the workspace.
+ */
 export interface GraphStyle extends PaletteChoice {
   /** 'none' | 'metric:degree' | 'column:<name>' | 'cell:<name>' */
   nodeColor: string;

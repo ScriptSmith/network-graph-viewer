@@ -219,6 +219,11 @@ function lighterRenderer(marks: number, renderer: RendererId, webgl: boolean): R
   return null;
 }
 
+const KIOSK_PANELS: ReadonlySet<Panel> = new Set(PANELS);
+/** The panels a kiosk at the "panels" step keeps shut: the ones that edit. */
+const KIOSK_EDIT_PANELS: readonly Panel[] = ["sidebar", "table"];
+const KIOSK_OVERLAYS: ReadonlySet<Overlay> = new Set(OVERLAYS);
+
 /**
  * What is put away before anything has been asked for. Wide, the panels sit
  * around the graph and cover nothing, so all three are out. Narrow each one is
@@ -226,11 +231,6 @@ function lighterRenderer(marks: number, renderer: RendererId, webgl: boolean): R
  * panel instead of the thing the panel is about: the graph, or, with nothing
  * loaded yet, the onboarding. They are asked for at that width.
  */
-const KIOSK_PANELS: ReadonlySet<Panel> = new Set(PANELS);
-/** The panels a kiosk at the "panels" step keeps shut: the ones that edit. */
-const KIOSK_EDIT_PANELS: readonly Panel[] = ["sidebar", "table"];
-const KIOSK_OVERLAYS: ReadonlySet<Overlay> = new Set(OVERLAYS);
-
 function defaultCollapsed(): Set<Panel> {
   return isNarrow() ? new Set(PANELS) : new Set<Panel>();
 }

@@ -8,6 +8,7 @@ import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
 import { isIdName, settleColumn, type ColumnReading } from "../infer";
 import { toCell } from "../parquet";
 import {
+  areSameEnds,
   asWhole,
   guessMapping,
   inferColumnRole,
@@ -88,6 +89,8 @@ const MAX_DECLARED = 100_000;
 /** What came out of opening delimited text. */
 interface OpenedText {
   columns: (Csv.WrittenColumn & { reading: ColumnReading; text: ColumnText })[];
+  /** What was taken for the ends. */
+  ends: Ends;
   rowCount: number;
   /** Whether it has cells that a quote left open could have made. */
   wide: boolean;
@@ -354,7 +357,7 @@ export function duckdbSource(
     for (const column of untidy) column.untidy = true;
     if (untidy.length > 0) kinds = await count();
 
-    // pandas writes the ids at one end as 2.0: see `matchFloatEnds` in parse.ts.
+    // pandas writes the ids at one end as 2.0: see `floatEnd` in parse.ts.
     const ends = [source, to].map((end) => names.indexOf(end));
     for (const [whole, float] of [ends, ends.toReversed()]) {
       if (!Csv.wholeIds(kinds[whole]).whole || !Csv.wholeIds(kinds[float]).float) continue;
@@ -372,8 +375,14 @@ export function duckdbSource(
         reading: columns[i].dropFloat
           ? { ...readings[i], read: (value) => readings[i].read(asWhole(value)) }
           : readings[i],
-        text: { key: column.name, id: columns[i].id, delimiter },
+        text: {
+          key: column.name,
+          id: columns[i].id,
+          delimiter,
+          ...(columns[i].dropFloat ? { dropFloat: true } : {}),
+        },
       })),
+      ends: { source, target: to },
       rowCount,
       wide,
       readFor: (ends) => typeText(target, name, layout, quoted, { ends, seen: table }),
@@ -510,9 +519,9 @@ export function duckdbSource(
    */
   const readFor = async ({ source, target }: Ends): Promise<void> => {
     await open();
-    const isId = (name: string) => isIdName(name) || name === source || name === target;
-    if (delimited?.columns.some(({ name, text }) => text.id !== isId(name))) {
-      delimited = await delimited.readFor({ source, target });
+    const ends = { source, target };
+    if (delimited !== null && !areSameEnds(ends, delimited.ends)) {
+      delimited = await delimited.readFor(ends);
     }
   };
 
@@ -644,6 +653,7 @@ export function duckdbSource(
       const doc = buildDoc(fileName, edges, {
         nodes,
         mapping: { source: bounded.source, target: bounded.target, attrs: [] },
+        isRead: true,
       });
       return {
         doc,

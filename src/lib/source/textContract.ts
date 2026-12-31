@@ -70,6 +70,12 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
     "ids in a column that isn't guessed for an end",
     "when,line,stop,next\n1,x,1.10,1\n2,x,1.1,2\n3,y,2.0,3\n4,y,3.50,\n",
   ],
+  [
+    "floats beside another column than the one guessed",
+    "date,caller,callee\n2024-01-05,1.0,2\n2024-01-06,2.0,3\n",
+  ],
+  ["floats among columns of ids", "a_id,b_id,c_id\nx,1.0,2\ny,2.0,3\nz,3.0,x\n"],
+  ["floats that match no other end", "c_id,b_id,a_id\n2,1.0,x\n3,2.0,y\n"],
   ["commas between names, and a list at the end", "Ann, Bob, a;b\nBob, Cat, c;d\nCat, Ann, a;d\n"],
   ["bars between names with a comma", "from|to\nSmith, John|Doe, Jane\nDoe, Jane|Roe, Ann\n"],
   [

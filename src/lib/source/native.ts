@@ -300,6 +300,7 @@ export function nativeSource(dataset: Dataset): DataSource {
       const doc = buildDoc(dataset.fileName, edges, {
         nodes,
         mapping: { source: selection.source, target: selection.target, attrs: [] },
+        isRead: true,
       });
       return {
         doc,

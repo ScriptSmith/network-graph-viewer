@@ -22,7 +22,10 @@ type Kept = Record<symbol, string | [text: string, value: CellValue] | null | un
 const placeOf = (key: string): symbol => Symbol.for(`written in ${key}`);
 
 /** A cell as text: the file's own, unless it has been edited. Null when it is blank. */
-export function writtenText(row: Row, { name, text }: Column): string | null {
+export function writtenText(
+  row: Row,
+  { name, text }: Pick<Column, "name" | "text">,
+): string | null {
   const value = row[name] ?? null;
   const kept = text && (row as Kept)[placeOf(text.key)];
   const [was, readAs] = typeof kept === "string" ? [kept, Number(kept)] : (kept ?? []);
@@ -133,7 +136,7 @@ export function takeWritten(table: Table): Table {
   const columns = table.columns.map((column): Column => {
     const { text, written, ...rest }: Omit<SavedColumn, "text"> & { text?: unknown } = column;
     if (typeof text !== "object" || text === null) return rest;
-    const { key, id, delimiter } = text as Record<string, unknown>;
+    const { key, id, delimiter, dropFloat } = text as Record<string, unknown>;
     if (typeof key !== "string" || typeof id !== "boolean") return rest;
     const texts = new Map(
       (Array.isArray(written) ? (written as unknown[]) : []).filter(
@@ -141,7 +144,15 @@ export function takeWritten(table: Table): Table {
       ),
     );
     if (texts.size > 0) keepTexts(table.rows, rest.name, key, (_, i) => texts.get(i));
-    return { ...rest, text: { key, id, ...(typeof delimiter === "string" ? { delimiter } : {}) } };
+    return {
+      ...rest,
+      text: {
+        key,
+        id,
+        ...(typeof delimiter === "string" ? { delimiter } : {}),
+        ...(dropFloat === true ? { dropFloat } : {}),
+      },
+    };
   });
   return { ...table, columns };
 }

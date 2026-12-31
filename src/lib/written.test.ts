@@ -144,6 +144,60 @@ test("floats that pandas made of one end match the other end, whichever they are
   expect(cells(between(versions, "b", "c"), "b")).toEqual(["1.0", "2.0"]);
 });
 
+test("the floats are settled again when the other end changes", async () => {
+  // Neither column changes sides here: one was an end, and the other reads the same.
+  const calls = await opened(
+    "date,caller,callee\n2024-01-05,1.0,2\n2024-01-06,2.0,3\n2024-01-07,3.0,1\n",
+  );
+  expect(cells(calls, "caller")).toEqual(["1.0", "2.0", "3.0"]);
+  expect(calls.mapping).toMatchObject({ source: "date", target: "caller" });
+  const picked = between(calls, "caller", "callee");
+  expect(drawn(picked)).toEqual(["1", "2", "3"]);
+  expect(typeOf(picked, "caller")).toBe("number");
+
+  // Beside words the ".0" is the file's own again.
+  const trips = await opened("from,upto,line\n1.0,2,a1\n2.0,3,b2\n");
+  expect(cells(trips, "from")).toEqual([1, 2]);
+  const lines = between(trips, "from", "line");
+  expect(cells(lines, "from")).toEqual(["1.0", "2.0"]);
+  expect(cells(between(lines, "upto", "from"), "from")).toEqual([1, 2]);
+
+  // And between columns that are ids by their names, whichever are the ends.
+  const ids = await opened("a_id,b_id,c_id\nx,1.0,2\ny,2.0,3\n");
+  expect(cells(ids, "b_id")).toEqual(["1.0", "2.0"]);
+  expect(drawn(between(ids, "b_id", "c_id"))).toEqual(["1", "2", "3"]);
+});
+
+test("and in a workspace that was saved in between", async () => {
+  const text = "from,upto,line\n1.0,2,a1\n2.0,3,b2\n";
+  const saved = writeWorkspace({
+    doc: await opened(text),
+    graph: null,
+    style: DEFAULT_STYLE,
+    chain: [],
+    layout: "force",
+    layoutParams: {},
+    showIsolated: false,
+    preventOverlap: false,
+  });
+  const { doc } = parseWorkspace(saved, "x");
+  expect(cells(doc, "from")).toEqual([1, 2]);
+  expect(cells(between(doc, "from", "line"), "from")).toEqual(["1.0", "2.0"]);
+});
+
+test("part of a file keeps to what the whole of it said", async () => {
+  const whole = await opened("from,upto,w\n1,2.0,3\n2,3.0,3\n3,3.5,4\n");
+  expect(cells(whole, "upto")).toEqual(["2.0", "3.0", "3.5"]);
+  const part = buildDoc(
+    "x",
+    { ...whole.edges, rows: whole.edges.rows.slice(0, 2) },
+    { mapping: whole.mapping, isRead: true },
+  );
+  expect(cells(part, "upto")).toEqual(["2.0", "3.0"]);
+  const detailed = withMapping(part, { ...part.mapping, attrs: ["w"] });
+  expect(cells(detailed, "upto")).toEqual(["2.0", "3.0"]);
+});
+
 test("ids match those of a second sheet, and text among an Excel file's numbers", async () => {
   const { utils, write } = await import("xlsx");
   const book = utils.book_new();

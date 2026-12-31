@@ -909,7 +909,7 @@ export function mergeWithOverlay(
       : opened.mapping;
   const countedNodes = countNodeKeys(opened.nodes.rows, opened.nodeIdColumn);
   // The keys were made while these were the ends, which they need not be now.
-  const { rows: asKeyed } = readForEnds(opened.edges, ends);
+  const { rows: asKeyed } = readForEnds(opened.edges, ends, opened.mapping);
   let fileEdges = countEdgeKeys(asKeyed, ends.source, ends.target);
   if (current.undirected) fileEdges = eitherWay(fileEdges, held.edges, overlay.tombstones);
 

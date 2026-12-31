@@ -16,7 +16,7 @@ import { imageSource, isRemoteSource } from "./images";
 import { isIdName, readColumn, type ColumnReading } from "./infer";
 import { PARQUET_EXTENSIONS, parseParquet } from "./parquet";
 import { layoutWithoutQuotes, quoteScanner } from "./quotes";
-import { asWritten, readCells } from "./written";
+import { asWritten, readCells, writtenText } from "./written";
 
 export const SHEET_EXTENSIONS = [".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls", ".ods"];
 
@@ -616,20 +616,24 @@ export const asWhole = (value: CellValue): CellValue =>
  * column this returns. A column that mixes the two, as version numbers do, is
  * left as it is.
  */
-function floatEnd(rows: Row[], ends: [string, string]): string | undefined {
-  const allAre = (column: string, form: RegExp): boolean => {
-    let filled = 0;
-    for (const row of rows) {
-      const value = row[column];
-      if (value === null || String(value).trim() === "") continue;
-      if (!form.test(String(value).trim())) return false;
-      filled++;
-    }
-    return filled > 0;
-  };
+function floatEnd(rows: Row[], ends: [EndColumn, EndColumn]): string | undefined {
   return [ends, ends.toReversed()].find(
-    ([whole, float]) => allAre(float, WHOLE_FLOAT) && allAre(whole, WHOLE),
-  )?.[1];
+    ([whole, float]) => allAre(rows, float, WHOLE_FLOAT) && allAre(rows, whole, WHOLE),
+  )?.[1].name;
+}
+
+type EndColumn = Pick<Column, "name" | "text">;
+
+/** Whether every cell the file has in a column looks like this, and there are any. */
+function allAre(rows: Row[], column: EndColumn, form: RegExp): boolean {
+  let filled = 0;
+  for (const row of rows) {
+    const text = writtenText(row, column)?.trim() ?? "";
+    if (text === "") continue;
+    if (!form.test(text)) return false;
+    filled++;
+  }
+  return filled > 0;
 }
 
 /**
@@ -663,19 +667,26 @@ export function typeColumns(
   names: string[],
   { ends, delimiter }: { ends?: Ends; delimiter?: string } = {},
 ): Column[] {
-  const float = ends && delimiter && floatEnd(rows, [ends.source, ends.target]);
+  const float = ends && delimiter && floatEnd(rows, [{ name: ends.source }, { name: ends.target }]);
   return names.map((name) => {
     const id = isIdName(name) || name === ends?.source || name === ends?.target;
-    const read = typeColumn(rows, name, { key: name, id, delimiter }, name === float);
+    const read = typeColumn(rows, name, {
+      key: name,
+      id,
+      delimiter,
+      ...(name === float ? { dropFloat: true } : {}),
+    });
     return { ...withRole(rows, name, read.type), ...read };
   });
 }
 
 /** Decide what a column of text holds, and read it. */
-function typeColumn(rows: Row[], name: string, text: ColumnText, isFloat: boolean): ReadColumn {
+function typeColumn(rows: Row[], name: string, text: ColumnText): ReadColumn {
+  const { dropFloat } = text;
   const values = rows.map((row) => row[name]);
-  const { type, read } = readColumn(isFloat ? values.map(asWhole) : values, text);
-  return readAs(rows, name, { type, read: isFloat ? (value) => read(asWhole(value)) : read }, text);
+  const { type, read } = readColumn(dropFloat ? values.map(asWhole) : values, text);
+  const reading = { type, read: dropFloat ? (value: CellValue) => read(asWhole(value)) : read };
+  return readAs(rows, name, reading, text);
 }
 
 type ReadColumn = Pick<Column, "type" | "text">;
@@ -699,30 +710,56 @@ export function readAs(
   // One word among the numbers of a column of ids makes text of them all.
   const holdsWords = () =>
     type === "bool" || (type === "number" && rows.some((row) => typeof row[name] === "string"));
-  return isLossy || (text.id ? isAmount() : holdsWords()) ? { type, text } : { type };
+  // Another end to go with it can make whole numbers of these.
+  const holdsFloats = () => text.delimiter !== undefined && allAre(rows, { name }, WHOLE_FLOAT);
+  return isLossy || (text.id ? isAmount() || holdsFloats() : holdsWords())
+    ? { type, text }
+    : { type };
 }
+
+/** Whether these are the same two ends, whichever way round. */
+export const areSameEnds = (a: Ends, b: Ends): boolean =>
+  (a.source === b.source && a.target === b.target) ||
+  (a.source === b.target && a.target === b.source);
 
 /**
  * A table with its columns read as they should be for these to be the ends of
  * its edges. One that becomes an end is read as ids from the file's own text,
- * and one that no longer is, as whatever is in it. Cells that were edited keep
- * what they were given.
+ * and one that no longer is, as whatever is in it. An end that stays one is read
+ * again if the other one makes a difference to its floats. Cells that were
+ * edited keep what they were given.
+ *
+ * With the ends it is read for already, it stays as it is. It can be part of a
+ * large file, whose other rows had a say in how these were read.
  */
-export function readForEnds(table: Table, { source, target }: Ends): Table {
-  const isEnd = ({ name }: Column) => name === source || name === target;
-  const isId = (column: Column, { key }: ColumnText) => isIdName(key) || isEnd(column);
-  const turned = table.columns.filter((c) => c.text && c.text.id !== isId(c, c.text));
-  if (turned.length === 0) return table;
+export function readForEnds(table: Table, ends: Ends, was?: Ends): Table {
+  if (was !== undefined && areSameEnds(ends, was)) return table;
+  const { source, target } = ends;
+  const columnOf = (end: string) => table.columns.find(({ name }) => name === end) ?? { name: end };
+  const pair: [EndColumn, EndColumn] = [columnOf(source), columnOf(target)];
+  const isDelimited = pair.some(({ text }) => text?.delimiter !== undefined);
+  const float = isDelimited ? floatEnd(table.rows, pair) : undefined;
+  const textFor = ({ name }: Column, { dropFloat: _was, ...text }: ColumnText): ColumnText => ({
+    ...text,
+    id: isIdName(text.key) || name === source || name === target,
+    ...(name === float ? { dropFloat: true } : {}),
+  });
 
-  // An end that stays one is read along with the other, for `floatEnd`.
-  const again = table.columns.filter((c) => c.text && (turned.includes(c) || isEnd(c)));
-  const rows = table.rows.map((row) => asWritten(row, again));
-  const isDelimited = again.some((c) => c.text?.delimiter !== undefined);
-  const float = isDelimited ? floatEnd(rows, [source, target]) : undefined;
+  const again = new Map<Column, ColumnText>();
+  for (const column of table.columns) {
+    if (column.text === undefined) continue;
+    const text = textFor(column, column.text);
+    if (text.id !== column.text.id || text.dropFloat !== column.text.dropFloat) {
+      again.set(column, text);
+    }
+  }
+  if (again.size === 0) return table;
+
+  const rows = table.rows.map((row) => asWritten(row, [...again.keys()]));
   const columns = table.columns.map((column): Column => {
-    if (column.text === undefined || !again.includes(column)) return column;
-    const text = { ...column.text, id: isId(column, column.text) };
-    const { type } = typeColumn(rows, column.name, text, column.name === float);
+    const text = again.get(column);
+    if (text === undefined) return column;
+    const { type } = typeColumn(rows, column.name, text);
     return { ...column, type, text };
   });
   return { ...table, columns, rows };

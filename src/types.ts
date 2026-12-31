@@ -43,6 +43,8 @@ export interface ColumnText {
   id: boolean;
   /** What separates the file's cells, as in `ColumnContext`. */
   delimiter?: string;
+  /** Whether its ids are read without the ".0" of a float: see `floatEnd` in parse.ts. */
+  dropFloat?: boolean;
 }
 
 /**

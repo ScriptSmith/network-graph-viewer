@@ -110,10 +110,16 @@ export function guessNodeIdColumn(table: Table): string {
 export function buildDoc(
   name: string,
   table: Table,
-  options: { nodes?: Table; mapping?: Mapping; nodeAttrs?: string[] } = {},
+  options: {
+    nodes?: Table;
+    mapping?: Mapping;
+    nodeAttrs?: string[];
+    /** Whether the table is read for that mapping already. */
+    isRead?: boolean;
+  } = {},
 ): GraphDoc {
   const guessed = options.mapping ?? guessMapping(table);
-  const edges = readForEnds(table, guessed);
+  const edges = options.isRead ? table : readForEnds(table, guessed);
   const mapping =
     options.nodeAttrs === undefined ? guessed : { ...guessed, nodeAttrs: options.nodeAttrs };
   if (options.nodes) {
@@ -165,7 +171,7 @@ export function reconcileNodes(doc: GraphDoc): GraphDoc {
 
 /** The document with other columns for the ends of its edges, or for its details. */
 export function withMapping(doc: GraphDoc, mapping: Mapping): GraphDoc {
-  return reconcileNodes({ ...doc, mapping, edges: readForEnds(doc.edges, mapping) });
+  return reconcileNodes({ ...doc, mapping, edges: readForEnds(doc.edges, mapping, doc.mapping) });
 }
 
 /** The document with its edges taken as undirected, or as directed again. */

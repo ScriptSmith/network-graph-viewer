@@ -2,7 +2,7 @@ import type { CellValue, Column, GraphDoc, Graph, GraphStyle, Row } from "../../
 import { styleColumn } from "../../types";
 import { cellToId } from "../cells";
 import { DEFAULT_NODE_ID_COLUMN, hasColumn, reconcileNodes } from "../doc";
-import { methodsSummary } from "../methods";
+import { methodsInFile } from "../methods";
 import { DEFAULT_COLORS, NEUTRAL, type Palette } from "../../theme";
 import { markColor } from "../graph";
 import { asTime } from "../parse";
@@ -348,7 +348,7 @@ export function writeGexf({
   meta.appendChild(creator);
   const description = make("description");
   // The only place in the format for how the computed columns were made.
-  description.textContent = [doc.name, methodsSummary(doc)].filter(Boolean).join("\n\n");
+  description.textContent = [doc.name, methodsInFile(doc)].filter(Boolean).join("\n\n");
   meta.appendChild(description);
   root.appendChild(meta);
 

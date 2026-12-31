@@ -166,6 +166,10 @@ export function SharePanel({
       <span className="visually-hidden" role="status">
         {copied ? "Link copied to the clipboard." : ""}
       </span>
+      <p className="note">
+        A link, a gist, a workspace and an HTML page also hold your edits, with the names that nodes
+        and columns had before them.
+      </p>
       {link && (
         <>
           <input

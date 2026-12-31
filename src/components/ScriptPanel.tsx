@@ -156,7 +156,7 @@ export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
       {mode !== "layout" && (
         <p className="note">
           The code is kept with the graph, for "Update data" to run it again. It also goes into
-          workspaces, links and exports.
+          workspaces, links, gists and HTML pages.
         </p>
       )}
 

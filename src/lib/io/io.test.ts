@@ -32,7 +32,7 @@ import {
 } from "./index";
 import { compoundKey } from "../cells";
 import { EMPTY_OVERLAY } from "../overlay";
-import { methodText, scriptMethod } from "../methods";
+import { scriptMethod } from "../methods";
 
 const table = SAMPLE_DATASET.tables[0];
 const doc = buildDoc("sample", table);
@@ -1071,8 +1071,9 @@ describe("how a computed column was made", () => {
     const gexf = writeGexf({ doc: made, graph, style, colors });
     const xml = new DOMParser().parseFromString(gexf, "application/xml");
     const about = xml.querySelector("meta > description")?.textContent ?? "";
-    expect(about).toMatch(/^sample\n\nHow the computed columns of "sample" were made.*\n\nMine/);
-    expect(about).toContain(code);
+    expect(about).toMatch(/^sample\n\nHow the computed columns were made\n\nMine/);
+    // The code can name what has since been renamed or taken out.
+    expect(gexf).not.toContain("more");
     expect(about).toContain("Old (node column). How this column was made isn't known.");
 
     const graphml = writeGraphml(made);
@@ -1081,8 +1082,9 @@ describe("how a computed column was made", () => {
     ];
     const said = (name: string) =>
       keys.find((k) => k.getAttribute("attr.name") === name)?.querySelector("desc")?.textContent;
-    expect(said("Mine")).toBe(methodText(mine));
-    expect(said("Old")).toBe(methodText(old));
+    expect(said("Mine")).toMatch(/^Worked out by a script\. The graph had 4 nodes/);
+    expect(said("Old")).toContain("How this column was made isn't known.");
+    expect(graphml).not.toContain("more");
     expect(said(doc.edges.columns.at(-1)!.name)).toBeUndefined();
 
     for (const back of [parseGexf(gexf, "x"), parseGraphml(graphml, "x")]) {

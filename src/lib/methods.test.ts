@@ -7,6 +7,7 @@ import {
   distanceMethod,
   filterWords,
   methodSentences,
+  methodsInFile,
   methodsSummary,
   metricMethod,
   scriptMethod,
@@ -137,6 +138,36 @@ test("a script and a distance say what they are, and an old column that nobody k
   expect(parts[2]).toBe("return {}");
   expect(parts.slice(3).map((p) => p.split(" ")[0])).toEqual(["Hops", "Degree"]);
   expect(methodsSummary(DOC)).toBe("");
+});
+
+test("a file that goes to others names nothing that isn't in it", () => {
+  const subject = { ...SEEN, filters: ['edges where "Town" is "Ghent"', "nodes in the 2-core"] };
+  const options = { ...DEFAULT_METRIC_OPTIONS, weightColumn: "Amount" };
+  const made = (name: string, method: Method): Column => ({
+    ...text(name),
+    computed: true,
+    method,
+  });
+  const columns = [
+    made("Mine", scriptMethod("// Ghent", subject)),
+    made("Hops", distanceMethod("Ghent", subject)),
+    made("PageRank", metricMethod("PageRank", options, {}, { ...SEEN, filters: ["edges"] })),
+    made("Hub", metricMethod("Hub", { ...options, weightColumn: "Ghent" }, {}, SEEN)),
+  ];
+  const doc = { ...DOC, nodes: { ...DOC.nodes, columns: [...DOC.nodes.columns, ...columns] } };
+  const said = methodsInFile(doc);
+  expect(said).not.toContain("Ghent");
+  expect(said).not.toContain("Town");
+  const [, script, hops, rank, hub] = said.split("\n\n");
+  expect(script).toBe(
+    "Mine (node column). Worked out by a script. The graph had 3 nodes and 1 edge. The edges had a direction. 2 filters were in force.",
+  );
+  expect(hops).toContain("The fewest steps from one node to each node.");
+  expect(rank).toContain('Edges were weighted by "Amount", and');
+  expect(rank).toContain("1 filter was in force.");
+  expect(hub).toContain("Edges were weighted by a column that is no longer in the graph, and");
+  expect(hub).toContain("No filters were in force.");
+  expect(methodsInFile(DOC)).toBe("");
 });
 
 test("a filter is told by what it keeps", () => {

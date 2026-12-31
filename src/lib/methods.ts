@@ -1,5 +1,6 @@
 import type { Column, ColumnFilter, GraphDoc } from "../types";
 import type { EgoWhere, FilterStep } from "./filter";
+import { hasColumn } from "./doc";
 import { counted, listed } from "./format";
 import {
   isWeightMerge,
@@ -286,12 +287,11 @@ export function filterWords(
 
 /* ---- The method in words ---- */
 
-function makerWords(method: Method): string[] {
+function makerWords(method: Method, inFile?: GraphDoc): string[] {
   if (method.by === "script") return ["Worked out by a script."];
   if (method.by === "distance") {
-    return [
-      `The fewest steps from ${quoted(method.from)} to each node. Nodes that can't be reached are blank.`,
-    ];
+    const from = inFile ? "one node" : quoted(method.from);
+    return [`The fewest steps from ${from} to each node. Nodes that can't be reached are blank.`];
   }
   const { own, weight, leftOut, sampled, unsettled, settings } = method;
   const metric = METRICS.find((m) => m.id === method.metric);
@@ -304,7 +304,11 @@ function makerWords(method: Method): string[] {
   ];
   if (weight === undefined) words.push("It takes no account of edge weights.");
   else if (weight === null) words.push("Every edge counted as 1.");
-  else words.push(`Edges were weighted by "${weight.column}", and ${MERGED[weight.merge]}.`);
+  else {
+    const gone = inFile && !hasColumn(inFile.edges, weight.column);
+    const by = gone ? "a column that is no longer in the graph" : `"${weight.column}"`;
+    words.push(`Edges were weighted by ${by}, and ${MERGED[weight.merge]}.`);
+  }
   if (leftOut !== undefined) {
     words.push(
       `${counted(leftOut, "edge")} without a usable weight ${leftOut === 1 ? "was" : "were"} left out.`,
@@ -334,39 +338,62 @@ const DIRECTION_WORDS: Record<Method["direction"], string> = {
   given: "The edges had a direction.",
 };
 
-/** How a computed column was made, in sentences. A script's code is apart from them. */
-export function methodSentences(column: Column): string[] {
+function filtersInForce(filters: string[], inFile: boolean): string {
+  if (filters.length === 0) return "No filters were in force.";
+  if (!inFile) return `The filters in force kept ${filters.join("; then ")}.`;
+  return `${counted(filters.length, "filter")} ${filters.length === 1 ? "was" : "were"} in force.`;
+}
+
+/**
+ * How a computed column was made, in sentences. A script's code is apart from
+ * them.
+ *
+ * Given a document, it is the account for a file made of it. Such a file is for
+ * other people, and whoever renamed the nodes or took out a column before they
+ * wrote it may have done so because of them. The method still has the names from
+ * before, so the account leaves out all that the file doesn't show already.
+ */
+export function methodSentences(column: Column, inFile?: GraphDoc): string[] {
   const { method } = column;
   if (method === undefined) {
     return ["How this column was made isn't known. It was computed before the app kept a record."];
   }
   const { nodes, edges, direction, filters, edited } = method;
   return [
-    ...makerWords(method),
+    ...makerWords(method, inFile),
     `The graph had ${counted(nodes, "node")} and ${counted(edges, "edge")}.`,
     DIRECTION_WORDS[direction],
-    filters.length === 0
-      ? "No filters were in force."
-      : `The filters in force kept ${filters.join("; then ")}.`,
+    filtersInForce(filters, inFile !== undefined),
     ...(edited ? ["Some of the values have been changed by hand since."] : []),
   ];
 }
 
 /** The same as one text, with the code behind it. */
-export function methodText(column: Column): string {
+function methodText(column: Column): string {
   const sentences = methodSentences(column).join(" ");
   return column.method?.by === "script" ? `${sentences}\n\n${column.method.code}` : sentences;
 }
 
-/** How every computed column was made, to be pasted into a paper. Empty with none. */
-export function methodsSummary(doc: GraphDoc): string {
+function summary(doc: GraphDoc, heading: string, textOf: (column: Column) => string): string {
   const of = (columns: Column[], table: string) =>
-    columns.filter((c) => c.computed).map((c) => `${c.name} (${table} column). ${methodText(c)}`);
+    columns.filter((c) => c.computed).map((c) => `${c.name} (${table} column). ${textOf(c)}`);
   const all = [...of(doc.nodes.columns, "node"), ...of(doc.edges.columns, "edge")];
-  if (all.length === 0) return "";
-  const heading = `How the computed columns of "${doc.name}" were made, with the names that columns and nodes had then`;
-  return [heading, ...all].join("\n\n");
+  return all.length === 0 ? "" : [heading, ...all].join("\n\n");
 }
+
+/** How every computed column was made, to be pasted into a paper. Empty with none. */
+export const methodsSummary = (doc: GraphDoc): string =>
+  summary(
+    doc,
+    `How the computed columns of "${doc.name}" were made, with the names that columns and nodes had then`,
+    methodText,
+  );
+
+/** The same for a file to carry, which names only what the file has in it. */
+export const methodsInFile = (doc: GraphDoc): string =>
+  summary(doc, "How the computed columns were made", (column) =>
+    methodSentences(column, doc).join(" "),
+  );
 
 /* ---- Read from a file ---- */
 

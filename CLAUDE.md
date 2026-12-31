@@ -279,6 +279,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   or has just said yes to, after seeing the code of the run (`askAboutScripts`).
   The column's `method` can say something else. It is a stranger's text too, so
   it is only shown as text.
+- A `method` has the names of nodes, columns and values from when it was made.
+  GEXF and GraphML files go to people who may not be meant to see those, so they
+  are written with `methodsInFile` or `methodSentences(column, doc)`.
 - No credential goes into a workspace or a link. `validSource` and `checkUrl`
   refuse URLs that hold one, and only `plainUrl`, the part before `?`, is saved.
 - `http(s)` node images wait for the user's yes, since fetching one tells its

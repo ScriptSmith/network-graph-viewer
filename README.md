@@ -134,8 +134,8 @@ script wrote it, and asks again each time a script has written. It opens a page
 there only when you press the address.
 
 The code of a script that writes a column is saved with the graph, so it is in
-workspaces, links, gists and HTML pages, and in the notes that GEXF and GraphML
-files carry. "Update data", or loading more of a large file, runs it again.
+workspaces, links, gists and HTML pages. A GEXF or GraphML file says only that a
+script worked the column out. "Update data", or loading more of a large file, runs it again.
 Opening a graph that has scripts in it does not run them. One that you haven't
 run in that graph yourself is shown to you before it is run on new rows, and you
 can go on without it, which costs the graph the column it writes.
@@ -151,6 +151,10 @@ can go on without it, which costs the graph the column it writes.
 - An HTML page with the graph and the whole viewer in one file, to mail to someone or put on a site of your own. It opens without this site and without a connection
 - A link with the whole workspace deflated into its fragment, so sharing the graph is sharing a URL and the data still never reaches a server
 - Save any of it to a GitHub gist with a personal access token, which puts the gist's id in the address bar for a link that stays short whatever the graph weighs
+
+A workspace, a link, a gist and an HTML page also hold your edits, with the names
+that nodes and columns had before them, so a graph you have made anonymous should
+go to others as one of the other files.
 
 ## Kiosk mode
 

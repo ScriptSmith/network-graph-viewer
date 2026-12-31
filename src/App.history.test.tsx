@@ -650,6 +650,37 @@ test("taking the direction off the edges is one step, and stays through new rows
   expect(undirected()).toBe(true);
 });
 
+test("an update says when its file has it the other way about direction", async () => {
+  const graph = (declared: string) =>
+    new File(
+      [
+        `<gexf><graph defaultedgetype="${declared}"><nodes><node id="a"/><node id="b"/></nodes>
+         <edges><edge source="a" target="b"/></edges></graph></gexf>`,
+      ],
+      "pair.gexf",
+    );
+  const updated = async (file: File) => {
+    await give(() => sidebar().onUpdateFile(file));
+    return [undirected(), told()];
+  };
+  const onlyCounts = expect.not.stringContaining("directed");
+  await give(() => sidebar().onFile(graph("undirected")));
+  expect(await updated(graph("undirected"))).toEqual([true, onlyCounts]);
+  expect(await updated(graph("directed"))).toEqual([
+    true,
+    expect.stringContaining("The file is directed, and the graph stays undirected as it was."),
+  ]);
+  await directed(true);
+  expect(await updated(graph("directed"))).toEqual([false, onlyCounts]);
+  expect(await updated(graph("undirected"))).toEqual([
+    false,
+    expect.stringContaining("The file is undirected, and the graph stays directed as it was."),
+  ]);
+  // A CSV has no say in it.
+  await directed(false);
+  expect(await updated(csv(CLUBS))).toEqual([true, onlyCounts]);
+});
+
 test("a projection has no direction, and undoing one brings the graph's back", async () => {
   await open();
   await go(() => sidebar().onProject("source"));

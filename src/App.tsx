@@ -1326,6 +1326,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           }
           parts.push(`${what.join(" and ")} referenced columns not in this file.`);
         }
+        if (incomingDataset === null && incoming.undirected !== doc.undirected) {
+          const [file, here] = doc.undirected
+            ? ["directed", "undirected"]
+            : ["undirected", "directed"];
+          parts.push(
+            `The file is ${file}, and the graph stays ${here} as it was. "Edges have a direction" changes that.`,
+          );
+        }
         if (guessedEdgeSheet !== null) {
           parts.push(
             `No sheet named "${doc.edges.name}" in this file; read "${guessedEdgeSheet}" as the edges.`,

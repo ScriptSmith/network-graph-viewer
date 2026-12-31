@@ -176,7 +176,10 @@ function setupAt(s: Loaded, { doc, setup, renames, replaced }: Entry, way: "on" 
   const follow = (held: Setup) =>
     replaced ? held : followCells(followNodes(held, before, after, way), s.present, doc);
   const carried = carrySetup(follow(s.setup), follow(setup.reached), setup.left);
-  return followColumns(carried, s.present, doc, renames);
+  const { computedRuns } = setup.left;
+  // The runs go back to what they were, since nothing but a step changes them. A
+  // column that this one's step wrote first would look like one the user deleted.
+  return { ...followColumns(carried, s.present, doc, renames), computedRuns };
 }
 
 /** The nodes that go by another name there. */

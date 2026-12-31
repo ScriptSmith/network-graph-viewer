@@ -1458,6 +1458,25 @@ test("columns computed before the direction changed are said to be old until the
   expect(told()).toBeNull();
 });
 
+test("columns that need a direction come again after an update or a run that wrote them is undone", async () => {
+  const degree = () => go(() => sidebar().onCompute(["degree"], DEFAULT_METRIC_OPTIONS));
+  const all = ["Id", "Degree", "In-degree", "Out-degree"];
+  for (const write of [update, degree]) {
+    await open();
+    await directed(false);
+    await degree();
+    await directed(true);
+    const before = runs();
+    await write();
+    expect(nodeColumns()).toEqual(all);
+    await undo();
+    expect(nodeColumns()).toEqual(["Id", "Degree"]);
+    expect(runs()).toEqual(before);
+    await update();
+    expect(nodeColumns()).toEqual(all);
+  }
+});
+
 test("columns that need a direction go with it, and come back when that is undone", async () => {
   await open();
   const compute = (metric: string) =>

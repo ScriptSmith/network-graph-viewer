@@ -3346,8 +3346,9 @@ export default function App({
                   <div className="empty-card">
                     <h2 className="empty-title">Opening the file</h2>
                     <p className="empty-tag">
-                      Starting the query engine, which reads the file here in your browser. A file
-                      from a link is downloaded first.
+                      A large file is read by a query engine that runs here in your browser. A CSV
+                      from a link is downloaded first. Parquet is read in parts, if the server that
+                      has it allows that.
                     </p>
                   </div>
                 ) : (

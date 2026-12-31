@@ -3,14 +3,21 @@
  *
  * The script is the one a page starts and the wasm behind it is the same. What
  * is filled in here is the little it takes from a browser: messages, the fetch
- * of its wasm and its extension, and reading a slice of a file without waiting
- * for it.
+ * of its wasm and its extension, and reading a slice of a file, or a part of one
+ * from a server, without waiting for it.
  */
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInThisContext } from "node:vm";
-import { parentPort, workerData } from "node:worker_threads";
+import {
+  MessageChannel,
+  parentPort,
+  receiveMessageOnPort,
+  Worker,
+  workerData,
+} from "node:worker_threads";
+import { readInParts } from "./parts.ts";
 
 export interface EngineScript {
   script: string;
@@ -23,17 +30,25 @@ export interface EngineScript {
 const { script, wasm, extension } = workerData as EngineScript;
 const port = parentPort!;
 
-/** What a worker may ask of a `File` synchronously, over bytes read up front. */
+/** What a worker may ask of a `File` or `Blob` synchronously, over bytes in memory. */
 class LoadedFile {
   readonly bytes: Uint8Array<ArrayBuffer>;
-  constructor(bytes: Uint8Array<ArrayBuffer>) {
-    this.bytes = bytes;
+  constructor(parts: (Uint8Array | ArrayBuffer | LoadedFile)[]) {
+    const chunks = parts.map((part) =>
+      part instanceof LoadedFile ? part.bytes : new Uint8Array(part),
+    );
+    this.bytes = new Uint8Array(chunks.reduce((length, chunk) => length + chunk.length, 0));
+    let at = 0;
+    for (const chunk of chunks) {
+      this.bytes.set(chunk, at);
+      at += chunk.length;
+    }
   }
   get size(): number {
     return this.bytes.length;
   }
   slice(start: number, end: number): LoadedFile {
-    return new LoadedFile(this.bytes.slice(start, end));
+    return new LoadedFile([this.bytes.subarray(start, end)]);
   }
 }
 
@@ -41,23 +56,83 @@ const scope = globalThis as unknown as Record<string, unknown> & {
   onmessage?: (event: { data: unknown }) => void;
 };
 
+scope.Blob = LoadedFile;
 scope.FileReaderSync = class {
   readAsArrayBuffer(file: LoadedFile): ArrayBuffer {
     return file.bytes.buffer;
   }
 };
+
+interface Answer {
+  status: number;
+  headers: [string, string][];
+  body: ArrayBuffer;
+}
+
+/** Fetch without returning to the event loop, which another thread has to do. */
+let fetchNow = (url: string, init: RequestInit): Answer => {
+  const { port1, port2 } = new MessageChannel();
+  const done = new Int32Array(new SharedArrayBuffer(4));
+  new Worker(
+    `const { port, done } = require("node:worker_threads").workerData;
+    const answer = async ({ url, init }) => {
+      const response = await fetch(url, init);
+      const body = await response.arrayBuffer();
+      return { status: response.status, headers: [...response.headers], body };
+    };
+    port.on("message", async (asked) => {
+      port.postMessage(await answer(asked).catch(String));
+      Atomics.store(done, 0, 1);
+      Atomics.notify(done, 0);
+    });`,
+    { eval: true, workerData: { port: port2, done }, transferList: [port2] },
+  );
+  fetchNow = (url, init) => {
+    Atomics.store(done, 0, 0);
+    port1.postMessage({ url, init });
+    Atomics.wait(done, 0, 0);
+    const answer = receiveMessageOnPort(port1)?.message as Answer | string;
+    if (typeof answer === "string") throw new Error(answer);
+    return answer;
+  };
+  return fetchNow(url, init);
+};
+
 scope.XMLHttpRequest = class {
-  status = 0;
-  response: ArrayBuffer | null = null;
-  open(_method: string, url: string): void {
-    // Anything else would have gone out to somebody's server.
-    if (!url.endsWith(basename(extension))) throw new Error(`The engine asked for ${url}`);
+  private url = "";
+  private method = "";
+  private readonly asked = new Headers();
+  private answer: Answer | null = null;
+  get status(): number {
+    return this.answer?.status ?? 0;
+  }
+  get response(): ArrayBuffer | null {
+    return this.answer?.body ?? null;
+  }
+  getResponseHeader(name: string): string | null {
+    return new Headers(this.answer?.headers).get(name);
+  }
+  setRequestHeader(name: string, value: string): void {
+    this.asked.set(name, value);
+  }
+  open(method: string, url: string): void {
+    this.url = url;
+    this.method = method;
   }
   send(): void {
-    this.status = 200;
-    this.response = new Uint8Array(readFileSync(extension)).buffer;
+    if (this.url.endsWith(basename(extension))) {
+      const body = new Uint8Array(readFileSync(extension)).buffer;
+      this.answer = { status: 200, headers: [], body };
+      return;
+    }
+    // Anywhere else would be somebody's server.
+    if (new URL(this.url).hostname !== "127.0.0.1") {
+      throw new Error(`The engine asked for ${this.url}`);
+    }
+    this.answer = fetchNow(this.url, { method: this.method, headers: [...this.asked] });
   }
 };
+readInParts();
 scope.postMessage = (message: unknown, transfer: ArrayBuffer[]) =>
   port.postMessage(message, transfer);
 
@@ -74,7 +149,7 @@ port.on("message", async (message: { data?: unknown }) => {
   if (Array.isArray(message.data)) {
     for (const [i, part] of message.data.entries()) {
       if (part instanceof File) {
-        message.data[i] = new LoadedFile(new Uint8Array(await part.arrayBuffer()));
+        message.data[i] = new LoadedFile([await part.arrayBuffer()]);
       }
     }
   }

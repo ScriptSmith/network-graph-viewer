@@ -291,8 +291,13 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - Every statement that returns rows has a LIMIT. The wasm heap can't spill to
   disk, so what doesn't fit fails. A selection over the budget is reported as
   `truncated`.
-- DuckDB reads a dropped file by byte range and downloads a linked one whole.
-  Links to JSON skip it.
+- DuckDB reads a dropped file by byte range. A linked CSV is downloaded first, and
+  so is parquet whose server can't be relied on for parts. Otherwise `parts.ts`
+  answers DuckDB's requests inside its worker: each block is fetched once, and
+  refused if it is of another version than the one opened. Links to JSON skip
+  DuckDB.
+- DuckDB keeps a part it failed to read as if it had read it. After any error on a
+  file read in parts, `duckdb.ts` throws the engine away and starts another.
 
 ### Builds and bundles
 

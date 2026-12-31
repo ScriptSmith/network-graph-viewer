@@ -1,5 +1,5 @@
-import { afterEach, expect, test, vi } from "vitest";
-import { checkUrl, fetchFile, isJsonUrl, plainUrl, remoteError } from "./remote";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { checkUrl, fetchFile, isJsonUrl, openLink, plainUrl, remoteError } from "./remote";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -86,4 +86,65 @@ test("a link with credentials in it is never asked for", async () => {
   await expect(fetchFile(link)).rejects.toThrow(/credentials/);
   await expect(fetchFile("ftp://example.com/a.json")).rejects.toThrow(/http/);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+describe("whether a file can be read in parts", () => {
+  const LINK = "https://example.com/edges.parquet";
+  const DAY = "Wed, 01 Jan 2025 00:00:00 GMT";
+  const BODY = "0123456789";
+
+  /** A server that sends ranges, with the headers that a page is let see. */
+  const sending = (headers: Record<string, string>, showsRange = true) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const range = new Headers(init?.headers).get("Range");
+      if (range === null) return new Response(BODY);
+      const [first, last] = range.replace("bytes=", "").split("-");
+      const part = BODY.slice(Number(first), last === "" ? undefined : Number(last) + 1);
+      const answer = new Response(part, { status: 206, headers });
+      answer.headers.set("Content-Length", String(part.length));
+      if (showsRange) answer.headers.set("Content-Range", `bytes ${first}-${last}/${BODY.length}`);
+      return answer;
+    });
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  };
+
+  test("takes its length and something to know the version by", async () => {
+    const fetch = sending({ ETag: '"1"', "Last-Modified": DAY });
+    const version = { etag: '"1"', modified: DAY };
+    expect(await openLink(LINK)).toEqual({ url: LINK, size: 10, version });
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    // As another site's page sees it, where the server names no headers.
+    sending({ "Last-Modified": DAY }, false);
+    const seen = { etag: null, modified: DAY };
+    expect(await openLink(LINK)).toEqual({ url: LINK, size: 10, version: seen });
+  });
+
+  const whole = async () => {
+    const file = await openLink(LINK);
+    return file instanceof File ? file.text() : file;
+  };
+
+  test("is no wherever it would not be sure, and then the file is downloaded", async () => {
+    sending({});
+    expect(await whole()).toBe(BODY);
+    const heedless = answering(async () => new Response(BODY, { headers: { ETag: '"1"' } }));
+    expect(await whole()).toBe(BODY);
+    expect(heedless).toHaveBeenCalledTimes(1);
+    // What a browser says of a range that the server has not allowed.
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      if (init?.headers) throw new TypeError("Failed to fetch");
+      return new Response(BODY);
+    });
+    expect(await whole()).toBe(BODY);
+  });
+
+  test("is not asked of a link that is refused", async () => {
+    status(403);
+    await expect(openLink(LINK)).rejects.toThrow(/refused.*403.*expired/);
+    const fetch = status(200);
+    await expect(openLink("https://ana:pw@example.com/a.parquet")).rejects.toThrow(/credentials/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

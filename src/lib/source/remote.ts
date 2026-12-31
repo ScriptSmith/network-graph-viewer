@@ -1,4 +1,5 @@
 import { JSON_EXTENSIONS } from "../io/json";
+import { NOT_THE_SAME, type FileVersion, type LinkedParts } from "./parts";
 
 /**
  * A link without its query and fragment, which is as much of one as is ever
@@ -57,11 +58,56 @@ export async function fetchFile(url: string): Promise<File> {
   const response = await fetch(url).catch(() => null);
   const failure = answerError(response);
   if (response === null || failure !== null) throw failure;
+  return download(response, url);
+}
+
+async function download(response: Response, url: string): Promise<File> {
   try {
     return new File([await response.blob()], urlFileName(url));
   } catch {
     throw new Error("The download broke off before the whole file was here.");
   }
+}
+
+const askFor = (url: string, range: string): Promise<Response | null> =>
+  fetch(url, { headers: { Range: range } }).catch(() => null);
+
+const versionOf = ({ headers }: Response): FileVersion => ({
+  etag: headers.get("ETag"),
+  modified: headers.get("Last-Modified"),
+});
+
+/**
+ * The file behind a link, to be read a part at a time where that is sure to
+ * come to the same thing, and brought here whole where it is not.
+ *
+ * It takes a server that answers with the part it is asked for, and a browser
+ * that lets the page see how long the file is and which version of it that was.
+ * Across origins it only shows the headers the server names, bar a few. The
+ * date of the last change is among those few, and so is the length, but only of
+ * what was sent. That of the file then takes asking for all of it, and dropping
+ * the answer once it has begun. A HEAD request would do, but a signed link is
+ * often signed for GET alone.
+ */
+export async function openLink(url: string): Promise<LinkedParts | File> {
+  const refused = checkUrl(url);
+  if (refused !== null) throw new Error(refused);
+  const first = await askFor(url, "bytes=0-0");
+  // It paid no heed to the range, so this is the file.
+  if (first?.status === 200) return download(first, url);
+  return (first?.status === 206 ? await partsOf(first, url) : null) ?? fetchFile(url);
+}
+
+async function partsOf(first: Response, url: string): Promise<LinkedParts | null> {
+  const version = versionOf(first);
+  if (version.etag === null && version.modified === null) return null;
+  const range = /^bytes 0-0\/(\d+)$/.exec(first.headers.get("Content-Range") ?? "");
+  if (range !== null) return { url, size: Number(range[1]), version };
+
+  const all = await askFor(url, "bytes=0-");
+  void all?.body?.cancel();
+  const size = Number(all?.headers.get("Content-Length") ?? 0);
+  return all?.status === 206 && size > 0 ? { url, size, version } : null;
 }
 
 /**
@@ -92,10 +138,15 @@ function answerError(response: Response | null): Error | null {
 /**
  * Why a remote file could not be read, in words the reader can act on.
  *
- * The engine only ever says that it found no file, so the server is asked once
+ * The engine says little of why it got no answer, so the server is asked once
  * more, the same way the engine asks, and the answer dropped once it has begun.
  */
 export async function remoteError(url: string, error: unknown): Promise<Error> {
+  if (error instanceof Error && error.message.includes(NOT_THE_SAME)) {
+    return new Error(
+      "The file behind that link has changed since it was opened. Open the link again to read it as it is now.",
+    );
+  }
   const response = await fetch(url).catch(() => null);
   void response?.body?.cancel();
   return (

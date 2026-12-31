@@ -1,6 +1,6 @@
 import type { AsyncDuckDB, AsyncDuckDBConnection } from "@duckdb/duckdb-wasm";
 import ehWasm from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
-import ehWorker from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
+import engineScript from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
 import parquetReader from "./extension/parquet.duckdb_extension.wasm?url";
 import type { CellValue, Column, ColumnText, Row, Table } from "../../types";
 import { cellToId, compoundKey } from "../cells";
@@ -20,7 +20,8 @@ import { layoutWithoutQuotes } from "../quotes";
 import { columnType } from "./cellSql";
 import * as Csv from "./csvSql";
 import { WORKING_SET_LIMIT } from "./limits";
-import { remoteError, urlFileName } from "./remote";
+import { partsUrl, type LinkedParts } from "./parts";
+import { fetchFile, openLink, remoteError, urlFileName } from "./remote";
 import * as Sql from "./sql";
 import { asUtf8, encodingOf, openingOf, scanQuotes } from "./textFile";
 import type {
@@ -53,9 +54,6 @@ import type { Query, SqlParam } from "./sql";
  * the budget is checked by counting before anything is fetched. A selection
  * that will not fit is reported, never attempted.
  */
-
-/** The single-threaded build. Pages cannot set COOP/COEP, so threads are out. */
-const BUNDLE = { mainModule: ehWasm, mainWorker: ehWorker };
 
 /**
  * What reads parquet is an extension the npm package leaves out. This is the
@@ -106,11 +104,17 @@ interface Engine {
 
 async function start(): Promise<Engine> {
   const duckdb = await import("@duckdb/duckdb-wasm");
-  const worker = new Worker(BUNDLE.mainWorker, { type: "module" });
+  // The single-threaded build. Pages cannot set COOP/COEP, so threads are out.
+  const worker = new Worker(new URL("./engineWorker.ts", import.meta.url), {
+    type: "module",
+    name: new URL(engineScript, location.href).href,
+  });
   try {
     const logger = new duckdb.VoidLogger();
     const db = new duckdb.AsyncDuckDB(logger, worker);
-    await db.instantiate(BUNDLE.mainModule);
+    await db.instantiate(ehWasm);
+    // Left to itself it downloads a linked file whole, into the wasm heap.
+    await db.open({ filesystem: { forceFullHTTPReads: false, allowFullHTTPReads: false } });
     const connection = await db.connect();
     return { db, connection, worker };
   } catch (e) {
@@ -120,9 +124,10 @@ async function start(): Promise<Engine> {
 }
 
 /**
- * A remote file, which the engine downloads whole and keeps in memory. Whether
- * a cross-origin read is allowed is the server's decision, and `remoteError` is
- * what says so when it is not.
+ * A remote file. Parquet is read a part at a time where the server allows it, as
+ * questions come to need them. Text is downloaded whole, since typing its columns
+ * takes all of it. Whether a cross-origin read is allowed is the server's
+ * decision, and `remoteError` is what says so when it is not.
  */
 export interface RemoteSource {
   url: string;
@@ -135,6 +140,10 @@ export function duckdbSource(
   const budget = options.edgeLimit ?? WORKING_SET_LIMIT;
   const fileName = input instanceof File ? input.name : urlFileName(input.url);
   const view = fileName.replace(/\.[^.]+$/, "") || "Source";
+  /** The file, once it is here. */
+  let file = input instanceof File ? input : null;
+  /** Set while a linked one is read in parts instead. */
+  let parts: LinkedParts | null = null;
   let engine: Engine | null = null;
   let opening: Promise<Engine> | null = null;
   let disposed = false;
@@ -155,6 +164,14 @@ export function duckdbSource(
       .finally(() => started.worker.terminate());
   };
 
+  const close = () => {
+    const started = engine;
+    engine = null;
+    opening = null;
+    directory = null;
+    if (started !== null) teardown(started);
+  };
+
   /** The engine, started once and only when something actually asks. */
   const open = async (): Promise<Engine> => {
     if (disposed) throw new Error("This source was closed.");
@@ -162,29 +179,21 @@ export function duckdbSource(
     opening ??= (async () => {
       let started: Engine | null = null;
       try {
+        await follow();
         started = await start();
         for (const setting of Sql.OWN_EXTENSIONS) await run(started, setting);
         if (Sql.isParquet(fileName)) {
           await run(started, Sql.loadExtension(PARQUET_READER()));
         }
-        // A dropped file is read by byte range through the browser's own
-        // reader, so nothing copies the whole thing into the wasm heap. One
-        // behind a link does end up there.
-        const duckdb = await import("@duckdb/duckdb-wasm");
-        if (input instanceof File) {
-          await started.db.registerFileHandle(
-            fileName,
-            input,
-            duckdb.DuckDBDataProtocol.BROWSER_FILEREADER,
-            true,
-          );
-        } else {
-          await started.db.registerFileURL(
-            fileName,
-            input.url,
-            duckdb.DuckDBDataProtocol.HTTP,
-            false,
-          );
+        // A file that is here is read by byte range through the browser's own
+        // reader, so nothing copies the whole thing into the wasm heap.
+        const { DuckDBDataProtocol } = await import("@duckdb/duckdb-wasm");
+        if (file !== null) {
+          const protocol = DuckDBDataProtocol.BROWSER_FILEREADER;
+          await started.db.registerFileHandle(fileName, file, protocol, true);
+        } else if (parts !== null) {
+          const url = partsUrl(parts);
+          await started.db.registerFileURL(fileName, url, DuckDBDataProtocol.HTTP, false);
         }
         if (Sql.isParquet(fileName)) {
           await run(started, Sql.createView(view, fileName));
@@ -213,20 +222,34 @@ export function duckdbSource(
         // starts a fresh attempt instead of re-reading a held rejection.
         opening = null;
         if (started !== null) teardown(started);
-        throw e;
+        if (started === null || parts === null || schema !== null) throw e;
+        // The server may not be up to sending parts after all. Nothing has been
+        // answered from them yet, so the whole file will do.
+        const { url } = parts;
+        parts = null;
+        file = await fetchFile(url);
+        return open();
       }
     })();
     return opening;
   };
 
+  /** Find out how a link is to be read, and download it if that is whole. */
+  const follow = async (): Promise<void> => {
+    if (input instanceof File || file !== null || parts !== null) return;
+    const { url } = input;
+    const found = Sql.isParquet(fileName) ? await openLink(url) : await fetchFile(url);
+    if (found instanceof File) file = found;
+    else parts = found;
+  };
+
   /** The text file's own bytes, from the start. */
   const bytes = async (): Promise<ReadableStream<Uint8Array<ArrayBuffer>>> => {
-    const response = input instanceof File ? new Response(input) : await fetch(input.url);
-    if (!response.ok || response.body === null) throw new Error("The link could not be read.");
+    const stream = file!.stream();
     // The engine unzips a file that is named like one, and so does this.
     return fileName.toLowerCase().endsWith(".gz")
-      ? response.body.pipeThrough(new DecompressionStream("gzip"))
-      : response.body;
+      ? stream.pipeThrough(new DecompressionStream("gzip"))
+      : stream;
   };
 
   /**
@@ -632,7 +655,13 @@ export function duckdbSource(
       const line = lineOf(e);
       // The engine's own words go on to repeat the line, and what comes after it.
       const error = line === undefined ? e : new Error(unreadable(line));
-      throw input instanceof File || disposed ? error : await remoteError(input.url, error);
+      // Once the file is here the server has no more to do with it.
+      if (parts === null || disposed) throw error;
+      // A part that did not come is kept by the engine as if it had, so what
+      // that engine answers from here on can't be trusted. The next question
+      // starts another, over the same version of the file.
+      close();
+      throw await remoteError(parts.url, error);
     });
     last = answer.catch(() => {});
     return answer;
@@ -656,11 +685,7 @@ export function duckdbSource(
       // Terminal, and safe mid-start: the open path checks the flag when the
       // engine finally arrives and takes it down itself.
       disposed = true;
-      const started = engine;
-      engine = null;
-      opening = null;
-      directory = null;
-      if (started !== null) teardown(started);
+      close();
     },
   };
 }

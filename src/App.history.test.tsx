@@ -552,15 +552,15 @@ test("a selection with nothing in it leaves the rows and what they came from", a
   expect(card().selection).toBe(loaded);
 });
 
-test("a link is not said to be read in parts, since it is downloaded whole", async () => {
+test("a link to a table says how it is read", async () => {
   const card = () => host.querySelector(".empty-card")!.textContent;
   expect(card()).toContain("open a CSV, Parquet or JSON file from a link");
   expect(card()).not.toContain("however large");
   let ready = () => {};
   engine.ready = new Promise((done) => (ready = done));
   await go(() => void sidebar().onOpenUrl("https://example.org/far.csv"));
-  expect(card()).toContain("A file from a link is downloaded first");
-  expect(card()).not.toContain("byte range");
+  expect(card()).toContain("A CSV from a link is downloaded first");
+  expect(card()).toContain("Parquet is read in parts");
   await go(ready);
   await until(() => card()!.includes("far.csv"));
 });

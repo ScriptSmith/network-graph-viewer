@@ -7,18 +7,21 @@
  * has its own command, `pnpm test:engine`. CI runs both.
  */
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker as Thread } from "node:worker_threads";
 import type { SchemaElement } from "hyparquet";
 import { parquetWriteBuffer } from "hyparquet-writer";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi, type TestContext } from "vitest";
 import { toCsv } from "../io";
 import { parseParquet } from "../parquet";
 import { FIXTURE, runContract, selection } from "./contract";
 import { runTextContract } from "./textContract";
 import { duckdbSource } from "./duckdb";
+import type { DataSource } from "./types";
 import type { EngineScript } from "./nodeWorker";
 
 /** The package's own files, wherever a bundler would have served them from. */
@@ -37,9 +40,9 @@ const threads = new Set<Thread>();
 class ThreadedWorker extends EventTarget {
   private readonly thread: Thread;
 
-  constructor(url: string) {
+  constructor(_url: URL, { name }: WorkerOptions) {
     super();
-    const workerData: EngineScript = { script: dist(url), wasm, extension };
+    const workerData: EngineScript = { script: dist(name!), wasm, extension };
     this.thread = new Thread(new URL("./nodeWorker.ts", import.meta.url), { workerData });
     threads.add(this.thread);
     this.thread.on("exit", () => threads.delete(this.thread));
@@ -302,4 +305,212 @@ test("decimals too wide for the engine are left out, and said to be", async () =
     { src: "c", dst: "a", d57: null },
   ]);
   source.dispose();
+});
+
+describe("a file behind a link", () => {
+  /** What the server does with a request, which can be changed between two of them. */
+  interface Server {
+    file: Uint8Array;
+    ranges: boolean;
+    /** Sent as they are; a browser hides some of these from another site's page. */
+    headers: Record<string, string>;
+    /** The length of the file next to that of the part, which it also hides. */
+    contentRange: boolean;
+    /** Refuse these, as a link does that is signed for something else. */
+    refuses: string[];
+    /** Called with every request before it is answered. */
+    onRequest: () => void;
+  }
+
+  /** Under the test's own context, since these run at the same time. */
+  async function serve(
+    { onTestFinished }: TestContext,
+    name: string,
+    options: Partial<Server> & Pick<Server, "file">,
+  ) {
+    const state: Server = {
+      ranges: true,
+      headers: { "Last-Modified": "Wed, 01 Jan 2025 00:00:00 GMT" },
+      contentRange: true,
+      refuses: [],
+      onRequest: () => {},
+      ...options,
+    };
+    const seen: { method: string; range: string | null; bytes: number }[] = [];
+    const server = createServer((request, response) => {
+      state.onRequest();
+      const { file, headers } = state;
+      const method = request.method!;
+      const range = request.headers.range ?? null;
+      if (state.refuses.includes(method)) {
+        response.writeHead(403).end("<Error>AccessDenied</Error>");
+        return;
+      }
+      const asked = state.ranges ? /^bytes=(\d+)-(\d*)$/.exec(range ?? "") : null;
+      const first = Number(asked?.[1] ?? 0);
+      const last = Math.min(Number(asked?.[2] || Infinity), file.length - 1);
+      const body = file.subarray(first, last + 1);
+      const isPart = asked !== null;
+      response.writeHead(isPart ? 206 : 200, {
+        ...headers,
+        "Content-Length": body.length,
+        ...(isPart &&
+          state.contentRange && { "Content-Range": `bytes ${first}-${last}/${file.length}` }),
+      });
+      const isSent = method !== "HEAD";
+      seen.push({ method, range, bytes: isSent ? body.length : 0 });
+      response.end(isSent ? body : undefined);
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    onTestFinished(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const { port } = server.address() as AddressInfo;
+    const source = duckdbSource({ url: `http://127.0.0.1:${port}/${name}?signature=s3cret` });
+    onTestFinished(() => source.dispose());
+    return { source, state, seen, sent: () => seen.reduce((sum, { bytes }) => sum + bytes, 0) };
+  }
+
+  const COUNT = 200_000;
+  const at = (i: number) => `n${String(i % COUNT).padStart(6, "0")}`;
+  /** The ends of a ring, and a column that no question here is about. */
+  const ring = (weight: number) => {
+    const column = <T>(name: string, cell: (i: number) => T) => ({
+      name,
+      data: Array.from({ length: COUNT }, (_, i) => cell(i)),
+    });
+    const columnData = [
+      column("src", at),
+      column("dst", (i) => at(i + 1)),
+      column("w", () => weight),
+      column("note", (i) => `${Math.sin(i)}${Math.cos(i * 7)}`.repeat(3)),
+    ];
+    return new Uint8Array(parquetWriteBuffer({ columnData, rowGroupSize: 50_000 }));
+  };
+  const file = ring(1);
+  const changed = {
+    file: ring(2),
+    headers: { "Last-Modified": "Thu, 02 Jan 2025 00:00:00 GMT" },
+  };
+  const ends = selection({ table: "ring", source: "src", target: "dst" });
+  /** What the edges on either side of a node weigh. */
+  const weights = async (source: DataSource, near: string) => {
+    const { doc } = await source.materialize({ ...ends, seeds: [near], depth: 1 });
+    return doc.edges.rows.map(({ src, w }) => [src, w]);
+  };
+  const FIRST = [
+    [at(6), 1],
+    [at(7), 1],
+  ];
+  const LAST = [
+    [at(COUNT - 8), 1],
+    [at(COUNT - 7), 1],
+  ];
+  const failure = (answer: Promise<unknown>): Promise<string> =>
+    answer.then(
+      () => "It was read.",
+      (e: Error) => e.message,
+    );
+
+  test("is read a part at a time where the server allows it", async (context) => {
+    const { source, seen, sent } = await serve(context, "ring.parquet", { file });
+    expect((await source.schema()).tables[0]).toMatchObject({ rowCount: COUNT });
+    expect(sent()).toBeLessThan(file.length / 5);
+    expect(await source.lookupIds(ends, [at(7), "nobody"])).toEqual([at(7)]);
+    // The ends of every edge, and not all of the column that is most of the file.
+    expect(sent()).toBeLessThan(file.length * 0.75);
+    expect(await weights(source, at(7))).toEqual(FIRST);
+    expect(seen.every(({ range }) => range !== null)).toBe(true);
+  });
+
+  test.for<[string, Partial<Server>]>([
+    ["the link is signed for GET alone", { refuses: ["HEAD"] }],
+    ["the browser hides how long the file is", { contentRange: false, refuses: ["HEAD"] }],
+    ["the server goes by an ETag", { headers: { ETag: '"1"' } }],
+  ])("is also read in parts where %s", async ([_what, options], context) => {
+    const { source, seen } = await serve(context, "ring.parquet", { file, ...options });
+    await source.schema();
+    expect(await weights(source, at(COUNT - 7))).toEqual(LAST);
+    expect(seen.every(({ range }) => range !== null)).toBe(true);
+  });
+
+  test.for<[string, Partial<Server>, number]>([
+    ["pays no heed to ranges", { ranges: false }, 1],
+    ["does not say which version it sends", { headers: {} }, 2],
+  ])("is downloaded once where the server %s", async ([_what, options, requests], context) => {
+    const { source, seen } = await serve(context, "ring.parquet", { file, ...options });
+    await source.schema();
+    expect(await weights(source, at(COUNT - 7))).toEqual(LAST);
+    expect(seen).toHaveLength(requests);
+    expect(seen.filter(({ bytes }) => bytes === file.length)).toHaveLength(1);
+  });
+
+  test("is downloaded where no two parts are of the same version", async (context) => {
+    const { source, state, seen } = await serve(context, "ring.parquet", { file });
+    state.onRequest = () => (state.headers = { ETag: `"${seen.length}"` });
+    expect(await weights(source, at(COUNT - 7))).toEqual(LAST);
+    expect(seen.at(-1)).toMatchObject({ range: null, bytes: file.length });
+  });
+
+  test.for([
+    ["is another one of the same length", changed],
+    ["is shorter", { ...changed, file: changed.file.subarray(0, 1000) }],
+  ] as const)("gives no more rows once it %s, and says so", async ([_what, change], context) => {
+    const { source, state } = await serve(context, "ring.parquet", { file });
+    await source.schema();
+    expect(changed.file.length).toBe(file.length);
+    Object.assign(state, change);
+    for (let i = 0; i < 2; i++) {
+      expect(await failure(weights(source, at(COUNT - 7)))).toMatch(
+        /^The file behind that link has changed/,
+      );
+    }
+  });
+
+  test("says when its signature has run out, and goes on if it is renewed", async (context) => {
+    const { source, state } = await serve(context, "ring.parquet", { file });
+    await source.schema();
+    state.refuses = ["GET", "HEAD"];
+    const said = await failure(weights(source, at(COUNT - 7)));
+    expect(said).toMatch(/refused that link \(403\).*may have expired/);
+    expect(said).not.toContain("s3cret");
+    state.refuses = [];
+    expect(await weights(source, at(COUNT - 7))).toEqual(LAST);
+  });
+
+  test("is still read right when the server stops sending parts", async (context) => {
+    const { source, state } = await serve(context, "ring.parquet", { file });
+    await source.schema();
+    state.ranges = false;
+    expect(await weights(source, at(COUNT - 7))).toEqual(LAST);
+  });
+
+  test("that is not parquet says so without the signature", async (context) => {
+    const { source } = await serve(context, "ring.parquet", { file: new Uint8Array(5000) });
+    const said = await failure(source.schema());
+    expect(said).toMatch(/parquet/i);
+    expect(said).not.toMatch(/s3cret|ngv-parts/);
+  });
+
+  test("does not come here twice, whatever is asked of it", async (context) => {
+    const { source, seen, sent } = await serve(context, "ring.parquet", { file });
+    for (const near of [7, COUNT - 7]) await source.materialize({ ...ends, seeds: [at(near)] });
+    // A little over, for the look at its first byte.
+    expect(sent()).toBeLessThanOrEqual(file.length + 1);
+    const requests = seen.length;
+    await source.materialize(ends);
+    expect(seen).toHaveLength(requests);
+  });
+
+  test("is downloaded once if it is text", async (context) => {
+    const lines = Array.from({ length: 50_000 }, (_, i) => `a${i},a${i + 1}\n`);
+    const text = `src,dst\n${lines.join("")}`;
+    const { source, seen } = await serve(context, "far.csv", {
+      file: new TextEncoder().encode(text),
+    });
+    expect((await source.schema()).tables[0].rowCount).toBe(50_000);
+    expect(await source.lookupIds({ ...ends, table: "far" }, ["a7"])).toEqual(["a7"]);
+    expect(seen).toEqual([{ method: "GET", range: null, bytes: text.length }]);
+  });
 });

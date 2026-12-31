@@ -425,13 +425,13 @@ export function projectionNotice(report: ProjectionReport): string {
   } else if (LOW_CHANCE * report.pairs >= 1) {
     const { low } = report.chances;
     const cutoff = `a "${SHARED_CHANCE}" of ${LOW_CHANCE} or less`;
-    const average =
-      low !== null && (low < 1 ? "fewer than 1" : `about ${Math.round(low).toLocaleString()}`);
     said.push(
       `Each of the ${report.pairs.toLocaleString()} pairs of nodes is a test.`,
-      average
-        ? `By the model's average, luck alone gives ${average} of them ${cutoff}, and it is usually fewer.`
-        : `Luck alone gives some of them ${cutoff}.`,
+      low === null
+        ? `Luck alone gives some of them ${cutoff}.`
+        : low < 1
+          ? `By the model's average, luck alone gives fewer than 1 of them ${cutoff}.`
+          : `By the model's average, luck alone gives about ${Math.round(low).toLocaleString()} of them ${cutoff}, and it is usually fewer.`,
       `A strict cut-off, which leaves out nearly all that is luck, is ${formatMetric(LOW_CHANCE / report.pairs)}.`,
     );
   }

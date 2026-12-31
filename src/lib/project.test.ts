@@ -349,6 +349,11 @@ test("the notice says what was left out and how many low chances luck gives on a
   expect(projectionNotice(report)).toBe(
     'Projected 100 nodes into 900 shared-counterpart links. Each of the 4,950 pairs of nodes is a test. By the model\'s average, luck alone gives about 38 of them a "Chance of as many" of 0.05 or less, and it is usually fewer. A strict cut-off, which leaves out nearly all that is luck, is 0.00001.',
   );
+  for (const low of [0, 0.3]) {
+    expect(projectionNotice({ ...report, chances: { low } })).toContain(
+      'By the model\'s average, luck alone gives fewer than 1 of them a "Chance of as many" of 0.05 or less. A strict',
+    );
+  }
   const skipped = { ...report, counterparts: { used: 38, total: 40, tied: true } };
   expect(projectionNotice({ ...skipped, chances: "large" })).toMatch(
     /Left out 2 counterparts of 40, those with the most links.*their ids decided.*too large.*no "Chance of as many" column/,

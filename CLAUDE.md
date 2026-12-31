@@ -74,7 +74,8 @@ The document and edits to it:
   computed columns (measures, scripts, distances from a node), making them again
   on new rows, and what each column says of how it was made.
 - `lib/project.ts`, `lib/sdsm.ts` - projecting a bipartite graph onto one of its
-  sides, and the chance that two nodes would share as many counterparts by luck.
+  sides, and the chance that two nodes would share as many counterparts or more by
+  luck.
 
 From tables to a picture:
 

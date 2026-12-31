@@ -105,7 +105,7 @@ test("each figure is shown with its range and where it stands", async () => {
   expect(said()).toContain(
     "Modularity, Louvain0.357Random graphs: 0.357 to 0.357. The same in all",
   );
-  expect(said()).toContain("about 1 time in 20, so one that is just");
+  expect(said()).toMatch(/any one figure .* about 1 time in 20\. With 4 of them, .* more often/);
   expect(said()).not.toMatch(/weights|projection|estimate|left out/);
 });
 

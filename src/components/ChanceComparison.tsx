@@ -179,12 +179,13 @@ export function ChanceComparison({
           <div>
             <dt>The random graphs</dt>
             <dd>
-              Pairs of connections swap their ends, over and over, until nothing is left of who was
+              Pairs of connections swap their ends, over and over, until it is down to chance who is
               connected to whom.{" "}
               {directed
                 ? "How many come in and go out of each node stays the same"
                 : "How many each node has stays the same"}
-              , and no connection is made twice. Up to {CHANCE_GRAPHS} graphs are made, in at most{" "}
+              , and no connection is made twice. Those that these numbers leave no choice about are
+              in every one of the graphs. Up to {CHANCE_GRAPHS} graphs are made, in at most{" "}
               {CHANCE_SECONDS} seconds. The same graph gets the same ones every time.
             </dd>
           </div>
@@ -280,8 +281,9 @@ function Outcome({
       </div>
       <p className="note">
         {short === "time" && `There was time for ${graphs} random graphs of ${CHANCE_GRAPHS}. `}
-        By luck alone, each figure is outside its range about 1 time in {oneIn(graphs)}, so one that
-        is just outside may mean nothing.
+        By luck alone, any one figure is outside its range about 1 time in {oneIn(graphs)}. With{" "}
+        {figures.length} of them, that happens to one or another more often, so one that is just
+        outside may mean nothing.
       </p>
       {groups === "kept" && (
         <p className="note">

@@ -38,7 +38,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Pick which columns are the edge source and target and which show up as edge details
 - Say whether the edges have a direction. Without one there are no arrowheads, `a,b` and `b,a` are the same edge, every measure takes an edge both ways, and exported files say the graph is undirected
 - Nodes are first-class: they keep their own attributes and can exist without any edges
-- Project a graph with two kinds of node, such as people and events, onto one of them: two people are then linked by how many events they share. Each link also gets the chance that two people who go to as many events would share so many by luck, by the stochastic degree sequence model, so that weak links can be filtered out. Where an undirected graph is in several parts, the panel says when it had to guess which kind a node is
+- Project a graph with two kinds of node, such as people and events, onto one of them: two people are then linked by how many events they share. Each link also gets the chance that two people who go to as many events would share so many or more by luck, by the stochastic degree sequence model, so that weak links can be filtered out. Where an undirected graph is in several parts, the panel says when it had to guess which kind a node is
 - A data table over both the node and edge tables: search, sort, group with count/sum/average/min/max, hide columns, add and delete rows, and edit any cell. The graph follows each edit
 - "Update data" puts a newer file under the graph you have. The filters, the styling, the layout and your edits to the tables stay, and the computed columns are worked out again on the new rows
 

@@ -152,7 +152,8 @@ goes with them.
 Showing `w` in a second cell, reloading the page, or setting `w.height`,
 `w.panels`, `w.theme` or `w.renderer` opens the graph as you left it, with the
 same node selected. The steps to undo, the zoom, which labels show and what you
-set in the View menu start over. To go on from a saved graph, open it with
+set in the View menu start over, and a measure that is still running is lost. To
+go on from a saved graph, open it with
 `ngv.GraphWidget(open("graph.ngv.json").read())`.
 
 Two views of one `w` don't follow each other. `w` is the graph as the view that

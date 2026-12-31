@@ -77,6 +77,7 @@ import {
   clearComputedColumns,
   edgeDetailColumnsFor,
   hasColumn,
+  nameNow,
   nodeDetailColumnsFor,
   withDirection,
   withMapping,
@@ -96,7 +97,7 @@ import {
 import { EMPTY_SETUP, followColumns, withoutDirected, writtenTo, type Setup } from "./lib/setup";
 import { filterWords, writtenByScripts, type Method } from "./lib/methods";
 import { makeRun, makeRunsAgain } from "./lib/replay";
-import { withRun, type SavedRun } from "./lib/runs";
+import { withRun, type SavedRun, type ScriptRecipe } from "./lib/runs";
 import { deleteColumn, inOrderOf, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
 import { imageSource, isRemoteSource } from "./lib/images";
@@ -158,6 +159,7 @@ import {
 } from "./components/GraphCanvas";
 import { Timeline, type TimeWindow } from "./components/Timeline";
 import { NodeSearch } from "./components/NodeSearch";
+import { ScriptQuestion } from "./components/ScriptQuestion";
 import { Sidebar } from "./components/Sidebar";
 import { SampleList } from "./components/SampleList";
 import { GistLoad } from "./components/GistLoad";
@@ -224,6 +226,18 @@ const ROWS_REPLACED =
 /** Said once the edges are given a direction or lose it, until measures are run. */
 const COLUMNS_FROM_BEFORE =
   "The computed columns are from before this change. Run the measures again to update them.";
+
+/** Said of a graph that has just been opened, if scripts wrote some of it. */
+function scriptsNotice(runs: SavedRun[] = []): string | null {
+  const scripts = runs.filter((run) => "script" in run);
+  if (scripts.length === 0) return null;
+  const written = new Set(scripts.map((run) => `"${nameNow(run.renamed, run.column)}"`));
+  const [came, them, are] =
+    scripts.length === 1
+      ? ["a script that writes", "It hasn't", "it is"]
+      : [`${scripts.length} scripts that write`, "They haven't", "they are"];
+  return `This graph came with ${came} ${listed([...written])}. ${them} been run, and you are asked before ${are} run on new rows.`;
+}
 
 const namesOf = (kinds: CentralityKind[]) => listed(kinds.map((kind) => CENTRALITY_NAMES[kind]));
 
@@ -859,6 +873,36 @@ export default function App({
   );
 
   /**
+   * Scripts that the reader of this graph has run here, or said yes to. Any
+   * other came with the file, from whoever wrote it, and is asked about before
+   * new rows are given to it.
+   */
+  const scriptsAgreedRef = useRef(new Set<string>());
+  const [scriptsAsked, setScriptsAsked] = useState<{
+    runs: ScriptRecipe[];
+    answer: (run: boolean) => void;
+  } | null>(null);
+  /** The runs that are not to be made, once the reader has said. */
+  const askAboutScripts = useCallback(
+    async (runs: SavedRun[], signal: AbortSignal): Promise<ReadonlySet<SavedRun>> => {
+      const agreed = scriptsAgreedRef.current;
+      const asked = runs.filter(
+        (run): run is ScriptRecipe => "script" in run && !agreed.has(run.script),
+      );
+      if (asked.length === 0 || signal.aborted) return new Set();
+      const yes = await new Promise<boolean>((answer) => {
+        signal.addEventListener("abort", () => answer(false));
+        setScriptsAsked({ runs: asked, answer });
+      });
+      setScriptsAsked(null);
+      if (!yes) return new Set(asked);
+      for (const { script } of asked) agreed.add(script);
+      return new Set();
+    },
+    [],
+  );
+
+  /**
    * One document is making way for another, or for nothing. Only the positions
    * that came with the new one go to the canvas, and a script placed the nodes
    * of the old one.
@@ -871,6 +915,7 @@ export default function App({
       setArrivals(++arrivalsRef.current);
       releaseExports(false);
       stopRows();
+      scriptsAgreedRef.current = new Set();
     },
     [releaseExports, stopRows],
   );
@@ -972,7 +1017,10 @@ export default function App({
       }
       setSelection(null);
       setError(null);
-      setNotice(imported.notice ?? null);
+      // Where no other rows can be brought in, no script is run either.
+      setNotice(
+        imported.notice ?? (embedded || kiosk !== null ? null : scriptsNotice(workspace?.computed)),
+      );
       setImagesAllowed(null);
       revealGraph();
     },
@@ -982,6 +1030,7 @@ export default function App({
       restoreSource,
       liveSourceRef,
       embedded,
+      kiosk,
       resetDoc,
       changeSetup,
       revealGraph,
@@ -1173,7 +1222,9 @@ export default function App({
         const merged = overlayIsEmpty(overlay)
           ? { doc: result.doc, overlay: EMPTY_OVERLAY }
           : mergeWithOverlay(doc, overlay, result.doc);
+        const refused = await askAboutScripts(computedRuns, signal);
         const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns, {
+          refused,
           signal,
           say,
         });
@@ -1203,6 +1254,7 @@ export default function App({
       }
     },
     [
+      askAboutScripts,
       bringRows,
       computedRuns,
       doc,
@@ -1381,7 +1433,9 @@ export default function App({
 
         // Whether edges have a direction is part of the setup, like the style:
         // the reader may have set it, and a CSV has no way to say.
+        const refused = await askAboutScripts(computedRuns, signal);
         const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns, {
+          refused,
           signal,
           say,
         });
@@ -1499,6 +1553,7 @@ export default function App({
       }
     },
     [
+      askAboutScripts,
       bringRows,
       doc,
       overlay,
@@ -2392,6 +2447,7 @@ export default function App({
   const writeRun = useCallback(
     async (label: string, run: SavedRun) => {
       if (!base || !doc) throw new Error("Load data before computing columns.");
+      if ("script" in run) scriptsAgreedRef.current.add(run.script);
       const filters = filterWords(doc, effectiveChain, {
         showIsolated,
         nodes: base.nodes.length,
@@ -3588,6 +3644,7 @@ export default function App({
             notice ||
             slowRanking ||
             slowRows ||
+            scriptsAsked ||
             heldBackImages > 0 ||
             (src.opening && doc !== null) ||
             (rendererPrompt !== null && !rendererGate)) && (
@@ -3631,6 +3688,9 @@ export default function App({
                     Stop
                   </button>
                 </div>
+              )}
+              {scriptsAsked && (
+                <ScriptQuestion runs={scriptsAsked.runs} onAnswer={scriptsAsked.answer} />
               )}
               {slowRanking && (
                 <div className="toast" role="status">

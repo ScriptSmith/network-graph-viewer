@@ -773,6 +773,60 @@ return out;`;
   ]);
 });
 
+test("a script that came with a file runs on new rows only when the user lets it", async () => {
+  const files = downloads();
+  await open(csv());
+  const shown = "const out = {};\nfor (const { id } of graph.nodes) out[id] = 1;\nreturn out;";
+  await runScript(shown);
+  await until(() => expect(words(step("Compute"))).toContain('Wrote "Root degree"'));
+  await press("Workspace", step("Export"));
+  // What would run need not be what the column says was run.
+  const run = shown.replace("= 1;", '= "it ran";');
+  const file = JSON.parse(await files[0].text());
+  file.computed[0].script = run;
+  await hand(new File([JSON.stringify(file)], "strange.ngv.json"));
+  await until(() => expect(messages()).toContain('a script that writes "Root degree"'));
+  expect(messages()).toContain("It hasn't been run");
+  await showTable("Nodes");
+  const was = ["ana,1", "ben,1", "cat,1", "dan,1"];
+  expect(tableRows()).toEqual(was);
+
+  const question = () => host.querySelector(".script-question");
+  const more = csv([...ROWS, "eve,ana,5,work"], "more.csv");
+  await update(more);
+  await until(() => expect(question()).not.toBeNull());
+  expect(words(question()!.querySelector("h3"))).toBe("Root degree (node column)");
+  expect(words(question()!.querySelector("pre"))).toBe(run);
+  expect(tableRows()).toEqual(was);
+  await press("Go on without it");
+  await until(() => expect(message()).toContain('Updated the data from "more.csv"'));
+  expect(question()).toBeNull();
+  expect(message()).toContain('"Root degree" could not be worked out on the new rows and is gone.');
+  expect(message()).toContain("Its script came with the graph and wasn't run.");
+  expect(tableHeads()).toEqual(["Id"]);
+
+  // Not having said yes, the user is asked again, and an answer can wait.
+  await undo();
+  expect(tableRows()).toEqual(was);
+  await update(more);
+  await until(() => expect(question()).not.toBeNull());
+  await until(() => button("Stop"));
+  await press("Stop");
+  expect(question()).toBeNull();
+  expect(tableRows()).toEqual(was);
+
+  await update(more);
+  await until(() => expect(question()).not.toBeNull());
+  await press("Run the script");
+  await until(() => expect(message()).toContain('Updated the data from "more.csv"'));
+  const ran = ["ana", "ben", "cat", "dan", "eve"].map((id) => `${id},it ran`);
+  expect(tableRows()).toEqual(ran);
+  // One yes is good for as long as the graph is open.
+  await update(csv(ROWS, "fewer.csv"));
+  await until(() => expect(message()).toContain('Updated the data from "fewer.csv"'));
+  expect(tableRows()).toEqual(ran.slice(0, 4));
+});
+
 test("a yes to pictures doesn't cover the addresses that a script writes after it", async () => {
   const files = downloads();
   await open(csv());
@@ -806,6 +860,8 @@ return out;`;
   expect(fetched()).toEqual(["https://pictures.example/anabencatdan"]);
 
   await update(csv([...ROWS, "eve,ana,5,work"], "more.csv"));
+  await until(() => button("Run the script"));
+  await press("Run the script");
   await until(() => expect(messages()).toContain('Updated the data from "more.csv"'));
   asked();
   await press("Load images");

@@ -7,7 +7,8 @@ import { columnsWritten, needsDirection, type ComputedRecipe, type MetricTarget 
  *
  * A workspace can be a stranger's, so nothing runs because one was opened. A
  * run is made when the reader asks for it, and made again (`replay.ts`) when
- * the reader brings in other rows. A script runs in the sandbox either time.
+ * the reader brings in other rows, after a question if it is a script that the
+ * reader hasn't run. A script runs in the sandbox either time.
  */
 export type SavedRun = ComputedRecipe | ScriptRecipe | DistanceRecipe;
 

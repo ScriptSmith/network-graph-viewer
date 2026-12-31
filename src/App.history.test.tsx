@@ -720,7 +720,11 @@ describe("the columns that no measure wrote", () => {
     expect(runs()).toHaveLength(2);
     expect(ran).not.toHaveBeenCalled();
 
-    await update();
+    const yes = () => host.querySelector<HTMLButtonElement>(".script-question button");
+    await go(() => sidebar().onUpdateFile(csv(CLUBS)));
+    await until(() => yes() !== null);
+    expect(ran).not.toHaveBeenCalled();
+    await give(() => yes()?.click());
     expect(ran).toHaveBeenCalledOnce();
     expect(nodeColumns()).toEqual(["Id", "Ties", "Hops from ana"]);
   });

@@ -1098,8 +1098,8 @@ describe("how a computed column was made", () => {
 
   test("is in a workspace, which may be anyone's and is read as such", () => {
     const computed = [
-      { script: code, target: "nodes" as const, column: "Mine", renamed: { Mine: "Ours" } },
-      { distancesFrom: "Alex Rivera", column: "Hops" },
+      { script: code, target: "nodes" as const, column: "First", renamed: { First: "Mine" } },
+      { distancesFrom: "Alex Rivera", column: "Old" },
     ];
     const written = JSON.parse(writeWorkspace({ ...input, computed }));
     const open = () => parseWorkspace(JSON.stringify(written), "x").workspace;
@@ -1116,12 +1116,19 @@ describe("how a computed column was made", () => {
       { distancesFrom: "a", column: "toString" },
       { script: code, target: "edges", column: "__proto__", renamed: { Mine: "x" } },
     ];
+    // Nor is one whose column isn't there, or wasn't computed.
+    expect(open().computed).toBeUndefined();
+    const { nodes, edges } = written.doc;
+    nodes.columns.unshift({ name: "toString", type: "number", computed: true });
+    edges.columns.push({ name: "__proto__", type: "number" });
+    expect(open().computed).toEqual([{ distancesFrom: "a", column: "toString" }]);
+    edges.columns.at(-1).computed = true;
     expect(open().computed).toEqual([
       { distancesFrom: "a", column: "toString" },
       { script: code, target: "edges", column: "__proto__" },
     ]);
 
-    const columns = written.doc.nodes.columns;
+    const { columns } = nodes;
     const [ours] = columns.slice(-2);
     ours.method.nodes = "many";
     expect(open().doc.nodes.columns.at(-2)).toEqual({ ...old, name: "Mine" });

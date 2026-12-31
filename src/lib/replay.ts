@@ -89,13 +89,22 @@ function wordsFor(run: SavedRun): string {
 /**
  * Make the runs again on other rows, over the whole graph: the filters may name
  * the very columns being worked out. A script or a distance that no longer
- * works costs its own column and no more, and `lost` says which and why. Each
- * run is said as it begins, and none begins once the signal has been given.
+ * works costs its own column and no more, and `lost` says which and why. So does
+ * one the reader would not have run. Each run is said as it begins, and none
+ * begins once the signal has been given.
  */
 export async function makeRunsAgain(
   doc: GraphDoc,
   runs: SavedRun[],
-  { signal, say }: { signal?: AbortSignal; say?: (what: string) => void } = {},
+  {
+    refused,
+    signal,
+    say,
+  }: {
+    refused?: ReadonlySet<SavedRun>;
+    signal?: AbortSignal;
+    say?: (what: string) => void;
+  } = {},
 ): Promise<{ doc: GraphDoc; lost: string[] }> {
   let next = doc;
   const lost: string[] = [];
@@ -105,6 +114,7 @@ export async function makeRunsAgain(
     say?.(`Working out ${wordsFor(run)}${place}…`);
     const graph = buildBaseGraph(next, { showIsolated: true });
     try {
+      if (refused?.has(run)) throw new Error("Its script came with the graph and wasn't run.");
       const { result, method } = await makeRun(run, graph, next, []);
       if ("script" in run && !gaveValues(result, graph)) {
         throw new Error("The script gave no values for this graph.");

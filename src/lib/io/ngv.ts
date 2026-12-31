@@ -19,6 +19,7 @@ import {
   METRIC_IDS,
 } from "../metrics";
 import { columnsOf, type SavedRun } from "../runs";
+import { writtenTo } from "../setup";
 import { cellToId } from "../cells";
 import { withDirection } from "../doc";
 import { extentOf } from "../numbers";
@@ -348,7 +349,7 @@ function validStyle(value: unknown): GraphStyle {
  * left is not a run. Options are rebuilt field by field. A script is any text
  * at all, and is only kept here: see `runs.ts` for when it is run.
  */
-function validComputed(value: unknown): SavedRun[] | undefined {
+function validComputed(value: unknown, doc: GraphDoc): SavedRun[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: SavedRun[] = [];
   for (const entry of value) {
@@ -360,9 +361,20 @@ function validComputed(value: unknown): SavedRun[] | undefined {
       const name = Object.hasOwn(names, own) ? names[own] : undefined;
       if (name === null || (typeof name === "string" && name !== "")) renamed[own] = name;
     }
-    out.push(Object.keys(renamed).length > 0 ? { ...run, renamed } : run);
+    const kept = Object.keys(renamed).length > 0 ? { ...run, renamed } : run;
+    if (hasColumnToWrite(kept, doc)) out.push(kept);
   }
   return out.length > 0 ? out : undefined;
+}
+
+/**
+ * A script or a distance wrote one column, and is only there to write it again.
+ * Without this a file could have one add a column that nobody has seen.
+ */
+function hasColumnToWrite(run: SavedRun, doc: GraphDoc): boolean {
+  if ("metrics" in run) return true;
+  const table = "script" in run ? doc[run.target] : doc.nodes;
+  return writtenTo(run, run.column, table) !== null;
 }
 
 function validRun(entry: Record<string, unknown>): SavedRun | null {
@@ -599,7 +611,7 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
   const chain = workspace.times === "utc" ? steps : steps.map((step) => boundsInUtc(step, doc));
   const positionRecord = validPositions(workspace.positions);
   const positions = new Map<string, Position>(Object.entries(positionRecord));
-  const computed = validComputed(workspace.computed);
+  const computed = validComputed(workspace.computed, doc);
   const edits = validOverlay(workspace.edits);
   const source = validSource(workspace.source);
   return {

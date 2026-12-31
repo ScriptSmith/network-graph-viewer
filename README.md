@@ -136,7 +136,9 @@ there only when you press the address.
 The code of a script that writes a column is saved with the graph, so it is in
 workspaces, links, gists and HTML pages, and in the notes that GEXF and GraphML
 files carry. "Update data", or loading more of a large file, runs it again.
-Opening a graph that has scripts in it does not run them.
+Opening a graph that has scripts in it does not run them. One that you haven't
+run in that graph yourself is shown to you before it is run on new rows, and you
+can go on without it, which costs the graph the column it writes.
 
 ### Getting data out
 

@@ -11,7 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import App from "./App";
 import type { GraphCanvas } from "./components/GraphCanvas";
 import type { Sidebar } from "./components/Sidebar";
-import type { SourceCard } from "./components/SourceCard";
+import type { DetachedSourceCard, SourceCard } from "./components/SourceCard";
 import type { StatsPanel } from "./components/StatsPanel";
 import type { TableDrawer } from "./components/TableDrawer";
 import { encodePayload } from "./lib/io";
@@ -543,6 +543,38 @@ test("loading more rows says what it is working out, and can be stopped", async 
   await answer();
   expect(card().selection.seeds).toEqual(["ana", "ben"]);
   expect(sidebar().doc?.edges.rows).toHaveLength(2);
+});
+
+test("loading more rows asks before it runs a script that came with a file", async () => {
+  await open(csv(FIRST));
+  await openPart();
+  held.script = { ana: 1, ben: 1 };
+  void told(() => sidebar().onScript({ code: "return 1;", mode: "node", column: "Mine" }));
+  await settle();
+  await answer();
+  // The script was run here, so more rows come without a question.
+  await go(() => stats().onExpandFrom("ben"));
+  await settle();
+  await answer();
+  expect(sidebar().doc?.edges.rows).toHaveLength(2);
+
+  await go(() => table().onUndo());
+  const saved = writeWorkspace(sidebar().exportInput() as WorkspaceInput);
+  await open(new File([saved], "part.ngv.json"));
+  const { onReattachUrl } = (
+    sidebar().sourcePanel as ReactElement<ComponentProps<typeof DetachedSourceCard>>
+  ).props;
+  await go(() => onReattachUrl("https://example.org/far.csv"));
+  await settle();
+  await go(() => stats().onExpandFrom("ben"));
+  await settle();
+  expect(held.answers).toEqual([]);
+  expect(sidebar().doc?.edges.rows).toHaveLength(1);
+  await go(() => only("Go on without it").click());
+  await settle();
+  expect(sidebar().doc?.edges.rows).toHaveLength(2);
+  expect(nodeColumns()).toEqual(["Id"]);
+  expect(notice()).toContain('"Mine" could not be worked out');
 });
 
 test("a colour and a filter chosen while an update is prepared are kept", async () => {

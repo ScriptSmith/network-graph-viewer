@@ -274,9 +274,11 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   read `?data=` as well.
 - Whatever reaches `parseWorkspace` may come from a link that a stranger wrote.
   Check shapes there and drop steps, layouts and style tokens it doesn't know.
-- A workspace can hold scripts. One runs when the user runs it, updates the data
-  or loads more rows, and never because the workspace was opened. A column's
-  `method` is a stranger's text too, so it is only shown as text.
+- A workspace can hold scripts, and never runs one because it was opened. An
+  update, or loading more rows, runs those that the user has run in this graph
+  or has just said yes to, after seeing the code of the run (`askAboutScripts`).
+  The column's `method` can say something else. It is a stranger's text too, so
+  it is only shown as text.
 - No credential goes into a workspace or a link. `validSource` and `checkUrl`
   refuse URLs that hold one, and only `plainUrl`, the part before `?`, is saved.
 - `http(s)` node images wait for the user's yes, since fetching one tells its

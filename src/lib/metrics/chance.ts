@@ -46,6 +46,8 @@ export const CHANCE_GRAPHS = 200;
 /** With fewer than this, chance puts a figure outside its range too often. */
 export const LEAST_GRAPHS = 20;
 export const CHANCE_SECONDS = 60;
+/** By then it shows how long a graph takes. */
+const SECONDS_TO_TELL = 5;
 
 const SWAPS_PER_EDGE = 10;
 /** A graph where so many steps don't make those swaps has hardly any to make. */
@@ -92,10 +94,11 @@ export interface ChanceResult {
   /** How many random graphs were made. */
   graphs: number;
   /**
-   * Why there are fewer than wanted: the time was up, or the graph has too few
-   * swaps to make, and then there are none.
+   * Why there are fewer than wanted: the time was up, or it was plain early on
+   * that it would be long before there were enough, or the graph has too few swaps
+   * to make, and then there are none.
    */
-  short?: "time" | "rigid";
+  short?: "time" | "slow" | "rigid";
   /** Empty when there are too few random graphs to go by. */
   figures: ChanceFigure[];
   /** Set where the graph is too large to look for paths in all of them. */
@@ -114,7 +117,14 @@ export function compareWithChance(
   { sides, ...resolutions }: ChanceOptions,
   { graphs = CHANCE_GRAPHS, seconds = CHANCE_SECONDS, onProgress }: Limits = {},
 ): ChanceResult {
-  const until = performance.now() + 1000 * seconds;
+  const started = performance.now();
+  const until = started + 1000 * seconds;
+  /** Whether not even half of the graphs that it takes will be ready in time. */
+  const tooSlow = (made: number, each: number): boolean => {
+    const now = performance.now();
+    const halfAt = now + each * (LEAST_GRAPHS / 2 - made);
+    return now - started > 1000 * SECONDS_TO_TELL && halfAt > until;
+  };
   const n = graph.ids.length;
   const m = graph.source.length;
   const withoutPaths = Math.min(n, SAMPLE_LIMIT) * (n + 2 * m) > MOST_PATH_STEPS;
@@ -139,13 +149,19 @@ export function compareWithChance(
     const more = Math.max(m, 100);
     swaps += swapEnds(start, more, random);
     steps += more;
+    const walk = ((performance.now() - started) * SWAPS_PER_EDGE * m) / swaps;
+    if (swaps > 0 && tooSlow(0, walk)) return { graphs: 0, short: "slow", figures: [] };
   }
 
   const real = figuresOf(plain);
   const values = new Map<ChanceFigureId, number[]>();
   for (const id of Object.keys(real) as ChanceFigureId[]) if (real[id] !== null) values.set(id, []);
   let made = 0;
+  // The first walk and the figures of the graph itself took as long as one more.
+  const making = performance.now();
   while (made < graphs && performance.now() < until) {
+    const each = made === 0 ? making - started : (performance.now() - making) / made;
+    if (tooSlow(made, each)) return { graphs: made, short: "slow", figures: [] };
     const edges = {
       ...start,
       source: start.source.slice(),

@@ -6,6 +6,7 @@ import { SAMPLE_LIMIT, toMetricGraph } from "../lib/metrics";
 import {
   CHANCE_GRAPHS,
   CHANCE_SECONDS,
+  LEAST_GRAPHS,
   oneIn,
   standing,
   type ChanceFigure,
@@ -246,9 +247,11 @@ function Outcome({
   if (figures.length === 0) {
     return (
       <p className="note">
-        {graphs === 0
-          ? `Not one random graph was ready in ${CHANCE_SECONDS} seconds.`
-          : `There was only time for ${graphs} random ${graphs === 1 ? "graph" : "graphs"}, which is too few to say anything by.`}{" "}
+        {short === "slow"
+          ? `This was stopped early, as not even half of the ${LEAST_GRAPHS} random graphs that are needed would be ready in ${CHANCE_SECONDS} seconds.`
+          : graphs === 0
+            ? `Not one random graph was ready in ${CHANCE_SECONDS} seconds.`
+            : `There was only time for ${graphs} random ${graphs === 1 ? "graph" : "graphs"}, which is too few to say anything by.`}{" "}
         Filter the graph to a smaller part to compare that.
       </p>
     );

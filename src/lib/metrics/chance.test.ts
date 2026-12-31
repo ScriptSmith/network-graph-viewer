@@ -2,7 +2,7 @@
  * The comparison with random graphs, held to answers that networkx and igraph
  * gave. `python/tests/fixtures/chance.py` writes them.
  */
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import text from "../../../python/tests/fixtures/chance.json?raw";
 import {
   compareWithChance,
@@ -150,6 +150,38 @@ test("when the time is up it says so, and gives no figures from too few graphs",
   });
   expect(enough.figures).toHaveLength(5);
   expect(seen).toEqual(Array.from({ length: LEAST_GRAPHS }, (_, i) => i + 1));
+});
+
+test("it stops early when hardly any of the graphs it takes would be ready in time", () => {
+  const { nodes, source, target } = rewired[0];
+  const graph = graphOf(nodes, source, target, true);
+  /** Compare by a clock that only goes on by so many seconds for each graph. */
+  const at = (each: number) => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => 1000 * now);
+    const { graphs, short, figures } = compareWithChance(graph, STANDARD, {
+      onProgress: () => (now += each),
+    });
+    clock.mockRestore();
+    return [graphs, short, figures.length];
+  };
+  expect(at(20)).toEqual([1, "slow", 0]);
+  expect(at(7)).toEqual([1, "slow", 0]);
+  // More than half of them would be, so it takes the time there is.
+  expect(at(4)).toEqual([15, "time", 0]);
+  expect(at(1)).toEqual([60, "time", 5]);
+
+  // The first walk alone can show it.
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 3000));
+  expect(compareWithChance(graph, STANDARD)).toEqual({ graphs: 0, short: "slow", figures: [] });
+  clock.mockRestore();
+  expect(now).toBeLessThan(30_000);
+
+  // One that is only slow to start is not given up.
+  const late = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(4000);
+  expect(compareWithChance(graph, STANDARD, { graphs: 20 })).toMatchObject({ graphs: 20 });
+  late.mockRestore();
 });
 
 test("a range leaves out one random graph in 20, or more where there are few", () => {

@@ -54,7 +54,7 @@ function isSvgMarkup(text: string): boolean {
  * data URIs so the canvas and an exported SVG can both draw them.
  */
 export function imageSource(value: CellValue): string | null {
-  if (value === null || typeof value === "boolean" || typeof value === "number") return null;
+  if (typeof value !== "string") return null;
   const text = value.trim();
   if (text === "") return null;
 

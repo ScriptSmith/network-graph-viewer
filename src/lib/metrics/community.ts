@@ -1,4 +1,4 @@
-import { undirected, type MetricGraph } from "./model";
+import { undirected, weighted, type MetricGraph } from "./model";
 
 /**
  * Louvain modularity maximization: repeatedly move nodes to whichever
@@ -12,7 +12,7 @@ import { undirected, type MetricGraph } from "./model";
  */
 
 /** A single level of the community hierarchy, self-loops included. */
-interface Level {
+export interface Level {
   n: number;
   /** Neighbours excluding the node itself. */
   neighbors: number[][];
@@ -25,11 +25,15 @@ interface Level {
   m2: number;
 }
 
-export interface LouvainResult {
+export interface Communities {
   /** Community index per node, renumbered so 0 is the largest community. */
   communities: Int32Array;
   communityCount: number;
-  /** Modularity of the final partition, in [-0.5, 1]. */
+  /**
+   * Modularity of the final partition, in [-0.5, 1]. The standard score,
+   * whatever resolution found the partition: weighed by that resolution the
+   * number would mean something different at every setting.
+   */
   modularity: number;
 }
 
@@ -48,7 +52,7 @@ export function louvain(
   graph: MetricGraph,
   resolution = DEFAULT_RESOLUTION,
   order?: ArrayLike<number>,
-): LouvainResult {
+): Communities {
   const base = toLevel(graph);
   if (base.n === 0) return { communities: new Int32Array(0), communityCount: 0, modularity: 0 };
   if (base.m2 === 0) {
@@ -83,7 +87,7 @@ export function louvain(
   return {
     communities: ordered.communities,
     communityCount: ordered.count,
-    modularity: modularity(base, ordered.communities, resolution),
+    modularity: modularity(graph, ordered.communities),
   };
 }
 
@@ -173,8 +177,8 @@ function permutation(n: number, random: () => number): Int32Array {
   return order;
 }
 
-function toLevel(graph: MetricGraph): Level {
-  const u = undirected(graph);
+export function toLevel(graph: MetricGraph): Level {
+  const u = undirected(weighted(graph));
   const k = new Float64Array(u.n);
   let m2 = 0;
   for (let v = 0; v < u.n; v++) {
@@ -213,6 +217,14 @@ function localMoving(
     for (let i = 0; i < order.length; i++) rank[order[i]] = i;
   }
 
+  // The communities around the node being looked at, in the order its neighbours
+  // bring them up, and the weight from it into each. `metAt` says at which visit a
+  // community was last met, so that nothing has to be cleared in between.
+  const near = new Int32Array(n);
+  const toCommunity = new Float64Array(n);
+  const metAt = new Int32Array(n).fill(-1);
+  let visit = 0;
+
   for (let sweep = 0; sweep < MAX_PASSES; sweep++) {
     let movedThisSweep = false;
 
@@ -221,21 +233,27 @@ function localMoving(
       const home = community[v];
       sigmaTot[home] -= k[v];
 
-      // Weight from v into each neighbouring community.
-      const toCommunity = new Map<number, number>();
-      toCommunity.set(home, 0);
+      let count = 0;
+      metAt[home] = visit;
+      toCommunity[home] = 0;
       const nv = neighbors[v];
       const wv = weights[v];
       for (let i = 0; i < nv.length; i++) {
         const c = community[nv[i]];
-        toCommunity.set(c, (toCommunity.get(c) ?? 0) + wv[i]);
+        if (metAt[c] !== visit) {
+          metAt[c] = visit;
+          toCommunity[c] = 0;
+          near[count++] = c;
+        }
+        toCommunity[c] += wv[i];
       }
+      visit++;
 
       let best = home;
-      let bestGain = (toCommunity.get(home) ?? 0) - (resolution * sigmaTot[home] * k[v]) / m2;
-      for (const [c, weight] of toCommunity) {
-        if (c === home) continue;
-        const gain = weight - (resolution * sigmaTot[c] * k[v]) / m2;
+      let bestGain = toCommunity[home] - (resolution * sigmaTot[home] * k[v]) / m2;
+      for (let i = 0; i < count; i++) {
+        const c = near[i];
+        const gain = toCommunity[c] - (resolution * sigmaTot[c] * k[v]) / m2;
         const tied = rank !== null && Math.abs(gain - bestGain) <= EPSILON && rank[c] < rank[best];
         if (gain > bestGain + EPSILON || tied) {
           best = c;
@@ -258,7 +276,7 @@ function localMoving(
 }
 
 /** Renumber sparse community ids into 0..count-1. */
-function compact(community: Int32Array, n: number): { mapping: Int32Array; count: number } {
+export function compact(community: Int32Array, n: number): { mapping: Int32Array; count: number } {
   const seen = new Map<number, number>();
   const mapping = new Int32Array(n);
   for (let v = 0; v < n; v++) {
@@ -274,34 +292,48 @@ function compact(community: Int32Array, n: number): { mapping: Int32Array; count
 }
 
 /** Collapse each community into one node, summing the edge weights between them. */
-function aggregate(level: Level, mapping: Int32Array, count: number): Level {
-  const merged: Map<number, number>[] = Array.from({ length: count }, () => new Map());
-  const selfLoop = new Float64Array(count);
-
-  for (let v = 0; v < level.n; v++) {
-    const cv = mapping[v];
-    selfLoop[cv] += level.selfLoop[v];
-    const nv = level.neighbors[v];
-    const wv = level.weights[v];
-    for (let i = 0; i < nv.length; i++) {
-      const cu = mapping[nv[i]];
-      // Each undirected edge is visited from both ends, so halve the internal
-      // contribution; cross-community weights are set symmetrically anyway.
-      if (cu === cv) selfLoop[cv] += wv[i] / 2;
-      else merged[cv].set(cu, (merged[cv].get(cu) ?? 0) + wv[i]);
-    }
-  }
+export function aggregate(level: Level, mapping: Int32Array, count: number): Level {
+  // The nodes of each community, one community after another.
+  const first = new Int32Array(count + 1);
+  for (let v = 0; v < level.n; v++) first[mapping[v] + 1]++;
+  for (let c = 0; c < count; c++) first[c + 1] += first[c];
+  const members = new Int32Array(level.n);
+  const filled = first.slice(0, count);
+  for (let v = 0; v < level.n; v++) members[filled[mapping[v]]++] = v;
 
   const neighbors: number[][] = [];
   const weights: number[][] = [];
+  const selfLoop = new Float64Array(count);
   const k = new Float64Array(count);
   let m2 = 0;
+  /** Where a community comes among the neighbours of `of[c]`, the last to meet it. */
+  const place = new Int32Array(count);
+  const of = new Int32Array(count).fill(-1);
   for (let c = 0; c < count; c++) {
-    const entries = [...merged[c].entries()];
-    neighbors.push(entries.map(([other]) => other));
-    weights.push(entries.map(([, w]) => w));
+    const near: number[] = [];
+    const shared: number[] = [];
+    for (let at = first[c]; at < first[c + 1]; at++) {
+      const v = members[at];
+      selfLoop[c] += level.selfLoop[v];
+      const nv = level.neighbors[v];
+      const wv = level.weights[v];
+      for (let i = 0; i < nv.length; i++) {
+        const other = mapping[nv[i]];
+        // Each undirected edge is visited from both ends, so halve the internal
+        // contribution; cross-community weights are set symmetrically anyway.
+        if (other === c) selfLoop[c] += wv[i] / 2;
+        else if (of[other] === c) shared[place[other]] += wv[i];
+        else {
+          of[other] = c;
+          place[other] = near.push(other) - 1;
+          shared.push(wv[i]);
+        }
+      }
+    }
+    neighbors.push(near);
+    weights.push(shared);
     let strength = 2 * selfLoop[c];
-    for (const w of weights[c]) strength += w;
+    for (const w of shared) strength += w;
     k[c] = strength;
     m2 += strength;
   }
@@ -309,9 +341,9 @@ function aggregate(level: Level, mapping: Int32Array, count: number): Level {
   return { n: count, neighbors, weights, selfLoop, k, m2 };
 }
 
-/** Modularity of a partition, evaluated on the original graph. */
-function modularity(level: Level, community: Int32Array, resolution: number): number {
-  const { n, neighbors, weights, selfLoop, k, m2 } = level;
+/** Modularity of any partition, one community index per node. */
+export function modularity(graph: MetricGraph, community: Int32Array): number {
+  const { n, neighbors, weights, selfLoop, k, m2 } = toLevel(graph);
   if (m2 === 0) return 0;
 
   const internal = new Map<number, number>();
@@ -331,13 +363,16 @@ function modularity(level: Level, community: Int32Array, resolution: number): nu
   let q = 0;
   for (const [c, inside] of internal) {
     const tot = total.get(c) ?? 0;
-    q += inside / m2 - resolution * (tot / m2) ** 2;
+    q += inside / m2 - (tot / m2) ** 2;
   }
   return q;
 }
 
 /** Renumber so community 0 is the largest, which makes the legend read well. */
-function orderBySize(community: Int32Array, n: number): { communities: Int32Array; count: number } {
+export function orderBySize(
+  community: Int32Array,
+  n: number,
+): { communities: Int32Array; count: number } {
   const sizes = new Map<number, number>();
   for (let v = 0; v < n; v++) sizes.set(community[v], (sizes.get(community[v]) ?? 0) + 1);
   const order = [...sizes.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([c]) => c);

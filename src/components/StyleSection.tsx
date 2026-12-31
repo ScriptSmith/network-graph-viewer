@@ -17,6 +17,7 @@ import {
   nodeDetailColumns,
   nodeStyleColumns,
 } from "../lib/doc";
+import { WeightMergeSelect } from "./WeightMergeSelect";
 
 /**
  * The Style step, split the way the graph is: a Nodes group and an Edges
@@ -435,8 +436,14 @@ export function NodeStyleSection({
               onChange={(e) => onStyleChange({ nodeSize: e.target.value })}
             >
               <option value="metric:degree">Connections</option>
-              <option value="metric:in">Incoming connections</option>
-              <option value="metric:out">Outgoing connections</option>
+              {/* Left on either by a graph that had directions, it shows as the
+                  connections it now goes by. */}
+              {!doc.undirected && (
+                <>
+                  <option value="metric:in">Incoming connections</option>
+                  <option value="metric:out">Outgoing connections</option>
+                </>
+              )}
               <option value="metric:uniform">Uniform</option>
               <optgroup label="Network metric">
                 <option value="metric:betweenness">Betweenness centrality</option>
@@ -647,6 +654,7 @@ export function NodeStyleSection({
 
 export function EdgeStyleSection({
   doc,
+  repeatedRows,
   style,
   edgeColors,
   chosenScope,
@@ -655,6 +663,8 @@ export function EdgeStyleSection({
   onMappingChange,
 }: {
   doc: GraphDoc;
+  /** Whether any edge on screen stands for several rows. */
+  repeatedRows: boolean;
   style: GraphStyle;
   edgeColors: Map<string, string>;
   /** See `NodeStyleSection`: the scope lives with the app. */
@@ -812,6 +822,14 @@ export function EdgeStyleSection({
               {CELL_WIDTH.max}.
             </p>
           )}
+          {style.edgeWidth !== "uniform" && repeatedRows && (
+            <WeightMergeSelect
+              value={style.edgeWidthMerge}
+              undirected={doc.undirected}
+              drawn
+              onChange={(edgeWidthMerge) => onStyleChange({ edgeWidthMerge })}
+            />
+          )}
           {style.edgeWidth.startsWith("column:") && (
             <CurveSelect
               label="Width scale"
@@ -820,14 +838,16 @@ export function EdgeStyleSection({
               onChange={(edgeWidthCurve) => onStyleChange({ edgeWidthCurve })}
             />
           )}
-          <label className="check-item">
-            <input
-              type="checkbox"
-              checked={style.arrows}
-              onChange={(e) => onStyleChange({ arrows: e.target.checked })}
-            />
-            <span className="check-name">Direction arrows</span>
-          </label>
+          {!doc.undirected && (
+            <label className="check-item">
+              <input
+                type="checkbox"
+                checked={style.arrows}
+                onChange={(e) => onStyleChange({ arrows: e.target.checked })}
+              />
+              <span className="check-name">Direction arrows</span>
+            </label>
+          )}
           {detailCandidates.length > 0 && (
             <fieldset className="check-list">
               <legend className="field-label">Details on hover</legend>

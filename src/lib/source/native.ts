@@ -3,8 +3,7 @@ import { cellKey, cellToId, compoundKey } from "../cells";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
 import { compileCondition, compileWhere } from "../filter";
 import { docIncidence } from "../graphIndex";
-import { computeBins, numericValues } from "../histogram";
-import { columnRange, distinctValues } from "../graph";
+import { distinctValues } from "../graph";
 import type {
   DataSource,
   DistinctValue,
@@ -24,10 +23,10 @@ import type {
  * It ships first and it is deliberately unremarkable: every answer is a pass
  * over rows the app could have walked itself. Its job is to keep the interface
  * honest. A vocabulary with one implementation is a description of that
- * implementation, and this is the implementation the contract suite runs
- * against under vitest (the engine is exercised by the SQL tests and by headed
- * sessions instead), so a question the native source cannot answer plainly is
- * a question the interface should not be asking.
+ * implementation, and this is the second one: the contract suite runs against
+ * it on every test run and against the engine under `pnpm test:engine`, so a
+ * question the native source cannot answer plainly is a question the interface
+ * should not be asking.
  *
  * Nothing in the app constructs one today: a file small enough to hold opens
  * straight into a document. It stays because it is the reference the contract
@@ -146,7 +145,7 @@ export function nativeSource(dataset: Dataset): DataSource {
           walked.add(link[p]);
           // The budget is a hard ceiling: stop at the hop boundary rather than
           // returning a neighbourhood that is half of one depth.
-          if (walked.size >= selection.edgeLimit) truncated = true;
+          if (walked.size > selection.edgeLimit) truncated = true;
         }
       }
       hops.push({ depth: hop + 1, nodes: next.length });
@@ -170,10 +169,10 @@ export function nativeSource(dataset: Dataset): DataSource {
     selection: EdgeSelection,
   ): {
     rows: Row[];
-    total: number;
+    /** Null when the walk stopped with more to come, so nobody knows. */
+    total: number | null;
     nodes: string[];
     hops: HopCount[];
-    truncated: boolean;
   } | null => {
     const found = walk(selection);
     if (found === null) return null;
@@ -206,16 +205,13 @@ export function nativeSource(dataset: Dataset): DataSource {
     // neighbourhood.
     return {
       rows: kept.slice(0, selection.edgeLimit),
-      total: total ?? kept.length,
+      total: total ?? (truncated ? null : kept.length),
       nodes,
       hops,
-      truncated,
     };
   };
 
   return {
-    kind: "native",
-
     async schema(): Promise<SourceSchema> {
       return {
         tables: dataset.tables.map((t) => ({
@@ -230,14 +226,6 @@ export function nativeSource(dataset: Dataset): DataSource {
       return distinctValues(rowsOf(table), column)
         .slice(0, limit)
         .map((v) => ({ value: v.key, count: v.count }));
-    },
-
-    async range(table, column) {
-      return columnRange(rowsOf(table), column);
-    },
-
-    async bins(table, column, count) {
-      return computeBins(numericValues(rowsOf(table), column), count);
     },
 
     async nodeCount(ends): Promise<NodeCount> {
@@ -258,10 +246,10 @@ export function nativeSource(dataset: Dataset): DataSource {
       for (const id of ids) {
         const low = id.toLowerCase();
         if (low.startsWith(q)) {
-          starts.push({ id, label: null });
+          starts.push({ id });
           if (starts.length >= limit) break;
         } else if (contains.length < limit && low.includes(q)) {
-          contains.push({ id, label: null });
+          contains.push({ id });
         }
       }
       return [...starts, ...contains].slice(0, limit);
@@ -293,13 +281,13 @@ export function nativeSource(dataset: Dataset): DataSource {
         hops: kept.hops,
         nodes: kept.nodes.length,
         edges: kept.rows.length,
-        truncated: kept.truncated || kept.total > kept.rows.length,
+        truncated: kept.total === null || kept.total > kept.rows.length,
       };
     },
 
     async materialize(selection): Promise<MaterializeResult> {
       const kept = selected(selection);
-      const table = tableOf(selection.table);
+      const table = docFor(selection)?.edges;
       if (kept === null || table === undefined) {
         throw new Error(`No table named ${selection.table} in ${dataset.fileName}.`);
       }
@@ -312,12 +300,14 @@ export function nativeSource(dataset: Dataset): DataSource {
       const doc = buildDoc(dataset.fileName, edges, {
         nodes,
         mapping: { source: selection.source, target: selection.target, attrs: [] },
+        isRead: true,
       });
       return {
         doc,
-        hops: kept.hops,
         truncated:
-          kept.total > kept.rows.length ? { read: kept.rows.length, total: kept.total } : undefined,
+          kept.total === null || kept.total > kept.rows.length
+            ? { read: kept.rows.length, total: kept.total }
+            : undefined,
       };
     },
 

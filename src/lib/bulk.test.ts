@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, GraphStyle, Row, Table } from "../types";
 import { DEFAULT_STYLE } from "../types";
-import { buildDoc, retargetStyle } from "./doc";
+import { buildDoc, columnNames, retargetStyle } from "./doc";
 import { buildBaseGraph } from "./graph";
 import { retargetChain, type FilterStep } from "./filter";
 import {
@@ -10,7 +10,7 @@ import {
   deleteColumn,
   duplicateColumn,
   fillColumn,
-  mergeNodes,
+  inOrderOf,
   renameColumn,
   renameValues,
   reorderColumns,
@@ -180,10 +180,20 @@ test("renaming ids merges the nodes and rewires every edge that named them", () 
   expect(buildBaseGraph(next).nodes).toHaveLength(3);
 });
 
-test("merging nodes is the same act by another name", () => {
-  const merged = mergeNodes(doc(), ["Alex", "A. Rivera"], "Alex");
-  expect(ids(merged)).toEqual(["Alex", "Priya", "Grace"]);
-  expect(merged.edges.rows[2].Source).toBe("Alex");
+test("renaming one of two rows that share an id leaves the edges with the other", () => {
+  const twice: Table = {
+    name: "Nodes",
+    columns: [{ name: "Id", type: "text" }],
+    rows: [{ Id: "Priya" }, { Id: "Priya" }, { Id: "Alex" }],
+  };
+  const start = buildDoc("test", clone(edges), {
+    nodes: twice,
+    mapping: { source: "Source", target: "Target", attrs: [] },
+  });
+  const picked = new Set([start.nodes.rows[1]]);
+  const next = renameValues(start, "nodes", "Id", new Map([["Priya", "Pri"]]), picked);
+  expect(ids(next).slice(0, 3)).toEqual(["Priya", "Pri", "Alex"]);
+  expect(next.edges.rows).toEqual(start.edges.rows);
 });
 
 test("editing an endpoint column introduces the node it now names", () => {
@@ -247,6 +257,45 @@ test("reordering leaves names the order missed at the end", () => {
   expect(Object.keys(next.edges.rows[0])).toEqual(["Kind", "Source", "Target", "Weight"]);
 });
 
+test("new tables take the order the columns had, and put their own where the file has them", () => {
+  const was = reorderColumns(doc(), "edges", ["Kind", "Source", "Weight", "Target"]);
+  const text = (...names: string[]) => names.map((name) => ({ name, type: "text" as const }));
+  const later = buildDoc("later.csv", {
+    name: "Edges",
+    columns: text("First", "Source", "Target", "Seen", "Until", "Weight", "Kind"),
+    rows: [{ Source: "Alex", Target: "Priya" }],
+  });
+  expect(columnNames(inOrderOf(was, later).edges)).toEqual([
+    "First",
+    "Kind",
+    "Source",
+    "Weight",
+    "Target",
+    "Seen",
+    "Until",
+  ]);
+
+  // The two ends and the id are known by what they are for.
+  const renamed = {
+    ...later,
+    edges: { ...later.edges, columns: text("From", "To", "Kind") },
+    mapping: { ...later.mapping, source: "From", target: "To" },
+    nodes: { ...later.nodes, columns: text("Team", "Name", "Note") },
+    nodeIdColumn: "Name",
+  };
+  const kept = inOrderOf(was, renamed);
+  expect(columnNames(kept.edges)).toEqual(["Kind", "From", "To"]);
+  expect(columnNames(kept.nodes)).toEqual(["Name", "Team", "Note"]);
+  expect(kept.nodesDeclared).toBe(later.nodesDeclared);
+  expect(inOrderOf(kept, kept)).toBe(kept);
+
+  // Unless both are there, and then they are two columns.
+  const both = duplicateColumn(renamed, "edges", "From");
+  const own = { ...both, mapping: { ...both.mapping, source: "From copy" } };
+  const moved = reorderColumns(own, "edges", ["From", "Kind", "From copy", "To"]);
+  expect(columnNames(inOrderOf(moved, both).edges)).toEqual(["From", "Kind", "From copy", "To"]);
+});
+
 test("a duplicate carries the values and takes a free name", () => {
   const next = duplicateColumn(doc(), "nodes", "Team");
   expect(next.nodes.columns.map((c) => c.name)).toEqual(["Id", "Team", "Team copy", "Note"]);
@@ -266,6 +315,20 @@ test("retyping re-reads the cells and says beforehand what it cannot read", () =
 
   const next = retypeColumn(before, "edges", "Weight", "text");
   expect(column(next.edges, "Weight")).toEqual(["3", "1", "2"]);
+});
+
+test("retyping an end lists the nodes its edges name afterwards", () => {
+  const padded = buildDoc("test", {
+    name: "Edges",
+    columns: [
+      { name: "Source", type: "text" },
+      { name: "Target", type: "text" },
+    ],
+    rows: [{ Source: "01", Target: "02" }],
+  });
+  const next = retypeColumn(padded, "edges", "Target", "number");
+  expect(next.edges.rows[0].Target).toBe(2);
+  expect(ids(next).map(String)).toContain("2");
 });
 
 test("style follows a renamed column and falls back off a deleted one", () => {

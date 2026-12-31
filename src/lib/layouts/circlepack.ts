@@ -107,11 +107,11 @@ export function circlePackLayout(graph: BaseGraph, params: CirclePackParams): Ma
     (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]),
   );
 
-  const inner: { key: string; circles: Circle[]; nodes: GraphNode[]; radius: number }[] = [];
-  for (const [key, nodes] of ordered) {
+  const inner: { circles: Circle[]; nodes: GraphNode[]; radius: number }[] = [];
+  for (const [, nodes] of ordered) {
     const sorted = [...nodes].sort((a, b) => b.radius - a.radius || a.id.localeCompare(b.id));
     const circles = packCircles(sorted.map((n) => n.radius + params.padding));
-    inner.push({ key, circles, nodes: sorted, radius: enclosingRadius(circles) + params.padding });
+    inner.push({ circles, nodes: sorted, radius: enclosingRadius(circles) + params.padding });
   }
 
   const groupCircles = packCircles(inner.map((g) => g.radius));

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CellValue, Column, ColumnRole, ColumnType, GraphDoc, Row, Table } from "../types";
 import type { EditTarget } from "../lib/edit";
 import { cellKey, parseCell } from "../lib/cells";
+import { methodSentences } from "../lib/methods";
 import { distinctsOf } from "../lib/stats";
 import {
   compileReplace,
@@ -17,6 +18,8 @@ import {
   type ReplaceSpec,
   type RowScope,
 } from "../lib/bulk";
+import { Message } from "./Message";
+import { ScriptCode } from "./ScriptCode";
 
 /**
  * Everything one column can have done to it in bulk, behind the pencil in its
@@ -30,7 +33,7 @@ import {
  * change before it changes them.
  */
 
-type View = "menu" | "rename" | "type" | "role" | "replace" | "fill" | "values";
+type View = "menu" | "method" | "rename" | "type" | "role" | "replace" | "fill" | "values";
 
 const TYPES: { id: ColumnType; name: string }[] = [
   { id: "text", name: "Text" },
@@ -95,6 +98,24 @@ export function ColumnMenu({
   };
 
   const back = () => setView("menu");
+
+  if (view === "method") {
+    return (
+      <>
+        <FormHead title="How it was made" onBack={back} />
+        {methodSentences(column).map((sentence, i) => (
+          <p key={i} className="note">
+            <Message text={sentence} />
+          </p>
+        ))}
+        {column.method?.by === "script" && (
+          <div className="cm-code">
+            <ScriptCode code={column.method.code} />
+          </div>
+        )}
+      </>
+    );
+  }
 
   if (view === "rename") {
     return (
@@ -246,6 +267,11 @@ export function ColumnMenu({
       </div>
 
       <div className="cm-list">
+        {column.computed && (
+          <button type="button" onClick={() => setView("method")}>
+            How it was made…
+          </button>
+        )}
         <button type="button" onClick={() => setView("rename")}>
           Rename column…
         </button>

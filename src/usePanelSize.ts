@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 /**
  * A panel edge the user can drag. Every resizable panel runs through this so a
  * drag, an arrow key and a double-click mean the same thing on all of them, and
- * each remembers its size across a reload.
+ * each remembers its size across a reload, outside a kiosk.
  */
 export interface PanelSizeOptions {
   /** localStorage key the size is remembered under. */
@@ -15,6 +15,8 @@ export interface PanelSizeOptions {
   min: number;
   /** A function, so a ceiling that depends on the viewport stays honest. */
   max: () => number;
+  /** False in a kiosk, where the next visitor starts from the size it came with. */
+  remember: boolean;
 }
 
 /** Spread onto the drag handle; it becomes the panel's separator. */
@@ -34,7 +36,14 @@ export interface PanelHandleProps {
 const KEYBOARD_STEP = 16;
 const KEYBOARD_STEP_FAST = 48;
 
-export function usePanelSize({ storageKey, edge, fallback, min, max }: PanelSizeOptions): {
+export function usePanelSize({
+  storageKey,
+  edge,
+  fallback,
+  min,
+  max,
+  remember,
+}: PanelSizeOptions): {
   size: number;
   /** True for the length of a drag, so callers can wait for the size to settle. */
   resizing: boolean;
@@ -48,6 +57,7 @@ export function usePanelSize({ storageKey, edge, fallback, min, max }: PanelSize
   );
 
   const [size, setSize] = useState(() => {
+    if (!remember) return clamp(fallback);
     try {
       const saved = Number(localStorage.getItem(storageKey));
       return clamp(saved > 0 ? saved : fallback);
@@ -58,12 +68,13 @@ export function usePanelSize({ storageKey, edge, fallback, min, max }: PanelSize
   const [resizing, setResizing] = useState(false);
 
   useEffect(() => {
+    if (!remember) return;
     try {
       localStorage.setItem(storageKey, String(size));
     } catch {
       // Storage turned off just means the size lasts for this visit only.
     }
-  }, [storageKey, size]);
+  }, [remember, storageKey, size]);
 
   // A ceiling measured from the viewport moves when the window does, so a
   // panel sized against a tall window is pulled back in rather than left

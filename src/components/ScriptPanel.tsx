@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ScriptMode } from "../lib/script/payload";
+import { Message } from "./Message";
 
 const STORAGE_KEY = "ngv.scripts";
 
@@ -11,6 +12,8 @@ export interface ScriptRunRequest {
 
 interface ScriptPanelProps {
   onRun: (request: ScriptRunRequest) => Promise<string>;
+  /** False in a kiosk, where a saved script lasts as long as the page. */
+  remember: boolean;
 }
 
 const EXAMPLES: Record<ScriptMode, { column: string; code: string }> = {
@@ -59,23 +62,24 @@ function loadSaved(): Record<string, string> {
   }
 }
 
-export function ScriptPanel({ onRun }: ScriptPanelProps) {
+export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
   const [mode, setMode] = useState<ScriptMode>("node");
   const [code, setCode] = useState(EXAMPLES.node.code);
   const [column, setColumn] = useState(EXAMPLES.node.column);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<Record<string, string>>(loadSaved);
+  const [saved, setSaved] = useState<Record<string, string>>(() => (remember ? loadSaved() : {}));
   const [saveName, setSaveName] = useState("");
 
   useEffect(() => {
+    if (!remember) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
     } catch {
       // Storage may be unavailable; scripts still run, they just do not persist.
     }
-  }, [saved]);
+  }, [remember, saved]);
 
   const switchMode = (next: ScriptMode) => {
     setMode(next);
@@ -150,9 +154,23 @@ export function ScriptPanel({ onRun }: ScriptPanelProps) {
       </div>
 
       <p className="note script-limits">3s deadline · 64 MB · no network · seeded randomness</p>
+      {mode !== "layout" && (
+        <p className="note">
+          The code is kept with the graph, for "Update data" to run it again. It also goes into
+          workspaces, links, gists and HTML pages.
+        </p>
+      )}
 
-      {error && <p className="warn script-error">{error}</p>}
-      {message && !error && <p className="note">{message}</p>}
+      {error && (
+        <p className="warn script-error">
+          <Message text={error} />
+        </p>
+      )}
+      {message && !error && (
+        <p className="note">
+          <Message text={message} />
+        </p>
+      )}
 
       <details className="script-saved">
         <summary>Saved scripts ({Object.keys(saved).length})</summary>

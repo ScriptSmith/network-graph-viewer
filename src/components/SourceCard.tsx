@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { WORKING_SET_LIMIT } from "../lib/source";
 import type { DataSource, EdgeSelection, NeighborhoodCounts, SourceSchema } from "../lib/source";
 import type { SavedSource } from "../lib/io";
 import { compoundKey } from "../lib/cells";
 import { formatNumber } from "../lib/format";
 import { splitSeedList, whereWalks } from "../lib/filter";
+import { Message } from "./Message";
+import { UrlLoad } from "./UrlLoad";
 
 interface SourceCardProps {
   /**
@@ -21,10 +24,14 @@ interface SourceCardProps {
   source: DataSource;
   schema: SourceSchema;
   selection: EdgeSelection;
+  /** Whether the graph on stage has no directions, so there are none to walk by. */
+  undirected?: boolean;
   onSelectionChange: (next: EdgeSelection) => void;
   /** Carve the working set out and hand it to the app. */
   onLoad: () => void;
   loading: boolean;
+  /** Give up the load in flight, and go back to choosing. */
+  onStop: () => void;
   /** Absent on a live source: there is nothing to back out of. */
   onCancel?: () => void;
   error: string | null;
@@ -54,16 +61,21 @@ export function SourceCard({
   source,
   schema,
   selection,
+  undirected,
   onSelectionChange,
   onLoad,
   loading,
+  onStop,
   onCancel,
   error,
 }: SourceCardProps) {
   const table = schema.tables.find((t) => t.name === selection.table) ?? schema.tables[0];
   const [nodes, setNodes] = useState<{ value: number; approximate: boolean } | null>(null);
   const [nodesBusy, setNodesBusy] = useState(false);
-  const [counts, setCounts] = useState<NeighborhoodCounts | null>(null);
+  const [counted, setCounted] = useState<{
+    of: EdgeSelection;
+    counts: NeighborhoodCounts;
+  } | null>(null);
   const [counting, setCounting] = useState(false);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<string[]>([]);
@@ -78,6 +90,13 @@ export function SourceCard({
   const ends = { table: selection.table, source: selection.source, target: selection.target };
   const endsKey = compoundKey(ends.table, ends.source, ends.target);
 
+  // An answer can take minutes over a large file, which is time to change the
+  // selection in, and so can an undo, or an expansion from the graph. A count
+  // is only shown beside the selection it is of.
+  const counts = counted?.of === selection ? counted.counts : null;
+  const latest = useRef({ selection, endsKey });
+  latest.current = { selection, endsKey };
+
   // The endpoint columns changing makes the old node count another table's
   // answer, so it resets; it is only ever fetched on the reader's own click,
   // because it is an aggregate over the whole source.
@@ -91,7 +110,9 @@ export function SourceCard({
     setAuxError(null);
     void source
       .nodeCount(ends)
-      .then(setNodes)
+      .then((counted) => {
+        if (latest.current.endsKey === endsKey) setNodes(counted);
+      })
       .catch(() => setAuxError("The node count failed; the file may not be readable right now."))
       .finally(() => setNodesBusy(false));
     // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -107,9 +128,9 @@ export function SourceCard({
     setAuxError(null);
     void source
       .neighborhood(selection)
-      .then(setCounts)
+      .then((answer) => setCounted({ of: selection, counts: answer }))
       .catch(() => {
-        setCounts(null);
+        setCounted(null);
         setAuxError("Counting failed; the selection was not checked against the file.");
       })
       .finally(() => setCounting(false));
@@ -120,12 +141,13 @@ export function SourceCard({
   const searchId = useRef(0);
   useEffect(() => {
     const text = query.trim();
+    const id = ++searchId.current;
     setNoMatches(false);
     if (text === "") {
       setHits([]);
+      setSearching(false);
       return;
     }
-    const id = ++searchId.current;
     setSearching(true);
     const timer = setTimeout(() => {
       void source
@@ -197,8 +219,7 @@ export function SourceCard({
   };
 
   const update = (patch: Partial<EdgeSelection>) => {
-    setCounts(null);
-    onSelectionChange({ ...selection, ...patch });
+    onSelectionChange({ ...latest.current.selection, ...patch });
   };
 
   const addSeed = (id: string) => {
@@ -223,8 +244,13 @@ export function SourceCard({
     void source
       .lookupIds(ends, distinct)
       .then((found) => {
-        const fresh = found.filter((id) => !selection.seeds.includes(id));
-        if (fresh.length > 0) update({ seeds: [...selection.seeds, ...fresh] });
+        if (latest.current.endsKey !== endsKey) {
+          setPasteNote(null);
+          return;
+        }
+        const { seeds } = latest.current.selection;
+        const fresh = found.filter((id) => !seeds.includes(id));
+        if (fresh.length > 0) update({ seeds: [...seeds, ...fresh] });
         const missing = distinct.length - found.length;
         setPasteNote(
           missing === 0
@@ -266,9 +292,14 @@ export function SourceCard({
       </header>
       <p className="note">
         {mode === "open"
-          ? "Too large to open whole. Choose what to bring in; the rest stays in the file."
+          ? `${(table?.rowCount ?? 0) > WORKING_SET_LIMIT ? "Too large to open whole. " : ""}Choose what to bring in; the rest stays in the file.`
           : "The graph is a piece of this file. Widen the selection to go back for more."}
       </p>
+      {schema.notes?.map((note) => (
+        <p key={note} className="warn">
+          <Message text={note} />
+        </p>
+      ))}
 
       {mode === "open" && (
         <div className="source-row">
@@ -373,18 +404,20 @@ export function SourceCard({
             onChange={(e) => update({ depth: Number(e.target.value) })}
           />
         </label>
-        <label className="field">
-          <span className="field-label">Direction</span>
-          <select
-            className="control"
-            value={selection.direction}
-            onChange={(e) => update({ direction: e.target.value as "any" | "out" | "in" })}
-          >
-            <option value="any">Either direction</option>
-            <option value="out">Follow arrows out</option>
-            <option value="in">Follow arrows in</option>
-          </select>
-        </label>
+        {!undirected && (
+          <label className="field">
+            <span className="field-label">Direction</span>
+            <select
+              className="control"
+              value={selection.direction}
+              onChange={(e) => update({ direction: e.target.value as "any" | "out" | "in" })}
+            >
+              <option value="any">Either direction</option>
+              <option value="out">Follow arrows out</option>
+              <option value="in">Follow arrows in</option>
+            </select>
+          </label>
+        )}
       </div>
 
       {/* The walk constraint, in the same two forms the ego step reads. Only
@@ -433,6 +466,7 @@ export function SourceCard({
         </button>
         {counts !== null && (
           <p className={overBudget ? "warn" : "note"}>
+            {overBudget && "At least "}
             {formatNumber(counts.nodes)} nodes · {formatNumber(counts.edges)} edges
             {overBudget &&
               ` · more than the ${formatNumber(selection.edgeLimit)} row budget, so it will be cut`}
@@ -445,15 +479,23 @@ export function SourceCard({
         )}
       </div>
 
-      {auxError !== null && <p className="warn">{auxError}</p>}
-      {error !== null && <p className="warn">{error}</p>}
+      {auxError !== null && (
+        <p className="warn">
+          <Message text={auxError} />
+        </p>
+      )}
+      {error !== null && (
+        <p className="warn">
+          <Message text={error} />
+        </p>
+      )}
 
       <div className="source-actions">
         <button type="button" className="btn btn-primary" onClick={onLoad} disabled={loading}>
           {loading ? "Loading…" : mode === "open" ? "Load" : "Reload"}
         </button>
-        {onCancel !== undefined && (
-          <button type="button" className="btn btn-quiet" onClick={onCancel} disabled={loading}>
+        {(loading || onCancel !== undefined) && (
+          <button type="button" className="btn btn-quiet" onClick={loading ? onStop : onCancel}>
             Cancel
           </button>
         )}
@@ -476,12 +518,14 @@ export function DetachedSourceCard({
   error,
   onReattach,
   onReattachUrl,
+  onCancel,
 }: {
   saved: SavedSource;
   busy: boolean;
   error: string | null;
   onReattach: (file: File) => void;
-  onReattachUrl: () => void;
+  onReattachUrl: (url: string) => void;
+  onCancel: () => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const { ref, selection } = saved;
@@ -506,35 +550,54 @@ export function DetachedSourceCard({
         This workspace was carved out of a larger source: {recipe}. Reconnect it to widen the
         selection or expand from its nodes.
       </p>
-      {error !== null && <p className="warn">{error}</p>}
-      <div className="source-actions">
-        {ref.kind === "file" ? (
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              hidden
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) onReattach(file);
-                e.target.value = "";
-              }}
-            />
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy}
-              onClick={() => fileInput.current?.click()}
-            >
-              {busy ? "Reconnecting…" : "Offer the file again"}
-            </button>
-          </>
-        ) : (
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={onReattachUrl}>
-            {busy ? "Reconnecting…" : "Reconnect to the URL"}
+      {ref.kind === "url" && (
+        <p className="note">
+          Anything after a ? in the link was left out when it was saved, so paste the whole link if
+          it had one.
+        </p>
+      )}
+      {error !== null && (
+        <p className="warn">
+          <Message text={error} />
+        </p>
+      )}
+      {ref.kind === "file" ? (
+        <div className="source-actions">
+          <input
+            ref={fileInput}
+            type="file"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onReattach(file);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => fileInput.current?.click()}
+          >
+            {busy ? "Reconnecting…" : "Offer the file again"}
           </button>
-        )}
-      </div>
+        </div>
+      ) : (
+        <UrlLoad
+          key={ref.url}
+          from={ref.url}
+          action={busy ? "Reconnecting…" : "Reconnect"}
+          busy={busy}
+          onOpen={onReattachUrl}
+        />
+      )}
+      {busy && (
+        <div className="source-actions">
+          <button type="button" className="btn btn-quiet" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      )}
     </section>
   );
 }

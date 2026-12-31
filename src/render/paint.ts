@@ -43,8 +43,18 @@ function addArrowhead(path: Path2D, g: LinkGeometry): void {
   const by = g.y2 - uy * ARROW_LENGTH;
   path.moveTo(g.x2, g.y2);
   path.lineTo(bx - uy * ARROW_HALF_WIDTH, by + ux * ARROW_HALF_WIDTH);
+  // The fill closes it. Closing it here takes time that grows with the path,
+  // and one path holds the arrowheads of every link of a style.
   path.lineTo(bx + uy * ARROW_HALF_WIDTH, by - ux * ARROW_HALF_WIDTH);
-  path.closePath();
+}
+
+interface LinkBatch {
+  stroke: string;
+  width: number;
+  opacity: number;
+  lines: Path2D;
+  arrow: string;
+  arrows: Path2D | null;
 }
 
 /**
@@ -52,14 +62,6 @@ function addArrowhead(path: Path2D, g: LinkGeometry): void {
  * and the clear, which is how the same code serves the live canvas and the
  * offscreen export.
  */
-interface LinkBatch {
-  stroke: string;
-  width: number;
-  opacity: number;
-  lines: Path2D;
-  arrows: Path2D | null;
-}
-
 export function paintScene(
   ctx: CanvasRenderingContext2D,
   nodes: GraphNode[],
@@ -76,7 +78,7 @@ export function paintScene(
   for (const l of links) {
     const paint = linkPaint(l, view);
     const width = Math.round(paint.width * 20) / 20;
-    const key = `${paint.stroke}|${width}|${paint.opacity}`;
+    const key = `${paint.stroke}|${paint.arrow}|${width}|${paint.opacity}`;
     let batch = batches.get(key);
     if (!batch) {
       batch = {
@@ -84,6 +86,7 @@ export function paintScene(
         width,
         opacity: paint.opacity,
         lines: new Path2D(),
+        arrow: paint.arrow,
         arrows: view.arrows ? new Path2D() : null,
       };
       batches.set(key, batch);
@@ -100,7 +103,7 @@ export function paintScene(
     ctx.lineWidth = batch.width;
     ctx.stroke(batch.lines);
     if (batch.arrows) {
-      ctx.fillStyle = batch.stroke;
+      ctx.fillStyle = batch.arrow;
       ctx.fill(batch.arrows);
     }
   }

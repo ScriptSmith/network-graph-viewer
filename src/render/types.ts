@@ -45,6 +45,8 @@ export interface ViewState {
   edgeColors: Map<string, string>;
   ranking: Graph["ranking"];
   arrows: boolean;
+  /** Whether the edges have no direction, so the selected one may be named either way round. */
+  undirected: boolean;
   layout: LayoutId;
   selectedId: string | null;
   selectedEdge: { source: string; target: string } | null;
@@ -131,8 +133,11 @@ export interface RendererHandle {
   graphChanged?(): void;
   /** Ease the view onto a box, in world coordinates. */
   fit(box: ExportBox, duration: number): void;
-  /** Travel to a world point at a scale. */
-  centerOn(x: number, y: number, k: number, duration: number): void;
+  /**
+   * Travel to a world point, coming in to `atLeast` of its full size. A view
+   * that is closer than that already stays as close as it is.
+   */
+  centerOn(x: number, y: number, atLeast: number, duration: number): void;
   /** The current camera, or null before one exists. */
   transform(): { x: number; y: number; k: number } | null;
   setTransform(t: { x: number; y: number; k: number }): void;

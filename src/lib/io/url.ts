@@ -58,19 +58,26 @@ export function readUrlSource(href: string = window.location.href): UrlSource | 
   return null;
 }
 
-/** A link carrying the data itself, in the fragment so it never leaves the browser. */
-export function dataLink(payload: string, href: string = window.location.href): string {
-  const url = new URL(href);
-  url.search = "";
-  url.hash = `${DATA_KEY}=${payload}`;
+/**
+ * A link carrying the data itself, in the fragment so it never leaves the
+ * browser. It takes the place of any graph already in the address and leaves
+ * the rest alone, since a kiosk keeps its mode there and a reload reads it.
+ */
+export function dataLink(payload: string, href?: string): string {
+  const url = new URL(withoutUrlSource(href));
+  const hash = hashParams(url);
+  hash.set(DATA_KEY, payload);
+  url.hash = hash.toString();
   return url.toString();
 }
 
-/** A link naming a gist, which is short whatever the graph weighs. */
-export function gistLink(id: string, href: string = window.location.href): string {
-  const url = new URL(href);
-  url.hash = "";
-  url.search = `?${GIST_KEY}=${id}`;
+/**
+ * The same for a gist, whose link is short whatever the graph weighs. The
+ * reference is an id, or `<id>#file-<name>` for one file of it.
+ */
+export function gistLink(reference: string, href?: string): string {
+  const url = new URL(withoutUrlSource(href));
+  url.searchParams.set(GIST_KEY, reference);
   return url.toString();
 }
 

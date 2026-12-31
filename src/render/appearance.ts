@@ -8,7 +8,7 @@
  * paints the answers its own way, which is what keeps three painters from
  * drifting into three opinions.
  */
-import type { GraphLink, GraphNode } from "../types";
+import { edgeJoins, type GraphLink, type GraphNode } from "../types";
 import { endpointId as endpoint, markColor } from "../lib/graph";
 import { edgeKey } from "../lib/cells";
 import type { LayoutId } from "../lib/layouts";
@@ -57,9 +57,14 @@ export interface NodeRing {
   dashed: boolean;
 }
 
+/** Whether the node wears the ring that says it was picked out. */
+export function nodePicked(d: GraphNode, view: ViewState): boolean {
+  return d.id === view.selectedId || onPathNode(d, view);
+}
+
 export function nodeRing(d: GraphNode, view: ViewState): NodeRing {
   const dashed = view.pinned.has(d.id);
-  if (d.id === view.selectedId || onPathNode(d, view)) {
+  if (nodePicked(d, view)) {
     return { stroke: view.theme.selectRing, width: 2.5, dashed };
   }
   return nodeShowsImage(d, view)
@@ -75,7 +80,7 @@ export function edgeBase(d: GraphLink, view: ViewState): string {
 
 function linkPicked(d: GraphLink, view: ViewState): boolean {
   const edge = view.selectedEdge;
-  if (edge !== null && endpoint(d.source) === edge.source && endpoint(d.target) === edge.target) {
+  if (edge !== null && edgeJoins(edge, endpoint(d.source), endpoint(d.target), view.undirected)) {
     return true;
   }
   return view.hoverLink === d;
@@ -85,8 +90,8 @@ export interface LinkPaint {
   stroke: string;
   width: number;
   opacity: number;
-  /** Lit strokes take the lit arrowhead as well. */
-  lit: boolean;
+  /** The arrowhead's colour: the stroke's, but brighter on a plain edge. */
+  arrow: string;
 }
 
 export function linkPaint(d: GraphLink, view: ViewState): LinkPaint {
@@ -107,11 +112,13 @@ export function linkPaint(d: GraphLink, view: ViewState): LinkPaint {
   else if (selectedEdge !== null) opacity = 0.06;
   else opacity = d.colorValue === null ? 0.85 : 0.9;
 
+  const stroke = lit ? view.theme.edgeLit : edgeBase(d, view);
+  const plain = !lit && d.color === null && d.colorValue === null;
   return {
-    stroke: lit ? view.theme.edgeLit : edgeBase(d, view),
+    stroke,
     width: view.strokeWidth(d) * (picked || onPath ? 2.2 : 1),
     opacity,
-    lit,
+    arrow: plain ? view.theme.arrowDim : stroke,
   };
 }
 

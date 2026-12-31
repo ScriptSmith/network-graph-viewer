@@ -1,5 +1,5 @@
-import type { GraphDoc, Row } from "../types";
-import { asTime } from "./parse";
+import type { CellValue, GraphDoc, Row } from "../types";
+import { asNumber, asTime, numbersIn, type NumberReader } from "./parse";
 
 /**
  * What the timeline strip can run along: number columns as they are, and
@@ -16,6 +16,11 @@ export interface TimeColumnOption {
 
 const SAMPLE = 50;
 
+/** A date written out. "2001" is a number, and as often an id as a year. */
+function isDate(v: CellValue): boolean {
+  return asNumber(v) === null && asTime(v) !== null;
+}
+
 function textReadsAsDates(rows: Row[], column: string): boolean {
   let seen = 0;
   let parsed = 0;
@@ -24,7 +29,7 @@ function textReadsAsDates(rows: Row[], column: string): boolean {
     if (v === null || v === undefined || v === "") continue;
     if (typeof v !== "string") return false;
     seen++;
-    if (asTime(v) !== null) parsed++;
+    if (isDate(v)) parsed++;
     if (seen >= SAMPLE) break;
   }
   return seen > 0 && parsed * 2 >= seen;
@@ -36,12 +41,12 @@ function textReadsAsDates(rows: Row[], column: string): boolean {
  * guide here; "Years together" is a duration and "Meetings per month" is a
  * rate, and a timeline over either would be nonsense wearing an axis.
  */
-function numberReadsAsTime(rows: Row[], column: string): boolean {
+function numberReadsAsTime(rows: Row[], column: string, read: NumberReader): boolean {
   let seen = 0;
   let timeLike = 0;
   for (const row of rows) {
-    const v = row[column];
-    if (typeof v !== "number") continue;
+    const v = read(row[column]);
+    if (v === null) continue;
     seen++;
     const year = Number.isInteger(v) && v >= 1000 && v <= 3000;
     const epoch = v >= 1e8; // seconds since 1973, or anything in milliseconds
@@ -51,7 +56,14 @@ function numberReadsAsTime(rows: Row[], column: string): boolean {
   return seen > 0 && timeLike === seen;
 }
 
-export function timeColumns(doc: GraphDoc): TimeColumnOption[] {
+/**
+ * What there is to offer. An end of the edges, whose values are the nodes, is
+ * only among it where it is `inUse`: a window can have been over it before.
+ */
+export function timeColumns(
+  doc: GraphDoc,
+  inUse?: Pick<TimeColumnOption, "table" | "column"> | null,
+): TimeColumnOption[] {
   const out: TimeColumnOption[] = [];
   const structural = new Set([doc.mapping.source, doc.mapping.target, doc.nodeIdColumn]);
   const tables: ["edges" | "nodes", (typeof doc)["edges"]][] = [
@@ -60,16 +72,19 @@ export function timeColumns(doc: GraphDoc): TimeColumnOption[] {
   ];
   for (const [table, t] of tables) {
     for (const column of t.columns) {
-      if (structural.has(column.name)) continue;
+      const isInUse = inUse?.table === table && inUse.column === column.name;
+      if (structural.has(column.name) && !isInUse) continue;
       // A declared role settles it either way, the way the color columns
       // work: "Treat as time" in the column menu overrides the census.
       if (column.role !== undefined) {
         if (column.role === "time") {
-          out.push({ table, column: column.name, dates: column.type === "text" });
+          const dates = t.rows.some((row) => isDate(row[column.name]));
+          out.push({ table, column: column.name, dates });
         }
         continue;
       }
-      if (column.type === "number" && numberReadsAsTime(t.rows, column.name)) {
+      const holdsNumbers = column.type === "number" || (isInUse && column.text !== undefined);
+      if (holdsNumbers && numberReadsAsTime(t.rows, column.name, numbersIn(column))) {
         out.push({ table, column: column.name, dates: false });
       } else if (column.type === "text" && textReadsAsDates(t.rows, column.name)) {
         out.push({ table, column: column.name, dates: true });
@@ -80,10 +95,10 @@ export function timeColumns(doc: GraphDoc): TimeColumnOption[] {
 }
 
 /** The time coordinates a column holds, in row order, unreadable cells dropped. */
-export function timeValues(rows: Row[], column: string): number[] {
+export function timeValues(rows: Row[], column: string, read: NumberReader = asTime): number[] {
   const out: number[] = [];
   for (const row of rows) {
-    const t = asTime(row[column]);
+    const t = read(row[column]);
     if (t !== null) out.push(t);
   }
   return out;

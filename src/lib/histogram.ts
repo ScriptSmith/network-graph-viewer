@@ -20,16 +20,16 @@ export interface Bins {
 export const BIN_COUNT = 24;
 
 /** The numeric cells of one column, in row order, non-numbers dropped. */
-export function numericValues(rows: Row[], column: string): number[] {
+export function numericValues(rows: Row[], column: string, read = asNumber): number[] {
   const out: number[] = [];
   for (const row of rows) {
-    const v = asNumber(row[column]);
+    const v = read(row[column]);
     if (v !== null) out.push(v);
   }
   return out;
 }
 
-export function computeBins(values: ArrayLike<number>, binCount = BIN_COUNT): Bins | null {
+export function computeBins(values: ArrayLike<number>): Bins | null {
   const extent = extentOf(values);
   if (extent === null) return null;
   const { min, max } = extent;
@@ -45,7 +45,7 @@ export function computeBins(values: ArrayLike<number>, binCount = BIN_COUNT): Bi
 
   const span = max - min;
   // Integer data never gets more bins than it has distinct values to fill.
-  const count = integers ? Math.min(binCount, span + 1) : binCount;
+  const count = integers ? Math.min(BIN_COUNT, span + 1) : BIN_COUNT;
   const width = span / count;
   const counts = new Array<number>(count).fill(0);
   for (let i = 0; i < values.length; i++) {

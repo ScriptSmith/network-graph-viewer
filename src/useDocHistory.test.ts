@@ -4,8 +4,8 @@
  * budget, but never below the minimum number of steps.
  */
 import { expect, test } from "vitest";
-import type { GraphDoc, Row } from "./types";
-import { entryWeight, trimPast, MIN_DEPTH, ROW_BUDGET } from "./useDocHistory";
+import type { Dataset, GraphDoc, Row } from "./types";
+import { entryWeight, fileWeight, trimPast, MIN_DEPTH, ROW_BUDGET } from "./useDocHistory";
 
 function docOf(edgeRows: Row[], nodeRows: Row[]): GraphDoc {
   return {
@@ -47,6 +47,19 @@ test("a cell edit weighs one row; a column op weighs the whole table", () => {
 
   // Identical arrays cost nothing at all.
   expect(entryWeight(before, docOf(edges, nodes))).toBe(0);
+});
+
+test("a file no longer in use weighs what the tables do not hold of it", () => {
+  const edges = [{ a: 1 }, { a: 2 }];
+  const file = (...rows: Row[][]): Dataset => ({
+    fileName: "f",
+    tables: rows.map((r) => ({ name: "T", columns: [], rows: r })),
+  });
+  const before = file(edges, [{ n: 1 }]);
+  const doc = docOf([edges[0], { a: 3 }], []);
+  expect(fileWeight(before, file([]), doc)).toBe(2);
+  expect(fileWeight(before, before, doc)).toBe(0);
+  expect(fileWeight(null, before, doc)).toBe(0);
 });
 
 test("the budget evicts the oldest entries but a minimum always survives", () => {

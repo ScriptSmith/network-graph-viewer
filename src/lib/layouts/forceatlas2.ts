@@ -1,6 +1,6 @@
 import { quadtree, type Quadtree } from "d3-quadtree";
 import type { GraphLink, GraphNode } from "../../types";
-import { asNumber } from "../parse";
+import { mergedWeight, type ReadWeights } from "../metrics/model";
 
 /**
  * ForceAtlas2 as a d3 force, so it shares the one simulation the canvas
@@ -82,7 +82,7 @@ export interface ForceAtlas2 {
 export function forceAtlas2(
   links: GraphLink[],
   params: ForceAtlas2Params,
-  weightColumn: string | null,
+  { weightColumn, weightMerge, read }: ReadWeights = { weightColumn: null },
 ): ForceAtlas2 {
   let nodes: GraphNode[] = [];
   let mass = new Float64Array(0);
@@ -111,22 +111,18 @@ export function forceAtlas2(
   let linkWeights = new Float64Array(0);
 
   const weighLinks = (): void => {
-    linkWeights = new Float64Array(links.length);
+    linkWeights = new Float64Array(links.length).fill(1);
+    if (!weightColumn) return;
+    let lightest = Infinity;
     for (let i = 0; i < links.length; i++) {
-      let weight = 1;
-      if (weightColumn) {
-        let sum = 0;
-        let seen = 0;
-        for (const row of links[i].rows) {
-          const v = asNumber(row[weightColumn]);
-          if (v !== null) {
-            sum += v;
-            seen++;
-          }
-        }
-        // A link whose rows carry no usable number still exists, so it weighs 1.
-        weight = seen === 0 ? 1 : Math.max(0, sum / seen);
-      }
+      linkWeights[i] = mergedWeight(links[i].rows, weightColumn, weightMerge ?? "mean", read);
+      if (linkWeights[i] < lightest) lightest = linkWeights[i];
+    }
+    // A picture rather than a measure: a link with no usable weight is still
+    // drawn, so it gets one, and the lightest there is claims the least for it.
+    const missing = lightest === Infinity ? 1 : lightest;
+    for (let i = 0; i < links.length; i++) {
+      const weight = isNaN(linkWeights[i]) ? missing : linkWeights[i];
       linkWeights[i] = weight ** params.edgeWeightInfluence;
     }
   };

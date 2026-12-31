@@ -1,4 +1,4 @@
-import type { BaseGraph } from "../../types";
+import type { BaseGraph, Table } from "../../types";
 import type { Point } from "./index";
 import { asNumber } from "../parse";
 import { extentOf } from "../numbers";
@@ -30,6 +30,14 @@ export function mercator(lat: number, lon: number): Point {
     x: (lon * Math.PI) / 180,
     y: -Math.log(Math.tan(Math.PI / 4 + phi / 2)),
   };
+}
+
+/** The two number columns named like coordinates, when a node table has both. */
+export function coordinateColumns(nodes: Table): { latColumn: string; lonColumn: string } | null {
+  const numbers = nodes.columns.filter((c) => c.type === "number");
+  const lat = numbers.find((c) => /lat/i.test(c.name));
+  const lon = numbers.find((c) => /^(lon|lng|long)/i.test(c.name) || /longitude/i.test(c.name));
+  return lat && lon ? { latColumn: lat.name, lonColumn: lon.name } : null;
 }
 
 export interface GeoProjection {

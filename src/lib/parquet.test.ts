@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { SchemaElement } from "hyparquet";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { parseParquet, toCell } from "./parquet";
 import { parseFile } from "./parse";
@@ -119,8 +120,111 @@ test("toCell keeps the digits of an integer too large to be a number", () => {
 test("toCell writes the shapes a row cannot hold as text", () => {
   expect(toCell(["a", "b"])).toBe('["a","b"]');
   expect(toCell({ kind: "team", size: 3n })).toBe('{"kind":"team","size":"3"}');
-  expect(toCell(new Uint8Array([104, 105]))).toBe("aGk=");
   expect(toCell(new Date("2024-01-01T00:00:00Z"))).toBe("2024-01-01T00:00:00.000Z");
+});
+
+test("bytes are text when they read as text, and base64 when they do not", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  expect(toCell(bytes("Zoë"))).toBe("Zoë");
+  expect(toCell(bytes("one\ntwo"))).toBe("one\ntwo");
+  // The first bytes of a PNG, and a small number stored as bytes.
+  expect(toCell(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBe("iVBORw==");
+  expect(toCell(new Uint8Array([1, 0, 0, 0]))).toBe("AQAAAA==");
+  expect(toCell([bytes("a"), new Uint8Array([255])])).toBe('["a","/w=="]');
+});
+
+/** One column described by hand, for the types the writer has no name for. */
+async function readColumn(element: Omit<SchemaElement, "name">, data: unknown[]) {
+  const columnData = [
+    { name: "source", data: data.map(() => "a") },
+    { name: "value", data },
+  ];
+  const buffer = parquetWriteBuffer({
+    columnData: columnData as ColumnSource[],
+    schema: [
+      { name: "root", num_children: 2 },
+      { name: "source", type: "BYTE_ARRAY", converted_type: "UTF8", repetition_type: "REQUIRED" },
+      { repetition_type: "OPTIONAL", ...element, name: "value" },
+    ],
+  });
+  const { tables } = await parseParquet(new File([buffer], "one.parquet"));
+  return { type: tables[0].columns[1].type, cells: tables[0].rows.map((row) => row.value) };
+}
+
+test("a decimal keeps the digits it is stored with", async () => {
+  const amount = { type: "INT32", converted_type: "DECIMAL", precision: 9, scale: 2 } as const;
+  expect(await readColumn(amount, [7.1, -0.57, null])).toEqual({
+    type: "number",
+    cells: [7.1, -0.57, null],
+  });
+  // How a warehouse writes its ids. The last two differ in the last digit.
+  const ids = { type: "DECIMAL" as const, precision: 38, scale: 0 };
+  const long = (last: number) =>
+    new Uint8Array([0, 0xab, 0x54, 0xa9, 0x8c, 0xeb, 0x1f, 0x0a, last]);
+  expect(
+    await readColumn({ type: "FIXED_LEN_BYTE_ARRAY", type_length: 9, logical_type: ids }, [
+      new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 42]),
+      long(0xd2),
+      long(0xd3),
+    ]),
+  ).toEqual({ type: "number", cells: [42, "12345678901234567890", "12345678901234567891"] });
+});
+
+test("a time of day reads as a clock, in whatever unit it is counted", async () => {
+  const time = (unit: "MILLIS" | "MICROS" | "NANOS") => ({
+    type: "TIME" as const,
+    isAdjustedToUTC: false,
+    unit,
+  });
+  expect(
+    await readColumn({ type: "INT32", logical_type: time("MILLIS") }, [3_723_000, 86_399_999, 0]),
+  ).toEqual({ type: "text", cells: ["01:02:03", "23:59:59.999", "00:00:00"] });
+  const long = async (element: Omit<SchemaElement, "name" | "type">, counts: bigint[]) =>
+    (await readColumn({ type: "INT64", ...element }, counts)).cells;
+  expect(await long({ logical_type: time("MICROS") }, [3_723_456_789n])).toEqual([
+    "01:02:03.456789",
+  ]);
+  expect(await long({ logical_type: time("NANOS") }, [3_723_500_000_001n])).toEqual(["01:02:03.5"]);
+  expect(await long({ converted_type: "TIME_MICROS" }, [3_723_000_000n])).toEqual(["01:02:03"]);
+});
+
+test("an interval reads as what it is made of", async () => {
+  const interval = (...parts: number[]) => new Uint8Array(new Uint32Array(parts).buffer);
+  const element = {
+    type: "FIXED_LEN_BYTE_ARRAY" as const,
+    type_length: 12,
+    converted_type: "INTERVAL" as const,
+  };
+  expect(
+    await readColumn(element, [interval(14, 2, 3500), interval(1, 1, 0), interval(0, 0, 0), null]),
+  ).toEqual({
+    type: "text",
+    cells: ["1 year 2 months 2 days 00:00:03.5", "1 month 1 day", "00:00:00", null],
+  });
+});
+
+test("a column of JSON keeps the text the file holds", async () => {
+  // Parsed, the second would lose its quotes and the third its last digit.
+  const element = { type: "BYTE_ARRAY", converted_type: "JSON" } as const;
+  expect(await readColumn(element, [{ a: [1, 2] }, "x", null])).toEqual({
+    type: "text",
+    cells: ['{"a":[1,2]}', '"x"', null],
+  });
+  const bytes = new TextEncoder().encode('{"id": 9007199254740993}');
+  expect(
+    (await readColumn({ type: "BYTE_ARRAY", logical_type: { type: "JSON" } }, [bytes])).cells,
+  ).toEqual(['{"id": 9007199254740993}']);
+});
+
+test("half-width floats are numbers", async () => {
+  const dataset = await parseParquet(
+    parquetFile("half.parquet", [
+      { name: "source", data: ["a", "b"], type: "STRING" },
+      { name: "w", data: [1.5, -2], type: "FLOAT16" },
+    ]),
+  );
+  expect(dataset.tables[0].columns[1].type).toBe("number");
+  expect(dataset.tables[0].rows.map((row) => row.w)).toEqual([1.5, -2]);
 });
 
 test("toCell drops values that are not really values", () => {

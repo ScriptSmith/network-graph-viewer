@@ -1,13 +1,14 @@
-import type { BaseGraph, ColumnFilter, GraphDoc, Row, Table } from "../types";
-import { cellKey, cellToId, edgeKey } from "./cells";
+import type { BaseGraph, Column, ColumnFilter, GraphDoc, Row, Table } from "../types";
+import { cellKey, cellToId, edgeKey, edgeKeys } from "./cells";
+import { edgeStyleColumns, findColumn, presentWeights } from "./doc";
 import { buildBaseGraph, endpointId } from "./graph";
 import { incidenceOf, nodeIndex } from "./graphIndex";
 import { distinctsOf } from "./stats";
-import { asNumber, asTime } from "./parse";
+import { asNumber, numbersIn, timesIn } from "./parse";
 import { timeColumns } from "./timeline";
-import { toMetricGraph } from "./metrics";
+import { isWeightMerge, toMetricGraph } from "./metrics";
 import { disparity } from "./metrics/edges";
-import { undirected } from "./metrics/model";
+import { undirected, type EdgeWeights } from "./metrics/model";
 import { components, coreness } from "./metrics/structure";
 
 /**
@@ -55,7 +56,7 @@ export type FilterSpec =
       walkedOnly?: boolean;
     }
   | { kind: "mutual" }
-  | { kind: "backbone"; alpha: number; weightColumn: string | null }
+  | ({ kind: "backbone"; alpha: number } & EdgeWeights)
   /**
    * A window over a time column, bounds inclusive, read through `asTime` so
    * dates and plain numbers both work. An ordinary step: it sits in the
@@ -279,7 +280,8 @@ export function isFilterStep(value: unknown): value is FilterStep {
     case "backbone":
       return (
         typeof value.alpha === "number" &&
-        (value.weightColumn === null || typeof value.weightColumn === "string")
+        (value.weightColumn === null || typeof value.weightColumn === "string") &&
+        (value.weightMerge === undefined || isWeightMerge(value.weightMerge))
       );
     case "timewindow":
       return (
@@ -389,6 +391,41 @@ export function neutralCondition(table: Table, columnName: string): ColumnFilter
   return { kind: "values", excluded: [] };
 }
 
+/** Words that name a weight, the plainest first. */
+const WEIGHT_WORDS = [
+  "weight",
+  "strength",
+  "frequency",
+  "count",
+  "amount",
+  "volume",
+  "total",
+  "value",
+];
+
+/**
+ * The edge column a backbone step starts on, or null when none is named like a
+ * weight. A number column can as easily be a year or an id, and a backbone
+ * drawn from one looks no different, so the rest are left for the reader.
+ */
+function weightColumnOf(doc: GraphDoc): string | null {
+  const candidates = edgeStyleColumns(doc)
+    .filter((c) => c.type === "number" && c.role === undefined && !c.computed)
+    .map((c) => ({
+      name: c.name,
+      words: c.name
+        .replace(/([a-z])([A-Z])/g, "$1 $2")
+        .toLowerCase()
+        .split(/[^a-z]+/),
+    }))
+    .filter(({ words }) => !words.includes("id") && !words.includes("year"));
+  for (const word of WEIGHT_WORDS) {
+    const named = candidates.find((c) => c.words.includes(word) || c.words.includes(`${word}s`));
+    if (named !== undefined) return named.name;
+  }
+  return null;
+}
+
 export function defaultStep(kind: FilterSpec["kind"], doc: GraphDoc): FilterStep {
   const id = newStepId();
   switch (kind) {
@@ -415,7 +452,14 @@ export function defaultStep(kind: FilterSpec["kind"], doc: GraphDoc): FilterStep
     case "mutual":
       return { id, enabled: true, kind: "mutual" };
     case "backbone":
-      return { id, enabled: true, kind: "backbone", alpha: 0.3, weightColumn: null };
+      return {
+        id,
+        enabled: true,
+        kind: "backbone",
+        alpha: 0.3,
+        weightColumn: weightColumnOf(doc),
+        weightMerge: "sum",
+      };
     case "timewindow": {
       // Unbounded to start, so adding the step never blanks the canvas, and
       // aimed at a column that actually reads as a time axis when one exists.
@@ -492,6 +536,9 @@ function narrow(
   if (step.invert !== true && step.kind === "column" && isNeutral(step.op)) {
     return { rows, keepNodes };
   }
+  // An undirected edge is its own reverse, so there is nothing to tell apart
+  // and the step stands down whichever way round it is.
+  if (step.kind === "mutual" && graph.undirected) return { rows, keepNodes };
 
   const narrowed = applyStep(step, graph, doc, rows, keepNodes);
   if (step.invert !== true) return narrowed;
@@ -518,6 +565,14 @@ function narrow(
 function isNeutral(filter: ColumnFilter): boolean {
   return filter.kind === "values" && "excluded" in filter && filter.excluded.length === 0;
 }
+
+/**
+ * Whether a condition is edited as a range and not as a list of values. One that
+ * narrows anything is what it is, whatever its column has become since: the
+ * amounts in a column of ids are still in a range.
+ */
+export const isRangeCondition = (filter: ColumnFilter, { type }: Pick<Column, "type">): boolean =>
+  filter.kind === "range" || (type === "number" && isNeutral(filter));
 
 /**
  * Which half of the working set a kind of step narrows: the edge rows, or the
@@ -584,17 +639,12 @@ function applyStep(
   keepNodes: ReadonlySet<string> | null,
 ): Narrowing {
   switch (step.kind) {
-    case "column": {
-      const test = compileCondition(step.op);
+    case "column":
+    case "timewindow": {
+      const test = compileStep(step, doc);
       return step.table === "edges"
-        ? { rows: rows.filter((row) => test(row, step.column)), keepNodes }
-        : {
-            rows,
-            keepNodes: intersect(
-              keepNodes,
-              nodeIdsWhere(doc, (row) => test(row, step.column)),
-            ),
-          };
+        ? { rows: rows.filter(test), keepNodes }
+        : { rows, keepNodes: intersect(keepNodes, nodeIdsWhere(doc, test)) };
     }
 
     case "degree": {
@@ -656,25 +706,12 @@ function applyStep(
       };
     }
 
-    case "timewindow": {
-      const { min, max } = step;
-      const inside = (row: Row): boolean => {
-        const t = asTime(row[step.column]);
-        if (t === null) return false;
-        if (min !== null && t < min) return false;
-        if (max !== null && t > max) return false;
-        return true;
-      };
-      return step.table === "edges"
-        ? { rows: rows.filter(inside), keepNodes }
-        : { rows, keepNodes: intersect(keepNodes, nodeIdsWhere(doc, inside)) };
-    }
-
     case "backbone": {
-      const metric = toMetricGraph(graph, step.weightColumn);
+      const metric = toMetricGraph(graph, presentWeights(doc, step));
       const alpha = disparity(metric);
       const keep = new Set<string>();
       for (let e = 0; e < metric.source.length; e++) {
+        // An edge with no weight has no alpha either, and is not kept.
         if (alpha[e] <= step.alpha) {
           keep.add(edgeKey(metric.ids[metric.source[e]], metric.ids[metric.target[e]]));
         }
@@ -683,7 +720,8 @@ function applyStep(
         rows: rows.filter((row) => {
           const source = cellToId(row[doc.mapping.source]);
           const target = cellToId(row[doc.mapping.target]);
-          return source !== null && target !== null && keep.has(edgeKey(source, target));
+          if (source === null || target === null) return false;
+          return edgeKeys(source, target, graph.undirected).some((key) => keep.has(key));
         }),
         keepNodes,
       };
@@ -720,6 +758,7 @@ interface Reach {
 function reachable(graph: BaseGraph, step: Extract<FilterSpec, { kind: "ego" }>): Reach {
   const { index, ids } = nodeIndex(graph);
   const { offsets, neighbor, link, forward } = incidenceOf(graph);
+  const direction = graph.undirected ? "any" : step.direction;
 
   // The constraint compiles to one test before the walk: a link merges every
   // row with the same endpoints, and any one of them matching opens the edge.
@@ -752,8 +791,8 @@ function reachable(graph: BaseGraph, step: Extract<FilterSpec, { kind: "ego" }>)
       for (let p = offsets[v]; p < offsets[v + 1]; p++) {
         // One undirected structure answers all three directions: an entry is
         // walkable outward when its owner is the link's source.
-        if (step.direction === "out" && forward[p] === 0) continue;
-        if (step.direction === "in" && forward[p] === 1) continue;
+        if (direction === "out" && forward[p] === 0) continue;
+        if (direction === "in" && forward[p] === 1) continue;
         const other = neighbor[p];
         if (depth[other] !== -1 && depth[other] !== hop + 1) continue;
         if (!walkable(link[p])) continue;
@@ -812,15 +851,34 @@ export function narrows(rows: Row[], column: string, filter: ColumnFilter): bool
   return distinctsOf(rows, column).some((v) => !selected.has(v.key));
 }
 
+/** A step over a column as a test over one row, with the column read as it is in the document. */
+export function compileStep(
+  step: Extract<FilterSpec, { kind: "column" | "timewindow" }>,
+  doc: GraphDoc,
+): (row: Row) => boolean {
+  const { column: name } = step;
+  const column = findColumn(step.table === "edges" ? doc.edges : doc.nodes, name);
+  const test =
+    step.kind === "column"
+      ? compileCondition(step.op, numbersIn(column))
+      : compileCondition({ kind: "range", min: step.min, max: step.max }, timesIn(column));
+  return (row) => test(row, name);
+}
+
 /**
  * Compile a condition into a test over one row.
  *
  * The compile step is the point. A values condition holds a list as long as
  * whatever the reader picked, and searching it per row makes a filter cost
- * rows x values while this runs inside a render on every keystroke of a cell
- * edit. Built once per step, the same work is a hash lookup.
+ * rows x values, while the whole chain runs inside a render on every keystroke
+ * in a step's number box. Built once per step, the same work is a hash lookup.
+ *
+ * `read` is `numbersIn` of the column, for a range to find the amounts in it.
  */
-export function compileCondition(filter: ColumnFilter): (row: Row, column: string) => boolean {
+export function compileCondition(
+  filter: ColumnFilter,
+  read = asNumber,
+): (row: Row, column: string) => boolean {
   if (filter.kind === "values") {
     if ("excluded" in filter) {
       // The no-constraint case is the one a fresh step is in, so it is worth
@@ -834,18 +892,10 @@ export function compileCondition(filter: ColumnFilter): (row: Row, column: strin
   }
   const { min, max } = filter;
   return (row, column) => {
-    const v = asNumber(row[column]);
+    const v = read(row[column]);
     if (v === null) return false;
     if (min !== null && v < min) return false;
     if (max !== null && v > max) return false;
     return true;
   };
-}
-
-/**
- * Whether one row satisfies a column condition. For a single row; anything
- * walking a table should compile the condition once with `compileCondition`.
- */
-export function passes(row: Row, column: string, filter: ColumnFilter): boolean {
-  return compileCondition(filter)(row, column);
 }

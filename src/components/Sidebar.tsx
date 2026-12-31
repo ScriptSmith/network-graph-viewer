@@ -4,6 +4,7 @@ import type { Dataset, Graph, GraphDoc, GraphStyle, LabelMode, Mapping } from ".
 import { styleColumn } from "../types";
 import {
   layoutDefinition,
+  layoutWeights,
   LAYOUTS,
   type LayoutId,
   type LayoutParams,
@@ -14,11 +15,15 @@ import type { RendererId } from "../render";
 import type { EditTarget } from "../lib/edit";
 import type { ProjectionSide } from "../lib/project";
 import { ACCEPTED_EXTENSIONS } from "../lib/parse";
-import { edgeStyleColumns, nodeLabels } from "../lib/doc";
+import { edgeStyleColumns, hasColumn, nodeLabels } from "../lib/doc";
+import { counted } from "../lib/format";
+import { WeightMergeSelect } from "./WeightMergeSelect";
 import type { MetricOptions } from "../lib/metrics";
-import type { MetricRun } from "../lib/metrics/runner";
+import type { MetricRun, RunWatch } from "../lib/metrics/runner";
 import { exportAs, TEXT_EXTENSIONS, type ExportFormat, type ExportInput } from "../lib/io";
+import { BipartiteProjection } from "./BipartiteProjection";
 import { ComputePanel } from "./ComputePanel";
+import { CopyMethods } from "./CopyMethods";
 import { ScriptPanel, type ScriptRunRequest } from "./ScriptPanel";
 import { GistLoad } from "./GistLoad";
 import { UrlLoad } from "./UrlLoad";
@@ -30,6 +35,7 @@ import { EdgeStyleSection, NodeStyleSection } from "./StyleSection";
 import { SAMPLES, type SampleNetwork } from "../samples";
 
 interface SidebarProps {
+  tables: symbol;
   dataset: Dataset | null;
   edgeTableIndex: number;
   nodeTableIndex: number | null;
@@ -59,15 +65,18 @@ interface SidebarProps {
   sourcePanel?: ReactNode;
   /** New rows under the same setup: the update-data flow. */
   onUpdateFile: (file: File) => void;
+  /** Whether that is on offer, which it is not while another file is being opened. */
+  canUpdate: boolean;
   onSample: (network: SampleNetwork) => void;
   onClear: () => void;
   onTableChange: (edgeIndex: number, nodeIndex: number | null) => void;
   onMappingChange: (patch: Partial<Mapping>) => void;
+  onDirectedChange: (directed: boolean) => void;
   onProject: (keep: ProjectionSide) => void;
   onStyleChange: (patch: Partial<GraphStyle>) => void;
   onChainChange: (chain: FilterStep[]) => void;
   onShowIsolatedChange: (show: boolean) => void;
-  onCompute: (metrics: string[], options: MetricOptions) => Promise<MetricRun>;
+  onCompute: (metrics: string[], options: MetricOptions, watch?: RunWatch) => Promise<MetricRun>;
   onClearComputed: () => void;
   onShowColumns: (target: EditTarget) => void;
   onScript: (request: ScriptRunRequest) => Promise<string>;
@@ -88,16 +97,21 @@ interface SidebarProps {
   onExportData: (format: ExportFormat) => void;
   onExportHtml: () => void;
   onGist: (reference: string) => void;
-  /** Open a remote CSV or parquet URL as a source, through the engine. */
+  /** Open a link: CSV and Parquet as a source, JSON as a document. */
   onOpenUrl: (url: string) => void;
-  onGistSaved: (id: string) => void;
+  /** False when another graph has been opened since the save was asked for. */
+  onGistSaved: (id: string) => boolean;
   gistId: string | null;
   buildLink: () => Promise<string | null>;
   /** Set only when embedded, where links must name the app and not the host page. */
   appUrl?: string;
   /** Inside a host, which drops the product title and the file-loading step. */
   embedded?: boolean;
+  /** Whether saved filter steps, scripts and a gist token are for later visits as well. */
+  remember: boolean;
   exportInput: () => ExportInput | null;
+  /** Waits for the rankings the picture goes by; false if there is no going on. */
+  onceRanked: () => Promise<boolean>;
 }
 
 // The browse dialog offers everything `handleFile` can open, tabular and
@@ -110,6 +124,7 @@ const STEPS = ["data", "columns", "filter", "style", "layout", "compute", "expor
 // The update path has its own input so picking a file cannot be mistaken for
 // replacing one: same accept list, different meaning on arrival.
 export function Sidebar({
+  tables,
   dataset,
   edgeTableIndex,
   nodeTableIndex,
@@ -133,11 +148,13 @@ export function Sidebar({
   onEdgeStyleScopeChange,
   onFile,
   sourcePanel,
+  canUpdate,
   onUpdateFile,
   onSample,
   onClear,
   onTableChange,
   onMappingChange,
+  onDirectedChange,
   onProject,
   onStyleChange,
   onChainChange,
@@ -166,7 +183,9 @@ export function Sidebar({
   buildLink,
   appUrl,
   embedded = false,
+  remember,
   exportInput,
+  onceRanked,
 }: SidebarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const updateInputRef = useRef<HTMLInputElement>(null);
@@ -174,6 +193,8 @@ export function Sidebar({
   // These two lists survive here for the Layout step's column parameters; the
   // Style step's own lists live with the style sections now.
   const edgeColumns = useMemo(() => (doc ? edgeStyleColumns(doc) : []), [doc]);
+  // Whether how they combine is a question at all for the graph on screen.
+  const repeatedRows = graph !== null && graph.rows.length > graph.links.length;
   const nodeTableColumns = useMemo(
     () => (doc ? doc.nodes.columns.filter((c) => c.name !== doc.nodeIdColumn) : []),
     [doc],
@@ -187,8 +208,21 @@ export function Sidebar({
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
+  const updateButton = (
+    <button
+      type="button"
+      className="btn"
+      onClick={() => updateInputRef.current?.click()}
+      title="New rows under this setup: filters, style, layout, computed columns and your table edits all stay"
+    >
+      Update data
+    </button>
+  );
+
   const activeFilterCount = chain.filter((s) => s.enabled).length;
   const multiTable = (dataset?.tables.length ?? 0) > 1;
+  // A workspace, a link and a graph file leave no dataset, only the document.
+  const fileName = dataset?.fileName ?? doc?.name;
   // Embedded, the data came from the kernel: there is no file to choose,
   // and a product title inside somebody's notebook is just noise.
   const steps = embedded ? STEPS.filter((k) => k !== "data") : STEPS;
@@ -208,49 +242,52 @@ export function Sidebar({
         </header>
       )}
 
-      <input
-        ref={fileInputRef}
-        className="visually-hidden"
-        type="file"
-        accept={ACCEPT}
-        onChange={(e) => handleFiles(e.target.files)}
-        aria-label="Upload a spreadsheet"
-      />
-      <input
-        ref={updateInputRef}
-        className="visually-hidden"
-        type="file"
-        accept={ACCEPT}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onUpdateFile(file);
-          if (updateInputRef.current) updateInputRef.current.value = "";
-        }}
-        aria-label="Update the data from a file"
-      />
-
       {!embedded && (
         <section className="step">
           <h2 className="step-head">
             <span className="step-no">{stepNo("data")}</span> Data
           </h2>
+          <input
+            ref={fileInputRef}
+            className="visually-hidden"
+            type="file"
+            accept={ACCEPT}
+            onChange={(e) => handleFiles(e.target.files)}
+            aria-label="Upload a spreadsheet"
+          />
+          {doc && canUpdate && (
+            <input
+              ref={updateInputRef}
+              className="visually-hidden"
+              type="file"
+              accept={ACCEPT}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onUpdateFile(file);
+                if (updateInputRef.current) updateInputRef.current.value = "";
+              }}
+              aria-label="Update the data from a file"
+            />
+          )}
           <div className="step-body">
             {sourcePanel}
             {sourcePanel && doc ? (
               <div className="btn-row">
+                {canUpdate && updateButton}
                 <button type="button" className="btn btn-quiet" onClick={onClear}>
                   Clear
                 </button>
               </div>
-            ) : dataset && doc ? (
+            ) : doc ? (
               <>
-                <div className="file-chip" title={dataset.fileName}>
-                  <span className="file-name">{dataset.fileName}</span>
+                <div className="file-chip" title={fileName}>
+                  <span className="file-name">{fileName}</span>
                   <span className="file-meta">
-                    {doc.edges.rows.length} edge rows · {doc.nodes.rows.length} nodes
+                    {counted(doc.edges.rows.length, "edge row")} ·{" "}
+                    {counted(doc.nodes.rows.length, "node")}
                   </span>
                 </div>
-                {multiTable && (
+                {dataset && multiTable && (
                   <>
                     <label className="field">
                       <span className="field-label">Edge sheet</span>
@@ -291,14 +328,7 @@ export function Sidebar({
                   </>
                 )}
                 <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => updateInputRef.current?.click()}
-                    title="New rows under this setup: filters, style, layout, computed columns and your table edits all stay"
-                  >
-                    Update data
-                  </button>
+                  {updateButton}
                   <button
                     type="button"
                     className="btn"
@@ -326,7 +356,7 @@ export function Sidebar({
                       <GistLoad onLoad={onGist} />
                     </div>
                     <div className="field">
-                      <span className="field-label">From a URL, as a source</span>
+                      <span className="field-label">From a link</span>
                       <UrlLoad onOpen={onOpenUrl} />
                     </div>
                   </div>
@@ -350,7 +380,7 @@ export function Sidebar({
                   <GistLoad onLoad={onGist} />
                 </div>
                 <div className="field">
-                  <span className="field-label">Or open a remote file by URL</span>
+                  <span className="field-label">Or open a file from a link</span>
                   <UrlLoad onOpen={onOpenUrl} />
                 </div>
               </>
@@ -406,6 +436,17 @@ export function Sidebar({
                   skipped.
                 </p>
               )}
+              <label
+                className="check-item"
+                title="Arrowheads, measures and exported files go by this"
+              >
+                <input
+                  type="checkbox"
+                  checked={!doc.undirected}
+                  onChange={(e) => onDirectedChange(e.target.checked)}
+                />
+                <span className="check-name">Edges have a direction</span>
+              </label>
               <p className="note">
                 {doc.nodes.rows.length} nodes{" "}
                 {doc.nodesDeclared ? "from the node sheet" : "derived from the edge endpoints"}.
@@ -424,28 +465,11 @@ export function Sidebar({
                   endpoint or self-loop).
                 </p>
               )}
-              {/* For two-mode edge lists (dishes-ingredients, people-events):
-                  fold one side away and link the survivors by what they
-                  shared. Tucked behind a disclosure because on a one-mode
-                  graph it is a way to make a mess. */}
-              <details className="load-other">
-                <summary>Bipartite projection</summary>
-                <div className="load-other-body">
-                  <p className="note">
-                    For an edge list whose two columns are different kinds of thing. Keeps one side,
-                    links two of its nodes wherever they share a counterpart, and weights the link
-                    by the shared count. Replaces both tables; undo brings the original back.
-                  </p>
-                  <div className="btn-row">
-                    <button type="button" className="btn" onClick={() => onProject("source")}>
-                      Keep sources
-                    </button>
-                    <button type="button" className="btn" onClick={() => onProject("target")}>
-                      Keep targets
-                    </button>
-                  </div>
-                </div>
-              </details>
+              <BipartiteProjection
+                doc={doc}
+                labelColumn={styleColumn(style.nodeLabel)}
+                onProject={onProject}
+              />
             </>
           ) : (
             <p className="note">Load data first.</p>
@@ -468,6 +492,7 @@ export function Sidebar({
               labels={nodeLabels(doc, styleColumn(style.nodeLabel))}
               showIsolated={showIsolated}
               active={visible}
+              remember={remember}
               onChange={onChainChange}
             />
           ) : (
@@ -496,6 +521,7 @@ export function Sidebar({
               />
               <EdgeStyleSection
                 doc={doc}
+                repeatedRows={repeatedRows}
                 style={style}
                 edgeColors={edgeColors}
                 chosenScope={edgeStyleScope}
@@ -581,6 +607,19 @@ export function Sidebar({
                   </label>
                 );
               }
+              if (param.kind === "merge") {
+                const { weightMerge } = layoutWeights(layoutParams);
+                if (!repeatedRows || !layoutParams[param.column]) return null;
+                return (
+                  <WeightMergeSelect
+                    key={param.key}
+                    value={weightMerge}
+                    undirected={graph.undirected}
+                    drawn
+                    onChange={(merge) => onLayoutParamChange(param.key, merge)}
+                  />
+                );
+              }
               if (param.kind === "boolean") {
                 return (
                   <label key={param.key} className="check-item" title={param.blurb}>
@@ -602,12 +641,20 @@ export function Sidebar({
               const choices = param.numeric
                 ? fromScope.filter((c) => c.type === "number")
                 : fromScope;
+              // One chosen earlier is still read once its column is an end of
+              // the edges, or of another type.
+              const chosen = String(layoutParams[param.key] ?? param.default);
+              const table = param.scope === "nodes" ? doc?.nodes : doc?.edges;
+              const isHeld =
+                !choices.some((c) => c.name === chosen) &&
+                table !== undefined &&
+                hasColumn(table, chosen);
               return (
                 <label key={param.key} className="field">
                   <span className="field-label">{param.name}</span>
                   <select
                     className="control"
-                    value={String(layoutParams[param.key] ?? param.default)}
+                    value={chosen}
                     onChange={(e) => onLayoutParamChange(param.key, e.target.value)}
                   >
                     <option value="">
@@ -615,6 +662,7 @@ export function Sidebar({
                         ? "Whatever colours the nodes"
                         : "None"}
                     </option>
+                    {isHeld && <option>{chosen}</option>}
                     {choices.map((c) => (
                       <option key={c.name}>{c.name}</option>
                     ))}
@@ -669,6 +717,7 @@ export function Sidebar({
         <div className="step-body">
           {doc && graph ? (
             <ComputePanel
+              tables={tables}
               doc={doc}
               nodeCount={graph.nodes.length}
               edgeCount={graph.links.length}
@@ -682,7 +731,7 @@ export function Sidebar({
           {doc && graph && (
             <details className="script-block">
               <summary>Write your own</summary>
-              <ScriptPanel onRun={onScript} />
+              <ScriptPanel onRun={onScript} remember={remember} />
             </details>
           )}
         </div>
@@ -768,11 +817,15 @@ export function Sidebar({
               HTML page
             </button>
           </div>
+          {doc && [...doc.nodes.columns, ...doc.edges.columns].some((c) => c.computed) && (
+            <CopyMethods doc={doc} />
+          )}
           <span className="field-label export-share-label">Share</span>
           <SharePanel
             ready={doc !== null}
             buildLink={buildLink}
-            buildFiles={() => {
+            buildFiles={async () => {
+              if (!(await onceRanked())) return null;
               const input = exportInput();
               if (!input) return null;
               const workspace = exportAs("workspace", input);
@@ -782,6 +835,7 @@ export function Sidebar({
             description={doc ? `${doc.name} — Network Graph Viewer` : "Network Graph Viewer"}
             loadedGistId={gistId}
             onSaved={onGistSaved}
+            remember={remember}
             appUrl={appUrl}
           />
         </div>

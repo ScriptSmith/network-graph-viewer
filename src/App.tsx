@@ -6,8 +6,12 @@ import {
   useState,
   type CSSProperties,
   type DragEvent,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
+import { flushSync } from "react-dom";
 import type {
+  BaseGraph,
   CellValue,
   Column,
   Dataset,
@@ -17,22 +21,30 @@ import type {
   GraphStyle,
   LabelMode,
   Mapping,
+  Table,
   Corner,
   GraphSelection,
   Overlay,
   Panel,
 } from "./types";
-import { DEFAULT_STYLE, OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
+import {
+  OVERLAYS,
+  PANELS,
+  nodeSelection,
+  renamedSelection,
+  selectedNode,
+  styleColumn,
+} from "./types";
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
-import { ACCEPTED_EXTENSIONS, parseFile, guessStyle } from "./lib/parse";
-import { formatNumber } from "./lib/format";
-import { SOURCE_EXTENSIONS } from "./lib/source";
+import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
+import { connections, counted, listed } from "./lib/format";
+import { clippedNotice, probeFile, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
 import { useSource } from "./useSource";
 import { DetachedSourceCard, SourceCard } from "./components/SourceCard";
 import {
+  chooseGistFile,
   decodePayload,
-  detectFormat,
   downloadText,
   exportAs,
   exportHtml,
@@ -43,60 +55,94 @@ import {
   matchesFileHint,
   parseText,
   parseWorkspace,
+  readToken,
   readUrlSource,
   TEXT_EXTENSIONS,
   withoutUrlSource,
   writeDataLink,
+  writtenPositions,
+  writtenTables,
+  writtenView,
   type ExportFormat,
   type ImportedGraph,
   type Position,
   type UrlSource,
   type Workspace,
+  type WorkspaceTables,
+  type WorkspaceView,
 } from "./lib/io";
 import {
   applyComputedColumns,
   buildDoc,
   clearComputedColumns,
   edgeDetailColumnsFor,
+  findColumn,
   hasColumn,
+  nameNow,
   nodeDetailColumnsFor,
-  reconcileNodes,
-  retargetStyle,
+  withDirection,
+  withMapping,
+  withHoverPicks,
 } from "./lib/doc";
-import { mergeWithOverlay, overlayFromJson, overlayIsEmpty, type MergeReport } from "./lib/overlay";
-import { deleteColumn, renameColumn } from "./lib/bulk";
+import {
+  EMPTY_OVERLAY,
+  fileEnds,
+  mergeWithOverlay,
+  nodesFromFile,
+  overlayFromJson,
+  overlayIsEmpty,
+  PROJECTED_OVERLAY,
+  UNTOLD_OVERLAY,
+  type EditsOverlay,
+  type MergeReport,
+} from "./lib/overlay";
+import {
+  EMPTY_SETUP,
+  followColumns,
+  NONE_CHANGED,
+  styleOffEnds,
+  withoutDirected,
+  writtenTo,
+  type ChangedFilter,
+  type Setup,
+} from "./lib/setup";
+import { filterWords } from "./lib/methods";
+import { columnsGone, givenTheSame, makeRun, makeRunsAgain } from "./lib/replay";
+import { withRun, type SavedRun, type ScriptRecipe } from "./lib/runs";
+import { deleteColumn, inOrderOf, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
-import { isRemoteSource } from "./lib/images";
+import { imageSource, isRemoteSource } from "./lib/images";
+import { applyChain, findValueStep, newStepId, type EgoWhere, type FilterStep } from "./lib/filter";
 import {
-  applyChain,
-  findValueStep,
-  newStepId,
-  retargetChain,
-  type EgoWhere,
-  type FilterStep,
-} from "./lib/filter";
-import {
+  coordinateColumns,
   defaultParams,
   projectGeo,
   type LayoutId,
-  type LayoutParams,
   type ParamValue,
 } from "./lib/layouts";
 import { addRow, deleteRows, setCell, type EditTarget } from "./lib/edit";
 import {
-  hopsColumn,
+  CENTRALITY_NAMES,
   shortestRoutes,
   toMetricGraph,
-  type ComputedRecipe,
+  DEFAULT_METRIC_OPTIONS,
+  type CentralityKind,
   type MetricOptions,
 } from "./lib/metrics";
 import { edgeKey } from "./lib/cells";
-import { projectBipartite, type ProjectionSide } from "./lib/project";
+import {
+  projectBipartite,
+  projectionNotice,
+  SHARED_COUNT,
+  type ProjectionSide,
+} from "./lib/project";
 import { timeColumns, type TimeColumnOption } from "./lib/timeline";
-import { asTime } from "./lib/parse";
+import { timesIn } from "./lib/parse";
 import { endpointId } from "./lib/graph";
-import { computeMetrics, runScriptInWorker } from "./lib/metrics/runner";
-import { interpretResult, normalizeEdgeKeys, toScriptGraph } from "./lib/script/payload";
+import { sameStructure } from "./lib/graphIndex";
+import { carryAnswers } from "./lib/metrics/answers";
+import { runScriptInWorker, type RunWatch } from "./lib/metrics/runner";
+import { interpretResult, sameScriptGraph, toScriptGraph } from "./lib/script/payload";
 import type { ScriptRunRequest } from "./components/ScriptPanel";
 import { activeWithin, listen, useRootNode } from "./RootContext";
 import { GRAPH_THEMES, type ThemeMode } from "./theme";
@@ -106,7 +152,7 @@ import {
   watchHostTheme,
   type ThemePreference,
 } from "./lib/hostTheme";
-import { downloadBlob, downloadPng, downloadSvg } from "./lib/export";
+import { downloadBlob, downloadSvg } from "./lib/export";
 import { isRendererId, webglSupported, type RendererId } from "./render";
 import { groupColorMap, resolvePalette } from "./theme";
 import { usePanelSize, type PanelSizeOptions } from "./usePanelSize";
@@ -115,6 +161,9 @@ import { usePreference } from "./usePreference";
 import { useCornerDrag } from "./useCornerDrag";
 import { isNarrow } from "./narrow";
 import { useDocHistory } from "./useDocHistory";
+import { GRAPH_CHANGED } from "./useRun";
+import { useSlow } from "./useAnswer";
+import { useShownStyle } from "./useShownStyle";
 import {
   GraphCanvas,
   type GraphCanvasHandle,
@@ -123,6 +172,9 @@ import {
 } from "./components/GraphCanvas";
 import { Timeline, type TimeWindow } from "./components/Timeline";
 import { NodeSearch } from "./components/NodeSearch";
+import { Message } from "./components/Message";
+import { PictureQuestion } from "./components/PictureQuestion";
+import { ScriptQuestion } from "./components/ScriptQuestion";
 import { Sidebar } from "./components/Sidebar";
 import { SampleList } from "./components/SampleList";
 import { GistLoad } from "./components/GistLoad";
@@ -132,8 +184,8 @@ import { TableDrawer } from "./components/TableDrawer";
 import { Legend } from "./components/Legend";
 import { ViewMenu } from "./components/ViewMenu";
 import iconUrl from "../docs/icon.svg";
-import { kioskAllows, readKiosk } from "./lib/kiosk";
-import { parseHostCommand, sendToHost } from "./lib/hostBridge";
+import { kioskAllows, readKiosk, type KioskOptions } from "./lib/kiosk";
+import { parseHostCommand, sendReady, sendToHost, type HostCommand } from "./lib/hostBridge";
 
 const AMBIENT_TABLE = SAMPLE_DATASET.tables[0];
 const AMBIENT_DOC = buildDoc(SAMPLE_DATASET.fileName, AMBIENT_TABLE);
@@ -142,7 +194,7 @@ const AMBIENT_BASE = buildBaseGraph(AMBIENT_DOC);
 const AMBIENT_GRAPH = applyStyle(AMBIENT_BASE, AMBIENT_DOC, AMBIENT_STYLE);
 const AMBIENT_COLORS = groupColorMap(AMBIENT_GRAPH.groups);
 
-const SIDEBAR_SIZE: PanelSizeOptions = {
+const SIDEBAR_SIZE: Omit<PanelSizeOptions, "remember"> = {
   storageKey: "ngv:sidebar-width",
   edge: "right",
   fallback: 316,
@@ -150,7 +202,7 @@ const SIDEBAR_SIZE: PanelSizeOptions = {
   max: () => 680,
 };
 
-const DRAWER_SIZE: PanelSizeOptions = {
+const DRAWER_SIZE: Omit<PanelSizeOptions, "remember"> = {
   storageKey: "ngv:drawer-height",
   edge: "top",
   fallback: 200,
@@ -159,7 +211,7 @@ const DRAWER_SIZE: PanelSizeOptions = {
   max: () => Math.max(120, window.innerHeight - 160),
 };
 
-const STATS_SIZE: PanelSizeOptions = {
+const STATS_SIZE: Omit<PanelSizeOptions, "remember"> = {
   storageKey: "ngv:stats-width",
   edge: "left",
   fallback: 340,
@@ -182,6 +234,103 @@ function sourceKey(source: UrlSource): string {
 const CANVAS_SUGGESTION = 2_000;
 const WEBGL_SUGGESTION = 20_000;
 
+/** Said when the tables were edited while other rows were on their way to them. */
+const CHANGED_UNDER_ROWS = "The tables changed while more rows were being read. Load them again.";
+const CHANGED_UNDER_UPDATE =
+  'The tables changed while the update was being prepared. Run "Update data" again.';
+
+/** Said once the edges are given a direction or lose it, until measures are run. */
+const COLUMNS_FROM_BEFORE =
+  "The computed columns are from before this change. Run the measures again to update them.";
+
+const overlayOf = ({ edits, doc }: Workspace): EditsOverlay => {
+  if (edits === undefined) return UNTOLD_OVERLAY;
+  return edits === null ? EMPTY_OVERLAY : overlayFromJson(edits, doc);
+};
+
+/** Said once other rows are in, over which only the edits it knows of were laid. */
+const editsUnknown = (overlay: EditsOverlay): string[] =>
+  overlay.incomplete
+    ? [
+        "The file this graph was opened from doesn't say what was edited in it, so any edits from before it was saved could not be carried over.",
+      ]
+    : [];
+
+/** Said once other rows are in, of the computed columns that were typed over. */
+function typedOver(was: GraphDoc, now: GraphDoc): string[] {
+  const names = (["nodes", "edges"] as const).flatMap((table) =>
+    was[table].columns.flatMap(({ name, method }) =>
+      method?.edited && hasColumn(now[table], name) ? [`"${name}"`] : [],
+    ),
+  );
+  return names.length === 0
+    ? []
+    : [`The values you had typed in ${listed(names)} were worked out again.`];
+}
+
+/** Said once other rows are in, if a filter is on and there are columns to say it of. */
+const ofWholeGraph = (doc: GraphDoc, chain: FilterStep[]): string[] =>
+  chain.some((step) => step.enabled) &&
+  [...doc.nodes.columns, ...doc.edges.columns].some((c) => c.computed)
+    ? ["The computed columns cover the whole graph, and not only what the filters show."]
+    : [];
+
+const scriptsAmong = (runs: SavedRun[]): ScriptRecipe[] => runs.filter((run) => "script" in run);
+
+/** In a graph that came with no scripts. */
+const NO_SCRIPTS = { codes: new Set<string>(), said: null };
+
+/** Said of a graph that has just been opened, if scripts wrote some of it. */
+function scriptsNotice(scripts: ScriptRecipe[]): string | null {
+  if (scripts.length === 0) return null;
+  const written = new Set(scripts.map((run) => `"${nameNow(run.renamed, run.column)}"`));
+  const [came, them, are] =
+    scripts.length === 1
+      ? ["a script that writes", "It hasn't", "it is"]
+      : [`${scripts.length} scripts that write`, "They haven't", "they are"];
+  return `This graph came with ${came} ${listed([...written])}. ${them} been run, and you are asked before ${are} run on new rows.`;
+}
+
+/** What became of a filter whose column is read another way. */
+function filterChange({ table, column, was, now }: ChangedFilter, doc: GraphDoc | null): string {
+  const { source, target } = doc?.mapping ?? {};
+  const isEnd = table === "edges" && (column === source || column === target);
+  const type = (doc && findColumn(doc[table], column)?.type) ?? "text";
+  const read = isEnd ? "ids" : { text: "text", number: "numbers", bool: "true or false" }[type];
+  const kept =
+    was === now
+      ? "other rows than before"
+      : `${counted(now, "row")} where it kept ${was.toLocaleString()}`;
+  return `The filter on "${column}" now keeps ${kept}, because the column is read as ${read}.`;
+}
+
+/** Said once the edges have other ends, of each column that is one now and drew something. */
+const drawnOff = (style: GraphStyle, was: Mapping, now: Mapping): Map<string, string> => {
+  const said = new Map<string, string>();
+  for (const [column, what] of styleOffEnds(style, was, now).dropped) {
+    said.set(column, `"${column}" is an end of the edges now, and no longer sets ${listed(what)}.`);
+  }
+  return said;
+};
+
+/** A notice without one of the things it says, or null once that was all. */
+const unsaid = (notice: string | null, said: string): string | null =>
+  notice?.replace(said, "").trim() || null;
+
+const namesOf = (kinds: CentralityKind[]) => listed(kinds.map((kind) => CENTRALITY_NAMES[kind]));
+
+/** The renderer to suggest over the one in force, or null when that one will do. */
+function lighterRenderer(marks: number, renderer: RendererId, webgl: boolean): RendererId | null {
+  if (marks > WEBGL_SUGGESTION && renderer !== "webgl" && webgl) return "webgl";
+  if (marks > CANVAS_SUGGESTION && renderer === "svg") return "canvas";
+  return null;
+}
+
+const KIOSK_PANELS: ReadonlySet<Panel> = new Set(PANELS);
+/** The panels a kiosk at the "panels" step keeps shut: the ones that edit. */
+const KIOSK_EDIT_PANELS: readonly Panel[] = ["sidebar", "table"];
+const KIOSK_OVERLAYS: ReadonlySet<Overlay> = new Set(OVERLAYS);
+
 /**
  * What is put away before anything has been asked for. Wide, the panels sit
  * around the graph and cover nothing, so all three are out. Narrow each one is
@@ -189,13 +338,23 @@ const WEBGL_SUGGESTION = 20_000;
  * panel instead of the thing the panel is about: the graph, or, with nothing
  * loaded yet, the onboarding. They are asked for at that width.
  */
-const KIOSK_PANELS: ReadonlySet<Panel> = new Set(PANELS);
-/** The panels a kiosk at the "panels" step keeps shut: the ones that edit. */
-const KIOSK_EDIT_PANELS: readonly Panel[] = ["sidebar", "table"];
-const KIOSK_OVERLAYS: ReadonlySet<Overlay> = new Set(OVERLAYS);
-
 function defaultCollapsed(): Set<Panel> {
   return isNarrow() ? new Set(PANELS) : new Set<Panel>();
+}
+
+/** One part of the setup as a state of its own, to set the way React's are. */
+function useSetupPart<K extends keyof Setup>(
+  change: (update: (setup: Setup) => Setup) => void,
+  key: K,
+): Dispatch<SetStateAction<Setup[K]>> {
+  return useCallback(
+    (action) =>
+      change((setup) => {
+        const value = typeof action === "function" ? action(setup[key]) : action;
+        return Object.is(value, setup[key]) ? setup : { ...setup, [key]: value };
+      }),
+    [change, key],
+  );
 }
 
 /**
@@ -229,14 +388,42 @@ export interface EmbedProps {
    * the View menu afterwards.
    */
   renderer?: RendererId;
+  /** The node of `initial` that is selected to begin with. */
+  selected?: string;
   /** Called when the selected node changes, including when it clears. */
   onSelect?: (node: string | null) => void;
-  /** Called after the tables are edited, so a host can read the changes back. */
-  onDocChange?: (doc: GraphDoc) => void;
+  /**
+   * Called once the changes to a graph pause, so a host can read them back.
+   * Without the half of the workspace that is still as it was last time, since
+   * one of them holds every row. Both are there if one step changed both, as
+   * renaming a column that the style goes by does. With the layout still at
+   * work, also the places as far as they are certain: the last ones, unless it is
+   * another layout, and those of the pins.
+   */
+  onChange?: (changed: {
+    tables?: WorkspaceTables;
+    view?: WorkspaceView;
+    positions?: Record<string, Position>;
+  }) => void;
+  /**
+   * Called with where every node is, once the layout has come to rest or the
+   * tables were edited, and not while it moves: a host pays for a message each
+   * time.
+   */
+  onPositions?: (positions: Record<string, Position>) => void;
 }
 
-export default function App({ embed }: { embed?: EmbedProps } = {}) {
-  const [dataset, setDataset] = useState<Dataset | null>(null);
+export default function App({
+  embed,
+  kiosk: given,
+}: {
+  embed?: EmbedProps;
+  /** The page's own reading of its address, which outlives the app (see `Page.tsx`). */
+  kiosk?: KioskOptions | null;
+} = {}) {
+  // A kiosk is read from the address once and stays what it was: nothing in
+  // the page can turn it off, so the panels it keeps shut never come back.
+  const [kiosk] = useState(() => (embed ? null : (given ?? readKiosk())));
   /**
    * Every source engine's lifetime, owned in one place. `pending` is a file
    * too large to open whole, waiting for the reader's selection; `live` is
@@ -248,6 +435,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const src = useSource();
   const {
     release: releaseSource,
+    stop: stopSource,
+    stopOpening,
+    stopOvertaken,
     cancel: cancelSource,
     liveRef: liveSourceRef,
     open: openSourceFile,
@@ -262,15 +452,22 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   } = src;
   // The gist the graph on screen came from, so a save offers to update it.
   const [gistId, setGistId] = useState<string | null>(null);
-  const [edgeTableIndex, setEdgeTableIndex] = useState(0);
-  const [nodeTableIndex, setNodeTableIndex] = useState<number | null>(null);
   // Every change to the document goes through the history, so an undo can
   // never quietly discard one that was recorded nowhere. The edits overlay
   // rides with it: the user's table work, kept apart from the tables, for
-  // saving and for laying back over updated data.
+  // saving and for laying back over updated data. So does the setup, which is
+  // whatever an edit to the tables can change around them.
   const {
     doc,
     overlay,
+    setup,
+    changeSetup,
+    tables,
+    renames,
+    imagesAllowed: allowRemoteImages,
+    allowImages,
+    changedFilters,
+    canUndoProjection,
     edit: editDoc,
     reset: resetDoc,
     undo,
@@ -281,33 +478,42 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   // The latest document, for async flows that must notice the tables moving
   // under them between their awaits and their commit.
   const docRef = useRef(doc);
+  const tablesRef = useRef(tables);
   useEffect(() => {
     docRef.current = doc;
+    tablesRef.current = tables;
   });
-  const [style, setStyle] = useState<GraphStyle>(DEFAULT_STYLE);
-  const [chain, setChain] = useState<FilterStep[]>([]);
-  // The compute runs made so far, as instructions rather than values, so
-  // "update data" can run the same metrics against whatever arrives next.
-  const [computedRuns, setComputedRuns] = useState<ComputedRecipe[]>([]);
-  const [showIsolated, setShowIsolated] = useState(false);
-  const [layout, setLayout] = useState<LayoutId>("force");
-  // Parameters are kept per layout so switching away and back is lossless.
-  const [paramsByLayout, setParamsByLayout] = useState<Partial<Record<LayoutId, LayoutParams>>>({});
+  const {
+    style,
+    chain,
+    computedRuns,
+    paramsByLayout,
+    showIsolated,
+    pinned: pinnedIds,
+    dataset,
+    edgeTableIndex,
+    nodeTableIndex,
+    source,
+  } = setup;
+  const setStyle = useSetupPart(changeSetup, "style");
+  const setChain = useSetupPart(changeSetup, "chain");
+  const setParamsByLayout = useSetupPart(changeSetup, "paramsByLayout");
+  const setShowIsolated = useSetupPart(changeSetup, "showIsolated");
+  const setPinned = useSetupPart(changeSetup, "pinned");
+  const pinned = useMemo<ReadonlySet<string>>(() => new Set(pinnedIds), [pinnedIds]);
+  const [layout, setLayout] = useState<LayoutId>(kiosk?.layout ?? "force");
   const [preventOverlap, setPreventOverlap] = useState(false);
   // Positions from a layout script, used as targets by the "script" layout.
   const [scriptedTargets, setScriptedTargets] = useState<Map<string, Position> | null>(null);
   const [labelMode, setLabelMode] = useState<LabelMode>("auto");
   // One selection covers both marks: a node, or an edge between two of them.
   const [selection, setSelection] = useState<GraphSelection | null>(null);
-  // Nodes held where they were put, whatever the layout does around them.
-  const [pinned, setPinned] = useState<ReadonlySet<string>>(() => new Set());
   const selectedId = selectedNode(selection);
   // Path tracing: armed with an origin, resolved by the next node picked.
   // The result is kept as a fact beside the paint, so the info panel can say
   // what the route is and the reader can walk it.
   const [pathFrom, setPathFrom] = useState<string | null>(null);
-  const [pathDirected, setPathDirected] = useState(false);
-  const [pathHighlight, setPathHighlight] = useState<PathHighlight | null>(null);
+  const [followArrows, setFollowArrows] = useState(false);
   const [pathResult, setPathResult] = useState<{
     from: string;
     to: string;
@@ -320,6 +526,44 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     /** Hops of the lit route that run along the arrows. */
     forward: number;
   } | null>(null);
+  // A step can give nodes other names, and whatever goes by a node's id goes
+  // along. Done while rendering, so that nothing is drawn under an old one.
+  const [followed, setFollowed] = useState({ renames, doc });
+  // What was selected in a document before a step out of it moved that. The way
+  // back from a merge can't say which of its nodes it was.
+  const [selectedIn] = useState(
+    () => new WeakMap<GraphDoc, { was: GraphSelection; became: GraphSelection }>(),
+  );
+  if (followed.doc !== doc || followed.renames !== renames) {
+    setFollowed({ renames, doc });
+    const now = (id: string) => renames.get(id) ?? id;
+    const left = doc === null ? undefined : selectedIn.get(doc);
+    const next = left?.became === selection ? left.was : renamedSelection(selection, now);
+    if (selection !== null && next !== null && next !== selection) {
+      if (followed.doc !== null) selectedIn.set(followed.doc, { was: selection, became: next });
+      setSelection(next);
+    }
+    setPathFrom((held) => held && now(held));
+    setPathResult(
+      (held) =>
+        held && {
+          ...held,
+          from: now(held.from),
+          to: now(held.to),
+          routes: held.routes.map((route) => route.map(now)),
+        },
+    );
+    setScriptedTargets((held) => {
+      if (held === null || renames.size === 0) return held;
+      // The old names stay, for when the step is undone.
+      const next = new Map(held);
+      for (const [from, to] of renames) {
+        const at = held.get(from);
+        if (at && (!held.has(to) || renames.has(to))) next.set(to, at);
+      }
+      return next;
+    });
+  }
   // Spoken updates for the tools that answer without moving focus.
   const [liveMessage, setLiveMessage] = useState("");
   // The Style step's "apply to" scopes. Held here rather than in the section
@@ -333,22 +577,32 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   // Something worth saying that is not a failure: so far, that a file held
   // more rows than were read.
   const [notice, setNotice] = useState<string | null>(null);
+  /** What the notice last said of columns that became ends, for as long as it is so. */
+  const drawnOffRef = useRef<ReadonlyMap<string, string>>(new Map());
+  const sayDrawnOff = useCallback((...ends: Parameters<typeof drawnOff>): string[] => {
+    const said = drawnOff(...ends);
+    if (said.size > 0) drawnOffRef.current = said;
+    return [...said.values()];
+  }, []);
+  useEffect(() => {
+    if (doc === null || drawnOffRef.current.size === 0) return;
+    const { source, target } = doc.mapping;
+    const again = styleOffEnds(style, null, doc.mapping).dropped;
+    const so = new Map<string, string>();
+    for (const [column, said] of drawnOffRef.current) {
+      const isSo = (column === source || column === target) && !again.has(column);
+      if (isSo) so.set(column, said);
+      else setNotice((current) => unsaid(current, said));
+    }
+    drawnOffRef.current = so;
+  }, [doc, style]);
+  /** The changes to the filters that were dismissed, once they had been read. */
+  const [readChanges, setReadChanges] = useState(NONE_CHANGED);
+  const newChanges = changedFilters === readChanges ? NONE_CHANGED : changedFilters;
   const [dragOver, setDragOver] = useState(false);
-  /**
-   * Whether node images may be fetched from the web. A graph can arrive from a
-   * link, a gist or a file somebody else wrote, and an image column in one is a
-   * list of addresses this machine would then go and ask for. That tells
-   * whoever chose them that the graph was opened, and from where, which is the
-   * one thing the rest of the app is careful never to say. So it waits to be
-   * asked, and the answer resets whenever different data arrives.
-   */
-  const [allowRemoteImages, setAllowRemoteImages] = useState(false);
   // Overlays the user has dismissed, so the graph can be presented or
   // screenshotted clean. Nothing underneath changes: showing them again brings
   // each one back as it was.
-  // A kiosk is read from the address once and stays what it was: nothing in
-  // the page can turn it off, so the panels below never come back.
-  const [kiosk] = useState(() => (embed ? null : readKiosk()));
   const [hiddenOverlaysState, setHiddenOverlays] = useState<ReadonlySet<Overlay>>(() => new Set());
   const hiddenOverlays: ReadonlySet<Overlay> = !kioskAllows(kiosk, "panels")
     ? KIOSK_OVERLAYS
@@ -371,17 +625,23 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     if (!kioskAllows(kiosk, "panels")) return KIOSK_PANELS;
     return new Set([...collapsedState, ...KIOSK_EDIT_PANELS]);
   }, [kiosk, collapsedState]);
-  const sidebar = usePanelSize(SIDEBAR_SIZE);
-  const drawer = usePanelSize(DRAWER_SIZE);
-  const stats = usePanelSize(STATS_SIZE);
+  // A kiosk keeps nothing a visitor did, for the next one or for the page.
+  const remember = kiosk === null;
+  const sidebar = usePanelSize({ ...SIDEBAR_SIZE, remember });
+  const drawer = usePanelSize({ ...DRAWER_SIZE, remember });
+  const stats = usePanelSize({ ...STATS_SIZE, remember });
   const resizing = sidebar.resizing || drawer.resizing || stats.resizing;
   const toolbarDrag = useCornerDrag(toolbarCorner, setToolbarCorner);
 
   const canvasRef = useRef<GraphCanvasHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  // Positions handed to the canvas on its next rebuild: a node just dropped,
-  // or a whole layout that arrived with an imported file.
+  // Positions handed to the canvas on its next rebuild: the layout an imported
+  // file arrived with.
   const seedPositionsRef = useRef<Map<string, Position> | null>(null);
+  /** Goes up whenever a document arrives or is cleared, and not for an edit. */
+  const [arrivals, setArrivals] = useState(0);
+  /** The same, for work that began under one document and ends under another. */
+  const arrivalsRef = useRef(0);
 
   // The timeline's window state lives up here because the chain the canvas
   // sees depends on it. A dim can only veil marks that exist, so while a
@@ -416,9 +676,19 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   );
   const base = chained?.graph ?? null;
   const filteredRows = base?.rows ?? [];
+  // Rankings and figures come from the nodes and links, so an edit that left
+  // those alone leaves what was worked out from them standing.
+  const lastBaseRef = useRef<BaseGraph | null>(null);
+  useMemo(() => {
+    if (lastBaseRef.current && base) carryAnswers(lastBaseRef.current, base);
+    lastBaseRef.current = base;
+  }, [base]);
+  // `style` is what was asked for and `shown.style` what is on stage, which
+  // stays as it was while a centrality is being worked out.
+  const shown = useShownStyle(base, arrivals, style);
   const graph = useMemo(
-    () => (base && doc ? applyStyle(base, doc, style) : null),
-    [base, doc, style],
+    () => (base && doc ? applyStyle(base, doc, shown.style, shown.scores) : null),
+    [base, doc, shown.style, shown.scores],
   );
   // Everything that draws in colour reads these two: the palette in force, and
   // the group-to-slot map it produced for the graph on screen. Type overrides
@@ -428,14 +698,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const colors = useMemo(() => {
     if (!graph) return new Map<string, string>();
     const map = groupColorMap(graph.groups, palette.categorical);
-    const typeStyles = style.typeStyles;
-    if (typeStyles && styleColumn(style.nodeColor) === typeStyles.column) {
+    const typeStyles = shown.style.typeStyles;
+    if (typeStyles && styleColumn(shown.style.nodeColor) === typeStyles.column) {
       for (const [value, override] of Object.entries(typeStyles.styles)) {
         if (override.color !== undefined && map.has(value)) map.set(value, override.color);
       }
     }
     return map;
-  }, [graph, palette, style.typeStyles, style.nodeColor]);
+  }, [graph, palette, shown.style.typeStyles, shown.style.nodeColor]);
   const edgeColors = useMemo(() => {
     if (!graph) return new Map<string, string>();
     const map = groupColorMap(graph.edgeGroups, palette.categorical);
@@ -539,7 +809,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * of the force layouts, and leaving hands the physics back to ours; the
    * computed layouts mean the same thing under every renderer and stay put.
    */
-  const handleRendererChange = useCallback(
+  const switchRenderer = useCallback(
     (next: RendererId) => {
       setRendererPref(next);
       setLayout((current) => {
@@ -549,6 +819,20 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       });
     },
     [setRendererPref],
+  );
+
+  /**
+   * Whether each graph is given the renderer that suits its size, which is how
+   * a kiosk works until its address, its reader or a WebGL that will not start
+   * settles on one.
+   */
+  const [picksRenderer, setPicksRenderer] = useState(kiosk !== null && !kiosk.renderer);
+  const handleRendererChange = useCallback(
+    (next: RendererId) => {
+      setPicksRenderer(false);
+      switchRenderer(next);
+    },
+    [switchRenderer],
   );
 
   /** The cheap probe passed but the device did not; land somewhere that works. */
@@ -564,11 +848,34 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * cannot simply overwrite it.
    */
   const [layoutActivity, setLayoutActivity] = useState<"idle" | "running" | "paused">("idle");
-  const handleSimulationRunning = useCallback((running: boolean) => {
-    setLayoutActivity((current) =>
-      running ? "running" : current === "paused" ? "paused" : "idle",
-    );
-  }, []);
+  const onPositions = embed?.onPositions;
+  const restTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const layoutMovingRef = useRef(false);
+  /** The places that the host was told last, or that it opened the graph with. */
+  const toldPlacesRef = useRef(embed?.initial?.positions ?? {});
+  /** Tell the host where the nodes are, unless they turn out to be on the move. */
+  const reportPositions = useCallback(() => {
+    clearTimeout(restTimerRef.current);
+    if (!onPositions) return;
+    restTimerRef.current = setTimeout(() => {
+      const positions = canvasRef.current?.positions();
+      if (layoutMovingRef.current || !docRef.current || !positions) return;
+      toldPlacesRef.current = writtenPositions(docRef.current, positions);
+      onPositions(toldPlacesRef.current);
+    }, 250);
+  }, [onPositions]);
+  // An edit made at rest can rename, add or remove a node with no layout run.
+  useEffect(() => reportPositions(), [doc, reportPositions]);
+  const handleSimulationRunning = useCallback(
+    (running: boolean) => {
+      setLayoutActivity((current) =>
+        running ? "running" : current === "paused" ? "paused" : "idle",
+      );
+      layoutMovingRef.current = running;
+      if (!running) reportPositions();
+    },
+    [reportPositions],
+  );
   const handleLayoutPause = useCallback(() => {
     if (layoutActivity === "paused") {
       canvasRef.current?.resumeLayout();
@@ -610,23 +917,172 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     if (isNarrow()) setCollapsed(new Set(PANELS));
   }, []);
 
+  /** Exports waiting for a ranking, each with the way to tell it to go or not. */
+  const heldExportsRef = useRef<((go: boolean) => void)[]>([]);
+  const [exportHeld, setExportHeld] = useState(false);
+  const releaseExports = useCallback((go: boolean) => {
+    for (const release of heldExportsRef.current.splice(0)) release(go);
+    setExportHeld(false);
+  }, []);
+
+  /**
+   * Other rows for the open graph take a while too: the file is read, and then
+   * every measure is worked out again. The window says what it is on, and can be
+   * told to stop, which ends the measure that is being worked out. Nothing of the
+   * graph changes before the end. Asking for others stops the ones that are on
+   * their way.
+   */
+  const [rowsComing, setRowsComing] = useState<{ what: string; howFar?: string } | null>(null);
+  const rowsComingRef = useRef<AbortController | null>(null);
+  const stopRows = useCallback(() => {
+    rowsComingRef.current?.abort();
+    rowsComingRef.current = null;
+    setRowsComing(null);
+  }, []);
+  const bringRows = useCallback(
+    (what: string) => {
+      stopRows();
+      const controller = new AbortController();
+      rowsComingRef.current = controller;
+      setRowsComing({ what });
+      const { signal } = controller;
+      return {
+        signal,
+        say: (doing: string, howFar?: string) => {
+          if (!signal.aborted) setRowsComing({ what: `${what} ${doing}`, howFar });
+        },
+        done: () => {
+          if (rowsComingRef.current !== controller) return;
+          rowsComingRef.current = null;
+          setRowsComing(null);
+        },
+      };
+    },
+    [stopRows],
+  );
+
+  /**
+   * Scripts that the reader of this graph has run here, or said yes to. Any
+   * other came with the file, from whoever wrote it, and is asked about before
+   * new rows are given to it.
+   */
+  const scriptsAgreedRef = useRef(new Set<string>());
+  /** The scripts that came with this graph, and what was said of them then. */
+  const scriptsCameRef = useRef<{ codes: ReadonlySet<string>; said: string | null }>(NO_SCRIPTS);
+  const agreeToScripts = useCallback((scripts: string[]) => {
+    for (const script of scripts) scriptsAgreedRef.current.add(script);
+    const { codes, said } = scriptsCameRef.current;
+    // From here on it isn't so that they haven't been run.
+    if (said === null || !scripts.some((script) => codes.has(script))) return;
+    setNotice((current) => unsaid(current, said));
+  }, []);
+  const [scriptsAsked, setScriptsAsked] = useState<{
+    runs: ScriptRecipe[];
+    /** The tables that the new rows are for. */
+    over: GraphDoc | null;
+    answer: (run: boolean) => void;
+  } | null>(null);
+  /**
+   * The runs that are not to be made, once the reader has said. An edit to the
+   * tables leaves nothing to say it about: `changed` is thrown in its place.
+   */
+  const askAboutScripts = useCallback(
+    async (
+      runs: SavedRun[],
+      signal: AbortSignal,
+      changed: string,
+    ): Promise<ReadonlySet<SavedRun>> => {
+      const agreed = scriptsAgreedRef.current;
+      const asked = scriptsAmong(runs).filter(({ script }) => !agreed.has(script));
+      if (asked.length === 0 || signal.aborted) return new Set();
+      const yes = await new Promise<boolean>((answer) => {
+        signal.addEventListener("abort", () => answer(false));
+        setScriptsAsked({ runs: asked, over: doc, answer });
+      });
+      setScriptsAsked(null);
+      if (docRef.current !== doc && !signal.aborted) throw new Error(changed);
+      if (!yes) return new Set(asked);
+      agreeToScripts(asked.map(({ script }) => script));
+      return new Set();
+    },
+    [doc, agreeToScripts],
+  );
+  useEffect(() => {
+    if (scriptsAsked !== null && scriptsAsked.over !== doc) scriptsAsked.answer(false);
+  }, [scriptsAsked, doc]);
+
+  /**
+   * One document is making way for another, or for nothing. Only the positions
+   * that came with the new one go to the canvas, and a script placed the nodes
+   * of the old one.
+   */
+  const beginLoad = useCallback(
+    (positions?: Map<string, Position>) => {
+      seedPositionsRef.current = positions ?? null;
+      setScriptedTargets(null);
+      setLayout((current) => (current === "script" ? "force" : current));
+      setArrivals(++arrivalsRef.current);
+      releaseExports(false);
+      stopRows();
+      scriptsAgreedRef.current = new Set();
+      scriptsCameRef.current = NO_SCRIPTS;
+    },
+    [releaseExports, stopRows],
+  );
+
+  /**
+   * What takes a while to open can be overtaken by something asked for later,
+   * or by the stage being cleared. So requests are numbered as they are made,
+   * and one that comes through after a later one has is dropped.
+   */
+  const requestsRef = useRef({ made: 0, through: 0 });
+  const makeRequest = useCallback(() => {
+    const requests = requestsRef.current;
+    const mine = ++requests.made;
+    const overtaken = () => requests.through > mine;
+    return {
+      overtaken,
+      /** Asked once there is something to show; false when it is not wanted now. */
+      comesThrough: () => {
+        if (overtaken()) return false;
+        requests.through = mine;
+        return true;
+      },
+    };
+  }, []);
+
+  /** Whether the rows that work was started on have made way for others since. */
+  const rowsReplaced = useCallback(
+    () => arrivalsRef.current !== arrivals || tablesRef.current !== tables,
+    [arrivals, tables],
+  );
+
   const adoptDoc = useCallback(
-    (next: GraphDoc, nextStyle: GraphStyle) => {
+    (
+      next: GraphDoc,
+      nextStyle: GraphStyle,
+      from: Pick<Setup, "dataset" | "edgeTableIndex" | "nodeTableIndex">,
+    ) => {
       // A document built from tables in hand is not the working set of any
       // source: whatever engine was open belonged to what it replaces.
       releaseSource();
+      beginLoad();
       resetDoc(next);
-      setStyle(nextStyle);
-      setChain([]);
-      setComputedRuns([]);
-      setShowIsolated(next.nodesDeclared);
+      changeSetup((s) => ({
+        ...s,
+        ...from,
+        style: nextStyle,
+        chain: [],
+        computedRuns: [],
+        showIsolated: next.nodesDeclared,
+        pinned: [],
+        source: null,
+      }));
       setSelection(null);
-      setPinned(new Set());
       setError(null);
       setNotice(null);
-      setAllowRemoteImages(false);
     },
-    [releaseSource, resetDoc],
+    [beginLoad, releaseSource, resetDoc, changeSetup],
   );
 
   const adoptImported = useCallback(
@@ -638,61 +1094,84 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       // Whatever engine was open belonged to the document being replaced. The
       // one arrival that keeps its engine is the load that just promoted it,
       // which says so; re-materializing does not come through here at all.
-      if (options.keepSource !== true) {
-        releaseSource();
-        // A workspace that names its source gets it back detached: the recipe
-        // on the card, the engine reconnected only when the reader offers the
-        // file (or URL) again. Not embedded, where no engine can exist.
-        if (!embedded && workspace?.source) restoreSource(workspace.source);
-      }
-      setDataset(null);
-      setEdgeTableIndex(0);
-      setNodeTableIndex(null);
-      seedPositionsRef.current = positions ?? null;
-      resetDoc(next, workspace?.edits ? overlayFromJson(workspace.edits) : undefined);
-      setStyle(
-        workspace?.style ?? { ...guessStyle(next.edges, next.mapping, next.nodes), ...stated },
-      );
-      setChain(workspace?.chain ?? []);
-      setComputedRuns(workspace?.computed ?? []);
-      setShowIsolated(workspace?.showIsolated ?? next.nodesDeclared);
+      if (options.keepSource === true) stopOvertaken();
+      else releaseSource();
+      const live = liveSourceRef.current;
+      // A workspace that names its source gets it back detached: the recipe
+      // on the card, the engine reconnected only when the reader offers the
+      // file (or URL) again. Not embedded, where no engine can exist.
+      const saved = embedded ? null : (workspace?.source ?? null);
+      if (live === null) restoreSource(saved);
+      beginLoad(positions);
+      resetDoc(next, workspace && overlayOf(workspace));
+      changeSetup((s) => ({
+        style: workspace?.style ?? {
+          ...guessStyle(next.edges, next.mapping, next.nodes),
+          ...stated,
+        },
+        chain: workspace?.chain ?? [],
+        computedRuns: workspace?.computed ?? [],
+        paramsByLayout: workspace
+          ? { ...s.paramsByLayout, [workspace.layout]: workspace.layoutParams }
+          : s.paramsByLayout,
+        showIsolated: workspace?.showIsolated ?? next.nodesDeclared,
+        pinned: workspace?.pinned ?? [],
+        dataset: null,
+        edgeTableIndex: 0,
+        nodeTableIndex: null,
+        source: live === null ? saved : { ref: live.ref, selection: live.selection },
+      }));
       if (workspace) {
         setLayout(workspace.layout);
-        setParamsByLayout((current) => ({
-          ...current,
-          [workspace.layout]: workspace.layoutParams,
-        }));
         setPreventOverlap(workspace.preventOverlap);
       }
       setSelection(null);
-      setPinned(new Set(workspace?.pinned ?? []));
       setError(null);
-      setNotice(null);
-      setAllowRemoteImages(false);
+      // Where no other rows can be brought in, no script is run either.
+      const scripts = scriptsAmong(workspace?.computed ?? []);
+      const said = embedded || kiosk !== null ? null : scriptsNotice(scripts);
+      scriptsCameRef.current = { codes: new Set(scripts.map(({ script }) => script)), said };
+      setNotice(imported.notice ?? said);
       revealGraph();
     },
-    [releaseSource, restoreSource, embedded, resetDoc, revealGraph],
+    [
+      beginLoad,
+      releaseSource,
+      stopOvertaken,
+      restoreSource,
+      liveSourceRef,
+      embedded,
+      kiosk,
+      resetDoc,
+      changeSetup,
+      revealGraph,
+    ],
   );
 
   const adoptDataset = useCallback(
     (
       next: Dataset,
-      options: { nodeTable?: number; style?: Partial<GraphStyle>; nodeAttrs?: string[] } = {},
+      options: Pick<SampleNetwork, "nodeTable" | "style" | "nodeAttrs" | "undirected"> = {},
     ) => {
       const edges = next.tables[0];
       const nodeIndex = options.nodeTable ?? null;
       const nodes = nodeIndex === null ? undefined : next.tables[nodeIndex];
-      const nextDoc = buildDoc(next.fileName, edges, { nodes, nodeAttrs: options.nodeAttrs });
-      setDataset(next);
-      setEdgeTableIndex(0);
-      setNodeTableIndex(nodeIndex);
-      adoptDoc(nextDoc, { ...guessStyle(edges, nextDoc.mapping, nextDoc.nodes), ...options.style });
+      const nextDoc = withDirection(
+        buildDoc(next.fileName, edges, { nodes, nodeAttrs: options.nodeAttrs }),
+        options.undirected,
+      );
+      adoptDoc(
+        nextDoc,
+        { ...guessStyle(edges, nextDoc.mapping, nextDoc.nodes), ...options.style },
+        { dataset: next, edgeTableIndex: 0, nodeTableIndex: nodeIndex },
+      );
       setNotice(
         next.truncated
           ? `Read the first ${next.truncated.read.toLocaleString()} of ${next.truncated.total.toLocaleString()} rows.`
           : null,
       );
       revealGraph();
+      return nextDoc;
     },
     [adoptDoc, revealGraph],
   );
@@ -711,122 +1190,230 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     });
   }, []);
 
+  /** Read a file whole and put its graph on stage. */
+  const openWhole = useCallback(
+    async (file: File, request: ReturnType<typeof makeRequest>) => {
+      const lowered = file.name.toLowerCase();
+      if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
+        const imported = await parseText(await readText(file), file.name);
+        if (!request.comesThrough()) return;
+        // Only once the file has actually read: a link is worth keeping
+        // until something has arrived to replace what it points at.
+        forgetUrlSource();
+        if (imported.dataset) adoptDataset(imported.dataset);
+        else adoptImported(imported);
+        return;
+      }
+
+      const parsed = await parseFile(file);
+      if (!request.comesThrough()) return;
+      forgetUrlSource();
+      adoptDataset(parsed);
+    },
+    [adoptDataset, adoptImported, forgetUrlSource],
+  );
+
+  /** Put on stage what a file or link turned out to be: a graph, or a card to pick one from. */
+  const receive = useCallback(
+    async (
+      opened: Awaited<ReturnType<typeof openSourceUrl>>,
+      request: ReturnType<typeof makeRequest>,
+    ) => {
+      if (opened instanceof File) return openWhole(opened, request);
+      if (opened === null || !request.comesThrough()) return;
+      forgetUrlSource();
+      if (docRef.current !== null) revealSidebar();
+    },
+    [openWhole, forgetUrlSource, revealSidebar],
+  );
+
   const handleFile = useCallback(
     async (file: File) => {
+      const request = makeRequest();
       try {
         const lowered = file.name.toLowerCase();
-
         // The probe comes first, and before the text reader in particular:
         // delimited files are read as text, so anything asked afterwards would
         // never be asked at all for the one format most likely to be huge.
         // The probe costs a footer read on parquet and one block on delimited
         // text; the engine is fetched only on the branch that needs it, so an
         // ordinary file never pays for any of it.
-        if (SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-          const opened = await openSourceFile(file);
-          if (opened) {
-            forgetUrlSource();
-            if (docRef.current !== null) revealSidebar();
-            return;
-          }
-        }
-
-        if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-          const text = await file.text();
-          const imported = await parseText(text, file.name);
-          // Only once the file has actually read: a link is worth keeping
-          // until something has arrived to replace what it points at.
-          forgetUrlSource();
-          if (imported.dataset) adoptDataset(imported.dataset);
-          else adoptImported(imported);
-          return;
-        }
-
-        const parsed = await parseFile(file);
-        forgetUrlSource();
-        adoptDataset(parsed);
+        const isTable = SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext));
+        const opened = isTable ? await openSourceFile(file, () => !request.overtaken()) : file;
+        await receive(opened, request);
       } catch (e) {
+        if (request.overtaken()) return;
         setError(e instanceof Error ? e.message : "Could not read that file.");
       }
     },
-    [adoptDataset, adoptImported, forgetUrlSource, revealSidebar, openSourceFile],
+    [makeRequest, openSourceFile, receive],
   );
 
   /** Put the chosen slice of the source on stage, through the import door. */
   const handleLoadSource = useCallback(async () => {
+    const request = makeRequest();
     const result = await loadSource();
-    if (result === null) return;
+    if (result === null || !request.comesThrough()) return;
     // The load just promoted its own engine to live; that is the one arrival
     // that must not release what it brought.
     adoptImported(result, { keepSource: true });
     if (result.truncated) {
-      setNotice(
-        `Loaded ${formatNumber(result.truncated.read)} of ${formatNumber(result.truncated.total)} rows; the rest is past the working-set budget.`,
-      );
+      setNotice(clippedNotice(result.truncated));
     }
-  }, [adoptImported, loadSource]);
+  }, [makeRequest, adoptImported, loadSource]);
 
   /**
-   * Open a remote file as a source. Always through the engine, whatever its
-   * size: the point of a URL source is that the file never arrives whole.
+   * Open a remote file the way a dropped one is: as a source where it is a large
+   * table, and otherwise as a document of its own.
    */
   const handleOpenUrl = useCallback(
     async (url: string) => {
+      const request = makeRequest();
       setError(null);
       try {
-        await openSourceUrl(url);
-        forgetUrlSource();
-        if (docRef.current !== null) revealSidebar();
+        await receive(await openSourceUrl(url, () => !request.overtaken()), request);
       } catch (e) {
+        if (request.overtaken()) return;
         setError(e instanceof Error ? e.message : "Could not open that URL.");
       }
     },
-    [openSourceUrl, forgetUrlSource, revealSidebar],
+    [makeRequest, openSourceUrl, receive],
   );
+
+  /**
+   * New rows can't go under a projection: the tables hold none of the old ones
+   * to match them to. Says so, and answers whether there is one.
+   */
+  const refuseProjected = useCallback(
+    (refusal: string) => {
+      if (!overlay.projected) return false;
+      setError(
+        canUndoProjection
+          ? `${refusal} while the graph is a projection. Undo the projection first.`
+          : `${refusal} while the graph is a projection, and this one can no longer be undone. Open the file again instead.`,
+      );
+      return true;
+    },
+    [overlay, canUndoProjection],
+  );
+
+  /** Where the rows on stage came from, for what has waited for others. */
+  const sourceRef = useRef(source);
 
   /**
    * Draw more (or less) out of the live source.
    *
    * The working set is replaced rather than added to, because a neighbourhood
    * is defined by its recipe and a bigger one is a different recipe, not a
-   * pile of two. It lands through the same door "Update data" uses: a
-   * `keep`-mode history step, with the edits overlay laid back on top and the
-   * compute recipe re-run, so widening the view costs the reader nothing they
-   * had already done to it.
+   * pile of two. It lands through the same door "Update data" uses: one
+   * history step, with the edits overlay laid back on top, the edges as
+   * directed as they were and the compute recipe re-run, so widening the view
+   * costs the reader nothing they had already done to it.
    */
   const rematerialize = useCallback(
-    async (selection: EdgeSelection) => {
-      if (!doc) return;
+    async (wanted: EdgeSelection) => {
+      if (!doc || refuseProjected("More rows can't be loaded")) return;
       setError(null);
+      const selection = walkFor(wanted, doc.undirected);
+      const asked = liveSourceRef.current?.selection;
+      // When the rows don't come, the recipe goes back to that of the ones
+      // here, unless it was set in the card and can be loaded from there.
+      const keepHeld = () => {
+        const held = sourceRef.current?.selection;
+        if (held && asked !== wanted && liveSourceRef.current?.selection === selection) {
+          setLiveSelection(held);
+        }
+      };
+      const { signal, say, done } = bringRows("Loading more rows.");
+      signal.addEventListener("abort", () => {
+        stopSource();
+        keepHeld();
+      });
       const result = await reloadSource(selection);
-      if (result === null) return;
+      if (signal.aborted) return keepHeld();
+      if (result === null) return done();
       try {
-        let merged = result.doc;
-        if (!overlayIsEmpty(overlay)) {
-          merged = mergeWithOverlay(doc, overlay, result.doc).doc;
+        const merged = overlayIsEmpty(overlay)
+          ? { doc: result.doc, overlay: EMPTY_OVERLAY }
+          : mergeWithOverlay(doc, overlay, result.doc);
+        const refused = await askAboutScripts(computedRuns, signal, CHANGED_UNDER_ROWS);
+        const again = await makeRunsAgain(
+          doc,
+          withDirection(merged.doc, doc.undirected),
+          computedRuns,
+          {
+            refused,
+            signal,
+            say,
+          },
+        );
+        if (signal.aborted) return;
+        done();
+        // An edit made in the meantime is not in the merge, nor may it be lost.
+        if (docRef.current !== doc) {
+          setError(CHANGED_UNDER_ROWS);
+          keepHeld();
+          return;
         }
-        let final = merged;
-        for (const run of computedRuns) {
-          const graphNow = buildBaseGraph(final, { showIsolated: true });
-          const computed = await computeMetrics(
-            toMetricGraph(graphNow, run.options.weightColumn),
-            run.metrics,
-            run.options,
-          );
-          final = applyComputedColumns(final, computed.result);
-        }
-        editDoc("expanding from the source", () => final, "keep");
-        if (result.truncated) {
-          setNotice(
-            `Loaded ${formatNumber(result.truncated.read)} of ${formatNumber(result.truncated.total)} rows; the rest is past the working-set budget.`,
-          );
-        }
+        const final = inOrderOf(doc, withHoverPicks(again.doc, doc.mapping));
+        editDoc("expanding from the source", () => final, {
+          overlay: merged.overlay,
+          setup: (s) => ({
+            ...s,
+            style: styleOffEnds(s.style, doc.mapping, final.mapping).style,
+            source: s.source && { ...s.source, selection },
+          }),
+        });
+        const notices = [
+          ...(result.truncated ? [clippedNotice(result.truncated)] : []),
+          ...editsUnknown(overlay),
+          ...typedOver(doc, final),
+          ...ofWholeGraph(final, chain),
+          ...sayDrawnOff(style, doc.mapping, final.mapping),
+          ...columnsGone(doc, final, computedRuns, again.lost),
+        ];
+        if (notices.length > 0) setNotice(notices.join(" "));
       } catch (e) {
+        if (signal.aborted) return;
+        done();
         setError(e instanceof Error ? e.message : "The metrics could not be re-run.");
+        keepHeld();
       }
     },
-    [computedRuns, doc, editDoc, overlay, reloadSource],
+    [
+      askAboutScripts,
+      bringRows,
+      chain,
+      computedRuns,
+      doc,
+      editDoc,
+      liveSourceRef,
+      overlay,
+      refuseProjected,
+      reloadSource,
+      sayDrawnOff,
+      setLiveSelection,
+      stopSource,
+      style,
+    ],
   );
+
+  // An undo can bring back rows read with another recipe, or from a source that
+  // an update let go of. The card, which is also what "Expand from here" adds
+  // to, goes back to what these rows came from.
+  useEffect(() => {
+    sourceRef.current = source;
+    restoreSource(source);
+  }, [source, restoreSource]);
+
+  const heldSelection = src.live?.selection ?? null;
+  const liveSelection = useMemo(
+    () => heldSelection && walkFor(heldSelection, doc?.undirected),
+    [heldSelection, doc?.undirected],
+  );
+
+  /** On its way in, with something on stage that it has yet to replace. */
+  const isOpeningBehind = src.opening && (doc !== null || src.pending !== null);
 
   /**
    * The source behind the graph, as a card in the sidebar's Data step.
@@ -835,34 +1422,13 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * and the walk constraint, editable in place. Detached (a reopened
    * workspace), it is the recipe with the way to reconnect it. And while a
    * fresh over-limit file waits for a selection with a graph already on
-   * stage, the open card lives here too, since the stage is occupied.
+   * stage, the open card lives here too, since the stage is occupied, and
+   * comes first, or opening the file would seem to have done nothing.
    */
   const sourcePanel =
-    src.live !== null ? (
+    src.pending !== null && doc !== null ? (
       <SourceCard
-        mode="live"
-        name={src.live.ref.kind === "file" ? src.live.ref.name : src.live.ref.url}
-        source={src.live.source}
-        schema={src.live.schema}
-        selection={src.live.selection}
-        onSelectionChange={setLiveSelection}
-        onLoad={() => {
-          const live = liveSourceRef.current;
-          if (live !== null) void rematerialize(live.selection);
-        }}
-        loading={src.liveBusy}
-        error={src.liveError}
-      />
-    ) : src.detached !== null ? (
-      <DetachedSourceCard
-        saved={src.detached}
-        busy={src.liveBusy}
-        error={src.liveError}
-        onReattach={(file) => void reattachSource(file)}
-        onReattachUrl={() => void reattachSourceUrl()}
-      />
-    ) : src.pending !== null && doc !== null ? (
-      <SourceCard
+        key={src.pending.id}
         mode="open"
         name={src.pending.name}
         source={src.pending.source}
@@ -871,8 +1437,36 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         onSelectionChange={setPendingSelection}
         onLoad={() => void handleLoadSource()}
         loading={src.pendingBusy}
+        onStop={stopSource}
         onCancel={cancelSource}
         error={src.pendingError}
+      />
+    ) : src.live !== null && liveSelection !== null ? (
+      <SourceCard
+        key={src.live.id}
+        mode="live"
+        name={src.live.ref.kind === "file" ? src.live.ref.name : src.live.ref.url}
+        source={src.live.source}
+        schema={src.live.schema}
+        selection={liveSelection}
+        undirected={doc?.undirected}
+        onSelectionChange={setLiveSelection}
+        onLoad={() => {
+          const live = liveSourceRef.current;
+          if (live !== null) void rematerialize(live.selection);
+        }}
+        loading={src.liveBusy}
+        onStop={stopRows}
+        error={src.liveError}
+      />
+    ) : src.detached !== null ? (
+      <DetachedSourceCard
+        saved={src.detached}
+        busy={src.liveBusy}
+        error={src.liveError}
+        onReattach={(file) => void reattachSource(file)}
+        onReattachUrl={(url) => void reattachSourceUrl(url)}
+        onCancel={src.stopReattach}
       />
     ) : null;
 
@@ -886,16 +1480,27 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    */
   const handleUpdateFile = useCallback(
     async (file: File) => {
-      if (!doc) return;
+      if (!doc || refuseProjected("The data can't be updated")) return;
+      const { signal, say, done } = bringRows(`Updating the data from "${file.name}".`);
       try {
         // Parse the way a fresh load would, but keep everything around it.
         let incomingDataset: Dataset | null = null;
         let incoming: GraphDoc;
+        let fileNotice: string | undefined;
         const lowered = file.name.toLowerCase();
+        if (SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
+          const { rows, exact, overLimit } = await probeFile(file);
+          if (overLimit) {
+            throw new Error(
+              `${file.name} has ${exact ? "" : "about "}${rows.toLocaleString()} rows, which is too many to put under this graph. Open it instead and choose the part to load.`,
+            );
+          }
+        }
         if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-          const imported = await parseText(await file.text(), file.name);
+          const imported = await parseText(await readText(file), file.name);
           incomingDataset = imported.dataset ?? null;
           incoming = imported.doc;
+          fileNotice = imported.notice;
         } else {
           incomingDataset = await parseFile(file);
           incoming = doc;
@@ -904,28 +1509,39 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         let nextNodeIndex: number | null = null;
         let lostNodeSheet: string | null = null;
         let guessedEdgeSheet: string | null = null;
+        // The recipe keeps the mapping wherever the new file still answers to
+        // it; otherwise the columns are guessed the way a fresh load guesses
+        // them. A column renamed here still has its first name there.
+        // One of the user's own is not in the file, which then goes by the ends
+        // it had. The merge puts the user's back.
+        const ends = fileEnds(overlay.columnOps, doc.mapping) ?? overlay.ends;
+        const mappingFor = (edges: Table): Mapping | undefined =>
+          ends !== null && hasColumn(edges, ends.source) && hasColumn(edges, ends.target)
+            ? { ...doc.mapping, ...ends }
+            : undefined;
         let keptMapping = false;
         if (incomingDataset !== null) {
           const tables = incomingDataset.tables;
           // Both sheets are found again by name, not by position: sheet order
           // is the first thing a re-export shuffles, and a wrong sheet
           // standing in for either table would merge nonsense silently. An
-          // edge sheet that lost its name falls back to the first sheet that
-          // is not the node sheet, so a rename alone cannot strand the update.
-          const namedNode =
-            nodeTableIndex !== null ? tables.findIndex((t) => t.name === doc.nodes.name) : -1;
+          // edge sheet that lost its name falls back to the first other sheet
+          // with the two ends in it, or else to the first one that is not the
+          // node sheet, so a rename alone cannot strand the update.
+          // A graph that wasn't opened from a table file in this window, but
+          // from a workspace of one, has only its node table to say that
+          // there was a sheet of them.
+          const hadNodeSheet =
+            dataset === null ? nodesFromFile(overlay.columnOps, doc) : nodeTableIndex !== null;
+          const namedNode = hadNodeSheet ? tables.findIndex((t) => t.name === doc.nodes.name) : -1;
           const namedEdge = tables.findIndex((t) => t.name === doc.edges.name);
-          nextEdgeIndex =
-            namedEdge !== -1
-              ? namedEdge
-              : Math.max(
-                  0,
-                  tables.findIndex((_, i) => i !== namedNode),
-                );
+          const others = tables.flatMap((t, i) => (i === namedNode ? [] : [{ t, i }]));
+          const withEnds = others.find(({ t }) => mappingFor(t) !== undefined);
+          nextEdgeIndex = namedEdge !== -1 ? namedEdge : ((withEnds ?? others[0])?.i ?? 0);
           const edges = tables[nextEdgeIndex];
           if (namedEdge === -1 && tables.length > 1) guessedEdgeSheet = edges.name;
           let nodes;
-          if (nodeTableIndex !== null) {
+          if (hadNodeSheet) {
             if (namedNode !== -1 && namedNode !== nextEdgeIndex) {
               nodes = tables[namedNode];
               nextNodeIndex = namedNode;
@@ -933,75 +1549,46 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
               lostNodeSheet = doc.nodes.name;
             }
           }
-          // The recipe keeps the mapping wherever the new file still answers
-          // to it; otherwise the columns are guessed the way a fresh load
-          // guesses them.
-          const mapping =
-            hasColumn(edges, doc.mapping.source) && hasColumn(edges, doc.mapping.target)
-              ? {
-                  ...doc.mapping,
-                  attrs: doc.mapping.attrs.filter((a) => hasColumn(edges, a)),
-                }
-              : undefined;
+          const mapping = mappingFor(edges);
           keptMapping = mapping !== undefined;
           incoming = buildDoc(file.name, edges, { nodes, mapping });
+        } else {
+          const mapping = mappingFor(incoming.edges);
+          keptMapping = mapping !== undefined;
+          if (mapping !== undefined) incoming = withMapping(incoming, mapping);
         }
 
         // The user's table work rides on top of whatever arrived.
-        let report: MergeReport | null = null;
-        let merged = incoming;
-        if (!overlayIsEmpty(overlay)) {
-          const result = mergeWithOverlay(doc, overlay, incoming);
-          merged = result.doc;
-          report = result.report;
-        }
+        const merged: { doc: GraphDoc; overlay: EditsOverlay; report: MergeReport | null } =
+          overlayIsEmpty(overlay)
+            ? { doc: incoming, overlay: EMPTY_OVERLAY, report: null }
+            : mergeWithOverlay(doc, overlay, incoming);
+        const { report } = merged;
 
-        // The compute recipe re-runs against the new data, over the whole
-        // graph: the chain may name the very columns being recomputed.
-        let final = merged;
-        for (const run of computedRuns) {
-          const graphNow = buildBaseGraph(final, { showIsolated: true });
-          const computed = await computeMetrics(
-            toMetricGraph(graphNow, run.options.weightColumn),
-            run.metrics,
-            run.options,
-          );
-          final = applyComputedColumns(final, computed.result);
-        }
+        // Whether edges have a direction is part of the setup, like the style:
+        // the reader may have set it, and a CSV has no way to say.
+        const refused = await askAboutScripts(computedRuns, signal, CHANGED_UNDER_UPDATE);
+        const again = await makeRunsAgain(
+          doc,
+          withDirection(merged.doc, doc.undirected),
+          computedRuns,
+          {
+            refused,
+            signal,
+            say,
+          },
+        );
+        let final = again.doc;
 
         // The hover pickers are refiltered only now, against the merged
         // tables, because the overlay may have just restored user-added
         // columns the early guess against the raw file could not see.
-        if (incomingDataset !== null && keptMapping) {
-          final = {
-            ...final,
-            mapping: {
-              ...final.mapping,
-              attrs: doc.mapping.attrs.filter((a) => hasColumn(final.edges, a)),
-              ...(doc.mapping.nodeAttrs !== undefined
-                ? { nodeAttrs: doc.mapping.nodeAttrs.filter((a) => hasColumn(final.nodes, a)) }
-                : {}),
-            },
-          };
-        }
+        if (keptMapping) final = withHoverPicks(final, doc.mapping);
+        final = inOrderOf(doc, final);
 
         // Steps and tokens naming columns the new data lacks degrade exactly
         // like a deleted column does, and the shortfall is counted.
-        const missingEdgeCols = doc.edges.columns
-          .map((c) => c.name)
-          .filter((name) => !hasColumn(final.edges, name));
-        const missingNodeCols = doc.nodes.columns
-          .map((c) => c.name)
-          .filter((name) => !hasColumn(final.nodes, name));
-        let nextStyle = style;
-        for (const name of [...new Set([...missingEdgeCols, ...missingNodeCols])]) {
-          nextStyle = retargetStyle(nextStyle, final, name, null);
-        }
-        let nextChain = chain;
-        for (const name of missingEdgeCols)
-          nextChain = retargetChain(nextChain, "edges", name, null);
-        for (const name of missingNodeCols)
-          nextChain = retargetChain(nextChain, "nodes", name, null);
+        const { style: nextStyle, chain: nextChain } = followColumns(setup, doc, final);
         const droppedSteps = chain.length - nextChain.length;
         const styleKeys = [
           "nodeColor",
@@ -1016,40 +1603,47 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           (style.typeStyles !== undefined && nextStyle.typeStyles === undefined ? 1 : 0) +
           (style.edgeTypeStyles !== undefined && nextStyle.edgeTypeStyles === undefined ? 1 : 0);
 
+        if (signal.aborted) return;
+        done();
         // Everything above was computed against the tables as they stood
         // before the parse and the metrics awaited; an edit made in that
         // window must not be steamrolled by a merge that never saw it.
         if (docRef.current !== doc) {
-          setError(
-            'The tables changed while the update was being prepared. Run "Update data" again.',
-          );
+          setError(CHANGED_UNDER_UPDATE);
           return;
         }
 
         forgetUrlSource();
-        // The new file is now what the tables hold; whatever source was
-        // behind the old working set no longer describes them.
-        releaseSource();
-        // "keep": the update swaps the data under the edits; the overlay is
-        // exactly what must survive it.
-        editDoc("updating the data", () => final, "keep");
-        setStyle(nextStyle);
-        setChain(nextChain);
+        // The update swaps the data under the edits, which are exactly what
+        // must survive it. The new file is what the tables hold from here, and
+        // no source: the one behind the old rows is let go of with `source`,
+        // and a file waiting on its card is left there.
+        const tables = [final.edges, final.nodes];
+        editDoc("updating the data", () => final, {
+          overlay: merged.overlay,
+          setup: (s) => ({
+            ...s,
+            dataset: incomingDataset ?? { fileName: file.name, tables },
+            edgeTableIndex: nextEdgeIndex,
+            nodeTableIndex: incomingDataset === null ? 1 : nextNodeIndex,
+            style: styleOffEnds(s.style, doc.mapping, final.mapping).style,
+            source: null,
+          }),
+        });
         setSelection(null);
-        setDataset(incomingDataset ?? { fileName: file.name, tables: [final.edges, final.nodes] });
-        setEdgeTableIndex(nextEdgeIndex);
-        setNodeTableIndex(incomingDataset === null ? 1 : nextNodeIndex);
 
         const parts = [
-          `Updated the data from "${file.name}": ${final.edges.rows.length.toLocaleString()} edge rows, ${final.nodes.rows.length.toLocaleString()} nodes.`,
+          `Updated the data from "${file.name}": ${counted(final.edges.rows.length, "edge row")}, ${counted(final.nodes.rows.length, "node")}.`,
         ];
         if (report) {
           const kept: string[] = [
-            `${report.updated.toLocaleString()} rows updated`,
+            `${counted(report.updated, "row")} updated`,
             `${report.added.toLocaleString()} new`,
           ];
-          if (report.editsKept > 0) kept.push(`your ${report.editsKept} edits kept`);
-          if (report.deletionsHeld > 0) kept.push(`${report.deletionsHeld} deletions held`);
+          if (report.editsKept > 0) kept.push(`your ${counted(report.editsKept, "edit")} kept`);
+          if (report.deletionsHeld > 0) {
+            kept.push(`${counted(report.deletionsHeld, "deletion")} held`);
+          }
           if (report.keptExtras > 0) {
             kept.push(
               `${report.keptExtras} edited ${report.keptExtras === 1 ? "row" : "rows"} no longer in the file (kept)`,
@@ -1057,6 +1651,13 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           }
           parts.push(`${kept.join(", ")}.`);
         }
+        parts.push(
+          ...editsUnknown(overlay),
+          ...typedOver(doc, final),
+          ...ofWholeGraph(final, nextChain),
+          ...sayDrawnOff(nextStyle, doc.mapping, final.mapping),
+          ...columnsGone(doc, final, computedRuns, again.lost),
+        );
         if (droppedSteps > 0 || changedChannels > 0) {
           const what: string[] = [];
           if (droppedSteps > 0) {
@@ -1067,6 +1668,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           }
           parts.push(`${what.join(" and ")} referenced columns not in this file.`);
         }
+        if (incomingDataset === null && incoming.undirected !== doc.undirected) {
+          const [file, here] = doc.undirected
+            ? ["directed", "undirected"]
+            : ["undirected", "directed"];
+          parts.push(
+            `The file opens as ${file}, and the graph stays ${here} as it was. "Edges have a direction" changes that.`,
+          );
+        }
+        if (fileNotice !== undefined) parts.push(fileNotice);
         if (guessedEdgeSheet !== null) {
           parts.push(
             `No sheet named "${doc.edges.name}" in this file; read "${guessedEdgeSheet}" as the edges.`,
@@ -1080,19 +1690,26 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setNotice(parts.join(" "));
         setError(null);
       } catch (e) {
+        if (signal.aborted) return;
+        done();
         setError(e instanceof Error ? e.message : "Could not read that file.");
       }
     },
     [
+      askAboutScripts,
+      bringRows,
       doc,
       overlay,
+      setup,
       computedRuns,
       style,
       chain,
+      dataset,
       nodeTableIndex,
       editDoc,
       forgetUrlSource,
-      releaseSource,
+      refuseProjected,
+      sayDrawnOff,
     ],
   );
 
@@ -1111,12 +1728,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       if (text.trim()) {
         e.preventDefault();
         void (async () => {
+          const request = makeRequest();
           try {
             const imported = await parseText(text, "Pasted data");
+            if (!request.comesThrough()) return;
             forgetUrlSource();
             if (imported.dataset) adoptDataset(imported.dataset);
             else adoptImported(imported);
           } catch (err) {
+            if (request.overtaken()) return;
             setError(err instanceof Error ? err.message : "Could not read the pasted cells.");
           }
         })();
@@ -1131,7 +1751,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       }
     };
     return listen(root, "paste", onPaste);
-  }, [adoptDataset, adoptImported, handleFile, forgetUrlSource, root, kiosk]);
+  }, [makeRequest, adoptDataset, adoptImported, handleFile, forgetUrlSource, root, kiosk]);
 
   const setOverlayVisible = useCallback((key: Overlay, visible: boolean) => {
     setHiddenOverlays((current) => {
@@ -1166,6 +1786,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   const setPanelOpen = useCallback((key: Panel, open: boolean) => {
     setCollapsed((current) => {
+      // Handing back the same set is what says nothing changed: a new one with
+      // the same panels in it would refit the view.
+      if (current.has(key) !== open) return current;
       const next = new Set(current);
       if (open) next.delete(key);
       else next.add(key);
@@ -1182,35 +1805,38 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     });
   }, []);
 
+  /** Whether a path is traced along the arrows, which takes a graph that has some. */
+  const pathDirected = followArrows && !doc?.undirected;
+
   /** What a node is called on screen right now, for messages about it. */
   const labelFor = useCallback(
     (id: string) => graph?.nodes.find((n) => n.id === id)?.label ?? id,
     [graph],
   );
 
-  /**
-   * Light one route and count how much of it runs along the arrows. Shared
-   * by the first trace and the card's route pager.
-   */
-  const lightRoute = useCallback(
-    (path: string[], directed: boolean): number => {
+  /** How many of a route's hops run along the arrows. */
+  const hopsAlong = useCallback(
+    (route: string[]): number => {
       const present = new Set(
         (base?.links ?? []).map((l) => edgeKey(endpointId(l.source), endpointId(l.target))),
       );
-      const nodes = new Set(path);
-      const links = new Set<string>();
-      let forward = 0;
-      for (let i = 1; i < path.length; i++) {
-        links.add(edgeKey(path[i - 1], path[i]));
-        // An undirected walk can ride an edge stored the other way round.
-        if (!directed) links.add(edgeKey(path[i], path[i - 1]));
-        if (present.has(edgeKey(path[i - 1], path[i]))) forward++;
-      }
-      setPathHighlight({ nodes, links });
-      return forward;
+      return route.filter((id, i) => i > 0 && present.has(edgeKey(route[i - 1], id))).length;
     },
     [base],
   );
+
+  /** The marks of the route that is lit. */
+  const pathHighlight = useMemo<PathHighlight | null>(() => {
+    const route = pathResult?.routes[pathResult.routeIndex];
+    if (route === undefined) return null;
+    const links = new Set<string>();
+    for (let i = 1; i < route.length; i++) {
+      links.add(edgeKey(route[i - 1], route[i]));
+      // An undirected walk can ride an edge stored the other way round.
+      if (!pathDirected) links.add(edgeKey(route[i], route[i - 1]));
+    }
+    return { nodes: new Set(route), links };
+  }, [pathResult, pathDirected]);
 
   /** How many equally short routes are worth listing for the pager. */
   const ROUTE_LIMIT = 12;
@@ -1228,14 +1854,13 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         limit: ROUTE_LIMIT,
       });
       if (info === null) {
-        setPathHighlight(null);
         setPathResult({ from, to, routes: [], count: 0, routeIndex: 0, forward: 0 });
         setLiveMessage(
           `No path between ${labelFor(from)} and ${labelFor(to)}${directed ? " along the arrows" : ""}.`,
         );
         return;
       }
-      const forward = lightRoute(info.routes[0], directed);
+      const forward = hopsAlong(info.routes[0]);
       setPathResult({ from, to, routes: info.routes, count: info.count, routeIndex: 0, forward });
       const hops = info.routes[0].length - 1;
       setLiveMessage(
@@ -1244,17 +1869,27 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         }.`,
       );
     },
-    [base, labelFor, lightRoute],
+    [base, labelFor, hopsAlong],
   );
 
   /** The card's pager: light another of the equally short routes. */
   const handlePickRoute = useCallback(
     (index: number) => {
       if (pathResult === null || index < 0 || index >= pathResult.routes.length) return;
-      const forward = lightRoute(pathResult.routes[index], pathDirected);
+      const forward = hopsAlong(pathResult.routes[index]);
       setPathResult({ ...pathResult, routeIndex: index, forward });
     },
-    [pathResult, lightRoute, pathDirected],
+    [pathResult, hopsAlong],
+  );
+
+  /** What the information panel was last opened to describe, until it has been. */
+  const openedForRef = useRef<GraphSelection | null>(null);
+  const openInfoFor = useCallback(
+    (selected: GraphSelection) => {
+      if (collapsed.has("stats")) openedForRef.current = selected;
+      setPanelOpen("stats", true);
+    },
+    [collapsed, setPanelOpen],
   );
 
   /**
@@ -1270,7 +1905,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         tracePath(pathFrom, next.id, pathDirected);
         setPathFrom(null);
         setSelection(null);
-        setPanelOpen("stats", true);
+        openInfoFor(next);
         return;
       }
       // Clicking the background lets go of the route the way it lets go of a
@@ -1284,31 +1919,35 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           setPathFrom(null);
           setLiveMessage("Path tracing cancelled.");
         }
-        setPathHighlight(null);
         setPathResult(null);
       }
       setSelection(next);
-      if (next !== null) setPanelOpen("stats", true);
+      if (next !== null) openInfoFor(next);
     },
-    [setPanelOpen, pathFrom, pathDirected, base, tracePath],
+    [openInfoFor, pathFrom, pathDirected, base, tracePath],
   );
 
   /** Flipping direction re-answers the question already on screen. */
   const handlePathDirectedChange = useCallback(
     (directed: boolean) => {
-      setPathDirected(directed);
+      setFollowArrows(directed);
       if (pathResult !== null) tracePath(pathResult.from, pathResult.to, directed);
     },
     [pathResult, tracePath],
   );
 
   // Filters or edits that change the structure take the route with them: the
-  // path was an answer about a graph that is no longer on screen.
+  // path was an answer about a graph that is no longer on screen. Another name
+  // for a node, or another value in a cell, leaves it as true as it was.
+  const tracedOnRef = useRef({ base, renames });
   useEffect(() => {
+    const was = tracedOnRef.current;
+    tracedOnRef.current = { base, renames };
+    const named = was.renames === renames ? undefined : renames;
+    if (was.base && base && sameStructure(was.base, base, named)) return;
     setPathFrom(null);
-    setPathHighlight(null);
     setPathResult(null);
-  }, [base]);
+  }, [base, renames]);
 
   // A stale timeline preview is the same kind of leftover, but the base
   // cannot be its trigger: starting a preview changes the base on purpose,
@@ -1345,7 +1984,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   }, []);
 
   const clearPath = useCallback(() => {
-    setPathHighlight(null);
     setPathResult(null);
     setLiveMessage("Path cleared.");
   }, []);
@@ -1359,35 +1997,41 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   /** A find-box pick selects the node and travels the view to it. */
   const handleSearchPick = useCallback(
     (id: string) => {
-      handleSelect(nodeSelection(id));
+      // Rendered first: the panel it opens takes room from the graph, and the
+      // node belongs in the middle of what is left.
+      flushSync(() => handleSelect(nodeSelection(id)));
       canvasRef.current?.center(id);
     },
     [handleSelect],
   );
 
-  const handleTogglePin = useCallback((id: string) => {
-    setPinned((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
+  const handleTogglePin = useCallback(
+    (id: string) =>
+      setPinned((held) => (held.includes(id) ? held.filter((p) => p !== id) : [...held, id])),
+    [setPinned],
+  );
 
   /** Shift-dragging only ever pins; letting go is the panel's affordance. */
-  const handlePinNode = useCallback((id: string) => {
-    setPinned((current) => (current.has(id) ? current : new Set(current).add(id)));
-  }, []);
+  const handlePinNode = useCallback(
+    (id: string) => setPinned((held) => (held.includes(id) ? held : [...held, id])),
+    [setPinned],
+  );
 
   const anythingHidden = hiddenOverlays.size > 0 || collapsed.size > 0;
   const panelsHidden = collapsed.size === PANELS.length;
 
   // Whenever a panel changes how much room the graph has, the view is fitted
   // to what is left, the way it is after a layout runs. A drag waits for the
-  // pointer to come up: re-fitting on every frame of one would be a fight.
+  // pointer to come up: re-fitting on every frame of one would be a fight. A
+  // selection opening the panel that describes it is not a reason to: whoever
+  // picked a node wants to go on looking at it, so the view only moves when the
+  // panel would otherwise push the node out of it.
   useEffect(() => {
     if (resizing) return;
-    canvasRef.current?.fit();
+    const selected = openedForRef.current;
+    openedForRef.current = null;
+    if (selected === null) canvasRef.current?.fit();
+    else if (selected.kind === "node") canvasRef.current?.reveal(selected.id);
   }, [collapsed, resizing, sidebar.size, drawer.size, stats.size]);
 
   // H clears the window or puts it back and P does the same for the panels
@@ -1435,7 +2079,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         // An armed path tool is the most immediate thing to let go of, then
         // a route still lit from the last trace.
         if (pathFrom !== null) cancelPath();
-        else if (pathHighlight !== null || pathResult !== null) clearPath();
+        else if (pathResult !== null) clearPath();
         else showEverything();
       }
     };
@@ -1453,18 +2097,19 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     redo,
     pathFrom,
     cancelPath,
-    pathHighlight,
     pathResult,
     clearPath,
   ]);
 
   const handleSample = useCallback(
     (network: SampleNetwork) => {
+      makeRequest().comesThrough();
       forgetUrlSource();
-      adoptDataset(network.dataset, {
+      const opened = adoptDataset(network.dataset, {
         nodeTable: network.nodeTable,
         style: network.style,
         nodeAttrs: network.nodeAttrs,
+        undirected: network.undirected,
       });
       // A sample that names its layout opens in it; one that does not still
       // steps off the map, which would otherwise park all of its nodes.
@@ -1480,9 +2125,22 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       }
       // A shipped sample is ours. Its images are a known list on a known CDN,
       // not somebody else's choice of who this machine should talk to.
-      setAllowRemoteImages(true);
+      allowImages(opened);
     },
-    [adoptDataset, forgetUrlSource],
+    [makeRequest, adoptDataset, forgetUrlSource, setParamsByLayout, allowImages],
+  );
+
+  /**
+   * A graph that would not open, told to the page around a kiosk as well as the
+   * reader. The host hears of each one, and the reader not of one that something
+   * else has already taken the place of.
+   */
+  const reportUnopened = useCallback(
+    (message: string, overtaken = false) => {
+      if (!overtaken) setError(message);
+      if (kiosk) sendToHost({ type: "error", message });
+    },
+    [kiosk],
   );
 
   /**
@@ -1493,30 +2151,36 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     async (reference: string) => {
       const id = extractGistId(reference);
       if (id === null) {
-        setError("That does not look like a gist URL or id.");
+        reportUnopened("That does not look like a gist URL or id.");
         return;
       }
       setError(null);
+      const request = makeRequest();
       try {
-        const gist = await fetchGist(id);
+        const gist = await fetchGist(id, remember ? readToken() : null);
         const hint = extractGistFileHint(reference);
-        const hinted = hint ? gist.files.find((f) => matchesFileHint(f.name, hint)) : undefined;
-        const file =
-          hinted ??
-          gist.files.find((f) => detectFormat(f.name, f.content) !== "delimited") ??
-          gist.files[0];
-        const imported = await parseText(file.content, file.name);
+        const file = await chooseGistFile(gist, hint);
+        const imported = await parseText(file.text, file.name);
+        if (!request.comesThrough()) return;
         if (imported.dataset) adoptDataset(imported.dataset);
         else adoptImported(imported);
-        // Whatever was pasted, the address bar ends up holding the plain id, so
-        // the page's own URL is the link worth sharing.
+        if (gist.tokenRefused) {
+          const refused =
+            "GitHub refused the saved token, so this gist was opened without it. Saving to a gist will need a new one.";
+          setNotice((said) => (said === null ? refused : `${said} ${refused}`));
+        }
+        // Whatever was pasted, the address bar ends up holding the plain id, and
+        // the file if one was named, so the page's own URL is the link worth
+        // sharing.
         setGistId(id);
-        rewriteUrl(gistLink(id));
+        const named = hint !== null && matchesFileHint(file.name, hint);
+        rewriteUrl(gistLink(named ? `${id}#file-${hint}` : id));
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not load that gist.");
+        const message = e instanceof Error ? e.message : "Could not load that gist.";
+        reportUnopened(message, request.overtaken());
       }
     },
-    [adoptDataset, adoptImported, rewriteUrl],
+    [remember, makeRequest, adoptDataset, adoptImported, rewriteUrl, reportUnopened],
   );
 
   /**
@@ -1531,17 +2195,24 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         await handleGist(source.reference);
         return;
       }
-      setGistId(null);
+      const request = makeRequest();
       try {
         const text = await decodePayload(source.payload);
         const imported = await parseText(text, "Shared graph");
-        if (imported.dataset) adoptDataset(imported.dataset);
-        else adoptImported(imported);
+        if (!request.comesThrough()) return;
+        setGistId(null);
+        // Rendered at once, or two links a host sent together would be drawn as
+        // one and the host told of one.
+        flushSync(() => {
+          if (imported.dataset) adoptDataset(imported.dataset);
+          else adoptImported(imported);
+        });
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not read the graph in that link.");
+        const message = e instanceof Error ? e.message : "Could not read the graph in that link.";
+        reportUnopened(message, request.overtaken());
       }
     },
-    [adoptDataset, adoptImported, handleGist],
+    [makeRequest, adoptDataset, adoptImported, handleGist, reportUnopened],
   );
 
   // A link with a graph in it opens straight into that graph. Embedded, the
@@ -1560,6 +2231,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           positions: positions.size > 0 ? positions : undefined,
           workspace: initial,
         });
+        if (embed.selected !== undefined) setSelection({ kind: "node", id: embed.selected });
       }
       return;
     }
@@ -1582,37 +2254,48 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   }, [handleUrlSource, embedded]);
 
   /**
-   * Report back to an embedding host. The selection goes out the moment it
-   * changes, which costs nothing; the document waits for a pause first,
-   * because it carries every row and a host on the far end of a message
-   * channel should not be sent one of those per keystroke.
+   * Tell an embedding host what is selected the moment it changes, since that
+   * costs nothing. What it is told of the graph waits for a pause (below).
    */
   const onSelect = embed?.onSelect;
   useEffect(() => {
     onSelect?.(selectedId);
   }, [selectedId, onSelect]);
 
-  const onDocChange = embed?.onDocChange;
-  useEffect(() => {
-    if (!onDocChange || !doc) return;
-    const timer = setTimeout(() => onDocChange(doc), 250);
-    return () => clearTimeout(timer);
-  }, [doc, onDocChange]);
-
   /**
    * The page around a kiosk drives it through messages (see `hostBridge.ts`).
    * Only the parent window is heard, and only here: a page that is not a kiosk
    * takes its graphs from files and links, as ever.
    */
-  const bridgeRef = useRef({ adoptImported, handleUrlSource, handleSample, handleSelectNode });
-  bridgeRef.current = { adoptImported, handleUrlSource, handleSample, handleSelectNode };
+  const bridgeRef = useRef({
+    graph,
+    makeRequest,
+    adoptImported,
+    handleUrlSource,
+    handleSample,
+    handleSelectNode,
+  });
+  bridgeRef.current = {
+    graph,
+    makeRequest,
+    adoptImported,
+    handleUrlSource,
+    handleSample,
+    handleSelectNode,
+  };
   useEffect(() => {
     if (!kiosk) return;
     const fail = (e: unknown, fallback: string) =>
       sendToHost({ type: "error", message: e instanceof Error ? e.message : fallback });
     const onMessage = (e: MessageEvent) => {
       if (e.source === null || e.source !== window.parent) return;
-      const command = parseHostCommand(e.data);
+      let command: HostCommand | null;
+      try {
+        command = parseHostCommand(e.data);
+      } catch (err) {
+        fail(err, "That message could not be read.");
+        return;
+      }
       if (!command) return;
       const bridge = bridgeRef.current;
       switch (command.type) {
@@ -1620,30 +2303,40 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           try {
             const { workspace } = parseWorkspace(command.workspace, "Graph");
             const positions = new Map(Object.entries(workspace.positions ?? {}));
-            bridge.adoptImported({
-              doc: workspace.doc,
-              positions: positions.size > 0 ? positions : undefined,
-              workspace,
-            });
+            bridge.makeRequest().comesThrough();
+            // Rendered at once for the same reason as a link, and so is a sample.
+            flushSync(() =>
+              bridge.adoptImported({
+                doc: workspace.doc,
+                positions: positions.size > 0 ? positions : undefined,
+                workspace,
+              }),
+            );
           } catch (err) {
             fail(err, "That workspace could not be read.");
           }
           break;
         case "link":
-          void bridge
-            .handleUrlSource({ kind: "data", payload: command.payload })
-            .catch((err) => fail(err, "That link could not be read."));
+          // Says for itself when the link will not open.
+          void bridge.handleUrlSource({ kind: "data", payload: command.payload });
           break;
         case "sample": {
           const network = SAMPLES.find((n) => n.id === command.id);
-          if (network) bridge.handleSample(network);
+          if (network) flushSync(() => bridge.handleSample(network));
           else sendToHost({ type: "error", message: `No sample called ${command.id}.` });
           break;
         }
-        case "select":
-          bridge.handleSelectNode(command.id);
-          if (command.id !== null && command.center) canvasRef.current?.center(command.id);
+        case "select": {
+          const { id } = command;
+          // Rendered at once, along with anything sent before it that is still
+          // waiting to be, so the graph looked in is the one the host meant.
+          flushSync(() => bridge.handleSelectNode(id));
+          if (id === null) break;
+          if (!bridgeRef.current.graph?.nodes.some((n) => n.id === id)) {
+            sendToHost({ type: "error", message: `No node called ${id} in this graph.` });
+          } else if (command.center) canvasRef.current?.center(id);
           break;
+        }
         case "fit":
           canvasRef.current?.fit();
           break;
@@ -1652,12 +2345,14 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           break;
         case "layout":
           setLayout(command.id);
+          kiosk.layout = command.id;
           break;
         case "theme":
           setThemePref(command.theme);
+          kiosk.theme = command.theme;
           break;
         case "ping":
-          sendToHost({ type: "ready", samples: SAMPLES.map((n) => n.id) });
+          sendReady();
           break;
       }
     };
@@ -1671,7 +2366,6 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     window.addEventListener("message", onMessage);
     window.addEventListener("pointerdown", onActivity, true);
     window.addEventListener("pointermove", onActivity, true);
-    sendToHost({ type: "ready", samples: SAMPLES.map((n) => n.id) });
     return () => {
       window.removeEventListener("message", onMessage);
       window.removeEventListener("pointerdown", onActivity, true);
@@ -1679,14 +2373,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     };
   }, [kiosk, setThemePref]);
 
-  // What the host hears back: that a graph arrived, and what is picked.
+  // What the host hears back: that a graph arrived, even one the size of the
+  // last, or changed size, and what is picked.
   const kioskNodes = graph?.nodes.length ?? null;
   const kioskEdges = graph?.links.length ?? 0;
   useEffect(() => {
     if (kiosk && kioskNodes !== null) {
       sendToHost({ type: "loaded", nodes: kioskNodes, edges: kioskEdges });
     }
-  }, [kiosk, kioskNodes, kioskEdges]);
+  }, [kiosk, arrivals, kioskNodes, kioskEdges]);
 
   const picked = useMemo(() => {
     if (!kiosk || !graph || selectedId === null) return null;
@@ -1700,7 +2395,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       if (a === selectedId) neighbors.add(names.get(b) ?? b);
       else if (b === selectedId) neighbors.add(names.get(a) ?? a);
     }
-    return { id: node.id, label: node.label, neighbors: [...neighbors] };
+    return { id: node.id, label: node.label, degree: node.degree, neighbors: [...neighbors] };
   }, [kiosk, graph, selectedId]);
 
   useEffect(() => {
@@ -1710,7 +2405,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         type: "select",
         id: picked.id,
         label: picked.label,
-        degree: picked.neighbors.length,
+        degree: picked.degree,
         neighbors: picked.neighbors.slice(0, 24),
       });
     } else sendToHost({ type: "select", id: null, label: "", degree: 0, neighbors: [] });
@@ -1721,20 +2416,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     // Clearing the stage clears the source behind it too: a workspace with
     // nothing on stage has nothing the recipe describes.
     releaseSource();
-    setDataset(null);
-    setEdgeTableIndex(0);
-    setNodeTableIndex(null);
+    makeRequest().comesThrough();
+    beginLoad();
     resetDoc(null);
-    setStyle(DEFAULT_STYLE);
-    setChain([]);
-    setComputedRuns([]);
-    setShowIsolated(false);
+    changeSetup(({ paramsByLayout }) => ({ ...EMPTY_SETUP, paramsByLayout }));
     setSelection(null);
-    setPinned(new Set());
     setCollapsed(defaultCollapsed());
     setHiddenOverlays(new Set());
     setError(null);
-  }, [resetDoc, forgetUrlSource, releaseSource]);
+  }, [makeRequest, beginLoad, resetDoc, changeSetup, forgetUrlSource, releaseSource]);
 
   /** Rebuild the document from a different pair of imported tables. */
   const handleTableChange = useCallback(
@@ -1742,12 +2432,35 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       if (!dataset) return;
       const edges = dataset.tables[edgeIndex];
       const nodes = nodeIndex === null ? undefined : dataset.tables[nodeIndex];
-      const nextDoc = buildDoc(dataset.fileName, edges, { nodes });
-      setEdgeTableIndex(edgeIndex);
-      setNodeTableIndex(nodeIndex);
-      adoptDoc(nextDoc, guessStyle(edges, nextDoc.mapping, nextDoc.nodes));
+      const built = buildDoc(dataset.fileName, edges, { nodes });
+      // The same edges beside another node sheet are as directed as they were.
+      const sameEdges = edgeIndex === edgeTableIndex && !overlay.projected;
+      const nextDoc = sameEdges ? withDirection(built, doc?.undirected) : built;
+      adoptDoc(nextDoc, guessStyle(edges, nextDoc.mapping, nextDoc.nodes), {
+        dataset,
+        edgeTableIndex: edgeIndex,
+        nodeTableIndex: nodeIndex,
+      });
     },
-    [dataset, adoptDoc],
+    [dataset, edgeTableIndex, overlay.projected, doc?.undirected, adoptDoc],
+  );
+
+  const handleDirectedChange = useCallback(
+    (directed: boolean) => {
+      if (!doc) return;
+      const turned = (d: GraphDoc) =>
+        directed
+          ? withDirection(d, undefined)
+          : withDirection(withoutDirected(d, computedRuns), true);
+      editDoc(
+        directed ? "giving the edges a direction" : "taking the direction off the edges",
+        turned,
+      );
+      const { nodes, edges } = turned(doc);
+      const left = [...nodes.columns, ...edges.columns].some((c) => c.computed);
+      if (computedRuns.length > 0 && left) setNotice(COLUMNS_FROM_BEFORE);
+    },
+    [doc, editDoc, computedRuns],
   );
 
   const handleMappingChange = useCallback(
@@ -1755,33 +2468,22 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       if (!doc) return;
       const mapping = { ...doc.mapping, ...patch };
       mapping.attrs = mapping.attrs.filter((c) => c !== mapping.source && c !== mapping.target);
-      editDoc("the column mapping", (current) => reconcileNodes({ ...current, mapping }));
       // Style choices that now point at a structural column stop making sense.
-      setStyle((s) => {
-        const fix = (token: string, fallback: string) => {
-          const col = styleColumn(token);
-          return col === mapping.source || col === mapping.target ? fallback : token;
-        };
-        const structural = (name: string) => name === mapping.source || name === mapping.target;
-        return {
-          ...s,
-          nodeColor: fix(s.nodeColor, "none"),
-          nodeSize: fix(s.nodeSize, "metric:degree"),
-          nodeImage: fix(s.nodeImage, "none"),
-          edgeWidth: fix(s.edgeWidth, "uniform"),
-          edgeColor: fix(s.edgeColor, "uniform"),
-          typeStyles: s.typeStyles && structural(s.typeStyles.column) ? undefined : s.typeStyles,
-          edgeTypeStyles:
-            s.edgeTypeStyles && structural(s.edgeTypeStyles.column) ? undefined : s.edgeTypeStyles,
-        };
+      editDoc("the column mapping", (current) => withMapping(current, mapping), {
+        setup: (s) => ({ ...s, style: styleOffEnds(s.style, doc.mapping, mapping).style }),
       });
+      const said = sayDrawnOff(style, doc.mapping, mapping);
+      if (said.length > 0) setNotice(said.join(" "));
     },
-    [doc, editDoc],
+    [doc, style, editDoc, sayDrawnOff],
   );
 
-  const handleStyleChange = useCallback((patch: Partial<GraphStyle>) => {
-    setStyle((s) => ({ ...s, ...patch }));
-  }, []);
+  const handleStyleChange = useCallback(
+    (patch: Partial<GraphStyle>) => {
+      setStyle((s) => ({ ...s, ...patch }));
+    },
+    [setStyle],
+  );
 
   /**
    * One-mode projection: the bipartite tables are replaced wholesale, as one
@@ -1792,30 +2494,20 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     (keep: ProjectionSide) => {
       if (!doc) return;
       const { doc: next, report } = projectBipartite(doc, keep);
-      editDoc(`the projection onto ${keep}s`, () => next);
-      // The old edge columns are gone wholesale, so steps and style tokens
-      // naming them go the way they do when a named column is deleted: the
-      // chain empties, and each vanished column folds through retargetStyle,
-      // which spares anything the surviving node table still answers. The
-      // shared count is what a projection is for, so it drives the edge
+      // The old edge columns are gone wholesale, and what names them goes the
+      // way it does when a column is deleted, with the whole chain besides.
+      // The shared count is what a projection is for, so it drives the edge
       // width from the start.
-      setChain([]);
-      setSelection(null);
-      setStyle((s) => {
-        let styled: GraphStyle = { ...s, edgeWidth: "column:Shared count" };
-        for (const column of doc.edges.columns) {
-          if (!hasColumn(next.edges, column.name)) {
-            styled = retargetStyle(styled, next, column.name, null);
-          }
-        }
-        return styled;
+      editDoc(doc.undirected ? "the projection" : `the projection onto ${keep}s`, () => next, {
+        overlay: PROJECTED_OVERLAY,
+        setup: (s) => ({
+          ...s,
+          chain: [],
+          style: { ...s.style, edgeWidth: `column:${SHARED_COUNT}` },
+        }),
       });
-      const summary = `Projected ${report.nodes} nodes into ${report.edges} shared-counterpart links.`;
-      const capped =
-        report.counterparts.used < report.counterparts.total
-          ? ` Stopped at the pair cap: folded in ${report.counterparts.used} of ${report.counterparts.total} counterpart nodes.`
-          : "";
-      setNotice(summary + capped);
+      setSelection(null);
+      setNotice(projectionNotice(report));
     },
     [doc, editDoc],
   );
@@ -1832,65 +2524,105 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         [layout]: { ...defaultParams(layout), ...current[layout], [key]: value },
       }));
     },
-    [layout],
+    [layout, setParamsByLayout],
   );
 
-  // Switching to the geographic layout with nothing chosen yet: number
-  // columns named like coordinates are what was meant, so they are filled in
-  // rather than asked for. Anything already chosen is left alone.
+  // The map needs two columns. With none chosen, number columns named like
+  // coordinates are what was meant, so they are filled in rather than asked
+  // for. What it still could not place is said, never silently parked: the
+  // strip below the extent holds the nodes, this holds the explanation, which
+  // is taken back once it no longer applies.
   useEffect(() => {
-    if (layout !== "geo" || !doc) return;
-    setParamsByLayout((current) => {
-      const existing = current.geo;
-      if (existing?.latColumn || existing?.lonColumn) return current;
-      const numbers = doc.nodes.columns.filter((c) => c.type === "number");
-      const lat = numbers.find((c) => /lat/i.test(c.name));
-      const lon = numbers.find((c) => /^(lon|lng|long)/i.test(c.name) || /longitude/i.test(c.name));
-      if (!lat || !lon) return current;
-      return {
-        ...current,
-        geo: { ...defaultParams("geo"), ...existing, latColumn: lat.name, lonColumn: lon.name },
-      };
-    });
-  }, [layout, doc]);
-
-  // What the map could not place is said, never silently parked: the strip
-  // below the extent holds the nodes, this holds the explanation.
-  useEffect(() => {
-    if (layout !== "geo" || !base) return;
+    if (layout !== "geo" || !doc || !base) return;
     const latColumn = typeof layoutParams.latColumn === "string" ? layoutParams.latColumn : "";
     const lonColumn = typeof layoutParams.lonColumn === "string" ? layoutParams.lonColumn : "";
-    if (latColumn === "" || lonColumn === "") {
-      setNotice("Choose the latitude and longitude columns for the geographic layout.");
-      return;
+    // One kept from the graph before, by a name this one doesn't have, is none.
+    if (!hasColumn(doc.nodes, latColumn) && !hasColumn(doc.nodes, lonColumn)) {
+      const found = coordinateColumns(doc.nodes);
+      if (found) {
+        setParamsByLayout((current) => ({
+          ...current,
+          geo: { ...defaultParams("geo"), ...current.geo, ...found },
+        }));
+        return;
+      }
     }
-    const { parked } = projectGeo(base, latColumn, lonColumn);
-    if (parked.length > 0) {
-      setNotice(
-        `${parked.length} ${parked.length === 1 ? "node has" : "nodes have"} no usable coordinates and sit in the strip below the map.`,
-      );
-    }
-  }, [layout, layoutParams, base]);
+    const parked =
+      latColumn === "" || lonColumn === ""
+        ? null
+        : projectGeo(base, latColumn, lonColumn).parked.length;
+    if (parked === 0) return;
+    const message =
+      parked === null
+        ? "Choose the latitude and longitude columns for the geographic layout."
+        : `${parked} ${parked === 1 ? "node has" : "nodes have"} no usable coordinates and sit in the strip below the map.`;
+    setNotice(message);
+    return () => setNotice((current) => (current === message ? null : current));
+  }, [layout, layoutParams, doc, base, setParamsByLayout]);
+
+  /** What the communities in the graph were last looked for at. */
+  const resolutions = useMemo(() => {
+    const lastOf = (metric: string): number => {
+      const run = computedRuns.findLast((r) => "metrics" in r && r.metrics.includes(metric));
+      const options = run && "metrics" in run ? run.options : DEFAULT_METRIC_OPTIONS;
+      return options.resolution;
+    };
+    return { louvain: lastOf("louvain"), leiden: lastOf("leiden") };
+  }, [computedRuns]);
 
   /**
-   * Metrics run over the graph as currently filtered, matching what the user
-   * can see, and land in the document as computed columns.
+   * Whether work begun on the graph on screen holds for the document as it is by
+   * now, going by `same` for the two graphs. Another filter is no change to the
+   * document, and an edit can move the names in one, so both the filters of now
+   * and those of then are tried.
    */
-  const handleCompute = useCallback(
-    async (metrics: string[], options: MetricOptions) => {
-      if (!base) throw new Error("Load data before computing metrics.");
-      const run = await computeMetrics(toMetricGraph(base, options.weightColumn), metrics, options);
-      editDoc("computing metrics", (current) => applyComputedColumns(current, run.result));
-      // Remember the instruction, not just the values: the recipe half of
-      // the workspace, replayed by "update data". Identical runs fold.
-      setComputedRuns((current) => {
-        const entry: ComputedRecipe = { metrics, options };
-        const key = JSON.stringify(entry);
-        return [...current.filter((r) => JSON.stringify(r) !== key), entry];
-      });
-      return run;
+  const stillHolds = useCallback(
+    (same: (now: BaseGraph) => boolean): boolean => {
+      const now = docRef.current;
+      if (rowsReplaced() || now === null) return false;
+      if (now === doc) return true;
+      const shown = lastBaseRef.current;
+      if (shown !== null && same(shown)) return true;
+      return same(applyChain(now, effectiveChain, { showIsolated }).graph);
     },
-    [base, editDoc],
+    [doc, effectiveChain, rowsReplaced, showIsolated],
+  );
+
+  /**
+   * Make a run over the graph as currently filtered, matching what the user
+   * can see, and put what it writes in the document as computed columns. The
+   * instruction is kept as well as the values, for "Update data" to follow.
+   */
+  const writeRun = useCallback(
+    async (label: string, run: SavedRun, watch?: RunWatch) => {
+      if (!base || !doc) throw new Error("Load data before computing columns.");
+      if ("script" in run) agreeToScripts([run.script]);
+      const filters = filterWords(doc, effectiveChain, {
+        showIsolated,
+        nodes: base.nodes.length,
+      });
+      const made = await makeRun(run, base, doc, filters, watch);
+      if (!stillHolds((now) => givenTheSame(run, base, doc, now))) throw new Error(GRAPH_CHANGED);
+      editDoc(
+        label,
+        (current) => applyComputedColumns(current, made.result, undefined, made.method),
+        {
+          setup: (s) => ({ ...s, computedRuns: withRun(s.computedRuns, run) }),
+          scripted: "script" in run,
+        },
+      );
+      return made;
+    },
+    [agreeToScripts, base, doc, effectiveChain, showIsolated, editDoc, stillHolds],
+  );
+
+  const handleCompute = useCallback(
+    async (metrics: string[], options: MetricOptions, watch?: RunWatch) => {
+      const made = await writeRun("computing metrics", { metrics, options }, watch);
+      setNotice((current) => (current === COLUMNS_FROM_BEFORE ? null : current));
+      return made;
+    },
+    [writeRun],
   );
 
   const handleEditCell = useCallback(
@@ -1902,8 +2634,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   const handleAddRow = useCallback(
     (target: EditTarget) => {
-      editDoc("adding a row", (current) => addRow(current, target));
-      if (target === "nodes") setShowIsolated(true);
+      editDoc("adding a row", (current) => addRow(current, target), {
+        setup: (s) => (target === "nodes" ? { ...s, showIsolated: true } : s),
+      });
     },
     [editDoc],
   );
@@ -1916,47 +2649,29 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   );
 
   /**
-   * Renaming or deleting a column reaches past the document. Style options and
-   * filter steps name their column by string, so both have to be pointed at the
-   * new name, or off the old one, in the same act that changes it: a rename that
-   * left them behind would silently un-style the graph and drop a filter's
-   * meaning without dropping the filter.
+   * Renaming or deleting a column reaches past the document. Style options,
+   * filter steps, saved runs and layouts name their column by string, and the
+   * history moves them in the same step. It can see that a column is gone, but
+   * has to be told that another is the same one under a new name.
    */
-  const editColumn = useCallback(
-    (
-      label: string,
-      target: EditTarget,
-      column: string,
-      to: string | null,
-      update: (doc: GraphDoc) => GraphDoc,
-    ) => {
-      if (!doc) return;
-      const next = update(doc);
-      // A refused edit changes nothing, and nothing outside it should move.
-      if (next === doc) return;
-      editDoc(label, () => next);
-      setStyle((s) => retargetStyle(s, next, column, to));
-      setChain((c) => retargetChain(c, target, column, to));
-    },
-    [doc, editDoc],
-  );
-
   const handleRenameColumn = useCallback(
     (target: EditTarget, from: string, to: string) => {
-      editColumn(`renaming "${from}" to "${to}"`, target, from, to, (current) =>
-        renameColumn(current, target, from, to),
+      editDoc(
+        `renaming "${from}" to "${to}"`,
+        (current) => renameColumn(current, target, from, to),
+        { renamed: { table: target, from, to } },
       );
     },
-    [editColumn],
+    [editDoc],
   );
 
   const handleDeleteColumn = useCallback(
     (target: EditTarget, column: string) => {
-      editColumn(`deleting the "${column}" column`, target, column, null, (current) =>
+      editDoc(`deleting the "${column}" column`, (current) =>
         deleteColumn(current, target, column),
       );
     },
-    [editColumn],
+    [editDoc],
   );
 
   /**
@@ -1966,35 +2681,35 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const handleScript = useCallback(
     async ({ code, mode, column }: ScriptRunRequest) => {
       if (!base || !doc) throw new Error("Load data before running a script.");
-      const { result, elapsedMs } = await runScriptInWorker(code, toScriptGraph(base, doc));
-      const outcome = interpretResult(mode, result);
-
       if (mode === "layout") {
+        const { result, elapsedMs } = await runScriptInWorker(code, toScriptGraph(base, doc));
+        if (!stillHolds((now) => sameScriptGraph(base, now, doc))) throw new Error(GRAPH_CHANGED);
+        const outcome = interpretResult(mode, result);
         const positions = new Map(Object.entries(outcome.positions ?? {}));
         setScriptedTargets(positions);
         setLayout("script");
-        return `Placed ${positions.size} nodes in ${Math.round(elapsedMs)}ms.`;
+        return `Placed ${counted(positions.size, "node")} in ${Math.round(elapsedMs)}ms.`;
       }
 
       const name = column.trim();
-      const values =
-        mode === "edge" ? normalizeEdgeKeys(outcome.values ?? {}) : (outcome.values ?? {});
-      const runResult = {
-        nodeColumns: mode === "node" ? [{ name, type: "number" as const, values }] : [],
-        edgeColumns: mode === "edge" ? [{ name, type: "number" as const, values }] : [],
-        summary: {},
-      };
-      editDoc(`writing "${name}"`, (current) => applyComputedColumns(current, runResult));
+      const target = mode === "edge" ? "edges" : "nodes";
+      const { result, elapsedMs } = await writeRun(`writing "${name}"`, {
+        script: code,
+        target,
+        column: name,
+      });
+      const [{ values }] = [...result.nodeColumns, ...result.edgeColumns];
       // Send the user where the column actually landed.
-      setTableTab(mode === "edge" ? "edges" : "nodes");
-      return `Wrote "${name}" over ${Object.keys(values).length} rows in ${Math.round(elapsedMs)}ms.`;
+      setTableTab(target);
+      return `Wrote "${name}" over ${counted(Object.keys(values).length, "row")} in ${Math.round(elapsedMs)}ms.`;
     },
-    [base, doc, editDoc],
+    [base, doc, writeRun, stillHolds],
   );
 
   const handleClearComputed = useCallback(() => {
-    editDoc("clearing the computed columns", clearComputedColumns);
-    setComputedRuns([]);
+    editDoc("clearing the computed columns", clearComputedColumns, {
+      setup: (s) => ({ ...s, computedRuns: [] }),
+    });
   }, [editDoc]);
 
   /** Open the data table on whichever tab holds the columns just written. */
@@ -2012,18 +2727,18 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * range filters all compose with the answer without knowing it is special.
    */
   const handleDistancesFrom = useCallback(
-    (id: string) => {
-      if (!base || !doc) return;
+    async (id: string) => {
       const name = `Hops from ${labelFor(id)}`;
-      const column = hopsColumn(toMetricGraph(base), id, name);
-      if (!column) return;
-      editDoc(`writing "${name}"`, (current) =>
-        applyComputedColumns(current, { nodeColumns: [column], edgeColumns: [], summary: {} }),
-      );
+      try {
+        await writeRun(`writing "${name}"`, { distancesFrom: id, column: name });
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "The distances could not be worked out.");
+        return;
+      }
       handleShowColumns("nodes");
       setLiveMessage(`Wrote "${name}" onto the node table.`);
     },
-    [base, doc, labelFor, editDoc, handleShowColumns],
+    [labelFor, writeRun, handleShowColumns],
   );
 
   /**
@@ -2041,23 +2756,33 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     return null;
   }, [chain]);
 
-  const expandChainFrom = useCallback((id: string) => {
-    setChain((current) => {
-      for (let i = current.length - 1; i >= 0; i--) {
-        const step = current[i];
-        if (step.kind === "ego" && step.enabled) {
-          if (step.centers.includes(id)) return current;
-          return current.map((s) =>
-            s.id === step.id && s.kind === "ego" ? { ...s, centers: [...s.centers, id] } : s,
-          );
+  const expandChainFrom = useCallback(
+    (id: string) => {
+      setChain((current) => {
+        for (let i = current.length - 1; i >= 0; i--) {
+          const step = current[i];
+          if (step.kind === "ego" && step.enabled) {
+            if (step.centers.includes(id)) return current;
+            return current.map((s) =>
+              s.id === step.id && s.kind === "ego" ? { ...s, centers: [...s.centers, id] } : s,
+            );
+          }
         }
-      }
-      return [
-        ...current,
-        { id: newStepId(), enabled: true, kind: "ego", centers: [id], depth: 1, direction: "any" },
-      ];
-    });
-  }, []);
+        return [
+          ...current,
+          {
+            id: newStepId(),
+            enabled: true,
+            kind: "ego",
+            centers: [id],
+            depth: 1,
+            direction: "any",
+          },
+        ];
+      });
+    },
+    [setChain],
+  );
 
   const handleExpandFrom = useCallback(
     (id: string) => {
@@ -2088,7 +2813,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       }
       return current;
     });
-  }, []);
+  }, [setChain]);
 
   /**
    * Whether the selected node already has its distances written, so the
@@ -2096,24 +2821,33 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    */
   const distancesColumn = useMemo(() => {
     if (!doc || selectedId === null) return null;
+    for (const run of computedRuns) {
+      if (!("distancesFrom" in run) || run.distancesFrom !== selectedId) continue;
+      const written = writtenTo(run, run.column, doc.nodes);
+      if (written !== null) return written;
+    }
+    // One from a workspace that didn't keep its run goes by its name alone.
     const name = `Hops from ${labelFor(selectedId)}`;
     const column = doc.nodes.columns.find((c) => c.computed && c.name === name);
     return column?.name ?? null;
-  }, [doc, selectedId, labelFor]);
+  }, [doc, computedRuns, selectedId, labelFor]);
 
-  const handleEgoDepthChange = useCallback((depth: number) => {
-    // 0 is a real answer here: the centres alone, with nothing walked to.
-    const clamped = Math.max(0, Math.min(6, depth));
-    setChain((current) => {
-      for (let i = current.length - 1; i >= 0; i--) {
-        const step = current[i];
-        if (step.kind === "ego" && step.enabled) {
-          return current.map((s) => (s.id === step.id ? { ...s, depth: clamped } : s));
+  const handleEgoDepthChange = useCallback(
+    (depth: number) => {
+      // 0 is a real answer here: the centres alone, with nothing walked to.
+      const clamped = Math.max(0, Math.min(6, depth));
+      setChain((current) => {
+        for (let i = current.length - 1; i >= 0; i--) {
+          const step = current[i];
+          if (step.kind === "ego" && step.enabled) {
+            return current.map((s) => (s.id === step.id ? { ...s, depth: clamped } : s));
+          }
         }
-      }
-      return current;
-    });
-  }, []);
+        return current;
+      });
+    },
+    [setChain],
+  );
 
   /**
    * The timeline. Its strip is an editor for one ordinary chain step, kind
@@ -2142,49 +2876,56 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       }
       return current;
     });
-  }, []);
+  }, [setChain]);
 
-  const handleTimeColumn = useCallback((option: TimeColumnOption | null) => {
-    timeDraftRef.current = null;
-    setTimeDraftState(null);
-    setChain((current) => {
-      for (let i = current.length - 1; i >= 0; i--) {
-        const step = current[i];
-        if (step.kind === "timewindow" && step.enabled) {
-          if (option === null) return current.filter((s) => s.id !== step.id);
-          return current.map((s) =>
-            s.id === step.id
-              ? { ...s, table: option.table, column: option.column, min: null, max: null }
-              : s,
-          );
+  const handleTimeColumn = useCallback(
+    (option: TimeColumnOption | null) => {
+      timeDraftRef.current = null;
+      setTimeDraftState(null);
+      setChain((current) => {
+        for (let i = current.length - 1; i >= 0; i--) {
+          const step = current[i];
+          if (step.kind === "timewindow" && step.enabled) {
+            if (option === null) return current.filter((s) => s.id !== step.id);
+            return current.map((s) =>
+              s.id === step.id
+                ? { ...s, table: option.table, column: option.column, min: null, max: null }
+                : s,
+            );
+          }
         }
-      }
-      if (option === null) return current;
-      return [
-        ...current,
-        {
-          id: newStepId(),
-          enabled: true,
-          kind: "timewindow",
-          table: option.table,
-          column: option.column,
-          min: null,
-          max: null,
-        },
-      ];
-    });
-  }, []);
+        if (option === null) return current;
+        return [
+          ...current,
+          {
+            id: newStepId(),
+            enabled: true,
+            kind: "timewindow",
+            table: option.table,
+            column: option.column,
+            min: null,
+            max: null,
+          },
+        ];
+      });
+    },
+    [setChain],
+  );
 
-  const timeOptions = useMemo(() => (doc ? timeColumns(doc) : []), [doc]);
+  const timeOptions = useMemo(
+    () => (doc ? timeColumns(doc, lastTimewindow) : []),
+    [doc, lastTimewindow],
+  );
 
   /** The in-flight window as dimming, computed over the visible subgraph. */
   const timelineDim = useMemo<MarkSet | null>(() => {
-    if (timeDraft === null || lastTimewindow === null || base === null) return null;
+    if (timeDraft === null || lastTimewindow === null || base === null || doc === null) return null;
     const { column, table } = lastTimewindow;
+    const read = timesIn(findColumn(table === "edges" ? doc.edges : doc.nodes, column));
     const { min, max } = timeDraft;
     if (min === null && max === null) return null;
     const inside = (v: CellValue): boolean => {
-      const t = asTime(v);
+      const t = read(v);
       if (t === null) return false;
       if (min !== null && t < min) return false;
       if (max !== null && t > max) return false;
@@ -2223,31 +2964,34 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       }
     }
     return { nodes, links };
-  }, [timeDraft, lastTimewindow, base]);
+  }, [timeDraft, lastTimewindow, base, doc]);
 
   /**
    * The expansion preview's line checkboxes write the same `where` the Filter
    * step's own editor writes, on the same ego step, so the two views of the
    * exploration cannot disagree about which edges are walked.
    */
-  const handleEgoWhereChange = useCallback((where: EgoWhere | undefined) => {
-    setChain((current) => {
-      for (let i = current.length - 1; i >= 0; i--) {
-        const step = current[i];
-        if (step.kind === "ego" && step.enabled) {
-          return current.map((s) => {
-            if (s.id !== step.id || s.kind !== "ego") return s;
-            if (where === undefined) {
-              const { where: _dropped, ...rest } = s;
-              return rest;
-            }
-            return { ...s, where };
-          });
+  const handleEgoWhereChange = useCallback(
+    (where: EgoWhere | undefined) => {
+      setChain((current) => {
+        for (let i = current.length - 1; i >= 0; i--) {
+          const step = current[i];
+          if (step.kind === "ego" && step.enabled) {
+            return current.map((s) => {
+              if (s.id !== step.id || s.kind !== "ego") return s;
+              if (where === undefined) {
+                const { where: _dropped, ...rest } = s;
+                return rest;
+              }
+              return { ...s, where };
+            });
+          }
         }
-      }
-      return current;
-    });
-  }, []);
+        return current;
+      });
+    },
+    [setChain],
+  );
 
   /**
    * Clicking a legend entry or a breakdown bar drops a one-value column step
@@ -2271,7 +3015,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         ];
       });
     },
-    [],
+    [setChain],
   );
 
   const exportInput = useCallback(() => {
@@ -2279,6 +3023,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     return {
       doc,
       graph,
+      // A graph waiting on the renderer question has not been drawn yet, and a
+      // layout that came with it is still waiting to be.
+      positions: canvasRef.current?.positions() ?? seedPositionsRef.current ?? undefined,
       style,
       palette,
       colors,
@@ -2287,24 +3034,19 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       layoutParams,
       showIsolated,
       preventOverlap,
-      pinned: [...pinned],
+      pinned: pinnedIds,
       computed: computedRuns,
       edits: overlay,
       // Where this working set came from, when it came out of a source. The
       // rows travel too, so a shared link opens for anyone; this is what lets
       // whoever has the file go back for more of it.
-      // A detached recipe still travels: the graph was carved from the source
-      // whether or not its engine is currently attached.
-      ...(src.live !== null
-        ? { source: { ref: src.live.ref, selection: src.live.selection } }
-        : src.detached !== null
-          ? { source: src.detached }
-          : {}),
+      // The recipe is the one these rows came by, which the card may have been
+      // changed from since, and travels whether or not an engine is attached.
+      ...(source === null ? {} : { source }),
     };
   }, [
     doc,
-    src.live,
-    src.detached,
+    source,
     graph,
     style,
     palette,
@@ -2314,10 +3056,80 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     layoutParams,
     showIsolated,
     preventOverlap,
-    pinned,
+    pinnedIds,
     computedRuns,
     overlay,
   ]);
+
+  /**
+   * What a file that holds the picture waits for: the rankings its sizes and
+   * colours go by. The answer is false when another graph has arrived in the
+   * meantime, since that isn't the one that was to be saved.
+   */
+  const ranking = shown.working.length > 0;
+  const slowRanking = useSlow(ranking) || exportHeld;
+  const slowRows = useSlow(rowsComing !== null);
+  const rankingFault =
+    shown.failed.length > 0
+      ? `${namesOf(shown.failed)} could not be worked out for this graph.`
+      : shown.unsettled.length > 0
+        ? `${namesOf(shown.unsettled)} did not settle in the time allowed, so its ranking may be off.`
+        : null;
+  useEffect(() => {
+    if (rankingFault !== null) setNotice(rankingFault);
+  }, [rankingFault]);
+  const rankingRef = useRef({ ranking, exportInput });
+  rankingRef.current = { ranking, exportInput };
+  const onceRanked = useCallback(() => {
+    if (!rankingRef.current.ranking) return Promise.resolve(true);
+    setExportHeld(true);
+    return new Promise<boolean>((go) => heldExportsRef.current.push(go));
+  }, []);
+  useEffect(() => {
+    if (!ranking) releaseExports(true);
+  }, [ranking, releaseExports]);
+  /** Whatever render it is called from, the document as it is by then. */
+  const exportInputNow = useCallback(() => rankingRef.current.exportInput(), []);
+
+  const onChange = embed?.onChange;
+  const reportedRef = useRef<{ made?: unknown; shownAs?: unknown; arranged?: unknown }>({});
+  // Only compared, to tell which half of the workspace has changed.
+  const made = useMemo(
+    () => [doc, computedRuns, overlay, source],
+    [doc, computedRuns, overlay, source],
+  );
+  const shownAs = useMemo(
+    () => [style, chain, layout, layoutParams, showIsolated, preventOverlap, pinnedIds],
+    [style, chain, layout, layoutParams, showIsolated, preventOverlap, pinnedIds],
+  );
+  const arranged = useMemo(() => [layoutParams, scriptedTargets], [layoutParams, scriptedTargets]);
+  useEffect(() => {
+    if (!onChange) return;
+    const timer = setTimeout(() => {
+      const input = exportInputNow();
+      if (!input) return;
+      const reported = reportedRef.current;
+      reportedRef.current = { made, shownAs, arranged };
+      // Until the layout is at rest, the places are the ones from before, and none
+      // of those if it is another layout, with the few that are certain already.
+      const settled = layoutMovingRef.current && canvasRef.current?.settledPositions();
+      const rearranging = settled && reported.arranged && reported.arranged !== arranged;
+      if (settled) {
+        toldPlacesRef.current = {
+          ...(rearranging ? {} : toldPlacesRef.current),
+          ...writtenPositions(input.doc, settled),
+        };
+      }
+      onChange({
+        ...(reported.made === made ? {} : { tables: writtenTables(input) }),
+        ...(reported.shownAs === shownAs ? {} : { view: writtenView(input) }),
+        ...(settled && (rearranging || settled.size > 0)
+          ? { positions: toldPlacesRef.current }
+          : {}),
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [made, shownAs, arranged, onChange, exportInputNow]);
 
   /** The current session as a link, built on demand because packing costs. */
   const buildLink = useCallback(async () => {
@@ -2326,18 +3138,24 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     return writeDataLink(input, embed?.appUrl);
   }, [exportInput, embed?.appUrl]);
 
-  /** A gist just written is now where this graph lives; say so in the address bar. */
+  /**
+   * A gist just written is now where this graph lives; say so in the address
+   * bar. Unless it is another graph by now, whose next save would go over it.
+   */
   const handleGistSaved = useCallback(
     (id: string) => {
+      if (arrivalsRef.current !== arrivals) return false;
       setGistId(id);
       rewriteUrl(gistLink(id));
+      return true;
     },
-    [rewriteUrl],
+    [arrivals, rewriteUrl],
   );
 
   const handleExportData = useCallback(
-    (format: ExportFormat) => {
-      const input = exportInput();
+    async (format: ExportFormat) => {
+      if ((format === "gexf" || format === "dot") && !(await onceRanked())) return;
+      const input = exportInputNow();
       if (!input) return;
       try {
         downloadText(exportAs(format, input));
@@ -2345,7 +3163,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setError(e instanceof Error ? e.message : "Export failed.");
       }
     },
-    [exportInput],
+    [exportInputNow, onceRanked],
   );
 
   const appUrl = embed?.appUrl;
@@ -2369,21 +3187,18 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   /**
    * Picture exports. SVG is a serialization of the live SVG scene, so it is
-   * only offered while that renderer is up. PNG under the SVG renderer keeps
-   * its old path, rasterizing the exported SVG; under the raster renderers the
-   * scene is repainted offscreen at export scale instead, which is crisper
-   * than any screenshot and owes nothing to the window's size.
+   * only offered while that renderer is up. A PNG is the scene repainted
+   * offscreen at export scale, whichever renderer is up, which is crisper than
+   * any screenshot and owes nothing to the window's size.
    */
   const handleExport = useCallback(
     async (format: "svg" | "png") => {
-      if (!doc) return;
+      if (!doc || !(await onceRanked())) return;
       const base = `${doc.name.replace(/\.[^.]+$/, "")}-graph`;
       try {
-        if (format === "svg" || renderer === "svg") {
-          const result = canvasRef.current?.buildExport();
-          if (!result) return;
-          if (format === "svg") downloadSvg(result.svgText, base);
-          else await downloadPng(result.svgText, result.box, base);
+        if (format === "svg") {
+          const svgText = canvasRef.current?.buildExport();
+          if (svgText) downloadSvg(svgText, base);
           return;
         }
         const blob = await canvasRef.current?.exportPng();
@@ -2392,7 +3207,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setError(e instanceof Error ? e.message : "Export failed.");
       }
     },
-    [doc, renderer],
+    [doc, onceRanked],
   );
 
   const handleDrop = useCallback(
@@ -2420,59 +3235,81 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const visibleRows = useMemo(() => new Set(base?.rows ?? []), [base]);
   const visibleNodeIds = useMemo(() => new Set((base?.nodes ?? []).map((n) => n.id)), [base]);
 
-  const colorColumn = styleColumn(style.nodeColor);
+  const colorColumn = styleColumn(shown.style.nodeColor);
   const showLegend = graph !== null && hasLegend(graph);
 
   /**
    * How many distinct web addresses the current graph would like this machine
    * to fetch pictures from. Counted rather than merely detected, because "42
    * images" and "one image" are different questions to be asked.
+   *
+   * A graph can arrive from a link, a gist or a file somebody else wrote, and
+   * asking for its pictures tells whoever chose the addresses that it was
+   * opened, and from where. It can tell more than that, since the values in the
+   * graph decide which are asked for, and a script can write them out in the
+   * address itself. The question always says so: a graph that was saved and
+   * opened again doesn't show whose rows it holds. Every column a script wrote
+   * addresses in is named, which is any computed one that has some, since
+   * nothing else that computes a column writes text.
    */
-  const heldBackImages = useMemo(() => {
-    if (graph === null || allowRemoteImages) return 0;
+  const { heldBackImages, scriptedImages } = useMemo(() => {
     const sources = new Set<string>();
-    for (const node of graph.nodes) {
+    for (const node of (allowRemoteImages ? null : graph)?.nodes ?? []) {
       if (node.image !== null && isRemoteSource(node.image)) sources.add(node.image);
     }
-    return sources.size;
-  }, [graph, allowRemoteImages]);
+    const scripted = (sources.size === 0 || !doc ? [] : [doc.nodes, doc.edges]).flatMap((table) =>
+      table.columns.filter(
+        ({ name, computed }) =>
+          computed &&
+          table.rows.some((row) => isRemoteSource(imageSource(row[name] ?? null) ?? "")),
+      ),
+    );
+    return {
+      heldBackImages: sources.size,
+      scriptedImages: listed([...new Set(scripted.map(({ name }) => `"${name}"`))]),
+    };
+  }, [graph, doc, allowRemoteImages]);
 
   /**
    * A graph too big for the renderer in force is suggested a lighter one,
    * once per document: the reader may have reasons (the SVG export, the
    * crisper marks), so it is an offer, never a switch made for them. The
-   * dismissal is keyed to the document rather than stored, because the next
-   * big file is a new decision.
+   * dismissal is keyed to the arrival rather than stored, because the next
+   * big file is a new decision, and an edit to this one is not.
    */
-  const [rendererPromptFor, setRendererPromptFor] = useState<GraphDoc | null>(null);
-  const rendererSuggestion = useMemo<RendererId | null>(() => {
-    if (base === null) return null;
-    const marks = base.nodes.length + base.links.length;
-    if (marks > WEBGL_SUGGESTION && renderer !== "webgl" && webglAvailable) return "webgl";
-    if (marks > CANVAS_SUGGESTION && renderer === "svg") return "canvas";
-    return null;
-  }, [base, renderer, webglAvailable]);
+  const [rendererPromptFor, setRendererPromptFor] = useState<number | null>(null);
+  const marks = base === null ? 0 : base.nodes.length + base.links.length;
   const rendererPrompt =
-    doc !== null && rendererSuggestion !== null && rendererPromptFor !== doc
-      ? rendererSuggestion
+    kiosk === null && doc !== null && rendererPromptFor !== arrivals
+      ? lighterRenderer(marks, renderer, webglAvailable)
       : null;
+  // Nobody can answer the question in a kiosk, so there it is not asked. Done
+  // while rendering, or the graph would be drawn once by a renderer that the
+  // size of it locks up.
+  if (picksRenderer && base !== null) {
+    const from = rendererPromptFor === arrivals ? renderer : "svg";
+    const suited = lighterRenderer(marks, from, webglAvailable) ?? from;
+    if (rendererPromptFor !== arrivals) setRendererPromptFor(arrivals);
+    if (suited !== renderer) switchRenderer(suited);
+  }
+
   /**
    * Past the WebGL threshold the first paint is itself the problem: an SVG
    * scene of hundreds of thousands of marks locks the page before any toast
    * could be read, let alone clicked. So at that size the question is asked
    * in place of the graph, and the scene is not built until it is answered.
+   * One already on stage is left there, since where its nodes are goes with it.
    */
-  const rendererGate =
-    rendererPrompt !== null &&
-    base !== null &&
-    base.nodes.length + base.links.length > WEBGL_SUGGESTION;
+  const [drawn, setDrawn] = useState<number | null>(null);
+  const rendererGate = rendererPrompt !== null && marks > WEBGL_SUGGESTION && drawn !== arrivals;
+  if (base !== null && doc !== null && !rendererGate && drawn !== arrivals) setDrawn(arrivals);
 
   const chooseRenderer = useCallback(
     (next: RendererId | null) => {
-      if (doc) setRendererPromptFor(doc);
+      setRendererPromptFor(arrivals);
       if (next !== null) handleRendererChange(next);
     },
-    [doc, handleRendererChange],
+    [arrivals, handleRendererChange],
   );
 
   // The sidebar owns the one file input; the empty state's dropzone borrows it.
@@ -2523,6 +3360,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       onDrop={handleDrop}
     >
       <Sidebar
+        tables={tables}
         dataset={dataset}
         edgeTableIndex={edgeTableIndex}
         nodeTableIndex={nodeTableIndex}
@@ -2547,10 +3385,12 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         onFile={(f) => void handleFile(f)}
         sourcePanel={sourcePanel}
         onUpdateFile={(f) => void handleUpdateFile(f)}
+        canUpdate={src.pending === null}
         onSample={handleSample}
         onClear={handleClear}
         onTableChange={handleTableChange}
         onMappingChange={handleMappingChange}
+        onDirectedChange={handleDirectedChange}
         onProject={handleProject}
         onStyleChange={handleStyleChange}
         onChainChange={setChain}
@@ -2570,7 +3410,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         onExport={(f) => void handleExport(f)}
         renderer={renderer}
         svgExport={renderer === "svg"}
-        onExportData={handleExportData}
+        onExportData={(format) => void handleExportData(format)}
         onExportHtml={() => void handleExportHtml()}
         onGist={(reference) => void handleGist(reference)}
         onOpenUrl={(url) => void handleOpenUrl(url)}
@@ -2579,7 +3419,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         buildLink={buildLink}
         appUrl={embed?.appUrl}
         embedded={embedded || kiosk !== null}
-        exportInput={exportInput}
+        remember={remember}
+        exportInput={exportInputNow}
+        onceRanked={onceRanked}
       />
 
       <div className="resizer" aria-label="Sidebar width" {...sidebar.handleProps} />
@@ -2639,9 +3481,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           {graph && base && doc && rendererGate ? (
             <div className="empty">
               <div className="empty-card">
-                <h2 className="empty-title">
-                  {(base.nodes.length + base.links.length).toLocaleString()} nodes and edges
-                </h2>
+                <h2 className="empty-title">{marks.toLocaleString()} nodes and edges</h2>
                 <p className="empty-tag">
                   That is more than the {renderer === "svg" ? "SVG" : "Canvas"} renderer stays
                   smooth with. Pick how this graph should be drawn; the View menu can change it at
@@ -2678,13 +3518,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 ref={canvasRef}
                 graph={graph}
                 base={base}
+                doc={doc}
+                load={arrivals}
                 renderer={renderer}
                 layout={layout}
                 layoutParams={layoutParams}
                 scriptedTargets={scriptedTargets}
                 preventOverlap={preventOverlap}
                 labelMode={labelMode}
-                style={style}
+                style={shown.style}
                 palette={palette}
                 colors={colors}
                 theme={graphTheme}
@@ -2699,6 +3541,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 seedPositions={seedPositionsRef}
                 allowRemoteImages={allowRemoteImages}
                 pinned={pinned}
+                renames={renames}
                 onPinNode={handlePinNode}
                 onRendererFailed={handleRendererFailed}
                 onSimulationRunning={handleSimulationRunning}
@@ -2784,7 +3627,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 <Legend
                   doc={doc}
                   graph={graph}
-                  style={style}
+                  style={shown.style}
+                  unsettled={shown.unsettled}
                   palette={palette}
                   colors={colors}
                   edgeColors={edgeColors}
@@ -2813,11 +3657,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
               {picked && kiosk?.card && statsCollapsed && (
                 <aside className="kiosk-card" aria-live="polite">
                   <h2 className="kiosk-card-title">{picked.label}</h2>
-                  <p className="kiosk-card-sub">
-                    {picked.neighbors.length === 1
-                      ? "1 connection"
-                      : `${picked.neighbors.length} connections`}
-                  </p>
+                  <p className="kiosk-card-sub">{connections(picked.degree)}</p>
                   {picked.neighbors.length > 0 && (
                     <p className="kiosk-card-list">
                       {picked.neighbors.slice(0, 8).join(", ")}
@@ -2856,6 +3696,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                 {src.pending !== null ? (
                   <div className="empty-card">
                     <SourceCard
+                      key={src.pending.id}
                       mode="open"
                       name={src.pending.name}
                       source={src.pending.source}
@@ -2864,17 +3705,22 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                       onSelectionChange={setPendingSelection}
                       onLoad={() => void handleLoadSource()}
                       loading={src.pendingBusy}
+                      onStop={stopSource}
                       onCancel={cancelSource}
                       error={src.pendingError}
                     />
                   </div>
                 ) : src.opening ? (
                   <div className="empty-card">
-                    <h2 className="empty-title">Opening a large file</h2>
+                    <h2 className="empty-title">Opening the file</h2>
                     <p className="empty-tag">
-                      Starting the query engine; the file stays where it is and is read by byte
-                      range.
+                      A large file is read by a query engine that runs here in your browser. A CSV
+                      from a link is downloaded first. Parquet is read in parts, if the server that
+                      has it allows that.
                     </p>
+                    <button type="button" className="btn" onClick={stopOpening}>
+                      Cancel
+                    </button>
                   </div>
                 ) : (
                   <div className="empty-card">
@@ -2935,7 +3781,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                     <button type="button" className="dropzone" onClick={pickAnyFile}>
                       <strong>Drop a file here or click to browse</strong>
                       <span className="hint">
-                        .csv · .xlsx · .parquet · .json · .gexf · .graphml · .dot
+                        .csv · .xlsx · .parquet · .json · .cyjs · .gexf · .graphml · .dot · .gml ·
+                        .net
                       </span>
                     </button>
                     <p className="example-caption">
@@ -2956,9 +3803,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
                       something for its other steps to work on. */}
                     <p className="example-caption">Or load a GitHub gist:</p>
                     <GistLoad onLoad={(reference) => void handleGist(reference)} />
-                    <p className="example-caption">
-                      Or open a remote CSV or parquet file, however large:
-                    </p>
+                    <p className="example-caption">Or open a file from a link:</p>
                     <UrlLoad onOpen={(url) => void handleOpenUrl(url)} />
                   </div>
                 )}
@@ -2967,73 +3812,109 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           )}
           {(error ||
             notice ||
+            newChanges.length > 0 ||
+            slowRanking ||
+            slowRows ||
+            scriptsAsked ||
             heldBackImages > 0 ||
-            (src.opening && doc !== null) ||
+            isOpeningBehind ||
             (rendererPrompt !== null && !rendererGate)) && (
             <div className="toast-stack">
-              {/* Between the drop and the card there is an engine to start;
-                  with a graph on stage the card will land in the sidebar, so
-                  this is the only sign anything is happening. */}
-              {src.opening && doc !== null && (
+              {/* Between the drop and the card there is a file to fetch and an
+                  engine to start, and with a graph or a card on stage this is
+                  the only sign that anything is happening. */}
+              {isOpeningBehind && (
                 <div className="toast" role="status">
-                  <span>Opening the file as a source; starting the query engine…</span>
+                  <span>Opening the file…</span>
+                  <button type="button" className="toast-action" onClick={stopOpening}>
+                    Cancel
+                  </button>
                 </div>
               )}
-              {rendererPrompt !== null && !rendererGate && base !== null && doc !== null && (
+              {rendererPrompt !== null && !rendererGate && (
                 <div className="toast" role="status">
                   <span>
-                    {(base.nodes.length + base.links.length).toLocaleString()} nodes and edges is a
-                    lot for the {renderer === "svg" ? "SVG" : "Canvas"} renderer. The{" "}
+                    {marks.toLocaleString()} nodes and edges is a lot for the{" "}
+                    {renderer === "svg" ? "SVG" : "Canvas"} renderer. The{" "}
                     {rendererPrompt === "webgl" ? "WebGL" : "Canvas"} one stays smoother at this
                     size.
                   </span>
                   <button
                     type="button"
                     className="toast-action"
-                    onClick={() => {
-                      setRendererPromptFor(doc);
-                      handleRendererChange(rendererPrompt);
-                    }}
+                    onClick={() => chooseRenderer(rendererPrompt)}
                   >
                     Use {rendererPrompt === "webgl" ? "WebGL" : "Canvas"}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setRendererPromptFor(doc)}
+                    onClick={() => chooseRenderer(null)}
                     aria-label="Keep the current renderer"
                   >
                     ×
                   </button>
                 </div>
               )}
-              {heldBackImages > 0 && (
+              {slowRows && (
                 <div className="toast" role="status">
                   <span>
-                    This graph points at {heldBackImages}{" "}
-                    {heldBackImages === 1 ? "picture" : "pictures"} on the web. Loading{" "}
-                    {heldBackImages === 1 ? "it" : "them"} tells{" "}
-                    {heldBackImages === 1 ? "that site" : "those sites"} you opened this graph.
+                    <Message text={rowsComing?.what ?? ""} />
+                    {/* Not to be read out each time that it changes. */}
+                    {rowsComing?.howFar && <span aria-hidden> {rowsComing.howFar}</span>}
                   </span>
-                  <button
-                    type="button"
-                    className="toast-action"
-                    onClick={() => setAllowRemoteImages(true)}
-                  >
-                    Load images
+                  <button type="button" className="toast-action" onClick={stopRows}>
+                    Stop
                   </button>
                 </div>
               )}
+              {scriptsAsked && (
+                <ScriptQuestion runs={scriptsAsked.runs} onAnswer={scriptsAsked.answer} />
+              )}
+              {slowRanking && (
+                <div className="toast" role="status">
+                  <span>
+                    Working out {namesOf(shown.working).toLowerCase()}…
+                    {exportHeld && " The file is saved once that is done."}
+                  </span>
+                </div>
+              )}
+              {doc !== null && heldBackImages > 0 && (
+                <PictureQuestion
+                  doc={doc}
+                  pictures={heldBackImages}
+                  scripted={scriptedImages}
+                  onYes={allowImages}
+                />
+              )}
               {error && (
                 <div className="toast error" role="alert">
-                  <span>{error}</span>
+                  <span>
+                    <Message text={error} />
+                  </span>
                   <button type="button" onClick={() => setError(null)} aria-label="Dismiss error">
                     ×
                   </button>
                 </div>
               )}
+              {newChanges.map((changed, i) => (
+                <div key={i} className="toast" role="status">
+                  <span>
+                    <Message text={filterChange(changed, doc)} />
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setReadChanges(changedFilters)}
+                    aria-label="Dismiss the note on the filter"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
               {notice && (
                 <div className="toast" role="status">
-                  <span>{notice}</span>
+                  <span>
+                    <Message text={notice} />
+                  </span>
                   <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss notice">
                     ×
                   </button>
@@ -3045,7 +3926,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           {/* Announcements from the path and distance tools, which answer
               without moving focus anywhere a screen reader would follow. */}
           <div className="visually-hidden" role="status" aria-live="polite">
-            {liveMessage}
+            <Message text={liveMessage} />
           </div>
         </main>
 
@@ -3093,6 +3974,8 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
             graph={graph}
             style={style}
             base={base}
+            visible={!statsCollapsed}
+            resolutions={resolutions}
             colorColumn={graph.ranking ? null : colorColumn}
             palette={palette}
             colors={colors}

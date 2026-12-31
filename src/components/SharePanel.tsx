@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   clearToken,
+  extractGistId,
   gistLink,
   isTokenRemembered,
   LINK_LIMIT,
@@ -19,16 +20,19 @@ interface SharePanelProps {
   ready: boolean;
   /** Built fresh on each click, so a link always holds the current session. */
   buildLink: () => Promise<string | null>;
-  buildFiles: () => ExportedFile[] | null;
+  buildFiles: () => Promise<ExportedFile[] | null>;
   description: string;
   /** The gist this graph came from, if any, so saving offers to update it. */
   loadedGistId: string | null;
-  onSaved: (id: string) => void;
+  /** False when another graph has been opened since the save was asked for. */
+  onSaved: (id: string) => boolean;
   /**
    * Where the app is served from. Only set when embedded, where the page's own
    * address is somebody else's and a link built from it would go nowhere.
    */
   appUrl?: string;
+  /** False in a kiosk, which has no use for a token that the page kept, nor keeps one. */
+  remember: boolean;
 }
 
 /**
@@ -43,18 +47,20 @@ export function SharePanel({
   loadedGistId,
   onSaved,
   appUrl,
+  remember: mayKeep,
 }: SharePanelProps) {
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [building, setBuilding] = useState(false);
-  const [token, setToken] = useState(() => readToken() ?? "");
+  const [token, setToken] = useState(() => (mayKeep && readToken()) || "");
   const [remember, setRemember] = useState(isTokenRemembered);
   const [gistId, setGistId] = useState(loadedGistId ?? "");
   const [isPublic, setIsPublic] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [savedUrl, setSavedUrl] = useState<string | null>(null);
+  const [savedOpen, setSavedOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
 
@@ -100,14 +106,20 @@ export function SharePanel({
   };
 
   const save = async () => {
-    const files = buildFiles();
-    if (!files || token.trim() === "") return;
+    if (token.trim() === "") return;
+    const id = extractGistId(gistId) ?? undefined;
+    if (id === undefined && gistId.trim() !== "") {
+      setError("That does not look like a gist URL or id.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      writeToken(token.trim(), remember);
+      const files = await buildFiles();
+      if (!files) return;
+      if (mayKeep) writeToken(token.trim(), remember);
       const gist = await saveGist({
-        id: gistId.trim() || undefined,
+        id,
         description,
         files,
         isPublic,
@@ -115,8 +127,9 @@ export function SharePanel({
       });
       setSavedId(gist.id);
       setSavedUrl(gist.htmlUrl);
-      setGistId(gist.id);
-      onSaved(gist.id);
+      const stillOpen = onSaved(gist.id);
+      setSavedOpen(stillOpen);
+      if (stillOpen) setGistId(gist.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save that gist.");
     } finally {
@@ -153,6 +166,10 @@ export function SharePanel({
       <span className="visually-hidden" role="status">
         {copied ? "Link copied to the clipboard." : ""}
       </span>
+      <p className="note">
+        A link, a gist, a workspace and an HTML page also hold your edits, with the names that nodes
+        and columns had before them.
+      </p>
       {link && (
         <>
           <input
@@ -187,7 +204,10 @@ export function SharePanel({
         <summary>Save to a gist</summary>
         <p className="note">
           Writing needs a personal access token with the <code>gist</code> scope. It is sent to
-          api.github.com and nothing else, and is kept only for this tab unless you tick remember.
+          api.github.com and nothing else, and is{" "}
+          {mayKeep
+            ? "kept only for this tab unless you tick remember."
+            : "gone once this page is closed or reloaded."}
         </p>
         <label className="field">
           <span className="field-label">Token</span>
@@ -200,19 +220,21 @@ export function SharePanel({
             autoComplete="off"
           />
         </label>
-        <label className="check-item">
-          <input
-            type="checkbox"
-            checked={remember}
-            onChange={(e) => {
-              setRemember(e.target.checked);
-              if (!e.target.checked) clearToken();
-            }}
-          />
-          <span className="check-name">Remember on this device</span>
-        </label>
+        {mayKeep && (
+          <label className="check-item">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => {
+                setRemember(e.target.checked);
+                if (!e.target.checked) clearToken();
+              }}
+            />
+            <span className="check-name">Remember on this device</span>
+          </label>
+        )}
         <label className="field">
-          <span className="field-label">Gist id (blank creates a new one)</span>
+          <span className="field-label">Gist URL or id (blank creates a new one)</span>
           <input
             className="control"
             type="text"
@@ -240,7 +262,11 @@ export function SharePanel({
         </button>
         {savedId && savedUrl && !error && (
           <p className="note">
-            {appUrl ? "Saved." : "Saved, and the address bar now points at it."}{" "}
+            {!savedOpen
+              ? "Saved the graph that was open before this one."
+              : appUrl
+                ? "Saved."
+                : "Saved, and the address bar now points at it."}{" "}
             <a href={savedUrl} target="_blank" rel="noreferrer">
               Open on GitHub
             </a>{" "}

@@ -1,20 +1,29 @@
 import type { QuickJSWASMModule } from "quickjs-emscripten-core";
+import { DEFAULT_DEADLINE_MS, DEFAULT_MEMORY_BYTES, ranTooLong } from "./limits";
 
 /**
  * User scripts run inside QuickJS compiled to WebAssembly, not in this realm.
  *
  * That buys three things `new Function` cannot: an interrupt handler, so an
- * infinite loop unwinds at a deadline instead of wedging the thread; a memory
+ * infinite loop unwinds at a deadline instead of wedging the thread (one endless
+ * call to a built-in never gets that far, and is the page's to end); a memory
  * ceiling, so a runaway allocation throws instead of taking the tab with it;
  * and a global scope that starts empty, so there is no `fetch`, no DOM and no
  * storage to reach for rather than a list of globals to remember to delete.
  *
- * It is not a defence against a determined attacker whose script you chose to
- * paste and run. It stops accidents and exfiltration, and that is the claim.
+ * It stops accidents, and it stops a script from sending anything itself. It
+ * can't stop what a script returns, which goes into a column, from holding all
+ * that the script read. The app keeps that in by asking again, once a script
+ * has run, before it fetches any picture (`imagesAllowed` in
+ * `useDocHistory.ts`), and by never making a link of an address that one wrote
+ * (`NodeDetails.tsx`). Whatever comes to act on what a cell says has to do the
+ * same.
+ *
+ * Nor can a script make code out of text. A script that came with a file is
+ * shown before it is run, and one that ran what it found in a cell would run
+ * what nobody was shown.
  */
 
-const DEFAULT_DEADLINE_MS = 3000;
-const DEFAULT_MEMORY_BYTES = 64 * 1024 * 1024;
 const MAX_STACK_BYTES = 1024 * 1024;
 
 let modulePromise: Promise<QuickJSWASMModule> | null = null;
@@ -44,6 +53,8 @@ async function engine(): Promise<QuickJSWASMModule> {
 export interface ScriptOptions {
   deadlineMs?: number;
   memoryBytes?: number;
+  /** Called when the engine is loaded and the deadline starts to count. */
+  onStart?: () => void;
 }
 
 /**
@@ -65,7 +76,32 @@ globalThis.Date.now = () => 0;
 globalThis.Date = new Proxy(globalThis.Date, {
   construct: (target, args) => new target(...(args.length === 0 ? [0] : args)),
 });
+// What makes a function out of text is on the prototype of every kind of
+// function as well, whether or not the global is there.
+delete globalThis.eval;
+delete globalThis.Function;
+for (const made of [() => {}, async () => {}, function* () {}, async function* () {}]) {
+  Object.defineProperty(Object.getPrototypeOf(made), "constructor", { value: undefined });
+}
 `;
+
+const TOO_DEEP =
+  "The script called itself too deeply, or made something that is nested too deeply, and was stopped.";
+
+/** How much is said of what a script threw. */
+const MOST_THROWN = 300;
+
+/** A script can throw anything: an error goes by its name, the rest by what it holds. */
+function thrownWords(thrown: unknown): string {
+  const { name, message } = (typeof thrown === "object" && thrown ? thrown : {}) as Partial<Error>;
+  const text =
+    typeof message === "string"
+      ? [typeof name === "string" ? name : "Error", message].filter(Boolean).join(": ")
+      : typeof thrown === "object"
+        ? JSON.stringify(thrown)
+        : String(thrown);
+  return text.length > MOST_THROWN ? `${text.slice(0, MOST_THROWN)}…` : text;
+}
 
 export class ScriptError extends Error {
   detail?: string;
@@ -89,6 +125,7 @@ export async function runScript<T = unknown>(
   options: ScriptOptions = {},
 ): Promise<T> {
   const QuickJS = await engine();
+  options.onStart?.();
   const runtime = QuickJS.newRuntime();
   runtime.setMemoryLimit(options.memoryBytes ?? DEFAULT_MEMORY_BYTES);
   runtime.setMaxStackSize(MAX_STACK_BYTES);
@@ -105,35 +142,51 @@ export async function runScript<T = unknown>(
   });
 
   const context = runtime.newContext();
+  let spoiled = false;
   try {
     const json = context.newString(JSON.stringify(payload));
     context.setProp(context.global, "__GRAPH__", json);
     json.dispose();
 
-    const source = `${PRELUDE}
+    // On its own and first, since the script could declare something over what
+    // it uses, and declarations are made before any of the code around them runs.
+    context.unwrapResult(context.evalCode(PRELUDE)).dispose();
+    const source = `
 JSON.stringify((function (graph) {
 ${code}
 })(JSON.parse(__GRAPH__)) ?? null)`;
 
     const result = context.evalCode(source);
     if (result.error) {
-      const dumped = context.dump(result.error) as { name?: string; message?: string } | string;
+      const dumped = context.dump(result.error) as unknown;
       result.error.dispose();
       if (interrupted) {
-        throw new ScriptError(
-          `The script ran longer than ${(options.deadlineMs ?? DEFAULT_DEADLINE_MS) / 1000}s and was stopped.`,
-        );
+        throw new ScriptError(ranTooLong(options.deadlineMs ?? DEFAULT_DEADLINE_MS));
       }
-      const detail =
-        typeof dumped === "string" ? dumped : `${dumped.name ?? "Error"}: ${dumped.message ?? ""}`;
-      throw new ScriptError("The script threw.", detail.trim());
+      const detail = thrownWords(dumped);
+      // The second is from `JSON.parse`.
+      if (/^(Internal|Syntax)Error: stack overflow$/.test(detail)) throw new ScriptError(TOO_DEEP);
+      throw new ScriptError("The script threw.", detail);
     }
 
     const text = context.getString(result.value);
     result.value.dispose();
     return JSON.parse(text) as T;
+  } catch (e) {
+    if (e instanceof ScriptError) throw e;
+    // The engine's calls take room on the browser's stack as well, and that can
+    // run out before the engine's own limit is reached. This leaves the engine
+    // in the middle of a call, where tidying up would abort. So it is let go of
+    // as it is, and the next script gets another.
+    spoiled = true;
+    modulePromise = null;
+    // Firefox has a name of its own for it.
+    const ranOut = e instanceof Error && ["RangeError", "InternalError"].includes(e.name);
+    throw ranOut ? new ScriptError(TOO_DEEP) : e;
   } finally {
-    context.dispose();
-    runtime.dispose();
+    if (!spoiled) {
+      context.dispose();
+      runtime.dispose();
+    }
   }
 }

@@ -3,25 +3,26 @@ import { useCallback, useEffect, useState } from "react";
 /**
  * A choice about how the app looks, remembered on this device.
  *
- * The colour scheme and the motion setting are the reader's, not the graph's:
- * they say nothing about the data, so they belong here rather than in the
- * workspace, where they would travel down a share link and impose themselves on
- * whoever opened it.
+ * The colour scheme, the motion setting and the renderer are the reader's, not
+ * the graph's: they say nothing about the data, so they belong here rather than
+ * in the workspace, where they would travel down a share link and impose
+ * themselves on whoever opened it.
  *
  * Only the page app remembers. Embedded, the surroundings answer the question
  * already, and localStorage is per origin rather than per notebook: a widget
  * that opened dark because of a tab someone had left on the same host would
- * read as a bug rather than as a memory.
+ * read as a bug rather than as a memory. A kiosk goes by its address, and what
+ * is chosen in one is not the choice of whoever uses the app next.
  */
 
 /** What is stored is a string a stranger could have written; callers say which. */
 export interface PreferenceOptions<T extends string> {
   /** localStorage key, namespaced the way the panel sizes are. */
   key: string;
-  /** Used when nothing is stored, when storage is off, and when embedded. */
+  /** Used when nothing is stored, when storage is off, and when not remembering. */
   fallback: T;
   isValid: (value: unknown) => value is T;
-  /** False embedded, where the setting lasts as long as the cell's output. */
+  /** False embedded and in a kiosk, where the setting lasts as long as the mount. */
   remember: boolean;
 }
 

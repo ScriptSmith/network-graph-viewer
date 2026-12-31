@@ -1,4 +1,4 @@
-import { undirected, type MetricGraph } from "./model";
+import { undirected, weighted, type MetricGraph } from "./model";
 
 /**
  * Per-edge measures. Each returns one value per entry in the metric graph's
@@ -10,7 +10,10 @@ export interface EdgeMetrics {
   embeddedness: Float64Array;
   /** Common neighbours forming a fully reciprocated triad. */
   simmelian: Float64Array;
-  /** Disparity-filter significance; lower means harder to explain by chance. */
+  /**
+   * Disparity-filter significance; lower means harder to explain by chance.
+   * NaN on an edge with no weight, which gives the test nothing to go on.
+   */
   disparity: Float64Array;
 }
 
@@ -85,12 +88,12 @@ export function simmelian(graph: MetricGraph): Float64Array {
  * takes the smaller of its two endpoint alphas, meaning it survives if it
  * matters to either end.
  *
- * A degree-one node has nothing to compare against and the formula degenerates,
- * so its edge is treated as maximally significant (alpha 0) and always kept,
- * which is the usual convention.
+ * A node with one connection has nothing to compare it against, so the other
+ * end decides alone, as the paper's first footnote asks. When both ends are
+ * like that the edge is all either of them has, and it is kept.
  */
 export function disparity(graph: MetricGraph): Float64Array {
-  const u = undirected(graph);
+  const u = undirected(weighted(graph));
   const out = new Float64Array(graph.source.length);
 
   // Neighbour weights by id, so each edge is a lookup rather than a scan.
@@ -100,7 +103,7 @@ export function disparity(graph: MetricGraph): Float64Array {
 
   const alphaFrom = (node: number, other: number): number => {
     const k = u.neighbors[node].length;
-    if (k < 2) return 0;
+    if (k < 2) return u.neighbors[other].length < 2 ? 0 : 1;
     const weight = weightTo[node].get(other);
     const strength = u.strength[node];
     if (weight === undefined || strength <= 0) return 1;
@@ -110,7 +113,8 @@ export function disparity(graph: MetricGraph): Float64Array {
   for (let e = 0; e < graph.source.length; e++) {
     const s = graph.source[e];
     const t = graph.target[e];
-    out[e] = s === t ? 1 : Math.min(alphaFrom(s, t), alphaFrom(t, s));
+    if (isNaN(graph.weight[e])) out[e] = NaN;
+    else out[e] = s === t ? 1 : Math.min(alphaFrom(s, t), alphaFrom(t, s));
   }
   return out;
 }

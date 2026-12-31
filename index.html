@@ -12,17 +12,13 @@
          allowed; this makes sure the one that does go out does not also carry
          which graph is open, since a `#data=` fragment is the graph. -->
     <meta name="referrer" content="no-referrer" />
+    <!-- Nor is the host of a link in a cell looked up before it is pressed. -->
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
     <meta
       name="description"
-      content="Turn a spreadsheet edge list into an interactive network graph. Upload CSV or Excel, map your columns, explore five layouts, export SVG or PNG. Everything stays in your browser."
+      content="Turn a spreadsheet, an edge list or a graph file into an interactive network graph. Filter it, style it, try different layouts and export the result. Files are read in your browser, with no server behind it."
     />
     <title>Network Graph Viewer</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
   </head>
   <body>
     <div id="root"></div>

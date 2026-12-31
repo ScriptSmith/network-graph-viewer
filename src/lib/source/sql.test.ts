@@ -2,20 +2,22 @@ import { expect, test } from "vitest";
 import { selection } from "./contract";
 import {
   approxNodeCount,
-  binCounts,
   conditionSql,
   countFromTop,
   countNodesFromTop,
   countRowsSelected,
   createView,
   expandHop,
-  ident,
+  idOf,
+  isParquet,
+  fillList,
   knownIds,
-  readerFor,
+  seedFromSource,
   searchScan,
   selectRows,
   walkableSql,
 } from "./sql";
+import { ident } from "./quote";
 
 /**
  * The SQL is generated rather than run here. An engine that only starts inside
@@ -34,19 +36,26 @@ test("identifiers survive whatever a file called its columns", () => {
   expect(ident("a b")).toBe('"a b"');
 });
 
-test("a file's reader is chosen by its extension, and its name is bound", () => {
-  expect(readerFor("x.parquet")).toBe("read_parquet");
-  expect(readerFor("X.PQ")).toBe("read_parquet");
-  expect(readerFor("x.ndjson")).toBe("read_json_auto");
-  expect(readerFor("x.csv")).toBe("read_csv_auto");
-  expect(readerFor("x.tsv")).toBe("read_csv_auto");
+test("a file's reader is chosen by its extension, and its name is quoted", () => {
+  expect(isParquet("x.parquet")).toBe(true);
+  expect(isParquet("X.PQ")).toBe(true);
+  expect(isParquet("x.csv")).toBe(false);
 
   // DDL is the one statement the engine refuses to prepare, so the file name
   // is inlined here and escaped rather than bound.
   const view = createView("Edges", "graph.parquet");
   expect(view.sql).toContain("read_parquet('graph.parquet')");
   expect(view.params).toEqual([]);
-  expect(createView("Edges", "it's.csv").sql).toContain("read_csv_auto('it''s.csv')");
+  expect(createView("Edges", "it's.pq").sql).toContain("read_parquet('it''s.pq')");
+
+  // Given the file's columns it holds their values as cells, under the same names.
+  const typed = createView("Edges", "graph.parquet", [
+    { name: "source", type: "VARCHAR" },
+    { name: 'a "b"', type: "DECIMAL(9,2)" },
+  ]);
+  expect(typed.sql).toContain(
+    'SELECT "source" AS "source", CAST("a ""b""" AS DOUBLE) AS "a ""b""" FROM read_parquet(',
+  );
 });
 
 test("values never reach the statement, only placeholders do", () => {
@@ -59,6 +68,33 @@ test("values never reach the statement, only placeholders do", () => {
   expect(known.sql).toContain("IN (?, ?, ?)");
   expect(known.sql.trimEnd().endsWith("LIMIT ?")).toBe(true);
   expect(known.params).toEqual(["a", "b", "c", 3]);
+});
+
+test("a long list goes to the engine in small parts, and comes apart into what it was", () => {
+  const marks = [31, 32, 33].map((code) => `a${String.fromCharCode(code)}b`);
+  const wide = "x".repeat(50_000);
+  const values = ["", ...marks, wide, ...Array.from({ length: 5000 }, (_, i) => `n${i}`), ""];
+  const parts = fillList(7, values).map(({ params }) => params as [number, string, string]);
+  expect(parts.flatMap(([, text, between]) => text.split(between))).toEqual(values);
+  expect(parts.every(([list]) => list === 7)).toBe(true);
+  const lengths = parts.map(([, text]) => text.length).sort((a, b) => b - a);
+  expect(lengths[0]).toBe(wide.length);
+  expect(lengths[1]).toBeLessThanOrEqual(10_000);
+});
+
+test("no statement has many parameters, or long ones, whatever it looks for", () => {
+  const many = Array.from({ length: 101 }, (_, i) => `n${i}`);
+  for (const values of [many, ["x".repeat(6000), "y".repeat(6000)]]) {
+    const kinds = { kind: "values" as const, selected: values };
+    const predicates = [{ column: "line", op: kinds }];
+    const where = { column: "line", excluded: values };
+    const both = selection({ seeds: values, where, predicates, direction: "out" });
+    expect(knownIds(ENDS, values).params).toEqual([values, values.length]);
+    expect(seedFromSource(ENDS, values).params).toEqual([values]);
+    const hop = expandHop(both, 1, 1001);
+    expect(hop.params).toEqual([1, 0, values, values, 1001]);
+    expect(hop.sql.split("?").length - 1).toBe(hop.params.length);
+  }
 });
 
 test("a condition is the same question the filter chain asks", () => {
@@ -77,7 +113,8 @@ test("a condition is the same question the filter chain asks", () => {
   // An unbounded range still drops cells that are not numbers, matching what
   // the compiled condition does in memory.
   const open = conditionSql("w", { kind: "range", min: null, max: null });
-  expect(open?.sql).toBe('TRY_CAST("w" AS DOUBLE) IS NOT NULL');
+  expect(open?.sql.endsWith("IS NOT NULL")).toBe(true);
+  expect(open?.params).toEqual([]);
   const bounded = conditionSql("w", { kind: "range", min: 3, max: 9 });
   expect(bounded?.params).toEqual([3, 9]);
 });
@@ -95,17 +132,17 @@ test("the walk fragment folds the constraint and the predicates together", () =>
 });
 
 test("a hop is a semi-join against the previous depth, and it is bounded", () => {
-  const hop = expandHop(selection({ seeds: ["a"], depth: 2 }), 1);
+  const hop = expandHop(selection({ seeds: ["a"], depth: 2 }), 1, 1001);
   expect(hop.sql).toContain("UNION ALL");
   expect(hop.sql).toContain("NOT IN (SELECT id FROM");
   // Nothing that returns rows goes out without a ceiling: there is no spill.
   expect(hop.sql.trimEnd().endsWith("LIMIT ?")).toBe(true);
-  expect(hop.params.at(-1)).toBe(1000);
+  expect(hop.params.at(-1)).toBe(1001);
 
   // Direction picks which arm of the union survives.
-  const out = expandHop(selection({ seeds: ["a"], direction: "out" }), 1);
+  const out = expandHop(selection({ seeds: ["a"], direction: "out" }), 1, 1001);
   expect(out.sql).not.toContain("UNION ALL");
-  const inward = expandHop(selection({ seeds: ["a"], direction: "in" }), 1);
+  const inward = expandHop(selection({ seeds: ["a"], direction: "in" }), 1, 1001);
   expect(inward.sql).not.toContain("UNION ALL");
   expect(out.sql).not.toBe(inward.sql);
 });
@@ -115,8 +152,8 @@ test("a hop binds its parameters in the order the placeholders are written", () 
   // the previous depth the arms match on. Binding them the other way round
   // fails silently in the worst way: every node still arrives, all of them at
   // one depth, and only something reading the depths afterwards can tell.
-  const hop = expandHop(selection({ seeds: ["a"], depth: 3 }), 2);
-  expect(hop.params).toEqual([2, 1, 1, 1000]);
+  const hop = expandHop(selection({ seeds: ["a"], depth: 3 }), 2, 1001);
+  expect(hop.params).toEqual([2, 1, 1, 1001]);
 
   const positions = hop.sql.split("?").length - 1;
   expect(positions).toBe(hop.params.length);
@@ -129,15 +166,16 @@ test("a hop binds its parameters in the order the placeholders are written", () 
       where: { column: "line", values: ["rail"] },
     }),
     1,
+    1001,
   );
-  expect(constrained.params).toEqual([1, 0, "rail", 1000]);
+  expect(constrained.params).toEqual([1, 0, "rail", 1001]);
   expect(constrained.sql.split("?").length - 1).toBe(constrained.params.length);
 });
 
 test("the induced subgraph asks membership of both ends", () => {
   const rows = selectRows(selection({ seeds: ["a"], depth: 1 }), 500);
-  expect(rows.sql).toContain('CAST("src" AS VARCHAR) IN (SELECT id FROM');
-  expect(rows.sql).toContain('CAST("dst" AS VARCHAR) IN (SELECT id FROM');
+  expect(rows.sql).toContain(`${idOf("src")} IN (SELECT id FROM`);
+  expect(rows.sql).toContain(`${idOf("dst")} IN (SELECT id FROM`);
   expect(rows.sql.trimEnd().endsWith("LIMIT ?")).toBe(true);
   expect(rows.params.at(-1)).toBe(500);
 });
@@ -211,13 +249,6 @@ test("reading from the top counts under the same constraint it reads with", () =
 test("node counts are approximate on purpose, over both endpoint columns", () => {
   const count = approxNodeCount(ENDS);
   expect(count.sql).toContain("approx_count_distinct");
-  expect(count.sql).toContain('CAST("src" AS VARCHAR)');
-  expect(count.sql).toContain('CAST("dst" AS VARCHAR)');
-});
-
-test("bins bucket over a range already found, pinning the top", () => {
-  const bins = binCounts("Edges", "w", 0, 10, 5);
-  expect(bins.params).toEqual([0, 2, 4]);
-  expect(bins.sql).toContain("least(");
-  expect(bins.sql).toContain("GROUP BY 1 ORDER BY 1");
+  expect(count.sql).toContain(idOf("src"));
+  expect(count.sql).toContain(idOf("dst"));
 });

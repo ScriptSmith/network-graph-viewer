@@ -243,7 +243,6 @@ export type ThemeMode = "light" | "dark";
  * the marks.
  */
 export interface GraphTheme {
-  mode: ThemeMode;
   /** Behind everything, and behind a picture that has not loaded yet. */
   surface: string;
   /** An edge carrying no colour of its own. */
@@ -261,7 +260,6 @@ export interface GraphTheme {
 }
 
 const DARK: GraphTheme = {
-  mode: "dark",
   surface: SURFACE,
   edge: "#45443f",
   edgeLit: "#d8d6cc",
@@ -279,7 +277,6 @@ const DARK: GraphTheme = {
  * CVD separation, and both survive the swap.
  */
 const LIGHT: GraphTheme = {
-  mode: "light",
   surface: "#faf9f5",
   edge: "#c4c2b8",
   edgeLit: "#3d3c37",

@@ -1,0 +1,1202 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * The app as a reader has it: the real panels, the real table, the real canvas
+ * and the real worker, reached by the names on the buttons and judged by what
+ * the window then says. What a single part does with its props is tested beside
+ * that part. This is for what only shows when they are all in one window.
+ */
+import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import App from "./App";
+import savedByOldVersion from "./fixtures/v0.3.0.ngv.json?raw";
+import { parseText } from "./lib/io";
+import { WORKSPACE_SCRIPT_ID } from "./lib/io/html";
+
+/** The worker runs what a browser's would, on this thread, and can be held up. */
+const worker = vi.hoisted(() => ({ held: null as Promise<void> | null, ended: 0 }));
+
+vi.mock("#worker", async () => {
+  const page = new EventTarget();
+  const inside = Object.assign(new EventTarget(), {
+    postMessage: (data: unknown) =>
+      page.dispatchEvent(new MessageEvent("message", { data: structuredClone(data) })),
+  });
+  vi.stubGlobal("self", inside);
+  await import("./workers/compute.worker");
+  vi.stubGlobal("self", window);
+  const postMessage = async (request: unknown) => {
+    const data = structuredClone(request);
+    await worker.held;
+    inside.dispatchEvent(new MessageEvent("message", { data }));
+  };
+  return {
+    spawnComputeWorker: () => Object.assign(page, { postMessage, terminate: () => worker.ended++ }),
+  };
+});
+
+/** A file of a few hundred rows is a large one here, and is read in memory. */
+vi.mock("./lib/source/limits", () => ({ WORKING_SET_LIMIT: 100 }));
+vi.mock("#duckdb", async () => {
+  const { nativeSource } = await import("./lib/source/native");
+  const { parseFile } = await import("./lib/parse");
+  return { duckdbSource: async (file: File) => nativeSource(await parseFile(file)) };
+});
+
+vi.mock("./render", async (original) => ({
+  ...(await original<typeof import("./render")>()),
+  webglSupported: () => true,
+}));
+vi.mock("@cosmos.gl/graph", () => ({
+  Graph: class {
+    constructor() {
+      const answers: Record<string, unknown> = {
+        ready: Promise.resolve(),
+        then: undefined,
+        getZoomLevel: () => 1,
+        getPointPositions: () => [],
+        spaceToScreenPosition: () => [0, 0],
+        screenToSpacePosition: () => [0, 0],
+      };
+      return new Proxy(this, {
+        get: (_, name) => (Object.hasOwn(answers, name) ? answers[name as string] : () => {}),
+      });
+    }
+  },
+}));
+
+beforeAll(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  // Asking for less movement has a layout run out at once.
+  window.matchMedia = ((query: string) =>
+    ({
+      matches: query.includes("reduced-motion"),
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }) as unknown as MediaQueryList) as typeof window.matchMedia;
+  // The table draws the rows there is room for, and here nothing has a size.
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+  const svg = SVGElement.prototype as unknown as Record<string, unknown>;
+  svg.getBBox ??= () => ({ x: 0, y: 0, width: 0, height: 0 });
+  svg.getScreenCTM ??= () => null;
+  svg.getComputedTextLength ??= () => 0;
+  const svgRoot = SVGSVGElement.prototype as unknown as Record<string, unknown>;
+  const length = { baseVal: { value: 0 } };
+  svgRoot.width ??= length;
+  svgRoot.height ??= length;
+});
+
+let root: Root;
+let host: HTMLElement;
+
+async function openWindow() {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root.render(<App />));
+}
+
+async function closeWindow() {
+  await act(async () => root.unmount());
+  host.remove();
+  localStorage.clear();
+}
+
+beforeEach(openWindow);
+
+afterEach(async () => {
+  await closeWindow();
+  worker.held = null;
+});
+
+const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+
+/** Watch the window until it says what it should. */
+async function until(check: () => void) {
+  for (const started = performance.now(); ;) {
+    await wait(2);
+    try {
+      return check();
+    } catch (e) {
+      if (performance.now() - started > 3000) throw e;
+    }
+  }
+}
+
+const words = (el: Element | null | undefined) => el?.textContent?.trim() ?? "";
+const nameOf = (el: Element) => el.getAttribute("aria-label") ?? words(el);
+
+function only<T extends Element>(all: Iterable<T>, name: string, called = nameOf): T {
+  const found = [...all].filter((el) => called(el) === name);
+  if (found.length !== 1) throw new Error(`${found.length} things here are called "${name}"`);
+  return found[0];
+}
+
+/** One step of the sidebar, by its heading without the figures around it. */
+const step = (name: string) =>
+  only(host.querySelectorAll(".step"), name, (el) =>
+    words(el.querySelector("h2")).replace(/^\d+\s*|\s*\d+$/g, ""),
+  );
+const drawer = () => host.querySelector(".drawer")!;
+
+const button = (name: string, within: ParentNode = document) =>
+  only(within.querySelectorAll<HTMLButtonElement>("button"), name);
+
+async function press(name: string, within?: ParentNode) {
+  const target = button(name, within);
+  if (target.disabled) throw new Error(`"${name}" cannot be pressed`);
+  await act(async () => target.click());
+}
+
+/** Answer a question once it has been on the screen, as nobody can before. */
+async function answer(name: string) {
+  await act(() => new Promise<void>((seen) => requestAnimationFrame(() => setTimeout(seen))));
+  await press(name);
+}
+
+/** The control a label stands over. */
+const field = (name: string) =>
+  only(host.querySelectorAll("label.field, label.check-item"), name, (el) =>
+    words(el.querySelector(".field-label, .check-name")),
+  ).querySelector<HTMLInputElement | HTMLSelectElement>("input, select")!;
+
+const chosen = (name: string) => {
+  const select = field(name) as HTMLSelectElement;
+  return words(select.selectedOptions[0]);
+};
+
+async function choose(name: string, option: string) {
+  const select = field(name) as HTMLSelectElement;
+  await act(async () => {
+    select.value = only(select.options, option).value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+async function type(input: Element | null, text: string) {
+  await act(async () => {
+    const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+    set!.call(input, text);
+    input!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+/** Hand a file to one of the sidebar's two pickers. */
+async function hand(file: File, picker = "Upload a spreadsheet") {
+  const input = only(host.querySelectorAll<HTMLInputElement>("input[type=file]"), picker);
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+}
+
+/** Give "Update data" its file, by the button that asks for one. */
+async function update(file: File) {
+  await press("Update data", step("Data"));
+  await hand(file, "Update the data from a file");
+}
+
+async function open(file: File) {
+  await hand(file);
+  await until(() => expect(words(host.querySelector(".file-name"))).toBe(file.name));
+}
+
+/** The table's own undo button, which is named after what it would take back. */
+async function undo() {
+  const named = [...drawer().querySelectorAll("button")].map(nameOf);
+  await press(named.find((name) => name.startsWith("Undo ")) ?? "Undo", drawer());
+}
+
+const HEADER = "Person,Friend,Weight,Kind";
+const ROWS = ["ana,ben,1,work", "ben,cat,2,work", "cat,dan,3,home", "dan,ana,4,home"];
+const csv = (rows = ROWS, name = "friends.csv") => new File([[HEADER, ...rows].join("\n")], name);
+
+/** Turn the drawer to one of its tables, and say how many rows its tab counts. */
+async function showTable(name: "Edges" | "Nodes") {
+  const tab = [...drawer().querySelectorAll<HTMLElement>("[role=tab]")].find((el) =>
+    words(el).startsWith(name),
+  )!;
+  await act(async () => tab.click());
+  return Number(words(tab.querySelector(".drawer-tab-count")));
+}
+
+/** The rows of the table on screen, cell by cell, without the buttons in them. */
+const tableRows = () =>
+  [...drawer().querySelectorAll("tbody tr.dt-row")].map((row) =>
+    [...row.querySelectorAll("td:not(.dt-gutter)")]
+      .map((cell) => words(cell.querySelector(".dt-node-text") ?? cell))
+      .join(","),
+  );
+const tableHeads = () => [...drawer().querySelectorAll(".dt-sort")].map(words);
+
+/** Rewrite one cell the way a reader does: double click, type, press Enter. */
+async function editCell(row: string, column: string, text: string) {
+  const at = tableRows().indexOf(row);
+  if (at < 0) throw new Error(`No row reads ${row}`);
+  const cells = drawer().querySelectorAll("tbody tr.dt-row")[at].querySelectorAll("td");
+  const cell = cells[1 + tableHeads().findIndex((head) => head.startsWith(column))];
+  await act(async () => cell.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  const input = cell.querySelector("input")!;
+  await type(input, text);
+  await act(async () => input.blur());
+}
+
+/** A figure off the information panel's tiles. */
+const tile = (name: string) =>
+  words(
+    only(host.querySelectorAll(".stat-tile"), name, (el) =>
+      words(el.querySelector(".stat-label")),
+    ).querySelector(".stat-value"),
+  );
+
+const marks = () => [
+  ...host.querySelectorAll<SVGCircleElement>(".graph-canvas:not(.ambient) [data-nodes] circle"),
+];
+/** The names of the nodes on the canvas, as a screen reader is told them. */
+const drawn = () => marks().map((mark) => nameOf(mark).split(",")[0]);
+
+type Places = Map<string, { x: number; y: number }>;
+
+/** Where each of these circles is, by the name of its node. */
+const placesOf = (circles: Element[]): Places =>
+  new Map(
+    circles.map((circle) => [
+      nameOf(circle).split(",")[0],
+      { x: Number(circle.getAttribute("cx")), y: Number(circle.getAttribute("cy")) },
+    ]),
+  );
+
+/** Files round what they hold, by less than anyone could see. */
+function expectSamePlaces(found: Places | undefined, wanted: Places, where = "") {
+  expect([...(found?.keys() ?? [])].sort(), where).toEqual([...wanted.keys()].sort());
+  for (const [id, { x, y }] of wanted) {
+    const at = found!.get(id)!;
+    expect(Math.hypot(at.x - x, at.y - y), `${where} ${id}`).toBeLessThan(0.1);
+  }
+}
+
+const layouts = () => [...step("Layout").querySelectorAll(".radio-item")];
+const layoutName = (el: Element) => words(el.querySelector(".radio-name"));
+const layoutChosen = () => layoutName(layouts().find((el) => el.querySelector("input:checked"))!);
+
+async function layOut(name: string) {
+  await act(async () => only(layouts(), name, layoutName).querySelector("input")!.click());
+  await wait(20);
+}
+
+/** What the message over the graph says, good news or bad. */
+const message = () => words(host.querySelector(".toast span"));
+/** Everything said there, of which a question can come before the message. */
+const messages = () => [...host.querySelectorAll(".toast span")].map(words).join("\n");
+const filters = () =>
+  [...step("Filter").querySelectorAll(".chain-step")].map((el) =>
+    [".chain-name", ".chain-count"].map((part) => words(el.querySelector(part))).join(": "),
+  );
+const legend = () =>
+  [...host.querySelectorAll(".legend button")].map(nameOf).filter((name) => !/^Hide/.test(name));
+
+async function runScript(code: string) {
+  const box = step("Compute").querySelector("textarea")!;
+  await act(async () => {
+    const { set } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
+    set!.call(box, code);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Run script");
+}
+
+/** Every file the app hands the browser to save, in the order it does. */
+function downloads(): File[] {
+  const files: File[] = [];
+  let blob: Blob;
+  URL.createObjectURL = (made) => {
+    blob = made as Blob;
+    return "blob:";
+  };
+  URL.revokeObjectURL = () => {};
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click");
+  click.mockImplementation(function (this: HTMLAnchorElement) {
+    files.push(new File([blob], this.download));
+  });
+  onTestFinished(() => click.mockRestore());
+  return files;
+}
+
+test("a file opens with the same counts wherever the window gives them", async () => {
+  const rows = [...ROWS, "dan,eve,,home", "eve,ana,6,work"];
+  await open(csv(rows));
+
+  expect(words(host.querySelector(".file-meta"))).toBe("6 edge rows · 5 nodes");
+  expect(words(step("Compute"))).toContain("Computed over the 5 nodes and 6 edges");
+  expect([tile("nodes"), tile("edges")]).toEqual(["5", "6"]);
+  expect(drawn().sort()).toEqual(["ana", "ben", "cat", "dan", "eve"]);
+  expect(await showTable("Edges")).toBe(6);
+  expect(tableRows()).toEqual(rows);
+  expect(await showTable("Nodes")).toBe(5);
+  expect(tableRows()).toEqual(["ana", "ben", "cat", "dan", "eve"]);
+  expect(message()).toBe("");
+});
+
+test("a file with several graphs says that it opened one, and so does an update with it", async () => {
+  const graph = (friend: string) =>
+    `<graph><node id="ana"/><edge source="ana" target="${friend}"/></graph>`;
+  const several = (friend: string) =>
+    new File([`<graphml>${graph(friend)}${graph("zoe")}</graphml>`], "friends.graphml");
+  await hand(several("ben"));
+  await until(() => expect(drawn().sort()).toEqual(["ana", "ben"]));
+  expect(message()).toBe("This file holds 2 graphs, and only the first of them was opened.");
+
+  await hand(several("cat"), "Update the data from a file");
+  await until(() => expect(drawn().sort()).toEqual(["ana", "cat"]));
+  expect(message()).toContain("only the first of them was opened");
+});
+
+test("a column renamed in the table keeps its filter and its colours, and undo gives it back", async () => {
+  await open(csv());
+  await choose("Color edges by", "Kind");
+  expect(legend()).toEqual(["work", "home"]);
+  await press("home", host.querySelector(".legend")!);
+
+  const filtered = (column: string) => {
+    expect(chosen("Color edges by")).toBe(column);
+    expect(filters()).toEqual([`${column}: 3n · 2e`]);
+    expect([tile("nodes"), tile("edges")]).toEqual(["3", "2"]);
+    expect(drawn().sort()).toEqual(["ana", "cat", "dan"]);
+    expect(tableHeads()).toEqual(["Person", "Friend", "Weight", column]);
+  };
+  filtered("Kind");
+
+  await press("Edit the Kind column");
+  await press("Rename column…");
+  await type(document.querySelector(".dt-col-pop .cm-input"), "Relation");
+  await press("Rename");
+  filtered("Relation");
+
+  await undo();
+  filtered("Kind");
+});
+
+test("how repeated rows make one width is only asked where there are some, and is saved", async () => {
+  const again = "Rows from one node to the same other node";
+  const asked = (where: string) =>
+    [...step(where).querySelectorAll(".field-label")].map(words).filter((label) => label === again);
+  const widths = () =>
+    [...host.querySelectorAll(".graph-canvas:not(.ambient) [data-links] path")].map((line) =>
+      Math.round(Number(line.getAttribute("stroke-width"))),
+    );
+
+  // Columns are listed twice, for a scale and for pixels, so by value here.
+  const set = (select: Element, value: string) =>
+    act(async () => {
+      (select as HTMLSelectElement).value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+  await open(csv());
+  await set(field("Edge width from"), "column:Weight");
+  expect(asked("Style")).toEqual([]);
+
+  // Averaged, ana and ben share the narrowest line, and added up the widest.
+  await open(
+    csv(["ana,ben,3,work", "ana,ben,3,work", "ben,cat,4,work", "cat,dan,5,home"], "b.csv"),
+  );
+  expect(asked("Style")).toEqual([]);
+  await set(field("Edge width from"), "column:Weight");
+  expect(chosen(again)).toBe("Average");
+  expect(widths()).toEqual([1, 5, 6]);
+  await choose(again, "Add up");
+  expect(widths()).toEqual([6, 1, 5]);
+
+  const line = host.querySelector(".graph-canvas:not(.ambient) [data-hits] path");
+  await act(async () => void line!.dispatchEvent(new MouseEvent("mouseenter")));
+  const tip = () => words(host.querySelector(".graph-tooltip"));
+  expect(tip()).toMatch(/\+1 more row.*Weight adds up to 6/);
+  // Said beside the column's own value, and not to a reader who turned that off.
+  await act(async () => field("Weight").click());
+  await act(async () => void line!.dispatchEvent(new MouseEvent("mouseleave")));
+  await act(async () => void line!.dispatchEvent(new MouseEvent("mouseenter")));
+  expect(tip()).toMatch(/\+1 more row$/);
+
+  await layOut("ForceAtlas2");
+  expect(asked("Layout")).toEqual([]);
+  await set(step("Layout").querySelector("select")!, "Weight");
+  expect(asked("Layout")).toEqual([again]);
+
+  const files = downloads();
+  await press("Workspace", step("Export"));
+  const saved = JSON.parse(await files[0].text());
+  expect(saved.style.edgeWidthMerge).toBe("sum");
+  expect(saved.layoutParams).toMatchObject({ weightColumn: "Weight", weightMerge: "mean" });
+});
+
+test("typed over cells and the colours outlast an update of the file behind them", async () => {
+  await open(csv());
+  await choose("Color edges by", "Kind");
+  await editCell("ana,ben,1,work", "Kind", "school");
+  await editCell("cat,dan,3,home", "Weight", "30");
+  const edited = ["ana,ben,1,school", "ben,cat,2,work", "cat,dan,30,home", "dan,ana,4,home"];
+  expect(tableRows()).toEqual(edited);
+
+  const fresh = ["ana,ben,11,work", "ben,cat,12,work", "cat,dan,13,home", "dan,eve,14,home"];
+  await update(csv(fresh));
+  await until(() => expect(message()).toContain("your 2 edits kept"));
+  expect(tableRows()).toEqual([
+    "ana,ben,11,school",
+    "ben,cat,12,work",
+    "cat,dan,30,home",
+    "dan,eve,14,home",
+  ]);
+  expect(drawn().sort()).toEqual(["ana", "ben", "cat", "dan", "eve"]);
+  expect(chosen("Color edges by")).toBe("Kind");
+  expect(legend().sort()).toEqual(["home", "school", "work"]);
+
+  await undo();
+  expect(tableRows()).toEqual(edited);
+  await undo();
+  await undo();
+  expect(tableRows()).toEqual(ROWS);
+  expect(button("Nothing to undo").disabled).toBe(true);
+});
+
+test("a window in time and a layout's weight still name their column once it is an end", async () => {
+  const trips = ["ana,2001-05-01,ben,$20", "ben,2001-06-01,cat,$3", "cat,2001-07-01,ana,$7"];
+  await open(new File([["From,When,To,Fare", ...trips].join("\n")], "trips.csv"));
+  const strip = () => host.querySelector<HTMLSelectElement>("[aria-label='Timeline column']")!;
+  const time = () => [
+    words(strip().selectedOptions[0]),
+    words(host.querySelector(".timeline-readout")),
+  ];
+  await act(async () => {
+    strip().value = only(strip().options, "When").value;
+    strip().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await layOut("ForceAtlas2");
+  const weight = () =>
+    only(step("Layout").querySelectorAll("label.field"), "Edge weight", (el) =>
+      words(el.querySelector(".field-label")),
+    ).querySelector("select")!;
+  const weigh = (value: string) =>
+    act(async () => {
+      weight().value = value;
+      weight().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await weigh("Fare");
+  const before = time();
+  expect(before).toEqual(["When", "2001-05-01 – 2001-07-01"]);
+
+  await choose("Edge target", "When");
+  expect(time()).toEqual(before);
+  await choose("Edge target", "Fare");
+  expect(weight().value).toBe("Fare");
+  // Nothing goes by it now, so it is not offered.
+  await weigh("");
+  expect([...weight().options].map(words)).toEqual(["None"]);
+});
+
+test("a projection replaces the graph and its filters, and undo puts them back", async () => {
+  const bought = ["ana,bread,1,shop", "ben,bread,1,shop", "ben,milk,1,shop", "cat,milk,1,shop"];
+  await open(csv(bought));
+  await press("Add filter");
+  const degree = only(host.querySelectorAll<HTMLElement>(".chain-kind strong"), "Degree range");
+  await act(async () => degree.click());
+  await type(host.querySelector("input[aria-label='Minimum degree']"), "2");
+  expect(drawn().sort()).toEqual(["ben", "bread", "milk"]);
+
+  await press("Keep sources");
+  expect(filters()).toEqual([]);
+  expect(drawn().sort()).toEqual(["ana", "ben", "cat"]);
+  expect([tile("nodes"), tile("edges")]).toEqual(["3", "2"]);
+
+  await undo();
+  expect(await showTable("Edges")).toBe(4);
+  expect(tableRows()).toEqual(bought.slice(1, 3));
+  expect(filters()).toEqual(["Degree: 3n · 2e"]);
+  expect(drawn().sort()).toEqual(["ben", "bread", "milk"]);
+});
+
+test("a run ends when another file is opened, and it says so", async () => {
+  await open(csv());
+  let release = () => {};
+  worker.held = new Promise((done) => (release = done));
+  await press("Run", step("Compute"));
+  expect(button("Computing…").disabled).toBe(true);
+
+  await open(csv(["gus,hal,1,work"], "others.csv"));
+  await until(() => expect(words(step("Compute"))).toContain("The graph changed while this was"));
+  // The new graph has nothing to wait for.
+  expect(button("Run", step("Compute")).disabled).toBe(false);
+  await act(async () => release());
+  await wait(20);
+  await showTable("Nodes");
+  expect(tableHeads()).toEqual(["Id"]);
+  expect(tableRows()).toEqual(["gus", "hal"]);
+
+  worker.held = null;
+  await press("Run", step("Compute"));
+  await until(() => expect(words(step("Compute"))).toContain("Done in"));
+  expect(words(step("Compute"))).not.toContain("The graph changed");
+  expect(tableHeads()).toContain("PageRank");
+});
+
+test("a run that is stopped leaves the graph as it was", async () => {
+  await open(csv());
+  let release = () => {};
+  worker.held = new Promise((done) => (release = done));
+  await press("Run", step("Compute"));
+  const { ended } = worker;
+  await press("Stop", step("Compute"));
+  expect(worker.ended).toBe(ended + 1);
+  expect(words(step("Compute"))).toContain("Stopped. The graph is as it was.");
+
+  worker.held = null;
+  await act(async () => release());
+  await wait(20);
+  await showTable("Nodes");
+  expect(tableHeads()).toEqual(["Id"]);
+});
+
+test("the figures are compared with random graphs as the graph is now, at the resolution in use", async () => {
+  // Four groups of four, everybody in one knowing each other, and a ring of them.
+  const rows = [0, 1, 2, 3].flatMap((g) => {
+    const [a, b, c, d] = [1, 2, 3, 4].map((i) => `${"abcd"[g]}${i}`);
+    const pairs = [a, a, a, b, b, c].map((from, i) => [from, [b, c, d, c, d, d][i]]);
+    pairs.push([a, `${"abcd"[(g + 1) % 4]}2`]);
+    return pairs.map(([from, to]) => `${from},${to},1,${g === 0 ? "home" : "work"}`);
+  });
+  const panel = () =>
+    only(host.querySelectorAll<HTMLElement>(".insp-section"), "Comparison with random graphs");
+  const compared = () => words(panel().querySelector(".metric-rows"));
+  await open(csv(rows));
+  await type(step("Compute").querySelector("input[type=range]"), "2");
+  await press("Run", step("Compute"));
+  await until(() => expect(words(step("Compute"))).toContain("Done in"));
+  await press("Compare with random graphs");
+  await until(() => expect(compared()).toContain("Clustering"));
+  const [clustering] = panel().querySelectorAll(".chance-row");
+  expect(words(clustering)).toMatch(/^Clustering0\.\d+Random graphs: .* Higher than in all 200\.$/);
+  expect(compared()).toContain("Modularity, Louvain at resolution 2");
+  expect(compared()).toContain("Modularity, Leiden0.");
+
+  await press("Add filter");
+  const degree = only(host.querySelectorAll<HTMLElement>(".chain-kind strong"), "Degree range");
+  await act(async () => degree.click());
+  expect(compared()).toContain("Clustering");
+  await type(host.querySelector("input[aria-label='Minimum degree']"), "4");
+  expect(compared()).toBe("");
+});
+
+test("the random graphs of a graph with two kinds of node and no direction keep them apart", async () => {
+  // Twelve people, each at three of twelve events.
+  const rows = [...Array(36).keys()].map(
+    (i) => `p${Math.floor(i / 3)},e${(5 * Math.floor(i / 3) + 4 * (i % 3) + (i % 2)) % 12},1,x`,
+  );
+  await open(csv(rows));
+  await act(async () => (field("Edges have a direction") as HTMLInputElement).click());
+  await press("Compare with random graphs");
+  const compared = () =>
+    words(
+      only(host.querySelectorAll(".insp-section"), "Comparison with random graphs").querySelector(
+        ".chance-outcome",
+      ),
+    );
+  await until(() => expect(compared()).toContain("in two groups that only connect"));
+  expect(compared()).toContain("Clustering0Random graphs: 0 to 0. The same in all 200.");
+});
+
+test("a workspace saved from one window opens in another as it was left", async () => {
+  const files = downloads();
+  await open(csv());
+  await choose("Color edges by", "Kind");
+  await press("home", host.querySelector(".legend")!);
+  await editCell("cat,dan,3,home", "Weight", "30");
+  await press("Run", step("Compute"));
+  await until(() => expect(words(step("Compute"))).toContain("Done in"));
+  // Two layouts in turn, so where the nodes are is not where a fresh run ends.
+  await layOut("Circle");
+  await layOut("ForceAtlas2");
+  const gravity = () =>
+    [...step("Layout").querySelectorAll("label.field")].find((el) => words(el).startsWith("Grav"))!;
+  await type(gravity().querySelector("input"), "4");
+  await wait(20);
+  await showTable("Edges");
+  await press("Select dan in the graph", drawer().querySelector("tbody tr:nth-child(2)")!);
+  await press("Pin");
+
+  const seen = () => ({
+    // Each is read out with its neighbours, and with whether it is pinned.
+    nodes: marks().map(nameOf),
+    filters: filters(),
+    legend: legend(),
+    rows: tableRows(),
+    colour: chosen("Color edges by"),
+    layout: layoutChosen(),
+    gravity: words(gravity()),
+  });
+  const before = seen();
+  const stood = placesOf(marks());
+  expect(before.nodes.filter((name) => name.includes("pinned"))).toHaveLength(1);
+  await press("Workspace", step("Export"));
+  expect(files.map((file) => file.name)).toEqual(["friends.ngv.json"]);
+
+  await closeWindow();
+  await openWindow();
+  await hand(files[0]);
+  await until(() => expect(marks()).toHaveLength(3));
+  await wait(20);
+  expect(seen()).toEqual(before);
+  expectSamePlaces(placesOf(marks()), stood);
+
+  // What was done to the tables is still known for that, and done again.
+  await update(csv([...ROWS, "ana,cat,5,home"]));
+  await until(() => expect(message()).toMatch(/your 1 edits? kept/));
+  expect(tableRows()).toEqual(["cat,dan,30,home", "dan,ana,4,home", "ana,cat,5,home"]);
+  const now = seen();
+  expect(now.nodes.filter((name) => name.includes("pinned"))).toEqual([
+    expect.stringMatching(/^dan,/),
+  ]);
+  expect({ ...now, nodes: [], rows: [] }).toEqual({
+    ...before,
+    nodes: [],
+    rows: [],
+    filters: ["Kind: 3n · 3e"],
+  });
+  await showTable("Nodes");
+  const at = tableHeads().indexOf("Degree");
+  expect(tableRows().map((row) => row.split(",")[at])).toEqual(["3", "3", "2"]);
+});
+
+/** What is in a picture: the pen below writes this down in place of drawing. */
+interface Picture {
+  names: string[];
+  places: { x: number; y: number }[];
+  edges: number;
+}
+
+/** A canvas that keeps account of what is drawn on it, and is saved as that. */
+function drawOnPaper() {
+  vi.stubGlobal(
+    "Path2D",
+    class {
+      lines = 0;
+      moveTo = () => void this.lines++;
+      lineTo() {}
+      quadraticCurveTo() {}
+    },
+  );
+  const pictures = new WeakMap<HTMLCanvasElement, Picture>();
+  const canvas = HTMLCanvasElement.prototype;
+  const context = vi
+    .spyOn(canvas, "getContext")
+    .mockImplementation(function (this: HTMLCanvasElement) {
+      const picture = pictures.get(this) ?? { names: [], places: [], edges: 0 };
+      pictures.set(this, picture);
+      const pen: Record<string | symbol, unknown> = {
+        arc: (x: number, y: number) => picture.places.push({ x, y }),
+        fillText: (text: string) => picture.names.push(text),
+        stroke: (path?: { lines: number }) => (picture.edges += path?.lines ?? 0),
+        measureText: () => ({ width: 10 }),
+      };
+      return new Proxy(pen, { get: (own, name) => own[name] ?? (() => {}) }) as never;
+    });
+  const encoded = vi
+    .spyOn(canvas, "toBlob")
+    .mockImplementation(function (this: HTMLCanvasElement, done) {
+      done(new Blob([JSON.stringify(pictures.get(this))]));
+    });
+  onTestFinished(() => [context, encoded].forEach((spy) => spy.mockRestore()));
+}
+
+/** The nodes and the edges in an exported file, and the places if it has them. */
+async function readBack(file: File) {
+  const text = await file.text();
+  if (file.name.endsWith(".png")) {
+    const { names, places, edges }: Picture = JSON.parse(text);
+    return { nodes: names, edges, places: new Map(names.map((name, i) => [name, places[i]])) };
+  }
+  if (file.name.endsWith(".svg")) {
+    // jsdom writes the namespace twice, which no browser does.
+    const once = text.replace(/ xmlns="[^"]*"/, "");
+    const svg = new DOMParser().parseFromString(once, "image/svg+xml");
+    const places = placesOf([...svg.querySelectorAll("[data-nodes] circle")]);
+    const edges = svg.querySelectorAll("[data-links] path").length;
+    return { nodes: [...places.keys()], edges, places };
+  }
+  const page = file.name.endsWith(".html")
+    ? new DOMParser().parseFromString(text, "text/html").getElementById(WORKSPACE_SCRIPT_ID)
+    : null;
+  const { doc, positions } = await parseText(page?.textContent ?? text, file.name);
+  const nodes = doc.nodes.rows.map((row) => String(row[doc.nodeIdColumn]));
+  return { nodes, edges: doc.edges.rows.length, places: positions };
+}
+
+test.each(["SVG", "Canvas", "WebGL"])(
+  "every export has every node, edge and place in it under %s",
+  async (renderer) => {
+    const files = downloads();
+    drawOnPaper();
+    // The page that is exported carries the viewer, which is built beside the app.
+    const fetched = vi.spyOn(globalThis, "fetch");
+    fetched.mockImplementation(async () => new Response("/* the viewer */"));
+    onTestFinished(() => fetched.mockRestore());
+
+    await open(csv([...ROWS, "ana,cat,5,home"]));
+    const stood = placesOf(marks());
+    await press("View");
+    await press(renderer, host.querySelector("[aria-label=Renderer]")!);
+    await wait(20);
+
+    for (const name of [...step("Export").querySelectorAll(".btn-row button")].map(nameOf)) {
+      await press(name, step("Export"));
+    }
+    await until(() => expect(files.at(-1)?.name).toBe("friends.html"));
+    expect(files.map((file) => file.name)).toEqual([
+      ...(renderer === "SVG" ? ["friends-graph.svg"] : []),
+      "friends-graph.png",
+      "friends.gexf",
+      "friends.graphml",
+      "friends.dot",
+      "friends.ngv.json",
+      "friends-edges.csv",
+      "friends.html",
+    ]);
+    for (const file of files) {
+      const { nodes, edges, places } = await readBack(file);
+      expect(nodes.sort(), file.name).toEqual(["ana", "ben", "cat", "dan"]);
+      expect(edges, file.name).toBe(5);
+      // Neither of these has anywhere to put them.
+      if (/\.(graphml|csv)$/.test(file.name)) continue;
+      expectSamePlaces(places, stood, file.name);
+    }
+  },
+);
+
+test("the notice of an update counts one of a thing as one", async () => {
+  await open(csv(["ana,ben,1,work", "ben,cat,2,work"]));
+  await editCell("ana,ben,1,work", "Weight", "10");
+  await act(async () => {
+    [...drawer().querySelectorAll<HTMLElement>("[aria-label='Delete this row']")][1].click();
+  });
+
+  await update(csv(["ana,ben,11,work", "ben,cat,12,work"]));
+  await until(() => expect(message()).toContain("1 edge row, 3 nodes."));
+  expect(message()).toContain("4 rows updated, 0 new, your 1 edit kept, 1 deletion held.");
+
+  await update(csv(["ben,ben,13,work"]));
+  await until(() => expect(message()).toContain("1 row updated, 1 new, 1 edited row"));
+});
+
+test("one row and one link are counted in the singular", async () => {
+  await open(csv(["ana,bread,1,shop"]));
+  expect(words(host.querySelector(".file-meta"))).toBe("1 edge row · 2 nodes");
+
+  await open(csv(["ana,bread,1,shop", "ana,bread,2,shop", "ben,bread,3,shop"]));
+  const edge = host.querySelector(".graph-canvas [data-hits] path")!;
+  await act(async () => void edge.dispatchEvent(new MouseEvent("mouseenter")));
+  expect(words(host.querySelector(".graph-tooltip .tip-meta"))).toBe("+1 more row");
+
+  await press("Keep sources");
+  expect(message()).toBe("Projected 2 nodes into 1 shared-counterpart link.");
+});
+
+test("a workspace saved by version 0.3.0 opens with its work in it, and can be updated", async () => {
+  await hand(new File([savedByOldVersion], "friends.ngv.json"));
+  await until(() => expect(marks()).toHaveLength(3));
+  expect(drawn().sort()).toEqual(["Anna", "cat", "dan"]);
+  expect(filters()).toEqual(["Kind: 3n · 2e"]);
+  expect(chosen("Color edges by")).toBe("Kind");
+  expect(layoutChosen()).toBe("Circle");
+  expect(message()).toBe("");
+
+  expect(words(host.querySelector(".file-meta"))).toBe("4 edge rows · 4 nodes");
+
+  // The name and the cell it had typed over hold, and its measure is run again.
+  const fresh = ["ana,ben,11,work", "cat,dan,13,home", "dan,ana,14,home", "ana,eve,15,home"];
+  await update(csv(fresh));
+  await until(() => expect(message()).toContain("your 1 edit kept"));
+  expect(tableRows()).toEqual(["cat,dan,30,home", "dan,Anna,14,home", "Anna,eve,15,home"]);
+  expect(chosen("Color edges by")).toBe("Kind");
+  await showTable("Nodes");
+  expect(tableHeads()).toEqual(["Id", "Degree", "In-degree", "Out-degree"]);
+  expect(tableRows().sort()).toEqual(["Anna,3,1,2", "cat,1,0,1", "dan,2,1,1", "eve,1,1,0"]);
+  expect(layoutChosen()).toBe("Circle");
+  // The nodes were put together from the edges there, so no sheet of them is missing.
+  expect(message()).not.toContain("No sheet");
+
+  await undo();
+  expect(tableHeads()).toEqual(["Id", "Degree", "In-degree", "Out-degree"]);
+  expect(drawn().sort()).toEqual(["Anna", "cat", "dan"]);
+});
+
+test("a script's column says how it was made, and an update runs the script again", async () => {
+  await open(csv());
+  // The clipboard takes it, and then it doesn't.
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  onTestFinished(() => void Reflect.deleteProperty(navigator, "clipboard"));
+  expect(words(step("Export"))).not.toContain("Copy methods");
+
+  const code = `const out = {};
+for (const { id } of graph.nodes) out[id] = "<b>" + graph.neighbors[id].length + "</b>";
+return out;`;
+  await runScript(code);
+  const ties = async () => {
+    await showTable("Nodes");
+    return tableRows();
+  };
+  await until(() => expect(words(step("Compute"))).toContain('Wrote "Root degree"'));
+  const tied = (id: string, n: number) => `${id},<b>${n}</b>`;
+  expect(await ties()).toEqual(["ana", "ben", "cat", "dan"].map((id) => tied(id, 2)));
+
+  await press("Edit the Root degree column");
+  await press("How it was made…");
+  const said = () => words(document.querySelector(".dt-col-pop"));
+  expect(said()).toContain("Worked out by a script.");
+  expect(said()).toContain("The graph had 4 nodes and 4 edges.");
+  expect(said()).toContain(code);
+  expect(said()).toContain("3 lines");
+  // The reader's own text is only ever text.
+  expect(document.querySelector(".dt-col-pop b")).toBeNull();
+
+  await press("Copy methods");
+  expect(writeText).toHaveBeenCalledOnce();
+  expect(writeText.mock.calls[0][0]).toContain(
+    "Root degree (node column). Worked out by a script.",
+  );
+  expect(writeText.mock.calls[0][0]).toContain(code);
+  writeText.mockRejectedValueOnce(new Error("Not allowed."));
+  await press("Copied");
+  const shown = document.querySelector<HTMLTextAreaElement>(
+    "[aria-label='How the computed columns were made']",
+  );
+  expect(shown?.value).toBe(writeText.mock.calls[0][0]);
+
+  await update(csv([...ROWS, "eve,ana,5,work"], "more.csv"));
+  await until(() => expect(message()).toContain('Updated the data from "more.csv"'));
+  expect(await ties()).toEqual([
+    tied("ana", 3),
+    ...["ben", "cat", "dan"].map((id) => tied(id, 2)),
+    tied("eve", 1),
+  ]);
+});
+
+test("a script that came with a file runs on new rows only when the user lets it", async () => {
+  const files = downloads();
+  await open(csv());
+  const shown = "const out = {};\nfor (const { id } of graph.nodes) out[id] = 1;\nreturn out;";
+  await runScript(shown);
+  await until(() => expect(words(step("Compute"))).toContain('Wrote "Root degree"'));
+  await press("Workspace", step("Export"));
+  // What would run need not be what the column says was run, nor all of it look
+  // like code: the engine ends a line where the screen would show none.
+  const ones = shown.replace("= 1;", '= "it ran";');
+  const run = `// Ones.\u2028${ones}`;
+  const file = JSON.parse(await files[0].text());
+  file.computed[0].script = run;
+  await hand(new File([JSON.stringify(file)], "strange.ngv.json"));
+  await until(() => expect(messages()).toContain('a script that writes "Root degree"'));
+  expect(messages()).toContain("It hasn't been run");
+  await showTable("Nodes");
+  const was = ["ana,1", "ben,1", "cat,1", "dan,1"];
+  expect(tableRows()).toEqual(was);
+
+  const question = () => host.querySelector(".script-question");
+  const more = csv([...ROWS, "eve,ana,5,work"], "more.csv");
+  await update(more);
+  await until(() => expect(question()).not.toBeNull());
+  expect(words(question()!.querySelector("h3"))).toBe("Root degree (node column)");
+  expect(words(question()!.querySelector("pre"))).toBe(`// Ones.\\u2028\n${ones}`);
+  expect(words(question()!.querySelector(".code-count"))).toBe("4 lines");
+  expect(tableRows()).toEqual(was);
+  await answer("Go on without it");
+  await until(() => expect(message()).toContain('Updated the data from "more.csv"'));
+  expect(question()).toBeNull();
+  expect(message()).toContain('"Root degree" could not be worked out on the new rows and is gone.');
+  expect(message()).toContain("Its script came with the graph and wasn't run.");
+  expect(tableHeads()).toEqual(["Id"]);
+
+  // Not having said yes, the user is asked again, and an answer can wait.
+  await undo();
+  expect(tableRows()).toEqual(was);
+  await update(more);
+  await until(() => expect(question()).not.toBeNull());
+  await until(() => button("Stop"));
+  await press("Stop");
+  expect(question()).toBeNull();
+  expect(tableRows()).toEqual(was);
+
+  await update(more);
+  await until(() => expect(question()).not.toBeNull());
+  await answer("Run the script");
+  await until(() => expect(message()).toContain('Updated the data from "more.csv"'));
+  const ran = ["ana", "ben", "cat", "dan", "eve"].map((id) => `${id},it ran`);
+  expect(tableRows()).toEqual(ran);
+  // One yes is good for as long as the graph is open.
+  await update(csv(ROWS, "fewer.csv"));
+  await until(() => expect(message()).toContain('Updated the data from "fewer.csv"'));
+  expect(tableRows()).toEqual(ran.slice(0, 4));
+});
+
+test("what can't be seen in a column's name is shown in the messages that name it", async () => {
+  const files = downloads();
+  await open(csv());
+  await runScript("return Object.fromEntries(graph.nodes.map(({ id }) => [id, 1]));");
+  await until(() => expect(words(step("Compute"))).toContain('Wrote "Root degree"'));
+  await press("Workspace", step("Export"));
+  const strange = "Safe\n\u202eeno\u200b";
+  const read = '"Safe\\n\\u202eeno\\u200b"';
+  const text = (await files[0].text()).replaceAll(
+    "Root degree",
+    JSON.stringify(strange).slice(1, -1),
+  );
+  const expectReadable = (said: string) => {
+    expect(messages()).toContain(said);
+    expect(messages()).not.toMatch(/[\u202e\u200b]|Safe\n/);
+    // What reads from right to left doesn't take the words after it along.
+    expect([...host.querySelectorAll(".toast bdi")].map(words)).toContain(read);
+  };
+  await hand(new File([text], "strange.ngv.json"));
+  await until(() => expectReadable(`This graph came with a script that writes ${read}.`));
+
+  await update(csv(ROWS, "more.csv"));
+  await until(() => button("Go on without it"));
+  await answer("Go on without it");
+  await until(() => expectReadable(`${read} could not be worked out on the new rows and is gone.`));
+  expect(messages()).toContain("Undo brings it back.");
+});
+
+/** Every address that a picture on the page is loaded from. */
+const fetched = () => [
+  ...new Set(
+    [...host.querySelectorAll("image, img")].map(
+      (el) => el.getAttribute("href") ?? el.getAttribute("src"),
+    ),
+  ),
+];
+
+test("a yes to pictures doesn't cover which of them other rows would ask for", async () => {
+  const files = downloads();
+  await open(csv());
+  await press("Workspace", step("Export"));
+  const file = JSON.parse(await files[0].text());
+  // Nothing here is a script. Each value a node can have has a picture of its own.
+  const picture = (id: string) => [id, { image: `https://pictures.example/${id}.png` }];
+  const styles = Object.fromEntries(["ana", "eve", "fay", "gus"].map(picture));
+  file.style.typeStyles = { column: "Id", styles };
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
+  const question = "The addresses, and which of them are asked for, can also give away";
+  await until(() => expect(messages()).toContain(question));
+  expect(messages()).not.toContain("A script wrote");
+  await answer("Load images");
+  expect(fetched()).toEqual(["https://pictures.example/ana.png"]);
+
+  await update(csv(["eve,gus,1,work"], "more.csv"));
+  await until(() => expect(messages()).toContain('Updated the data from "more.csv"'));
+  expect(fetched()).toEqual([]);
+  expect(messages()).toContain("This graph points at 2 pictures on the web.");
+  expect(messages()).toContain(question);
+  await undo();
+  expect(fetched()).toEqual([]);
+  await answer("Load images");
+  expect(fetched()).toEqual(["https://pictures.example/ana.png"]);
+  await press("Redo updating the data", drawer());
+  expect(fetched()).toEqual([]);
+});
+
+test("a yes to pictures is about the rows that were on the screen when it was given", async () => {
+  const files = downloads();
+  await open(csv());
+  await press("Workspace", step("Export"));
+  const file = JSON.parse(await files[0].text());
+  const picture = (id: string) => [id, { image: `https://pictures.example/${id}.png` }];
+  const styles = Object.fromEntries(["ana", "eve", "gus"].map(picture));
+  file.style.typeStyles = { column: "Id", styles };
+  const asks = (pictures: string) => `This graph points at ${pictures} on the web.`;
+  const more = csv(["eve,gus,1,work"], "more.csv");
+  const given = "Update the data from a file";
+  const input = () => only(host.querySelectorAll<HTMLInputElement>("input[type=file]"), given);
+
+  // The new rows are there, and the window has yet to be drawn with them.
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
+  await until(() => expect(messages()).toContain(asks("1 picture")));
+  await act(async () => {
+    Object.defineProperty(input(), "files", { value: [more], configurable: true });
+    input().dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((done) => setTimeout(done, 300));
+    expect(messages()).toContain(asks("1 picture"));
+    button("Load images").click();
+  });
+  await until(() => expect(messages()).toContain(asks("2 pictures")));
+  expect(fetched()).toEqual([]);
+
+  // It was drawn while the click waited for that to be done.
+  await undo();
+  const made = performance.now();
+  await update(more);
+  await until(() => expect(messages()).toContain(asks("2 pictures")));
+  await answer("Dismiss notice");
+  const late = new MouseEvent("click", { bubbles: true });
+  Object.defineProperty(late, "timeStamp", { value: made });
+  await act(async () => void button("Load images").dispatchEvent(late));
+  expect(fetched()).toEqual([]);
+  await answer("Load images");
+  expect(fetched()).toHaveLength(2);
+});
+
+test("an image column that a graph file came with asks before it loads any", async () => {
+  const at = (id: string) => `https://pictures.example/${id}.png`;
+  const gexf = (...ids: string[]) =>
+    new File(
+      [
+        `<gexf xmlns="http://gexf.net/1.3" version="1.3"><graph defaultedgetype="directed">
+<attributes class="node"><attribute id="0" title="photo" type="string"/></attributes><nodes>`,
+        ...ids.map(
+          (id) =>
+            `<node id="${id}"><attvalues><attvalue for="0" value="${at(id)}"/></attvalues></node>`,
+        ),
+        `</nodes><edges><edge source="ana" target="ben"/></edges></graph></gexf>`,
+      ],
+      "faces.gexf",
+    );
+  await hand(gexf("ana", "ben"));
+  await until(() => expect(tableRows()).toEqual(["ana,ben"]));
+  expect(fetched()).toEqual([]);
+  // The column says that it holds pictures, and its cells wait like the rest.
+  const files = downloads();
+  await press("Workspace", step("Export"));
+  const file = JSON.parse(await files[0].text());
+  expect(file.doc.nodes.columns.at(-1)).toMatchObject({ name: "photo", role: "image" });
+  file.style.nodeImage = "column:photo";
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
+  await until(() => expect(messages()).toContain("points at 2 pictures on the web"));
+  expect(fetched()).toEqual([]);
+  await answer("Load images");
+  expect(fetched()).toEqual(["ana", "ben"].map(at));
+
+  await update(gexf("ana", "ben", "cat"));
+  await until(() => expect(messages()).toContain('Updated the data from "faces.gexf"'));
+  expect(fetched()).toEqual([]);
+  expect(messages()).toContain("points at 3 pictures on the web");
+});
+
+test("a sample's pictures are loaded until a script has run", async () => {
+  const called = (el: Element) => words(el.querySelector(".sample-link-name"));
+  const sample = only(
+    step("Data").querySelectorAll<HTMLElement>(".sample-link"),
+    "Web toolchain",
+    called,
+  );
+  await act(async () => sample.click());
+  await until(() => expect(fetched().length).toBeGreaterThan(5));
+  expect(messages()).not.toContain("on the web");
+  await runScript("return Object.fromEntries(graph.nodes.map((node) => [node.id, 1]));");
+  await until(() => expect(messages()).toContain("on the web"));
+  expect(fetched()).toEqual([]);
+});
+
+test("a yes to pictures doesn't cover the addresses that a script writes after it", async () => {
+  const files = downloads();
+  await open(csv());
+  // What the script makes of an address can hold anything that is in the graph.
+  const code = `const out = {};
+const sent = graph.edges.map((edge) => edge.source).join("");
+for (const { id } of graph.nodes) out[id] = "https://pictures.example/" + sent;
+return out;`;
+  await runScript(code);
+  await until(() => expect(words(step("Compute"))).toContain('Wrote "Root degree"'));
+  await press("Workspace", step("Export"));
+  const file = JSON.parse(await files[0].text());
+  Object.assign(file.doc.nodes.columns.at(-1), { type: "text", role: "image" });
+  file.style.nodeImage = "column:Root degree";
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
+
+  const asked = () => {
+    expect(fetched()).toEqual([]);
+    expect(messages()).toContain("This graph points at 1 picture on the web.");
+    expect(messages()).toContain('A script wrote the addresses in "Root degree"');
+  };
+  await until(asked);
+  // Whether or not the file owns up to it.
+  delete file.doc.nodes.columns.at(-1).method;
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
+  await until(asked);
+  await answer("Load images");
+  expect(fetched()).toEqual(["https://pictures.example/anabencatdan"]);
+
+  await update(csv([...ROWS, "eve,ana,5,work"], "more.csv"));
+  await until(() => button("Run the script"));
+  await answer("Run the script");
+  await until(() => expect(messages()).toContain('Updated the data from "more.csv"'));
+  asked();
+  await answer("Load images");
+  expect(fetched()).toEqual(["https://pictures.example/anabencatdaneve"]);
+
+  await undo();
+  asked();
+  await answer("Load images");
+  await runScript(code.replace('join("")', 'join("-")'));
+  await until(asked);
+});
+
+test("part of a large file can be updated from a file that fits, and undone", async () => {
+  const rows = Array.from({ length: 150 }, (_, i) => `p${i},p${i + 1},${i},work`);
+  await hand(csv(rows, "large.csv"));
+  await until(() => expect(host.querySelector(".source-card")).not.toBeNull());
+  const card = () => host.querySelector(".source-card")!;
+  await type(card().querySelector("[aria-label='Find a node to start from']"), "p70");
+  await until(() => button("p70", card()));
+  await press("p70", card());
+  await press("Load", card());
+  await until(() => expect(tableRows()).toEqual(rows.slice(69, 71)));
+
+  // Read whole, a file this size is what the card is there to prevent.
+  await update(csv(rows, "larger.csv"));
+  await until(() => expect(message()).toContain("larger.csv has 150 rows"));
+  expect(message()).toContain("Open it instead and choose the part to load.");
+  expect(tableRows()).toEqual(rows.slice(69, 71));
+
+  await update(csv(["p69,p70,7,home"], "small.csv"));
+  await until(() => expect(message()).toContain('Updated the data from "small.csv"'));
+  expect(tableRows()).toEqual(["p69,p70,7,home"]);
+  expect(host.querySelector(".source-card")).toBeNull();
+  await undo();
+  expect(tableRows()).toEqual(rows.slice(69, 71));
+  expect(words(card())).toContain("large.csv");
+});
+
+test("a large file opens a piece at a time, and an edit holds while more is read", async () => {
+  // A chain of people, of whom the window can hold a hundred rows.
+  const rows = Array.from({ length: 150 }, (_, i) => `p${i},p${i + 1},${i},work`);
+  await hand(csv(rows, "large.csv"));
+  await until(() => expect(host.querySelector(".source-card")).not.toBeNull());
+  const card = () => host.querySelector(".source-card")!;
+  expect(words(card())).toContain("150 edge rows");
+  expect(words(card())).toContain("Too large to open whole.");
+
+  await type(card().querySelector("[aria-label='Find a node to start from']"), "p70");
+  await until(() => button("p70", card()));
+  await press("p70", card());
+  await press("Load", card());
+  const near = (from: number, to: number) => rows.slice(from, to);
+  await until(() => expect(tableRows()).toEqual(near(69, 71)));
+
+  await editCell("p70,p71,70,work", "Weight", "7000");
+  const edited = (from: number, to: number) => near(from, to).with(70 - from, "p70,p71,7000,work");
+  expect(tableRows()).toEqual(edited(69, 71));
+
+  await press("Select p71 in the graph", drawer());
+  await press("Expand from here");
+  await until(() => expect(tableRows()).toEqual(edited(69, 72)));
+  expect(drawn().sort()).toEqual(["p69", "p70", "p71", "p72"]);
+  const centres = () => [...card().querySelectorAll(".chain-chip")].map(words);
+  expect(centres()).toEqual(["p70 ×", "p71 ×"]);
+
+  await undo();
+  expect(tableRows()).toEqual(edited(69, 71));
+  expect(centres()).toEqual(["p70 ×"]);
+});

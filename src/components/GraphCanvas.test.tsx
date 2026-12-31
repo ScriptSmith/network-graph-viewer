@@ -10,7 +10,9 @@
 import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { buildDoc } from "../lib/doc";
 import { applyStyle, buildBaseGraph } from "../lib/graph";
+import { defaultParams } from "../lib/layouts";
 import { DEFAULT_STYLE, type BaseGraph, type GraphDoc, type GraphStyle } from "../types";
 import { GRAPH_THEMES, groupColorMap } from "../theme";
 import { GraphCanvas } from "./GraphCanvas";
@@ -454,4 +456,41 @@ test("with reduced motion the layout is already arranged on the first paint", ()
   // A settled force layout has spread the nodes out; the seeding spiral
   // would have left them within a few tens of units of each other.
   expect(Math.max(...settled) - Math.min(...settled)).toBeGreaterThan(20);
+});
+
+test("ForceAtlas2 is given how the rows of one edge are put together", () => {
+  const rows = [
+    ...[1, 1, 1, 1].map((Amount) => ({ From: "a", To: "b", Amount })),
+    { From: "b", To: "c", Amount: 2 },
+    { From: "c", To: "d", Amount: 3 },
+  ];
+  const columns = [...doc.edges.columns, { name: "Amount", type: "number" as const }];
+  const repeated = buildDoc("often", { name: "Edges", columns, rows });
+  const base = buildBaseGraph(repeated);
+  const places = (weightMerge: string) => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    act(() => {
+      createRoot(el).render(
+        <GraphCanvas
+          graph={applyStyle(base, repeated, DEFAULT_STYLE)}
+          base={base}
+          layout="forceatlas2"
+          layoutParams={{ ...defaultParams("forceatlas2"), weightColumn: "Amount", weightMerge }}
+          preventOverlap={false}
+          labelMode="none"
+          style={DEFAULT_STYLE}
+          colors={new Map()}
+          edgeColors={new Map()}
+          theme={GRAPH_THEMES.dark}
+          selection={null}
+          onSelect={() => {}}
+          reducedMotion
+        />,
+      );
+    });
+    return circles(el).map((c) => [c.getAttribute("cx"), c.getAttribute("cy")]);
+  };
+  expect(places("mean")).toEqual(places("mean"));
+  expect(places("sum")).not.toEqual(places("mean"));
 });

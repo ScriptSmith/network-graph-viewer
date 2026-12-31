@@ -1,14 +1,20 @@
 import type { Point } from "./index";
 import type { BaseGraph, GraphNode } from "../../types";
 
+/** Each link from its source to its target, and back again where it has no direction. */
 function linkEnds(graph: BaseGraph): [string, string][] {
-  return graph.links.map((l) => [
+  const ends = graph.links.map((l): [string, string] => [
     typeof l.source === "string" ? l.source : l.source.id,
     typeof l.target === "string" ? l.target : l.target.id,
   ]);
+  return graph.undirected ? [...ends, ...ends.map(([s, t]): [string, string] => [t, s])] : ends;
 }
 
-/** BFS depth from the roots, tolerating cycles and disconnected islands. */
+/**
+ * BFS depth from the roots, tolerating cycles and disconnected islands. A graph
+ * with no direction has no roots, so each island of one starts from its best
+ * connected node.
+ */
 export function nodeDepths(graph: BaseGraph): Map<string, number> {
   const children = new Map<string, string[]>();
   for (const [s, t] of linkEnds(graph)) {
@@ -19,11 +25,6 @@ export function nodeDepths(graph: BaseGraph): Map<string, number> {
 
   const depths = new Map<string, number>();
   const queue: string[] = [];
-  const roots = graph.nodes.filter((n) => n.inDegree === 0);
-  for (const r of roots) {
-    depths.set(r.id, 0);
-    queue.push(r.id);
-  }
 
   const visit = () => {
     while (queue.length > 0) {
@@ -37,6 +38,22 @@ export function nodeDepths(graph: BaseGraph): Map<string, number> {
       }
     }
   };
+
+  if (graph.undirected) {
+    for (const node of [...graph.nodes].sort((a, b) => b.degree - a.degree)) {
+      if (depths.has(node.id)) continue;
+      depths.set(node.id, 0);
+      queue.push(node.id);
+      visit();
+    }
+    return depths;
+  }
+
+  const roots = graph.nodes.filter((n) => n.inDegree === 0);
+  for (const r of roots) {
+    depths.set(r.id, 0);
+    queue.push(r.id);
+  }
   visit();
 
   // Cycles or islands with no in-degree-0 node: seed from the strongest

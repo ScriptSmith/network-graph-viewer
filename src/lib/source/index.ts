@@ -1,27 +1,24 @@
 import { parquetMetadataAsync } from "hyparquet";
+import { formatNumber } from "../format";
 import { PARQUET_EXTENSIONS } from "../parquet";
 import { WORKING_SET_LIMIT } from "./limits";
-import type { SourceRef } from "./types";
+import type { LinkedParts } from "./parts";
+import { isStalled, plainUrl, readPart, urlFileName } from "./remote";
+import type { MaterializeResult, SourceRef } from "./types";
 
 export { nativeSource } from "./native";
 export type {
-  ColumnPredicate,
   DataSource,
-  DistinctValue,
   EdgeSelection,
-  Endpoints,
-  HopCount,
   MaterializeResult,
   NeighborhoodCounts,
-  NodeCount,
-  NodeHit,
-  SourceKind,
   SourceRef,
   SourceSchema,
-  SourceTable,
 } from "./types";
 
 export { WORKING_SET_LIMIT } from "./limits";
+export { walkFor } from "./types";
+export { checkUrl, fetchFile, plainUrl, urlFileName } from "./remote";
 
 /**
  * How much of a delimited file to read to find out how long its rows are.
@@ -62,21 +59,28 @@ export interface Probe {
  * count. The point is only to choose a path: under the limit the file opens
  * the way it always has, and over it the engine is worth starting.
  */
-export async function probeFile(file: File): Promise<Probe> {
-  const lower = file.name.toLowerCase();
+export async function probeFile(file: File | LinkedParts, signal?: AbortSignal): Promise<Probe> {
+  const lower = (file instanceof File ? file.name : urlFileName(file.url)).toLowerCase();
   if (PARQUET_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
     try {
       const metadata = await parquetMetadataAsync({
         byteLength: file.size,
-        slice: (start, end) => file.slice(start, end).arrayBuffer(),
+        slice: (start, end = file.size) =>
+          file instanceof File
+            ? file.slice(start, end).arrayBuffer()
+            : readPart(file, start, end, signal),
       });
       const rows = Number(metadata.num_rows);
       return { rows, exact: true, overLimit: rows > WORKING_SET_LIMIT };
-    } catch {
+    } catch (e) {
+      if (isStalled(e) || signal?.aborted) throw e;
       // A footer that will not parse is not a reason to refuse the file; the
       // reader itself will say so far more usefully than a probe can.
     }
   }
+  // A linked file read in parts has no first block here to estimate from. The
+  // engine will say what is wrong with it.
+  if (!(file instanceof File)) return { rows: Infinity, exact: false, overLimit: true };
   return estimateRows(file);
 }
 
@@ -103,12 +107,22 @@ async function estimateRows(file: File): Promise<Probe> {
   return { rows, exact: false, overLimit: rows > WORKING_SET_LIMIT };
 }
 
+/** What to say when the budget cut a selection short. */
+export function clippedNotice({
+  read,
+  total,
+}: NonNullable<MaterializeResult["truncated"]>): string {
+  const whole = total === null ? `more than ${formatNumber(read)}` : formatNumber(total);
+  return `Loaded ${formatNumber(read)} of ${whole} rows; the rest is past the working-set budget.`;
+}
+
 /** How a source names itself in a workspace, so it can be found again. */
 export function sourceRefOf(file: File): SourceRef {
   return { kind: "file", name: file.name, size: file.size };
 }
 
-/** Whether a saved reference matches a file the reader has just offered. */
-export function sourceRefMatches(ref: SourceRef, file: File): boolean {
-  return ref.kind === "file" && ref.name === file.name && ref.size === file.size;
+/** Whether a saved reference matches a file or a link the reader has just offered. */
+export function sourceRefMatches(ref: SourceRef, offered: File | { url: string }): boolean {
+  if (ref.kind === "url") return !(offered instanceof File) && plainUrl(offered.url) === ref.url;
+  return offered instanceof File && ref.name === offered.name && ref.size === offered.size;
 }

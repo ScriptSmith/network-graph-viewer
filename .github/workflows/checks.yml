@@ -1,0 +1,66 @@
+name: Checks
+
+# Everything that has to pass before code is merged, deployed or published.
+# Pull requests start it from here, and deploy.yml and release.yml call it, so
+# a check added as a step or a job below reaches all three.
+on:
+  pull_request:
+  workflow_call:
+
+# Pull requests can come from forks, and these jobs run whatever is in them. So
+# the token can only read, and no job here may ask for a secret.
+permissions:
+  contents: read
+
+jobs:
+  javascript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      # Builds the widget and standalone bundles first, because some of the
+      # tests read them: that they stand alone, and that DuckDB is not inside.
+      - run: pnpm test
+      - run: pnpm test:engine
+      - run: pnpm build
+      - run: pnpm build:kiosk
+
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@v7
+      # The package ships the built app, and the app is built by pnpm, so this
+      # job needs the JavaScript toolchain before it can install its own
+      # package at all.
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm build:widget
+        working-directory: .
+      # Pinned exactly: this one stopped publishing a floating major tag
+      # after v7, so `@v9` does not resolve to anything.
+      - uses: astral-sh/setup-uv@v9.0.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run pytest
+      # The notebook is documentation that has to keep working, so CI runs it
+      # rather than only reading it.
+      - run: uv run pytest --nbmake examples/demo.ipynb

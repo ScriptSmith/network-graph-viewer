@@ -1,11 +1,12 @@
 /**
  * Invariants of the built widget bundle.
  *
- * The bundle is committed, so this reads the file a notebook would actually
- * load rather than the sources it was built from. Both checks are for things
- * that pass every source-level test and then throw in the browser: a bundle
- * that reaches for something only a bundler or Node provides, and a bundle
- * that is not the single file anywidget serves it as.
+ * The bundle is generated and git-ignored, and `pnpm test` builds it before
+ * vitest starts, so this reads the file a notebook would actually load rather
+ * than the sources it was built from. Both checks are for things that pass
+ * every source-level test and then throw in the browser: a bundle that reaches
+ * for something only a bundler or Node provides, and a bundle that is not the
+ * single file anywidget serves it as.
  */
 import { expect, test } from "vitest";
 import bundle from "../python/src/network_graph_viewer/static/widget.js?raw";

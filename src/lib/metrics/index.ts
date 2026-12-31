@@ -1,35 +1,80 @@
 import type { BaseGraph, CellValue, ColumnType } from "../../types";
-import { centrality, hits, type CentralityKind } from "./centrality";
-import { DEFAULT_RESOLUTION, louvain, louvainStability } from "./community";
+import {
+  centrality,
+  centralityByLength,
+  CENTRALITY_NAMES,
+  eigenvector,
+  hits,
+  isEstimate,
+  rank,
+  type CentralityKind,
+  type Settling,
+  type Watch,
+} from "./centrality";
+import { DEFAULT_RESOLUTION, louvain, louvainStability, type Communities } from "./community";
 import { edgeMetrics } from "./edges";
-import { components, coreness, networkMetrics, triangles } from "./structure";
-import { bfsDistances, indexOfId, toMetricGraph, undirected, type MetricGraph } from "./model";
-import { edgeKey } from "../cells";
-
-export { CENTRALITY_NAMES, type CentralityKind } from "./centrality";
-export { DEFAULT_RESOLUTION } from "./community";
-export type { NetworkMetrics } from "./structure";
-export {
-  shortestPath,
-  shortestPathInfo,
-  shortestRoutes,
+import { structuralHoles } from "./holes";
+import { leiden } from "./leiden";
+import { components, coreness, triangles } from "./structure";
+import {
+  bfsDistances,
+  indexOfId,
+  SAMPLE_LIMIT,
   toMetricGraph,
+  undirected,
+  weighted,
+  type EdgeWeights,
   type MetricGraph,
 } from "./model";
+import { edgeLengths } from "./paths";
+import { edgeKey } from "../cells";
 
-/** Scores by node id, for callers holding a projected graph already. */
-export function centralityScores(graph: MetricGraph, kind: CentralityKind): Map<string, number> {
-  const scores = centrality(graph, kind);
-  return new Map(graph.ids.map((id, i) => [id, scores[i]]));
+export {
+  CENTRALITY_NAMES,
+  isEstimate,
+  rank,
+  WORKER_BUDGET,
+  type CentralityKind,
+  type Settling,
+} from "./centrality";
+export { hasGroups, likeness, type Likeness } from "./mixing";
+export { networkMetrics, type NetworkMetrics } from "./structure";
+export {
+  isWeightMeaning,
+  isWeightMerge,
+  sameMetricGraph,
+  SAMPLE_LIMIT,
+  shortestRoutes,
+  toMetricGraph,
+  WEIGHT_MERGES,
+  type EdgeWeights,
+  type MetricGraph,
+  type WeightMeaning,
+  type WeightMerge,
+} from "./model";
+
+/** One ranking of a graph's nodes. */
+export interface Centrality {
+  scores: Map<string, number>;
+  /** False when the working ran out of time first, so the order may be off. */
+  settled: boolean;
 }
 
-/** Adapter for the live styling path, which still speaks in node ids. */
+/** Scores in node order as the ranking they are, by node id. */
+export function asCentrality(graph: MetricGraph, ranked: Settling): Centrality {
+  return {
+    scores: new Map(graph.ids.map((id, i) => [id, ranked.scores[i]])),
+    settled: ranked.settled,
+  };
+}
+
+/**
+ * A ranking worked out on the spot, which on a large graph takes seconds. The
+ * app asks for its own through `answers.ts` instead.
+ */
 export function centralityValues(graph: BaseGraph, kind: CentralityKind): Map<string, number> {
-  return centralityScores(toMetricGraph(graph), kind);
-}
-
-export function graphMetrics(graph: BaseGraph) {
-  return networkMetrics(toMetricGraph(graph));
+  const metric = toMetricGraph(graph);
+  return asCentrality(metric, rank(metric, kind)).scores;
 }
 
 export type MetricTarget = "nodes" | "edges";
@@ -41,6 +86,17 @@ export interface MetricDefinition {
   target: MetricTarget;
   /** Columns this metric writes, in order. */
   columns: string[];
+  /** Which of those go by the chosen edge weight. The rest count an edge as 1. */
+  weighted?: string[];
+  /** Which go by it once the user has said what it means for shortest paths. */
+  byPath?: string[];
+  /**
+   * Which of those need edges with a direction. Without one they say nothing,
+   * or the same as another column, and are not written.
+   */
+  directed?: string[];
+  /** Which others go by the direction where there is one. The rest never do. */
+  oriented?: string[];
   cost: MetricCost;
   blurb: string;
 }
@@ -56,22 +112,27 @@ export const METRICS: MetricDefinition[] = [
     name: "Degree",
     target: "nodes",
     columns: ["Degree", "In-degree", "Out-degree"],
+    directed: ["In-degree", "Out-degree"],
     cost: "cheap",
-    blurb: "Connection counts, total and by direction.",
+    blurb: "Connection counts, total and by direction where edges have one.",
   },
   {
     id: "pagerank",
     name: "PageRank",
     target: "nodes",
     columns: ["PageRank"],
+    weighted: ["PageRank"],
+    oriented: ["PageRank"],
     cost: "moderate",
-    blurb: "Influence that flows along the arrows; scores sum to 1.",
+    blurb: "Influence passed on along the edges; scores sum to 1.",
   },
   {
     id: "hits",
     name: "HITS hub and authority",
     target: "nodes",
     columns: ["Hub", "Authority"],
+    weighted: ["Hub", "Authority"],
+    directed: ["Hub", "Authority"],
     cost: "moderate",
     blurb: "Hubs point at good authorities; authorities are pointed at by good hubs.",
   },
@@ -80,6 +141,7 @@ export const METRICS: MetricDefinition[] = [
     name: "Betweenness",
     target: "nodes",
     columns: ["Betweenness"],
+    byPath: ["Betweenness"],
     cost: "heavy",
     blurb: "How often a node sits on the shortest path between two others.",
   },
@@ -88,8 +150,9 @@ export const METRICS: MetricDefinition[] = [
     name: "Closeness",
     target: "nodes",
     columns: ["Closeness", "Harmonic closeness"],
+    byPath: ["Closeness", "Harmonic closeness"],
     cost: "heavy",
-    blurb: "How few steps a node needs to reach everyone else.",
+    blurb: "How short the way is from a node to everyone else.",
   },
   {
     id: "eigenvector",
@@ -104,8 +167,19 @@ export const METRICS: MetricDefinition[] = [
     name: "Modularity class",
     target: "nodes",
     columns: ["Modularity class"],
+    weighted: ["Modularity class"],
     cost: "moderate",
     blurb: "Louvain communities: densely connected groups, largest numbered 0.",
+  },
+  {
+    id: "leiden",
+    name: "Leiden community",
+    target: "nodes",
+    columns: ["Leiden community"],
+    weighted: ["Leiden community"],
+    cost: "moderate",
+    blurb:
+      "Groups like the modularity classes, found by a later method. Each is always in one piece, which Louvain doesn't promise. Largest numbered 0.",
   },
   {
     id: "coreness",
@@ -124,6 +198,16 @@ export const METRICS: MetricDefinition[] = [
     blurb: "Closed triads a node takes part in.",
   },
   {
+    id: "holes",
+    name: "Structural holes",
+    target: "nodes",
+    columns: ["Constraint", "Effective size"],
+    weighted: ["Constraint", "Effective size"],
+    cost: "moderate",
+    blurb:
+      "Burt's constraint, high where a node's contacts know each other, and effective size, how many contacts it has less their overlap.",
+  },
+  {
     id: "components",
     name: "Components",
     target: "nodes",
@@ -136,6 +220,8 @@ export const METRICS: MetricDefinition[] = [
     name: "Edge structure",
     target: "edges",
     columns: ["Embeddedness", "Simmelian strength", "Disparity alpha"],
+    weighted: ["Disparity alpha"],
+    directed: ["Simmelian strength"],
     cost: "moderate",
     blurb: "Shared neighbours, reciprocated triads, and disparity-filter significance.",
   },
@@ -143,10 +229,26 @@ export const METRICS: MetricDefinition[] = [
 
 export const METRIC_IDS = METRICS.map((m) => m.id);
 
-export interface MetricOptions {
-  /** Numeric edge column used as the weight, or null for unweighted. */
-  weightColumn: string | null;
-  /** Louvain resolution: higher finds more, smaller communities. */
+/** What a metric has to say about a graph, which can be nothing at all. */
+export function columnsFor(metric: MetricDefinition, undirected?: boolean): string[] {
+  const without = undirected === true ? (metric.directed ?? []) : [];
+  return metric.columns.filter((name) => !without.includes(name));
+}
+
+/** The columns of a metric that go by the chosen weight, given how it is read. */
+export function weightedColumns(
+  metric: MetricDefinition,
+  { weightMeans }: Pick<EdgeWeights, "weightMeans">,
+): string[] {
+  const { weighted = [], byPath = [] } = metric;
+  return weightMeans === undefined ? weighted : [...weighted, ...byPath];
+}
+
+/** Written beside the modularity class when a run asks for the estimate. */
+export const STABILITY_COLUMN = "Modularity stability";
+
+export interface RunOptions {
+  /** For Louvain and Leiden: higher finds more, smaller communities. */
   resolution: number;
   /**
    * Also estimate how firmly each node sits in its Louvain community, as a
@@ -155,9 +257,20 @@ export interface MetricOptions {
   louvainStability?: boolean;
 }
 
+/** What the user chooses: how to weigh the graph, and what to do with it then. */
+export interface MetricOptions extends EdgeWeights, RunOptions {}
+
+/**
+ * Every option is named here, in the order that `validComputed` reads them in.
+ * Runs are compared as JSON text, and one chosen by spreading over this keeps
+ * the order whichever option was chosen first.
+ */
 export const DEFAULT_METRIC_OPTIONS: MetricOptions = {
   weightColumn: null,
+  weightMerge: "sum",
+  weightMeans: undefined,
   resolution: DEFAULT_RESOLUTION,
+  louvainStability: undefined,
 };
 
 /**
@@ -168,6 +281,24 @@ export const DEFAULT_METRIC_OPTIONS: MetricOptions = {
 export interface ComputedRecipe {
   metrics: string[];
   options: MetricOptions;
+  /**
+   * The columns called something else here than their metric calls them, or
+   * null for those deleted. Absent while all are as the metrics left them.
+   */
+  renamed?: Record<string, string | null>;
+}
+
+/** Whether a column, as its metric calls it, is left out of an undirected graph. */
+export const needsDirection = (name: string): boolean =>
+  METRICS.some((metric) => metric.directed?.includes(name));
+
+/** The columns a run writes to one of the tables, as its metrics call them. */
+export function columnsWritten(run: ComputedRecipe, target: MetricTarget): string[] {
+  const names = METRICS.flatMap((m) =>
+    m.target === target && run.metrics.includes(m.id) ? m.columns : [],
+  );
+  const stability = target === "nodes" && run.options.louvainStability === true;
+  return stability && run.metrics.includes("louvain") ? [...names, STABILITY_COLUMN] : names;
 }
 
 export interface ComputedColumn {
@@ -194,7 +325,15 @@ export interface MetricRunResult {
   nodeColumns: ComputedColumn[];
   edgeColumns: ComputedColumn[];
   /** Findings that are about the whole graph rather than one row. */
-  summary: { modularity?: number; communityCount?: number };
+  summary: {
+    communities?: { method: "Louvain" | "Leiden"; count: number; modularity: number }[];
+    /** Edges the weighted measures did without, for want of a usable weight. */
+    edgesLeftOut?: number;
+    /** Columns worked out from a sample of `SAMPLE_LIMIT` nodes. */
+    estimated?: string[];
+    /** Columns whose working ran out of passes before it settled on an answer. */
+    unsettled?: string[];
+  };
 }
 
 /**
@@ -214,19 +353,50 @@ export function hopsColumn(graph: MetricGraph, from: string, name: string): Comp
   return { name, type: "number", values };
 }
 
+/** How far a long run has come. */
+export interface Progress {
+  /** What it is on, in words. */
+  on: string;
+  /** How much of that is done, from 0 to 1, where that can be known. */
+  share?: number;
+}
+
 /**
  * Run the selected metrics over an already-projected graph. Pure and
- * synchronous, so it works identically on the main thread and in the worker.
+ * synchronous, so it works on the main thread as in the worker, which can give
+ * the ones that have to settle a larger `budget` to do it in. `say` is told as
+ * each one begins, and how far those are that search for paths.
+ *
+ * What the weights are is settled in the graph by `toMetricGraph`, and isn't
+ * asked of the options again: their column may be gone from the document.
  */
 export function runMetrics(
   graph: MetricGraph,
   selected: string[],
-  options: MetricOptions = DEFAULT_METRIC_OPTIONS,
+  options: RunOptions = DEFAULT_METRIC_OPTIONS,
+  budget?: number,
+  say: (progress: Progress) => void = () => {},
 ): MetricRunResult {
-  const wanted = new Set(selected);
+  const wanted = new Set(
+    METRICS.filter((m) => columnsFor(m, graph.undirected).length > 0)
+      .map((m) => m.id)
+      .filter((id) => selected.includes(id)),
+  );
   const nodeColumns: ComputedColumn[] = [];
   const edgeColumns: ComputedColumn[] = [];
   const summary: MetricRunResult["summary"] = {};
+  const unsettled: string[] = [];
+
+  let on = "";
+  let begun = 0;
+  const begins = (id: string): boolean => {
+    if (!wanted.has(id)) return false;
+    begun++;
+    const place = wanted.size > 1 ? ` (${begun} of ${wanted.size})` : "";
+    on = `${METRICS.find((m) => m.id === id)?.name}${place}`;
+    say({ on });
+    return true;
+  };
 
   // Undirected structure is shared by most of these, so build it at most once.
   let cached: ReturnType<typeof undirected> | null = null;
@@ -248,81 +418,126 @@ export function runMetrics(
     edgeColumns.push({ name, type, values });
   };
 
-  if (wanted.has("degree")) {
-    const u = shared();
+  if (begins("degree")) {
     const out = new Int32Array(graph.ids.length);
     const inn = new Int32Array(graph.ids.length);
     for (let e = 0; e < graph.source.length; e++) {
       out[graph.source[e]]++;
       inn[graph.target[e]]++;
     }
-    nodeColumn("Degree", "number", (i) => u.neighbors[i].length);
-    nodeColumn("In-degree", "number", (i) => inn[i]);
-    nodeColumn("Out-degree", "number", (i) => out[i]);
+    nodeColumn("Degree", "number", (i) => inn[i] + out[i]);
+    if (!graph.undirected) {
+      nodeColumn("In-degree", "number", (i) => inn[i]);
+      nodeColumn("Out-degree", "number", (i) => out[i]);
+    }
   }
 
-  if (wanted.has("pagerank")) {
+  if (begins("pagerank")) {
     const scores = centrality(graph, "pagerank");
     nodeColumn("PageRank", "number", (i) => scores[i]);
   }
 
-  if (wanted.has("hits")) {
-    const { hubs, authorities } = hits(graph);
+  if (begins("hits")) {
+    const { hubs, authorities, settled } = hits(graph, budget);
     nodeColumn("Hub", "number", (i) => hubs[i]);
     nodeColumn("Authority", "number", (i) => authorities[i]);
+    if (!settled) unsettled.push("Hub", "Authority");
   }
 
-  if (wanted.has("betweenness")) {
-    const scores = centrality(graph, "betweenness");
+  const { weightMeans } = graph;
+  const lengths =
+    weightMeans !== undefined && (wanted.has("betweenness") || wanted.has("closeness"))
+      ? edgeLengths(graph, weightMeans)
+      : null;
+  const byPath = (kind: "betweenness" | "closeness" | "harmonic", watch: Watch) =>
+    lengths === null ? centrality(graph, kind, watch) : centralityByLength(lengths, kind, watch);
+
+  if (begins("betweenness")) {
+    const scores = byPath("betweenness", (share) => say({ on, share }));
     nodeColumn("Betweenness", "number", (i) => scores[i]);
   }
 
-  if (wanted.has("closeness")) {
-    const close = centrality(graph, "closeness");
-    const harm = centrality(graph, "harmonic");
+  if (begins("closeness")) {
+    // One searches from a sample of the nodes, and the other from all of them.
+    const n = graph.ids.length;
+    const sampled = Math.min(n, SAMPLE_LIMIT) / (Math.min(n, SAMPLE_LIMIT) + n);
+    const close = byPath("closeness", (share) => say({ on, share: share * sampled }));
+    const harm = byPath("harmonic", (share) => say({ on, share: sampled + share * (1 - sampled) }));
     nodeColumn("Closeness", "number", (i) => close[i]);
     nodeColumn("Harmonic closeness", "number", (i) => harm[i]);
   }
 
-  if (wanted.has("eigenvector")) {
-    const scores = centrality(graph, "eigenvector");
-    nodeColumn("Eigenvector", "number", (i) => scores[i]);
-  }
+  const estimated = (["betweenness", "closeness"] as const)
+    .filter((id) => wanted.has(id) && isEstimate(id, graph.ids.length))
+    .map((id) => CENTRALITY_NAMES[id]);
+  if (estimated.length > 0) summary.estimated = estimated;
 
-  if (wanted.has("louvain")) {
-    const result = louvain(graph, options.resolution);
+  if (begins("eigenvector")) {
+    const { scores, settled } = eigenvector(shared(), budget);
+    nodeColumn("Eigenvector", "number", (i) => scores[i]);
+    if (!settled) unsettled.push("Eigenvector");
+  }
+  if (unsettled.length > 0) summary.unsettled = unsettled;
+
+  const communityColumn = (name: string, method: "Louvain" | "Leiden", found: Communities) => {
     // Text, not number: these are labels, and a sequential ramp over community
     // ids would imply an order that does not exist.
-    nodeColumn("Modularity class", "text", (i) => String(result.communities[i]));
-    summary.modularity = result.modularity;
-    summary.communityCount = result.communityCount;
+    nodeColumn(name, "text", (i) => String(found.communities[i]));
+    summary.communities = [
+      ...(summary.communities ?? []),
+      { method, count: found.communityCount, modularity: found.modularity },
+    ];
+  };
+
+  if (begins("louvain")) {
+    const result = louvain(graph, options.resolution);
+    communityColumn("Modularity class", "Louvain", result);
     if (options.louvainStability === true) {
       const stability = louvainStability(graph, options.resolution, result.communities);
-      nodeColumn("Modularity stability", "number", (i) => stability[i]);
+      nodeColumn(STABILITY_COLUMN, "number", (i) => stability[i]);
     }
   }
 
-  if (wanted.has("coreness")) {
+  if (begins("leiden")) {
+    communityColumn("Leiden community", "Leiden", leiden(graph, options.resolution));
+  }
+
+  if (begins("coreness")) {
     const scores = coreness(shared());
     nodeColumn("Coreness", "number", (i) => scores[i]);
   }
 
-  if (wanted.has("triangles")) {
+  if (begins("triangles")) {
     const scores = triangles(shared());
     nodeColumn("Triangles", "number", (i) => scores[i]);
   }
 
-  if (wanted.has("components")) {
+  if (begins("holes")) {
+    const { constraint, effectiveSize } = structuralHoles(undirected(weighted(graph)));
+    const orBlank = (value: number) => (isNaN(value) ? null : value);
+    nodeColumn("Constraint", "number", (i) => orBlank(constraint[i]));
+    nodeColumn("Effective size", "number", (i) => orBlank(effectiveSize[i]));
+  }
+
+  if (begins("components")) {
     const { ids, sizes } = components(shared());
     nodeColumn("Component", "text", (i) => String(ids[i]));
     nodeColumn("Component size", "number", (i) => sizes[ids[i]]);
   }
 
-  if (wanted.has("edges")) {
+  if (begins("edges")) {
     const { embeddedness, simmelian, disparity } = edgeMetrics(graph);
     edgeColumn("Embeddedness", "number", (e) => embeddedness[e]);
-    edgeColumn("Simmelian strength", "number", (e) => simmelian[e]);
-    edgeColumn("Disparity alpha", "number", (e) => disparity[e]);
+    if (!graph.undirected) edgeColumn("Simmelian strength", "number", (e) => simmelian[e]);
+    edgeColumn("Disparity alpha", "number", (e) => (isNaN(disparity[e]) ? null : disparity[e]));
+  }
+
+  const leftOut = graph.source.length - weighted(graph).source.length;
+  if (
+    leftOut > 0 &&
+    METRICS.some((m) => wanted.has(m.id) && weightedColumns(m, graph).length > 0)
+  ) {
+    summary.edgesLeftOut = leftOut;
   }
 
   return { nodeColumns, edgeColumns, summary };

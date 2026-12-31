@@ -7,6 +7,7 @@ import {
   describeStep,
   FILTER_KINDS,
   isFilterStep,
+  isRangeCondition,
   neutralCondition,
   newStepId,
   splitSeedList,
@@ -14,12 +15,14 @@ import {
   type FilterSpec,
   type FilterStep,
 } from "../lib/filter";
-import { edgeStyleColumns } from "../lib/doc";
+import { edgeStyleColumns, findColumn, presentWeights } from "../lib/doc";
 import { computeBins } from "../lib/histogram";
+import { timesIn } from "../lib/parse";
 import { distinctsOf, timeBinsOf } from "../lib/stats";
 import { formatTime, timeColumns } from "../lib/timeline";
 import { ColumnCondition } from "./ColumnCondition";
 import { Histogram } from "./Histogram";
+import { WeightMergeSelect } from "./WeightMergeSelect";
 
 interface FilterChainProps {
   doc: GraphDoc;
@@ -33,6 +36,8 @@ interface FilterChainProps {
   showIsolated: boolean;
   /** Whether the pane is on screen; the histograms stand down while it is not. */
   active: boolean;
+  /** False in a kiosk, where a saved step lasts as long as the page. */
+  remember: boolean;
   onChange: (chain: FilterStep[]) => void;
 }
 
@@ -98,24 +103,33 @@ export function FilterChain({
   labels,
   showIsolated,
   active,
+  remember,
   onChange,
 }: FilterChainProps) {
   const [adding, setAdding] = useState(false);
-  const [savedSteps, setSavedSteps] = useState<SavedStep[]>(loadSavedSteps);
+  const [savedSteps, setSavedSteps] = useState<SavedStep[]>(() =>
+    remember ? loadSavedSteps() : [],
+  );
 
   useEffect(() => {
+    if (!remember) return;
     try {
       localStorage.setItem(SAVED_STEPS_KEY, JSON.stringify(savedSteps));
     } catch {
       // Storage may be unavailable; the chain still works, saves just don't keep.
     }
-  }, [savedSteps]);
+  }, [remember, savedSteps]);
 
   const resultFor = useMemo(() => new Map(results.map((r) => [r.id, r])), [results]);
   // Steps name themselves with the labels on screen. The library's entries are
   // keyed on the plain description, so saving and matching stay id-based: a
   // saved step outlives the document whose labels it was described with.
-  const describe = (step: FilterStep) => describeStep(step, (id) => labels.get(id) ?? id);
+  // Without directions every way of counting a degree is the same one.
+  const describe = (step: FilterStep) =>
+    describeStep(
+      doc.undirected && step.kind === "degree" ? { ...step, mode: "all" } : step,
+      (id) => labels.get(id) ?? id,
+    );
 
   const update = (id: string, patch: Partial<FilterStep>) => {
     onChange(chain.map((s) => (s.id === id ? ({ ...s, ...patch } as FilterStep) : s)));
@@ -132,6 +146,8 @@ export function FilterChain({
     onChange([...chain, defaultStep(kind, doc)]);
     setAdding(false);
   };
+
+  const kinds = FILTER_KINDS.filter((k) => !doc.undirected || k.kind !== "mutual");
 
   const saveStep = (step: FilterStep) => {
     const { id: _id, enabled: _enabled, ...spec } = step;
@@ -264,7 +280,7 @@ export function FilterChain({
 
       {adding ? (
         <div className="chain-add">
-          {FILTER_KINDS.map((k) => (
+          {kinds.map((k) => (
             <button key={k.kind} type="button" className="chain-kind" onClick={() => add(k.kind)}>
               <strong>{k.name}</strong>
               <span>{k.blurb}</span>
@@ -414,15 +430,17 @@ function StepBody({
                 onChange={(e) => onChange({ depth: Number(e.target.value) })}
               />
             </label>
-            <select
-              className="control"
-              value={step.direction}
-              onChange={(e) => onChange({ direction: e.target.value as "any" | "out" | "in" })}
-            >
-              <option value="any">Either direction</option>
-              <option value="out">Follow arrows out</option>
-              <option value="in">Follow arrows in</option>
-            </select>
+            {!doc.undirected && (
+              <select
+                className="control"
+                value={step.direction}
+                onChange={(e) => onChange({ direction: e.target.value as "any" | "out" | "in" })}
+              >
+                <option value="any">Either direction</option>
+                <option value="out">Follow arrows out</option>
+                <option value="in">Follow arrows in</option>
+              </select>
+            )}
           </div>
           <EgoWhere doc={doc} step={step} onChange={onChange} />
           <label className="check-item">
@@ -439,7 +457,11 @@ function StepBody({
     case "mutual":
       return (
         <div className="chain-body">
-          <p className="note">Keeps only edges whose reverse edge also exists.</p>
+          <p className="note">
+            {doc.undirected
+              ? "The edges of this graph have no reverse, so this keeps them all."
+              : "Keeps only edges whose reverse edge also exists."}
+          </p>
         </div>
       );
 
@@ -476,13 +498,15 @@ function TimewindowStep({
   step: Extract<FilterStep, { kind: "timewindow" }>;
   onChange: (patch: Partial<FilterStep>) => void;
 }) {
-  const options = useMemo(() => timeColumns(doc), [doc]);
+  const { table, column } = step;
+  const options = useMemo(() => timeColumns(doc, { table, column }), [doc, table, column]);
+  const read = timesIn(findColumn(table === "edges" ? doc.edges : doc.nodes, column));
   const input = useChainInput(doc, chain, step.id, showIsolated, active);
   const bins = useMemo(() => {
     if (!input) return null;
     const rows = step.table === "edges" ? input.rows : input.graph.nodes.map((n) => n.row);
-    return timeBinsOf(rows, step.column);
-  }, [input, step.table, step.column]);
+    return timeBinsOf(rows, step.column, read);
+  }, [input, step.table, step.column, read]);
   const chosen = options.find((o) => o.table === step.table && o.column === step.column);
   const dates = chosen?.dates ?? false;
 
@@ -722,7 +746,8 @@ function EgoWhere({
     () => (where === undefined ? [] : distinctsOf(doc.edges.rows, where.column)),
     [doc.edges.rows, where],
   );
-  if (columns.length === 0) return null;
+  if (columns.length === 0 && where === undefined) return null;
+  const isOffered = where === undefined || columns.some((c) => c.name === where.column);
 
   // Choosing a column starts as no constraint at all, which used to mean
   // reading every distinct value into the step first. The exclusion form says
@@ -760,6 +785,8 @@ function EgoWhere({
           onChange={(e) => setColumn(e.target.value)}
         >
           <option value="">Any edge</option>
+          {/* Chosen before its column was an end of the edges, or of another type. */}
+          {!isOffered && <option>{where.column}</option>}
           {columns.map((c) => (
             <option key={c.name}>{c.name}</option>
           ))}
@@ -814,15 +841,17 @@ function DegreeStep({
 
   return (
     <div className="chain-body">
-      <select
-        className="control"
-        value={step.mode}
-        onChange={(e) => onChange({ mode: e.target.value as "all" | "in" | "out" })}
-      >
-        <option value="all">All connections</option>
-        <option value="in">Incoming only</option>
-        <option value="out">Outgoing only</option>
-      </select>
+      {!doc.undirected && (
+        <select
+          className="control"
+          value={step.mode}
+          onChange={(e) => onChange({ mode: e.target.value as "all" | "in" | "out" })}
+        >
+          <option value="all">All connections</option>
+          <option value="in">Incoming only</option>
+          <option value="out">Outgoing only</option>
+        </select>
+      )}
       {bins && (
         <Histogram
           bins={bins}
@@ -873,14 +902,14 @@ function ColumnStep({
 
   // Rows entering this step, which is what a range's histogram should draw:
   // an edge step sees the surviving edge rows, a node step the surviving
-  // nodes' own rows. Only fetched for a numeric column, where there are bars
-  // to draw at all.
+  // nodes' own rows. Only fetched for a range, where there are bars to draw at
+  // all.
   const input = useChainInput(
     doc,
     chain,
     step.id,
     showIsolated,
-    active && column?.type === "number",
+    active && column !== undefined && isRangeCondition(step.op, column),
   );
   const binRows = useMemo(() => {
     if (!input) return undefined;
@@ -942,10 +971,16 @@ function BackboneStep({
   step: Extract<FilterStep, { kind: "backbone" }>;
   onChange: (patch: Partial<FilterStep>) => void;
 }) {
-  const weightColumns = useMemo(
-    () => edgeStyleColumns(doc).filter((c) => c.type === "number"),
-    [doc],
-  );
+  // Asked the way the filter asks, so the two cannot disagree about the weight.
+  const { weightColumn } = presentWeights(doc, step);
+  const weightColumns = useMemo(() => {
+    const names = edgeStyleColumns(doc)
+      .filter((c) => c.type === "number")
+      .map((c) => c.name);
+    // Retyped since it was chosen, a column still weighs the edges.
+    if (weightColumn !== null && !names.includes(weightColumn)) names.push(weightColumn);
+    return names;
+  }, [doc, weightColumn]);
   return (
     <div className="chain-body">
       <p className="note">
@@ -967,15 +1002,33 @@ function BackboneStep({
       {weightColumns.length > 0 && (
         <select
           className="control"
-          value={step.weightColumn ?? ""}
+          value={weightColumn ?? ""}
           onChange={(e) => onChange({ weightColumn: e.target.value || null })}
           aria-label="Weight column"
         >
-          <option value="">Unweighted</option>
-          {weightColumns.map((c) => (
-            <option key={c.name}>{c.name}</option>
+          <option value="">No weight column</option>
+          {weightColumns.map((name) => (
+            <option key={name}>{name}</option>
           ))}
         </select>
+      )}
+      {weightColumn !== null && (
+        <>
+          <WeightMergeSelect
+            value={step.weightMerge}
+            undirected={doc.undirected}
+            onChange={(weightMerge) => onChange({ weightMerge })}
+          />
+          <p className="note">Edges with a missing or negative weight are dropped.</p>
+        </>
+      )}
+      {weightColumn === null && (
+        <p className="warn">
+          {weightColumns.length > 0
+            ? "Choose a weight column."
+            : "The edges have no number column to use as a weight."}{" "}
+          While every edge counts the same, this step can't tell them apart.
+        </p>
       )}
     </div>
   );

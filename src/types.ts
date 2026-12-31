@@ -1,4 +1,7 @@
 import type { SimulationLinkDatum, SimulationNodeDatum } from "d3-force";
+import type { NumberMarks } from "./lib/infer";
+import type { Method } from "./lib/methods";
+import type { WeightMerge } from "./lib/metrics/model";
 import { DEFAULT_PALETTE, DEFAULT_RAMP, type PaletteChoice } from "./theme";
 
 export type CellValue = string | number | boolean | null;
@@ -26,7 +29,32 @@ export interface Column {
   type: ColumnType;
   /** Set on columns written by the metrics compute step. */
   computed?: boolean;
+  /** How it was computed. One from before the app kept this has none. */
+  method?: Method;
   role?: ColumnRole;
+  /**
+   * Set on a column of text that ids and amounts are read out of differently, so
+   * that it can be read again when it becomes an end of the edges or stops being
+   * one, and so that $20 is an amount in either case: see `readForEnds` and
+   * `numbersIn` in parse.ts. Gone once the user has given it another type, bar
+   * text.
+   */
+  text?: ColumnText;
+}
+
+export interface ColumnText {
+  /** What the file calls the column. */
+  key: string;
+  /** Whether it is read as ids now. */
+  id: boolean;
+  /** What separates the file's cells, as in `ColumnContext`. */
+  delimiter?: string;
+  /** Whether its ids are read without the ".0" of a float: see `floatEnd` in parse.ts. */
+  dropFloat?: boolean;
+  /** What the commas and dots in its numbers are. Left out where they are plain. */
+  marks?: NumberMarks;
+  /** Set once the user has made text of it, which it then stays as an end or not. */
+  isGiven?: boolean;
 }
 
 /**
@@ -90,15 +118,14 @@ export interface GraphDoc {
    * been edited. Drives whether isolated nodes show by default.
    */
   nodesDeclared: boolean;
+  /**
+   * Set when the edges have no direction, so which end is the source is only
+   * the order a row was written in. Absent means directed, which is what every
+   * document was before this could be said.
+   */
+  undirected?: true;
 }
 
-/**
- * Appearance settings, Gephi style. Column-driven options are encoded as
- * "column:<name>" so they can't collide with the built-in metric tokens, or as
- * "cell:<name>" when the column already holds the answer rather than a value to
- * map. The palette fields come from `PaletteChoice`: a shipped set by id, or
- * "custom" with the colors carried here, so styling travels with the workspace.
- */
 /**
  * What a node of one type wears. A type is a value of the chosen type column,
  * and every channel here replaces what the global rules computed for the
@@ -138,6 +165,13 @@ export interface TypeStyles<T> {
   styles: Record<string, T>;
 }
 
+/**
+ * Appearance settings, Gephi style. Column-driven options are encoded as
+ * "column:<name>" so they can't collide with the built-in metric tokens, or as
+ * "cell:<name>" when the column already holds the answer rather than a value to
+ * map. The palette fields come from `PaletteChoice`: a shipped set by id, or
+ * "custom" with the colors carried here, so styling travels with the workspace.
+ */
 export interface GraphStyle extends PaletteChoice {
   /** 'none' | 'metric:degree' | 'column:<name>' | 'cell:<name>' */
   nodeColor: string;
@@ -169,6 +203,11 @@ export interface GraphStyle extends PaletteChoice {
   nodeSizeCurve?: StyleCurve;
   nodeColorCurve?: StyleCurve;
   edgeWidthCurve?: StyleCurve;
+  /**
+   * How rows between the same two nodes become the one width. Absent means the
+   * mean, which is what every graph was drawn with before there was a choice.
+   */
+  edgeWidthMerge?: WeightMerge;
   typeStyles?: TypeStyles<NodeTypeStyle>;
   edgeTypeStyles?: TypeStyles<EdgeTypeStyle>;
 }
@@ -218,8 +257,6 @@ export type ColumnFilter =
   | { kind: "values"; excluded: string[] }
   | { kind: "range"; min: number | null; max: number | null };
 
-export type Filters = Record<string, ColumnFilter>;
-
 export interface GraphNode extends SimulationNodeDatum {
   id: string;
   /** What the node is called on screen: a label column's cell, or the id. */
@@ -234,6 +271,7 @@ export interface GraphNode extends SimulationNodeDatum {
   color: string | null;
   /** Ready-to-render image source when an image column is mapped. */
   image: string | null;
+  /** Both of these are the degree itself in an undirected graph. */
   inDegree: number;
   outDegree: number;
   degree: number;
@@ -248,7 +286,7 @@ export interface GraphLink extends SimulationLinkDatum<GraphNode> {
   target: string | GraphNode;
   /** Original spreadsheet rows merged into this edge. */
   rows: Row[];
-  /** Mean of the mapped edge-width column, or null. */
+  /** What the edge-width column comes to over the rows, or null. */
   weight: number | null;
   /** Value of the edge-color column, or null. */
   colorValue: string | null;
@@ -268,6 +306,8 @@ export interface BaseGraph {
   rows: Row[];
   /** Rows dropped for missing endpoints or self-loops. */
   skippedRows: number;
+  /** The document's own setting, for whatever holds the graph and not the document. */
+  undirected?: true;
 }
 
 export interface Graph extends BaseGraph {
@@ -280,6 +320,8 @@ export interface Graph extends BaseGraph {
    * the curve the ramp reads it through when one was chosen.
    */
   ranking: { min: number; max: number; curve?: StyleCurve } | null;
+  /** Set when some node, or every one, has no value to be ranked by. */
+  unranked?: true;
 }
 
 /**
@@ -296,6 +338,30 @@ export const nodeSelection = (id: string): GraphSelection => ({ kind: "node", id
 /** The selected node, or null when nothing or an edge is selected. */
 export function selectedNode(selection: GraphSelection | null): string | null {
   return selection?.kind === "node" ? selection.id : null;
+}
+
+/** The same marks once their nodes have other names. */
+export function renamedSelection(
+  selection: GraphSelection | null,
+  now: (id: string) => string,
+): GraphSelection | null {
+  if (selection === null) return null;
+  const next: GraphSelection =
+    selection.kind === "node"
+      ? nodeSelection(now(selection.id))
+      : { ...selection, source: now(selection.source), target: now(selection.target) };
+  return sameSelection(selection, next) ? selection : next;
+}
+
+/** Whether an edge joins these two, either way round where edges have no direction. */
+export function edgeJoins(
+  edge: { source: string; target: string },
+  source: string | null,
+  target: string | null,
+  undirected: boolean | undefined,
+): boolean {
+  if (edge.source === source && edge.target === target) return true;
+  return undirected === true && edge.source === target && edge.target === source;
 }
 
 export function sameSelection(a: GraphSelection | null, b: GraphSelection | null): boolean {

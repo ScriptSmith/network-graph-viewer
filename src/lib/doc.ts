@@ -11,12 +11,16 @@ import type {
   TypeStyles,
 } from "../types";
 import { styleColumn } from "../types";
-import type { MetricRunResult } from "./metrics";
-import { cellToId, edgeKey } from "./cells";
-import { guessMapping } from "./parse";
+import type { Method } from "./methods";
+import type { ComputedColumn, ComputedRecipe, EdgeWeights, MetricRunResult } from "./metrics";
+import type { ReadWeights } from "./metrics/model";
+import { cellToId, edgeKeys } from "./cells";
+import { asNumber, guessMapping, numbersIn, readForEnds } from "./parse";
 import { parseColor } from "../theme";
 
 export const DEFAULT_NODE_ID_COLUMN = "Id";
+/** What a node table is called when the edges are all it was made from. */
+export const DERIVED_NODES = "Nodes";
 
 /** Column names that look like a node identifier in a supplied node table. */
 const ID_HINTS = /^(id|name|label|node|node id|key)$/i;
@@ -93,7 +97,7 @@ export function deriveNodeTable(
       }
     }
   }
-  return { name: "Nodes", columns: [{ name: idColumn, type: "text" }], rows };
+  return { name: DERIVED_NODES, columns: [{ name: idColumn, type: "text" }], rows };
 }
 
 /** The column of a supplied node table most likely to hold the node id. */
@@ -109,10 +113,17 @@ export function guessNodeIdColumn(table: Table): string {
  */
 export function buildDoc(
   name: string,
-  edges: Table,
-  options: { nodes?: Table; mapping?: Mapping; nodeAttrs?: string[] } = {},
+  table: Table,
+  options: {
+    nodes?: Table;
+    mapping?: Mapping;
+    nodeAttrs?: string[];
+    /** Whether the table is read for that mapping already. */
+    isRead?: boolean;
+  } = {},
 ): GraphDoc {
-  const guessed = options.mapping ?? guessMapping(edges);
+  const guessed = options.mapping ?? guessMapping(table);
+  const edges = options.isRead ? table : readForEnds(table, guessed);
   const mapping =
     options.nodeAttrs === undefined ? guessed : { ...guessed, nodeAttrs: options.nodeAttrs };
   if (options.nodes) {
@@ -148,17 +159,30 @@ export function reconcileNodes(doc: GraphDoc): GraphDoc {
     if (id !== null) known.add(id);
   }
 
+  const blank: Row = Object.fromEntries(doc.nodes.columns.map((c) => [c.name, null]));
   const added: Row[] = [];
   for (const row of doc.edges.rows) {
     for (const end of [cellToId(row[doc.mapping.source]), cellToId(row[doc.mapping.target])]) {
       if (end !== null && !known.has(end)) {
         known.add(end);
-        added.push({ [doc.nodeIdColumn]: end });
+        added.push({ ...blank, [doc.nodeIdColumn]: end });
       }
     }
   }
   if (added.length === 0) return doc;
   return { ...doc, nodes: { ...doc.nodes, rows: [...doc.nodes.rows, ...added] } };
+}
+
+/** The document with other columns for the ends of its edges, or for its details. */
+export function withMapping(doc: GraphDoc, mapping: Mapping): GraphDoc {
+  return reconcileNodes({ ...doc, mapping, edges: readForEnds(doc.edges, mapping, doc.mapping) });
+}
+
+/** The document with its edges taken as undirected, or as directed again. */
+export function withDirection(doc: GraphDoc, undirected: boolean | undefined): GraphDoc {
+  if ((doc.undirected ?? false) === (undirected ?? false)) return doc;
+  const { undirected: _was, ...rest } = doc;
+  return undirected ? { ...rest, undirected: true } : rest;
 }
 
 /**
@@ -238,6 +262,46 @@ export function edgeStyleColumns(doc: GraphDoc): Column[] {
   return doc.edges.columns.filter(
     (c) => c.name !== doc.mapping.source && c.name !== doc.mapping.target,
   );
+}
+
+/**
+ * The names that an id or an end has in one table, by the name of the same in
+ * another. It is one column whatever each calls it, unless either table has one
+ * under the other's name as well, and then they are two.
+ */
+export function sameColumns(
+  from: Table,
+  to: Table,
+  pairs: readonly [string, string][],
+): ReadonlyMap<string, string> {
+  return new Map(pairs.filter(([was, now]) => !hasColumn(to, was) && !hasColumn(from, now)));
+}
+
+/** The hover details picked in a mapping, on fresh tables that may lack some. */
+export function withHoverPicks(doc: GraphDoc, { attrs, nodeAttrs }: Mapping): GraphDoc {
+  return {
+    ...doc,
+    mapping: {
+      ...doc.mapping,
+      attrs: attrs.filter((a) => hasColumn(doc.edges, a)),
+      ...(nodeAttrs !== undefined
+        ? { nodeAttrs: nodeAttrs.filter((a) => hasColumn(doc.nodes, a)) }
+        : {}),
+    },
+  };
+}
+
+/**
+ * The weights a saved run or step asks for, with how to read them, less a
+ * column the edges no longer have. Every edge would be without a weight then,
+ * which is a different thing from asking for none.
+ */
+export function presentWeights(doc: GraphDoc, weights: EdgeWeights): ReadWeights {
+  if (weights.weightColumn === null) return weights;
+  const column = findColumn(doc.edges, weights.weightColumn);
+  if (column === undefined) return { ...weights, weightColumn: null };
+  const read = numbersIn(column);
+  return read === asNumber ? weights : { ...weights, read };
 }
 
 /** What each style option falls back to when the column driving it goes away. */
@@ -426,20 +490,49 @@ export function clearComputedColumns(doc: GraphDoc): GraphDoc {
 }
 
 /**
- * Write metric results into the document as ordinary columns. A metric never
- * overwrites a column the user brought with them: if the name is taken by
- * imported data, the result gets a suffixed name instead.
+ * The column a result lands in. A metric never overwrites a column the user
+ * brought with them: if the name is taken by imported data, the result gets a
+ * suffixed name instead, and the same one each time it is worked out.
  */
-export function applyComputedColumns(doc: GraphDoc, result: MetricRunResult): GraphDoc {
-  const nameFor = (table: Table, wanted: string) => {
-    const existing = findColumn(table, wanted);
-    return existing === undefined || existing.computed ? wanted : uniqueColumnName(table, wanted);
+export function computedColumnName(table: Table, wanted: string): string {
+  const imported = { ...table, columns: table.columns.filter((c) => !c.computed) };
+  return uniqueColumnName(imported, wanted);
+}
+
+/**
+ * What a run's own name for a column has become, which is null once the column
+ * is deleted. By own property, since a script's column can be called anything.
+ */
+export const nameNow = (renamed: ComputedRecipe["renamed"], own: string): string | null =>
+  renamed !== undefined && Object.hasOwn(renamed, own) ? renamed[own] : own;
+
+/**
+ * Write metric results into the document as ordinary columns, under the names
+ * they have since been given, and without the ones deleted since. Each says how
+ * it was made, where the caller knows.
+ */
+export function applyComputedColumns(
+  doc: GraphDoc,
+  result: MetricRunResult,
+  renamed?: ComputedRecipe["renamed"],
+  methodOf?: (own: string) => Method,
+): GraphDoc {
+  const nameIn = (table: Table, own: string) => {
+    const wanted = nameNow(renamed, own);
+    return wanted === null ? null : computedColumnName(table, wanted);
   };
+  const columnFor = (name: string, { name: own, type }: ComputedColumn): Column => ({
+    name,
+    type,
+    computed: true,
+    ...(methodOf && { method: methodOf(own) }),
+  });
 
   let nodes = doc.nodes;
   for (const column of result.nodeColumns) {
-    const name = nameFor(nodes, column.name);
-    nodes = withColumn(nodes, { name, type: column.type, computed: true }, (row) => {
+    const name = nameIn(nodes, column.name);
+    if (name === null) continue;
+    nodes = withColumn(nodes, columnFor(name, column), (row) => {
       const id = cellToId(row[doc.nodeIdColumn]);
       // By own property: a node id is whatever a cell said, and a cell saying
       // "toString" would otherwise read a function off the prototype.
@@ -449,13 +542,15 @@ export function applyComputedColumns(doc: GraphDoc, result: MetricRunResult): Gr
 
   let edges = doc.edges;
   for (const column of result.edgeColumns) {
-    const name = nameFor(edges, column.name);
-    edges = withColumn(edges, { name, type: column.type, computed: true }, (row) => {
+    const name = nameIn(edges, column.name);
+    if (name === null) continue;
+    edges = withColumn(edges, columnFor(name, column), (row) => {
       const source = cellToId(row[doc.mapping.source]);
       const target = cellToId(row[doc.mapping.target]);
       if (source === null || target === null) return null;
-      const key = edgeKey(source, target);
-      return Object.hasOwn(column.values, key) ? column.values[key] : null;
+      const keys = edgeKeys(source, target, doc.undirected);
+      const key = keys.find((k) => Object.hasOwn(column.values, k));
+      return key === undefined ? null : column.values[key];
     });
   }
 

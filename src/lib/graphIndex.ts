@@ -89,6 +89,31 @@ export function nodeIndex(base: BaseGraph): Interner {
   return entryOf(base).interner;
 }
 
+/**
+ * Whether two graphs have the same nodes joined by the same links, in the same
+ * order, and agree on whether those have a direction, whatever their cells say.
+ * What is worked out from the structure alone holds for both. With `renames`,
+ * the nodes of the first go by those names in the second.
+ */
+export function sameStructure(
+  a: BaseGraph,
+  b: BaseGraph,
+  renames?: ReadonlyMap<string, string>,
+): boolean {
+  if (a === b) return true;
+  const now = (id: string) => renames?.get(id) ?? id;
+  if (a.undirected !== b.undirected) return false;
+  if (a.nodes.length !== b.nodes.length || a.links.length !== b.links.length) return false;
+  return (
+    a.nodes.every((n, i) => now(n.id) === b.nodes[i].id) &&
+    a.links.every(
+      (l, i) =>
+        now(endpointId(l.source)) === endpointId(b.links[i].source) &&
+        now(endpointId(l.target)) === endpointId(b.links[i].target),
+    )
+  );
+}
+
 /** The graph's incidence, built the first time something asks for it. */
 export function incidenceOf(base: BaseGraph): Incidence {
   const entry = entryOf(base);

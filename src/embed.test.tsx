@@ -6,10 +6,26 @@
  * graph that opens, and that destroying gives the element back empty. The
  * graph itself is `graph.test.ts`'s business.
  */
-import { beforeAll, expect, test } from "vitest";
+import { isDeepStrictEqual } from "node:util";
+import { beforeAll, expect, test, vi } from "vitest";
 import { act } from "react";
 import fixture from "../python/tests/fixtures/workspace.json?raw";
 import { mount } from "./embed";
+import { parseWorkspace } from "./lib/io";
+import type { GraphNode } from "./types";
+import widget from "./widget";
+
+/** The same graph under another name. */
+const other = JSON.stringify({
+  ...JSON.parse(fixture),
+  doc: { ...JSON.parse(fixture).doc, name: "Another" },
+});
+
+/** A layout takes 300 frames to come to rest, and here nobody is watching them. */
+vi.hoisted(() => {
+  window.requestAnimationFrame = (draw) => window.setTimeout(() => draw(performance.now()), 1);
+  window.cancelAnimationFrame = (frame) => window.clearTimeout(frame);
+});
 
 // jsdom implements neither, and the canvas asks for both the moment it draws.
 // Enough of each to get past the mount; measuring is a browser's job.
@@ -188,4 +204,423 @@ test("a closed tab names its panel beside the arrow, not in place of it", async 
     expect(tab?.querySelector(".panel-toggle-arrow")).not.toBeNull();
     expect(tab?.querySelector(".panel-toggle-label")?.textContent).toBe(name);
   }
+});
+
+/**
+ * The notebook's end of the widget, with each message that its views send it.
+ * What goes into a message is what ipywidgets would put there: the values that
+ * are others than before, and not the ones that are only set again.
+ */
+function kernel(state: Record<string, unknown>) {
+  const messages: Record<string, unknown>[] = [];
+  const handlers = new Map<string, Set<() => void>>();
+  let unsaved: Record<string, unknown> = {};
+  const model = {
+    get: (key: string) => state[key],
+    set: (key: string, value: unknown) => {
+      if (!isDeepStrictEqual(state[key], value)) unsaved[key] = value;
+      state[key] = value;
+    },
+    save_changes() {
+      if (Object.keys(unsaved).length > 0) messages.push(JSON.parse(JSON.stringify(unsaved)));
+      unsaved = {};
+    },
+    on(event: string, handler: () => void) {
+      handlers.set(event, (handlers.get(event) ?? new Set()).add(handler));
+    },
+    off: (event: string, handler: () => void) => void handlers.get(event)?.delete(handler),
+  };
+  /** A value that the notebook sets. */
+  const put = (key: string, value: unknown) =>
+    act(async () => {
+      state[key] = value;
+      for (const handler of handlers.get(`change:${key}`) ?? []) handler();
+    });
+  /** The messages of the next while, all told. */
+  const sent = async (ms = 350) => {
+    await act(async () => new Promise((done) => setTimeout(done, ms)));
+    return messages.splice(0);
+  };
+  return { model, messages, handlers, put, sent };
+}
+
+/** The workspace that `to_json` in widget.py makes of what was reported. */
+function saved(state: Record<string, unknown>) {
+  const { _view, _work, doc, positions = {} } = state as Record<string, object>;
+  const text = JSON.stringify({ ..._view, ..._work, positions, doc });
+  return parseWorkspace(text, "saved").workspace!;
+}
+
+/** A cell that shows the widget, and ways to work it. */
+async function cell(model: ReturnType<typeof kernel>["model"]) {
+  const el = host();
+  let close!: () => void;
+  await act(async () => {
+    close = widget.render({ model, el });
+  });
+  const root = el.shadowRoot!;
+  const button = (name: string) =>
+    [...root.querySelectorAll<HTMLElement>("button")].find(
+      (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
+    )!;
+  const press = (find: () => HTMLElement) => act(async () => find().click());
+  return {
+    root,
+    button,
+    press,
+    lay: (name: string) =>
+      press(() =>
+        [...root.querySelectorAll(".radio-item")]
+          .find((item) => item.querySelector(".radio-name")?.textContent === name)!
+          .querySelector("input")!,
+      ),
+    layout: () => root.querySelector(".radio-item:has(input:checked) .radio-name")?.textContent,
+    async renameColumn(from: string, to: string) {
+      await press(() => root.querySelector<HTMLElement>(".drawer [role=tab]")!);
+      await press(() => button(`Edit the ${from} column`));
+      await press(() => button("Rename column…"));
+      await act(async () => {
+        const input = root.querySelector<HTMLInputElement>(".dt-col-pop .cm-input")!;
+        const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+        set!.call(input, to);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await press(() => button("Rename"));
+    },
+    close: () => act(async () => close()),
+  };
+}
+
+test("a notebook hears how the graph is shown, and of the tables only when they change", async () => {
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    panels: ["sidebar", "table"],
+    _opened: 1,
+  };
+  const { model, handlers, sent } = kernel(state);
+  const view = await cell(model);
+  const { root, press, button } = view;
+  /** What was sent since it was last asked, without the places. */
+  const parts = async () => {
+    const reports = (await sent()).filter((m) => m.doc || m._work || m._view);
+    return reports.map((m) => ["_view", "_work", "doc"].filter((key) => key in m));
+  };
+
+  expect(await parts()).toEqual([["_view", "_work", "doc"]]);
+  const opened = parseWorkspace(fixture, "Graph").workspace!;
+  expect(saved(state)).toMatchObject({ style: opened.style, layout: opened.layout, chain: [] });
+
+  await view.lay("Circle");
+  expect(await parts()).toEqual([["_view"]]);
+  expect(saved(state).layout).toBe("circle");
+
+  await press(() => button("Add filter"));
+  await press(() =>
+    [...root.querySelectorAll<HTMLElement>(".chain-kind")].find(
+      (el) => el.querySelector("strong")?.textContent === "Reciprocated only",
+    )!,
+  );
+  expect(await parts()).toEqual([["_view"]]);
+  expect(saved(state).chain).toMatchObject([{ kind: "mutual" }]);
+
+  await press(() => button("Run"));
+  expect(await parts()).toEqual([["_work", "doc"]]);
+  expect(saved(state).computed).toHaveLength(1);
+  expect(saved(state).doc.nodes.columns.some((c) => c.computed)).toBe(true);
+
+  // The style goes by this column, so one can't be sent without the other.
+  await view.renameColumn("team", "squad");
+  expect(await parts()).toEqual([["_view", "_work", "doc"]]);
+  expect(saved(state).style.nodeColor).toBe("column:squad");
+  expect(saved(state).edits?.columnOps).toHaveLength(1);
+
+  // Heard by nobody on this end, or it would open the graph again each time.
+  for (const key of ["doc", "_work", "_view", "positions"]) {
+    expect([...handlers.keys()]).not.toContain(`change:${key}`);
+  }
+  await view.close();
+});
+
+test("a notebook is told which of its graphs a report is about", async () => {
+  const state: Record<string, unknown> = { workspace: fixture, _opened: 3, _reported: 0 };
+  const { model, put, sent } = kernel(state);
+  const view = await cell(model);
+  // The number comes ahead of the graph it is for, with the old one still up.
+  state._opened = 4;
+  const about = async () => {
+    const reports = await sent();
+    expect(reports.some((r) => r.doc)).toBe(true);
+    return reports.flatMap((r) => ("_reported" in r ? [r._reported] : []));
+  };
+  expect(await about()).toEqual([3]);
+
+  await put("workspace", other);
+  expect(await about()).toEqual([4]);
+  await view.close();
+});
+
+test("a notebook hears all of the next graph, whatever is as it was in the last", async () => {
+  const state: Record<string, unknown> = { workspace: fixture, _opened: 1, _reported: 0 };
+  const { model, put, sent } = kernel(state);
+  const view = await cell(model);
+  await sent();
+  expect(state._work).toEqual({ edits: null });
+
+  // Python has dropped that report as one that came too late, so it has nothing
+  // to take back, and nothing in this end's copy changes but the workspace.
+  state._opened = 2;
+  await put("workspace", other);
+  const reports: Record<string, unknown> = Object.assign({}, ...(await sent()));
+  // Even what there is nothing to say of: it goes into one message with whatever
+  // of the last graph is still waiting to be sent.
+  expect(Object.keys(reports).sort()).toEqual(
+    ["_reported", "_view", "_work", "doc", "positions", "selected_node"].sort(),
+  );
+  expect(reports).toMatchObject({ _work: {}, _reported: 2, selected_node: null });
+  expect(reports.doc).toMatchObject({ name: "Another" });
+  await view.close();
+});
+
+test("a notebook hears where the nodes are when they come to rest, and not before", async () => {
+  const state: Record<string, unknown> = { workspace: fixture };
+  const sent: string[] = [];
+  const watched = new Set<string>();
+  const model = {
+    get: (key: string) => state[key],
+    set: (key: string, value: unknown) => {
+      state[key] = value;
+      sent.push(key);
+    },
+    save_changes() {},
+    on: (event: string) => watched.add(event),
+    off() {},
+  };
+  const el = host();
+  let close!: () => void;
+  await act(async () => {
+    close = widget.render({ model, el });
+  });
+  const waited = () => act(async () => new Promise((done) => setTimeout(done, 50)));
+  await vi.waitFor(async () => {
+    await waited();
+    expect(state.positions).toBeTruthy();
+  });
+
+  await waited();
+  const places: Record<string, unknown> = {};
+  for (const mark of el.shadowRoot!.querySelectorAll("[data-nodes] circle")) {
+    const { id, x = NaN, y = NaN } = (mark as unknown as { __data__: GraphNode }).__data__;
+    places[id] = { x: expect.closeTo(x, 1), y: expect.closeTo(y, 1) };
+  }
+  expect(Object.keys(places).sort()).toEqual(["ana", "ben", "cleo"]);
+  expect(state.positions).toEqual(places);
+  // Once to say that there are none so far, and once with all of them.
+  expect(sent.filter((key) => key === "positions")).toHaveLength(2);
+  // Heard by nobody on this end, or it would open the graph again each time.
+  expect(watched).not.toContain("change:positions");
+  await act(async () => close());
+});
+
+/** Where the nodes of a view are. */
+function nodesOf(root: ShadowRoot) {
+  const marks = [...root.querySelectorAll("[data-nodes] circle")];
+  const nodes = marks.map((mark) => (mark as unknown as { __data__: GraphNode }).__data__);
+  return Object.fromEntries(nodes.map(({ id, x, y }) => [id, { x, y }]));
+}
+
+test("a view that is opened again shows the graph as it was left, and that is no news", async () => {
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    panels: ["sidebar", "table", "stats"],
+    _opened: 1,
+    _reported: 0,
+  };
+  const { model, put, sent } = kernel(state);
+  const first = await cell(model);
+  await first.lay("Circle");
+  await first.press(() => first.button("Run"));
+  await first.renameColumn("team", "squad");
+  await act(async () => {
+    const ben = [...first.root.querySelectorAll<SVGElement>("[data-nodes] circle")].find(
+      (mark) => mark.getAttribute("data-id") === "ben",
+    )!;
+    ben.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await vi.waitFor(async () => expect((await sent(), state.positions)).toBeTruthy());
+  const left = JSON.parse(JSON.stringify(state));
+  expect(left).toMatchObject({ selected_node: "ben", _view: { layout: "circle" } });
+
+  const places = Object.fromEntries(
+    Object.entries(left.positions as Record<string, { x: number; y: number }>).map(
+      ([id, { x, y }]) => [id, { x: expect.closeTo(x, 1), y: expect.closeTo(y, 1) }],
+    ),
+  );
+  const expectAsLeft = ({ root, layout }: Awaited<ReturnType<typeof cell>>) => {
+    expect(layout()).toBe("Circle");
+    expect(nodesOf(root)).toEqual(places);
+    expect(root.querySelector(".node-details h3")?.textContent).toBe("ben");
+    expect(root.querySelector(".sidebar")?.textContent).toContain("squad");
+  };
+  await put("height", "420px");
+  expectAsLeft(first);
+  const second = await cell(model);
+  expectAsLeft(second);
+  // As a notebook that was saved with its widgets, and has no kernel to ask.
+  const alone = await cell(kernel(left).model);
+  expectAsLeft(alone);
+  await alone.close();
+  expect(await sent(1_000)).toEqual([]);
+  expect(JSON.parse(JSON.stringify(state))).toEqual({ ...left, height: "420px" });
+
+  // What was done before is still known, whichever view goes on from there.
+  await second.renameColumn("weight", "times");
+  expect((await sent()).filter((m) => m.doc)).toHaveLength(1);
+  expect(saved(state).doc.edges.columns.map((c) => c.name)).toEqual([
+    "from",
+    "to",
+    "times",
+    "squad",
+  ]);
+  expect(saved(state).computed).toEqual(left._work.computed);
+  expect(saved(state).edits?.columnOps).toHaveLength(2);
+  await second.close();
+  await first.close();
+});
+
+test("a yes to pictures is for one view, and not for the graph it reports", async () => {
+  const workspace = JSON.parse(fixture);
+  const image = "https://pictures.example/ana.png";
+  workspace.style.typeStyles = { column: "Id", styles: { ana: { image } } };
+  const { model, put, sent } = kernel({
+    workspace: JSON.stringify(workspace),
+    _opened: 1,
+    _reported: 0,
+  });
+  const fetched = (root: ShadowRoot) =>
+    [...root.querySelectorAll("image")].map((el) => el.getAttribute("href"));
+  const expectAsked = ({ root, button }: Awaited<ReturnType<typeof cell>>) => {
+    expect(button("Load images")).toBeDefined();
+    expect(fetched(root)).toEqual([]);
+  };
+  const first = await cell(model);
+  expectAsked(first);
+  // Nobody can answer before it is on the screen.
+  await act(() => new Promise<void>((seen) => requestAnimationFrame(() => setTimeout(seen))));
+  await first.press(() => first.button("Load images"));
+  expect(fetched(first.root)).toEqual([image]);
+  await sent();
+  const second = await cell(model);
+  expectAsked(second);
+  await put("height", "420px");
+  expectAsked(first);
+  await second.close();
+  await first.close();
+});
+
+test("a view that opens leaves alone what another one reports in the meantime", async () => {
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    panels: ["sidebar"],
+    _opened: 1,
+    _reported: 0,
+  };
+  const { model, sent } = kernel(state);
+  const first = await cell(model);
+  await sent();
+  await first.lay("Grid");
+  const second = await cell(model);
+  expect(second.layout()).toBe("Force");
+  const places = () =>
+    Object.fromEntries(
+      Object.entries(nodesOf(first.root)).map(([id, { x = NaN, y = NaN }]) => [
+        id,
+        { x: expect.closeTo(x, 1), y: expect.closeTo(y, 1) },
+      ]),
+    );
+  await vi.waitFor(async () => expect((await sent(), state.positions)).toEqual(places()));
+  // Long enough for the layout of the other one to come to rest as well.
+  await sent(1_500);
+  expect(saved(state).layout).toBe("grid");
+  expect(state.positions).toEqual(places());
+  await first.close();
+  await second.close();
+});
+
+test("a view that goes on after another was changed takes its own tables along", async () => {
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    panels: ["sidebar", "table"],
+    _opened: 1,
+    _reported: 0,
+  };
+  const { model, sent } = kernel(state);
+  const first = await cell(model);
+  await sent();
+  const second = await cell(model);
+  await sent();
+  await first.renameColumn("team", "squad");
+  await sent();
+  expect(saved(state).style.nodeColor).toBe("column:squad");
+
+  await second.lay("Grid");
+  expect((await sent()).some((m) => m.doc && m._view && m._work)).toBe(true);
+  const { style, layout, doc, edits } = saved(state);
+  expect([style.nodeColor, layout, edits]).toEqual(["column:team", "grid", null]);
+  expect(doc.edges.columns.map((c) => c.name)).toContain("team");
+  // The tables have gone out, and don't have to again.
+  await second.lay("Circle");
+  expect((await sent()).some((m) => m.doc)).toBe(false);
+  await first.close();
+  await second.close();
+});
+
+test("a view that has only some of the reports takes those, and sends the rest", async () => {
+  const positions = { ana: { x: 0, y: 0 }, ben: { x: 100, y: 0 }, cleo: { x: 0, y: 100 } };
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    positions,
+    _opened: 1,
+    _reported: 1,
+  };
+  const { model, sent } = kernel(state);
+  const view = await cell(model);
+  expect(nodesOf(view.root)).toEqual(positions);
+  await sent();
+  expect(saved(state)).toMatchObject({ layout: "force", positions });
+  await view.close();
+
+  // Those about a graph that Python has replaced are not for this one.
+  const next = await cell(kernel({ ...state, workspace: other, _opened: 2 }).model);
+  expect(nodesOf(next.root)).not.toEqual(positions);
+  await next.close();
+});
+
+test("the places of one layout are not kept with another", async () => {
+  const state: Record<string, unknown> = {
+    workspace: JSON.stringify({
+      ...JSON.parse(fixture),
+      positions: { ana: { x: 0, y: 0 }, ben: { x: 100, y: 0 }, cleo: { x: 0, y: 100 } },
+    }),
+    panels: ["sidebar"],
+    _opened: 1,
+    _reported: 0,
+  };
+  const { model, sent } = kernel(state);
+  const first = await cell(model);
+  await sent();
+  expect(state.positions).toMatchObject({ ben: { x: 100, y: 0 } });
+  await first.lay("Grid");
+  await sent();
+  expect(saved(state)).toMatchObject({ layout: "grid", positions: {} });
+  expect(state.positions).toEqual({});
+  await first.close();
+
+  // So a view opened now arranges the graph again, and says where it came to.
+  const second = await cell(model);
+  expect(second.layout()).toBe("Grid");
+  await vi.waitFor(async () =>
+    expect(Object.keys((await sent(), state.positions as object))).toHaveLength(3),
+  );
+  expect(state.positions).not.toMatchObject({ ben: { x: 100, y: 0 } });
+  await second.close();
 });

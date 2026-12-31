@@ -1,7 +1,7 @@
-import type { BaseGraph, CellValue, GraphDoc } from "../../types";
+import type { BaseGraph, CellValue, Column, GraphDoc, Row } from "../../types";
 import { cellToId, edgeKey } from "../cells";
 import { endpointId } from "../graph";
-import { incidenceOf, nodeIndex } from "../graphIndex";
+import { incidenceOf, nodeIndex, sameStructure } from "../graphIndex";
 import { emptyValues } from "../metrics";
 
 /**
@@ -13,6 +13,7 @@ export interface ScriptGraph {
   edges: (Record<string, CellValue> & { source: string; target: string })[];
   /** Undirected neighbour ids, which is what most scripts actually want. */
   neighbors: Record<string, string[]>;
+  /** False when which end of an edge is its source says nothing. */
   directed: boolean;
 }
 
@@ -36,7 +37,7 @@ export function toScriptGraph(graph: BaseGraph, doc: GraphDoc): ScriptGraph {
     const target = endpointId(link.target);
 
     const row = link.rows[0] ?? {};
-    const attrs: Record<string, CellValue> = {};
+    const attrs = emptyValues();
     for (const column of doc.edges.columns) {
       if (column.name === doc.mapping.source || column.name === doc.mapping.target) continue;
       attrs[column.name] = row[column.name] ?? null;
@@ -45,7 +46,7 @@ export function toScriptGraph(graph: BaseGraph, doc: GraphDoc): ScriptGraph {
   }
 
   const nodes: ScriptGraph["nodes"] = graph.nodes.map((node) => {
-    const attrs: Record<string, CellValue> = {};
+    const attrs = emptyValues();
     for (const column of doc.nodes.columns) {
       if (column.name === doc.nodeIdColumn) continue;
       attrs[column.name] = node.row[column.name] ?? null;
@@ -53,7 +54,22 @@ export function toScriptGraph(graph: BaseGraph, doc: GraphDoc): ScriptGraph {
     return { ...attrs, id: node.id, degree: node.degree };
   });
 
-  return { nodes, edges, neighbors, directed: true };
+  return { nodes, edges, neighbors, directed: graph.undirected !== true };
+}
+
+/**
+ * Whether a script would be given the same graph now. It can have read any cell
+ * there was in `doc`, but none of a column that came later.
+ */
+export function sameScriptGraph(given: BaseGraph, now: BaseGraph, doc: GraphDoc): boolean {
+  if (given === now) return true;
+  const same = (columns: Column[], a: Row | undefined, b: Row | undefined) =>
+    a === b || columns.every(({ name }) => (a?.[name] ?? null) === (b?.[name] ?? null));
+  return (
+    sameStructure(given, now) &&
+    given.nodes.every(({ row }, i) => same(doc.nodes.columns, row, now.nodes[i].row)) &&
+    given.links.every(({ rows }, i) => same(doc.edges.columns, rows[0], now.links[i].rows[0]))
+  );
 }
 
 export type ScriptMode = "node" | "edge" | "layout";
@@ -80,8 +96,9 @@ export function interpretResult(mode: ScriptMode, raw: unknown): ScriptOutcome {
   const entries = Object.entries(raw as Record<string, unknown>);
   if (entries.length === 0) throw new Error("The script returned an empty object.");
 
+  // Null-prototyped: a script keys by node id, and a node id can be `__proto__`.
   if (mode === "layout") {
-    const positions: Record<string, { x: number; y: number }> = {};
+    const positions = emptyValues<{ x: number; y: number }>();
     for (const [id, value] of entries) {
       const point = value as { x?: unknown; y?: unknown } | null;
       const x = Number(point?.x);
@@ -94,7 +111,6 @@ export function interpretResult(mode: ScriptMode, raw: unknown): ScriptOutcome {
     return { positions };
   }
 
-  // Null-prototyped: a script keys by node id, and a node id can be `__proto__`.
   const values = emptyValues();
   for (const [key, value] of entries) {
     if (value === null || typeof value === "number" || typeof value === "string") {

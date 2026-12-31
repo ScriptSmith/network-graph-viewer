@@ -1,8 +1,9 @@
 name: Publish to PyPI
 
-# Tag a release and this publishes it. The version in python/pyproject.toml has
-# to match the tag, which the first step checks rather than discovering after
-# the upload, since a version on PyPI cannot be replaced.
+# Tag a release and this publishes it, once every check has passed on the tagged
+# commit. The version in python/pyproject.toml has to match the tag, which the
+# first step of the publish job checks rather than discovering after the upload,
+# since a version on PyPI cannot be replaced.
 on:
   push:
     tags: ["v*"]
@@ -12,7 +13,11 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
   publish:
+    needs: checks
     runs-on: ubuntu-latest
     environment:
       name: pypi

@@ -15,9 +15,10 @@
  * stand its own physics down.
  *
  * Known divergences, all deliberate: no in-graph labels, no per-node images,
- * reciprocal-pair arcs draw straight, and the pin's dashed ring has no GPU
- * equivalent. The tooltip, the legend, the keyboard and the exports behave
- * the same as everywhere else.
+ * reciprocal-pair arcs draw straight, an arrowhead takes its edge's own
+ * colour, an edge is as wide on screen at any zoom, and the pin's dashed ring
+ * has no GPU equivalent. The tooltip, the legend, the keyboard and the exports
+ * behave the same as everywhere else.
  *
  * cosmos.gl is imported dynamically: the page build serves it as a chunk
  * nobody pays for until they pick this renderer; the single-file builds fold
@@ -30,7 +31,7 @@ import type { Graph as CosmosGraph } from "@cosmos.gl/graph";
 import type { GraphNode } from "../types";
 import type { LayoutId } from "../lib/layouts";
 import type { ExportBox } from "../lib/export";
-import { linkPaint, nodeOpacity, nodeTint } from "./appearance";
+import { linkPaint, nodeOpacity, nodePicked, nodeTint } from "./appearance";
 import type { RendererHandle, SharedScene } from "./types";
 
 /**
@@ -109,12 +110,10 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
    * extent is read back and assigned a world extent sized the way our own
    * force layout would size it. Everything downstream (mark sizes, sync,
    * drags, tooltips) reads the mapping, so it all agrees at once.
-   */
-  /**
-   * The settled run assigned a world extent sized the way our own force
-   * layout would size it. Only worth calling once the simulation has stopped
-   * moving: mid-flight the extent is still travelling, and normalizing
-   * against it would swing every mark's size around for nothing.
+   *
+   * Only worth calling once the simulation has stopped moving: mid-flight the
+   * extent is still travelling, and normalizing against it would swing every
+   * mark's size around for nothing.
    */
   const remapFromSpace = () => {
     const graph = graphRef.current;
@@ -247,9 +246,11 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
       const scale = mapRef.current.scale;
       const pointColors = new Float32Array(nodes.length * 4);
       const pointSizes = new Float32Array(nodes.length);
+      const picked: number[] = [];
       for (let i = 0; i < nodes.length; i++) {
         pushRgba(pointColors, i * 4, nodeTint(nodes[i], view), nodeOpacity(nodes[i], view));
         pointSizes[i] = nodes[i].radius * 2 * scale;
+        if (nodePicked(nodes[i], view)) picked.push(i);
       }
       graph.setPointColors(pointColors);
       graph.setPointSizes(pointSizes);
@@ -268,6 +269,8 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
       const focused =
         view.keyboardFocusId === null ? undefined : indexOfRef.current.get(view.keyboardFocusId);
       graph.setConfigPartial({
+        outlinedPointIndices: picked,
+        outlinedPointRingColor: view.theme.selectRing,
         focusedPointIndex: focused,
         focusedPointRingColor: view.theme.selectRing,
         hoveredPointRingColor: view.theme.selectRing,
@@ -521,12 +524,21 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
       const node = entry === null ? undefined : shared.scene.nodes.find((n) => n.id === entry);
       if (node) shared.callbacks.onNodeFocus(node);
     };
-    const onBlur = () => shared.callbacks.onNodeBlur();
+    // The keyboard leaves the node when it leaves the graph, and when the
+    // pointer takes over. The controller remembers which one for its return.
+    const onLetGo = () => {
+      if (focusedRef.current === null) return;
+      focusedRef.current = null;
+      host.removeAttribute("data-nodes");
+      host.setAttribute("aria-label", "Network graph");
+      shared.callbacks.onNodeBlur();
+    };
     host.addEventListener("mousemove", onMove);
     host.addEventListener("dblclick", onDblClick);
     host.addEventListener("keydown", onKeyDown);
     host.addEventListener("focus", onFocus);
-    host.addEventListener("blur", onBlur);
+    host.addEventListener("blur", onLetGo);
+    host.addEventListener("pointerdown", onLetGo);
 
     return () => {
       cancelled = true;
@@ -534,7 +546,8 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
       host.removeEventListener("dblclick", onDblClick);
       host.removeEventListener("keydown", onKeyDown);
       host.removeEventListener("focus", onFocus);
-      host.removeEventListener("blur", onBlur);
+      host.removeEventListener("blur", onLetGo);
+      host.removeEventListener("pointerdown", onLetGo);
       // A GPU simulation's last word goes back onto the nodes, so whichever
       // renderer comes next starts from the layout the reader was seeing.
       if (simulatingRef.current) syncPositions();
@@ -544,6 +557,43 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const startSimulation = (alpha: number, fitOnSettle: boolean) => {
+    run(() => {
+      const graph = graphRef.current;
+      if (!graph) return;
+      simulatingRef.current = true;
+      fitOnSettleRef.current = fitOnSettle;
+      const pinned = shared.view().pinned;
+      const indices: number[] = [];
+      for (const [id, index] of indexOfRef.current) {
+        if (pinned.has(id)) indices.push(index);
+      }
+      // The run starts already mapped to where it is going. cosmos settles
+      // at close to a constant spacing per node whatever the graph, so the
+      // settle scale is predictable at handover; starting there means the
+      // marks are sized for the destination rather than the departure, and
+      // the end-of-run correction is a few percent instead of a lurch. The
+      // camera is held exactly still across the change.
+      const bounds = worldBounds();
+      if (bounds) {
+        const count = Math.max(shared.scene.nodes.length, 1);
+        const targetExtent = Math.max(600, 120 * Math.sqrt(count));
+        const before = { ...mapRef.current };
+        mapRef.current = {
+          cx: bounds.cx,
+          cy: bounds.cy,
+          scale: (GPU_NODE_SPACING * Math.sqrt(count)) / targetExtent,
+        };
+        holdCamera(before);
+      }
+      graph.setPointPositions(positionsArray(), true);
+      restyle();
+      graph.setConfigPartial({ enableSimulation: true });
+      graph.setPinnedPoints(indices.length > 0 ? indices : null);
+      graph.start(alpha);
+    });
+  };
+
   useImperativeHandle(ref, () => ({
     build,
     draw,
@@ -551,14 +601,18 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
     fit(_box: ExportBox, duration: number) {
       run(() => graphRef.current?.fitView(shared.reducedMotion() ? 0 : duration, 0.1));
     },
-    centerOn(x: number, y: number, k: number, duration: number) {
-      run(() =>
-        graphRef.current?.setZoomTransformByPointPositions(
+    centerOn(x: number, y: number, atLeast: number, duration: number) {
+      run(() => {
+        const graph = graphRef.current;
+        if (!graph) return;
+        // cosmos zooms over its own space, which the mapping may have shrunk
+        // the layout to fit.
+        graph.setZoomTransformByPointPositions(
           new Float32Array([toSpaceX(x), toSpaceY(y)]),
           shared.reducedMotion() ? 0 : duration,
-          k,
-        ),
-      );
+          Math.max(graph.getZoomLevel(), atLeast / mapRef.current.scale),
+        );
+      });
     },
     // cosmos owns its camera; there is no d3 transform to carry to or from
     // the other renderers, so a swap in or out of WebGL refits instead.
@@ -597,42 +651,7 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
     runsSimulation(layout: LayoutId) {
       return layout === "gpu";
     },
-    startSimulation(alpha: number, fitOnSettle: boolean) {
-      run(() => {
-        const graph = graphRef.current;
-        if (!graph) return;
-        simulatingRef.current = true;
-        fitOnSettleRef.current = fitOnSettle;
-        const pinned = shared.view().pinned;
-        const indices: number[] = [];
-        for (const [id, index] of indexOfRef.current) {
-          if (pinned.has(id)) indices.push(index);
-        }
-        // The run starts already mapped to where it is going. cosmos settles
-        // at close to a constant spacing per node whatever the graph, so the
-        // settle scale is predictable at handover; starting there means the
-        // marks are sized for the destination rather than the departure, and
-        // the end-of-run correction is a few percent instead of a lurch. The
-        // camera is held exactly still across the change.
-        const bounds = worldBounds();
-        if (bounds) {
-          const count = Math.max(shared.scene.nodes.length, 1);
-          const targetExtent = Math.max(600, 120 * Math.sqrt(count));
-          const before = { ...mapRef.current };
-          mapRef.current = {
-            cx: bounds.cx,
-            cy: bounds.cy,
-            scale: (GPU_NODE_SPACING * Math.sqrt(count)) / targetExtent,
-          };
-          holdCamera(before);
-        }
-        graph.setPointPositions(positionsArray(), true);
-        restyle();
-        graph.setConfigPartial({ enableSimulation: true });
-        graph.setPinnedPoints(indices.length > 0 ? indices : null);
-        graph.start(alpha);
-      });
-    },
+    startSimulation,
     stopSimulation() {
       run(() => {
         const graph = graphRef.current;
@@ -650,8 +669,10 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
     },
     resumeSimulation() {
       // start() rather than unpause(): it resumes a paused run and reheats a
-      // settled one, which is what "resume" should mean in both states.
-      run(() => graphRef.current?.start(0.3));
+      // settled one, which is what "resume" should mean in both states. One
+      // that was let go of, as an edit does to a paused run, is taken up again.
+      if (simulatingRef.current) run(() => graphRef.current?.start(0.3));
+      else startSimulation(0.3, false);
     },
     syncPositions() {
       if (simulatingRef.current) syncPositions();

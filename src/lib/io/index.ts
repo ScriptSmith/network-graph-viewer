@@ -4,29 +4,36 @@ import { buildDoc } from "../doc";
 import { parsePastedText } from "../parse";
 import { parseDot, writeDot } from "./dot";
 import { parseGexf, writeGexf } from "./gexf";
+import { GML_EXTENSIONS, looksLikeGml, parseGml } from "./gml";
+import { gistFileIf, gistFileText, matchesFileHint, type Gist, type GistFile } from "./gist";
 import { parseGraphml, writeGraphml } from "./graphml";
 import { JSON_EXTENSIONS, looksLikeJson, parseJson } from "./json";
 import { looksLikeWorkspace, parseWorkspace, writeWorkspace, type WorkspaceInput } from "./ngv";
+import { looksLikePajek, PAJEK_EXTENSIONS, parsePajek } from "./pajek";
 import type { ImportedGraph } from "./types";
 import { dataLink, encodePayload } from "./url";
 
 export type { ImportedGraph, Position } from "./types";
-export type { SavedSource, Workspace, WorkspaceInput } from "./ngv";
-export { NGV_EXTENSION, writeWorkspace } from "./ngv";
-export { parseWorkspace, looksLikeWorkspace } from "./ngv";
-export { writeGexf } from "./gexf";
-export { writeGraphml } from "./graphml";
-export { writeDot } from "./dot";
+export type { SavedSource, Workspace, WorkspaceTables, WorkspaceView } from "./ngv";
+export { parseWorkspace, writtenPositions, writtenTables, writtenView } from "./ngv";
 export { exportHtml } from "./html";
 export * from "./gist";
 export * from "./url";
+
+/**
+ * About a pixel's worth of a layout filling the window. Positions are digits
+ * with no pattern in them, so they are the part of a link that deflate does
+ * least for.
+ */
+const LINK_POSITION_STEPS = 1_000;
 
 /**
  * The whole session packed into a link. Compact JSON rather than the file
  * writer's indented form: an address bar has to carry every byte of this.
  */
 export async function writeDataLink(input: WorkspaceInput, href?: string): Promise<string> {
-  return dataLink(await encodePayload(writeWorkspace(input, { pretty: false })), href);
+  const text = writeWorkspace(input, { pretty: false, positionSteps: LINK_POSITION_STEPS });
+  return dataLink(await encodePayload(text), href);
 }
 
 export const TEXT_EXTENSIONS = [
@@ -35,13 +42,23 @@ export const TEXT_EXTENSIONS = [
   ".dot",
   ".gv",
   ".xml",
+  ...GML_EXTENSIONS,
+  ...PAJEK_EXTENSIONS,
   ...JSON_EXTENSIONS,
   ".csv",
   ".tsv",
   ".txt",
 ];
 
-export type TextFormat = "gexf" | "graphml" | "dot" | "workspace" | "json" | "delimited";
+export type TextFormat =
+  | "gexf"
+  | "graphml"
+  | "dot"
+  | "gml"
+  | "pajek"
+  | "workspace"
+  | "json"
+  | "delimited";
 
 /** A DOT header, once the comments a file can open with are out of the way. */
 const DOT_HEADER = /^\s*(?:strict\s+)?(?:di)?graph\b[^,]*\{/i;
@@ -51,15 +68,20 @@ function looksLikeDot(head: string): boolean {
   return DOT_HEADER.test(bare);
 }
 
+/** How much of a text its format is read from. */
+const HEAD_CHARS = 2000;
+
 /** Work out a format from the file name, falling back to sniffing the text. */
 export function detectFormat(name: string, text: string): TextFormat {
   const lowered = name.toLowerCase();
   if (lowered.endsWith(".gexf")) return "gexf";
   if (lowered.endsWith(".graphml")) return "graphml";
   if (lowered.endsWith(".dot") || lowered.endsWith(".gv")) return "dot";
+  if (GML_EXTENSIONS.some((ext) => lowered.endsWith(ext))) return "gml";
+  if (PAJEK_EXTENSIONS.some((ext) => lowered.endsWith(ext))) return "pajek";
   if (lowered.endsWith(".ngv.json")) return "workspace";
 
-  const head = text.slice(0, 2000);
+  const head = text.slice(0, HEAD_CHARS);
   if (/<gexf[\s>]/i.test(head)) return "gexf";
   if (/<graphml[\s>]/i.test(head)) return "graphml";
   // A workspace is JSON too, and the one JSON this app wrote itself, so it is
@@ -67,9 +89,39 @@ export function detectFormat(name: string, text: string): TextFormat {
   // brace.
   if (looksLikeWorkspace(head)) return "workspace";
   if (JSON_EXTENSIONS.some((ext) => lowered.endsWith(ext))) return "json";
+  if (looksLikePajek(head)) return "pajek";
+  // Before DOT, whose header could be made out of GML's and a later brace.
+  if (looksLikeGml(head)) return "gml";
   if (looksLikeDot(head)) return "dot";
   if (looksLikeJson(head)) return "json";
   return "delimited";
+}
+
+/**
+ * The file of a gist to open, whole: the one a link names, or the first that
+ * holds a graph, or failing that the first.
+ *
+ * GitHub sends about a megabyte of text for a whole gist, so any file after a
+ * long one can come with none. Those are fetched before they are passed over,
+ * whatever they are called, but only as far as it takes to see what they hold.
+ */
+export async function chooseGistFile(
+  gist: Gist,
+  hint: string | null,
+): Promise<{ name: string; text: string }> {
+  const open = async (file: GistFile) => ({ name: file.name, text: await gistFileText(file) });
+
+  const named = hint ? gist.files.find((f) => matchesFileHint(f.name, hint)) : undefined;
+  if (named) return open(named);
+  for (const file of gist.files) {
+    const isGraph = (text: string) => detectFormat(file.name, text) !== "delimited";
+    if (isGraph(file.content)) return open(file);
+    if (file.rawUrl === undefined || file.content.length >= HEAD_CHARS) continue;
+    // One that will not come is passed over: another may be the graph.
+    const text = await gistFileIf(file, isGraph, HEAD_CHARS).catch(() => null);
+    if (text !== null) return { name: file.name, text };
+  }
+  return open(gist.files[0]);
 }
 
 /**
@@ -87,6 +139,10 @@ export async function parseText(
       return parseGraphml(text, name);
     case "dot":
       return parseDot(text, name);
+    case "gml":
+      return parseGml(text, name);
+    case "pajek":
+      return parsePajek(text, name);
     case "json":
       return parseJson(text, name);
     case "workspace":
@@ -142,7 +198,7 @@ function csvCell(value: unknown): string {
   // text. `-2+3` is a formula, and is not a number, so it still gets caught.
   const numeric = text.trim() !== "" && isFinite(Number(text));
   const safe = !numeric && FORMULA_LEAD.test(text) ? `'${text}` : text;
-  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 export function toCsv(columns: string[], rows: Record<string, unknown>[]): string {
@@ -162,6 +218,7 @@ export function exportAs(format: ExportFormat, input: ExportInput): ExportedFile
           ? writeGexf({
               doc: input.doc,
               graph: input.graph,
+              positions: input.positions,
               style: input.style,
               palette: input.palette,
               colors: input.colors,
@@ -172,7 +229,7 @@ export function exportAs(format: ExportFormat, input: ExportInput): ExportedFile
       return {
         name: `${base}.graphml`,
         mime: "application/xml",
-        content: writeGraphml(input.doc),
+        content: writeGraphml(input.doc, input.style),
       };
     case "dot":
       return {
@@ -182,6 +239,7 @@ export function exportAs(format: ExportFormat, input: ExportInput): ExportedFile
           ? writeDot({
               doc: input.doc,
               graph: input.graph,
+              positions: input.positions,
               style: input.style,
               palette: input.palette,
               colors: input.colors,

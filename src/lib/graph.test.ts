@@ -9,11 +9,12 @@ import {
   CELL_WIDTH,
   curveFn,
   markColor,
+  mergedWidthText,
   weightScale,
 } from "./graph";
 import { applyChain, type FilterStep } from "./filter";
 import { DEFAULT_STYLE, type GraphDoc, type GraphStyle } from "../types";
-import { NEUTRAL } from "../theme";
+import { DEFAULT_COLORS, NEUTRAL } from "../theme";
 import { maxOf } from "./numbers";
 
 /**
@@ -126,6 +127,28 @@ test("nodes derived from the edge endpoints cover every endpoint exactly once", 
   expect(graph.nodes.length).toBe(ids.length);
 });
 
+test("degree is connections in plus out, to the colour as to the size", () => {
+  const rows = [
+    { From: "a", To: "b" },
+    { From: "b", To: "a" },
+    { From: "b", To: "c" },
+  ];
+  const columns = [
+    { name: "From", type: "text" as const },
+    { name: "To", type: "text" as const },
+  ];
+  const mutual = buildDoc("mutual", { name: "Edges", columns, rows });
+  const styled = applyStyle(buildBaseGraph(mutual), mutual, {
+    ...DEFAULT_STYLE,
+    nodeColor: "metric:degree",
+  });
+  expect(styled.nodes.map((n) => [n.id, n.degree, n.value])).toEqual([
+    ["a", 2, 2],
+    ["b", 3, 3],
+    ["c", 1, 1],
+  ]);
+});
+
 test("isolated nodes appear only when asked for", () => {
   const withGhost = {
     ...doc,
@@ -177,6 +200,80 @@ test("colors and sizes in a column reach the marks as written", () => {
   expect(rest.every((n) => n.radius === CELL_RADIUS.max)).toBe(true);
 });
 
+test("a missing number is neither zero nor the least there is", () => {
+  const numbers = (...values: (number | null)[]): GraphDoc => ({
+    name: "gaps",
+    edges: {
+      name: "Edges",
+      columns: [
+        { name: "From", type: "text" },
+        { name: "To", type: "text" },
+        { name: "Weight", type: "number" },
+      ],
+      rows: values.map((v, i) => ({ From: `n${i}`, To: `n${(i + 1) % values.length}`, Weight: v })),
+    },
+    nodes: {
+      name: "Nodes",
+      columns: [
+        { name: "Id", type: "text" },
+        { name: "Score", type: "number" },
+      ],
+      rows: values.map((v, i) => ({ Id: `n${i}`, Score: v })),
+    },
+    nodeIdColumn: "Id",
+    mapping: { source: "From", target: "To", attrs: [] },
+    nodesDeclared: true,
+  });
+  const drawn = (...values: (number | null)[]) => {
+    const source = numbers(...values);
+    const graph = applyStyle(buildBaseGraph(source), source, {
+      ...DEFAULT_STYLE,
+      nodeColor: "column:Score",
+      nodeSize: "column:Score",
+      edgeWidth: "column:Weight",
+    });
+    const width = weightScale(graph.links);
+    return {
+      ranking: graph.ranking,
+      colors: graph.nodes.map((n) => markColor(n, graph.ranking, new Map(), DEFAULT_COLORS)),
+      sizes: graph.nodes.map((n) => n.radius),
+      widths: graph.links.map(width),
+    };
+  };
+  const plain = { size: 8, width: 1.4 };
+  const { sequential } = DEFAULT_COLORS;
+
+  const gap = drawn(50, 60, 70, null);
+  // The scale runs over the values there are, and the last node is off it.
+  expect(gap.ranking).toEqual({ min: 50, max: 70 });
+  expect(gap.colors[0]).toBe(sequential[0]);
+  expect(gap.colors[2]).toBe(sequential.at(-1));
+  expect(gap.colors[3]).toBe(NEUTRAL);
+  expect(gap.sizes[3]).toBe(plain.size);
+  expect(gap.widths[3]).toBe(plain.width);
+  expect(gap.sizes.slice(0, 3)).toEqual(drawn(50, 60, 70).sizes);
+  expect(gap.widths.slice(0, 3)).toEqual(drawn(50, 60, 70).widths);
+
+  // Below zero is less than zero, which is not the same as missing.
+  const signed = drawn(-10, 0, 10, null);
+  expect(signed.ranking).toEqual({ min: -10, max: 10 });
+  expect(signed.sizes[0]).toBeLessThan(signed.sizes[1]);
+  expect(signed.sizes[1]).toBeLessThan(signed.sizes[2]);
+  expect(signed.sizes[3]).toBe(plain.size);
+  const below = drawn(-3, -2, -1);
+  expect(below.sizes[0]).toBeLessThan(below.sizes[2]);
+
+  // The same width all round says nothing about the one that has none.
+  expect(drawn(4, 4, null).widths).toEqual([2, 2, plain.width]);
+
+  // Nothing at all to go by.
+  const empty = drawn(null, null, null);
+  expect(empty.ranking).toBeNull();
+  expect(empty.colors).toEqual([NEUTRAL, NEUTRAL, NEUTRAL]);
+  expect(empty.sizes).toEqual([plain.size, plain.size, plain.size]);
+  expect(empty.widths).toEqual([plain.width, plain.width, plain.width]);
+});
+
 test("edge colors and widths in a column reach the links as written", () => {
   const withCells = {
     ...doc,
@@ -204,6 +301,55 @@ test("edge colors and widths in a column reach the links as written", () => {
   expect(graph.links.every((l) => width(l) === CELL_WIDTH.max)).toBe(true);
   // Without the pixel token the same weights normalize onto the usual scale.
   expect(weightScale(graph.links)(graph.links[0])).toBeLessThan(CELL_WIDTH.max);
+});
+
+test("rows between the same two nodes come to one width the way that was chosen", () => {
+  const rows = [
+    { Source: "a", Target: "b", Amount: 2 },
+    { Source: "a", Target: "b", Amount: null },
+    { Source: "a", Target: "b", Amount: 4 },
+    { Source: "b", Target: "c", Amount: -3 },
+    { Source: "b", Target: "c", Amount: -5 },
+    { Source: "c", Target: "d", Amount: "none" },
+  ];
+  const repeated = buildDoc("test", {
+    name: "Edges",
+    columns: ["Source", "Target", "Amount"].map((name) => ({ name, type: "text" as const })),
+    rows,
+  });
+  const base = buildBaseGraph(repeated);
+  const styled = (style: Partial<GraphStyle>) =>
+    applyStyle(base, repeated, { ...DEFAULT_STYLE, ...style }).links;
+  const weights = (edgeWidthMerge?: GraphStyle["edgeWidthMerge"]) =>
+    ["column:Amount", "cell:Amount"].map((edgeWidth) =>
+      styled({ edgeWidth, edgeWidthMerge }).map((l) => l.weight),
+    );
+
+  // A saved style that names no choice was drawn by the mean. Below zero is a
+  // place on the scale here, where a measure would have no use for it.
+  expect(weights()).toEqual([
+    [3, -4, null],
+    [3, -4, null],
+  ]);
+  expect(weights("mean")).toEqual(weights());
+  expect(weights("sum")).toEqual([
+    [6, -8, null],
+    [6, -8, null],
+  ]);
+  expect(weights("max")).toEqual([
+    [4, -3, null],
+    [4, -3, null],
+  ]);
+
+  // The tooltip and the details say what was drawn, where that takes saying.
+  const said = (edgeWidth: string, edgeWidthMerge?: GraphStyle["edgeWidthMerge"]) => {
+    const style = { ...DEFAULT_STYLE, edgeWidth, edgeWidthMerge };
+    return applyStyle(base, repeated, style).links.map((l) => mergedWidthText(l, style));
+  };
+  expect(said("column:Amount")).toEqual(["Amount averages 3", "Amount averages -4", null]);
+  expect(said("column:Amount", "sum")[0]).toBe("Amount adds up to 6");
+  expect(said("cell:Amount", "max")[0]).toBe("The largest Amount is 4");
+  expect(said("uniform", "sum")).toEqual([null, null, null]);
 });
 
 test("a label column names the nodes without re-keying them", () => {

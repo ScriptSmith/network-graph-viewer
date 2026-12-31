@@ -5,6 +5,9 @@ import { sample, table } from "./build";
  * Supervisor -> Supervisee edge with attributes on the edge. A few people have
  * a second, dotted-line supervisor so the graph is a true network rather than
  * a clean tree.
+ *
+ * These rows don't change. The golden snapshot in graph.test.ts is of them, and
+ * the same graph drifts behind the empty state.
  */
 const columns = [
   "Supervisor",

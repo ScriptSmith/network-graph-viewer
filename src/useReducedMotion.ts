@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * Whether the reader has asked for less movement.
@@ -40,22 +40,6 @@ export function watchReducedMotion(onChange: (reduced: boolean) => void): () => 
   const handler = (e: MediaQueryListEvent) => onChange(e.matches);
   query.addEventListener("change", handler);
   return () => query.removeEventListener("change", handler);
-}
-
-/**
- * The setting as a ref, for the imperative side of the canvas: d3 handlers are
- * installed once and read this when they run, so a re-render is neither needed
- * nor wanted between the reader changing their mind and the next transition.
- */
-export function useReducedMotionRef(): { readonly current: boolean } {
-  const ref = useRef(prefersReducedMotion());
-  useEffect(() => {
-    ref.current = prefersReducedMotion();
-    return watchReducedMotion((reduced) => {
-      ref.current = reduced;
-    });
-  }, []);
-  return ref;
 }
 
 /** The same thing as state, for anything that has to re-render when it changes. */

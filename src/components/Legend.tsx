@@ -3,6 +3,8 @@ import type { Corner, Graph, GraphDoc, GraphStyle } from "../types";
 import { styleColumn } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
 import { formatMetric } from "../lib/format";
+import { CENTRALITY_TOKENS } from "../lib/graph";
+import { isEstimate, type CentralityKind } from "../lib/metrics";
 import { useCornerDrag } from "../useCornerDrag";
 import { NEUTRAL, OTHER_GROUP, type Palette } from "../theme";
 
@@ -24,6 +26,8 @@ interface LegendProps {
   doc: GraphDoc;
   graph: Graph;
   style: GraphStyle;
+  /** The rankings that ran out of time before they settled. */
+  unsettled: CentralityKind[];
   palette: Palette;
   colors: Map<string, string>;
   edgeColors: Map<string, string>;
@@ -47,6 +51,7 @@ export function Legend({
   doc,
   graph,
   style,
+  unsettled,
   palette,
   colors,
   edgeColors,
@@ -73,7 +78,8 @@ export function Legend({
   const slots = palette.categorical.length;
 
   const nodeEntries = useMemo<Entry[]>(() => {
-    if (graph.ranking || graph.groups.length === 0) return [];
+    if (graph.unranked) return [{ name: "No value", color: NEUTRAL, value: null }];
+    if (graph.groups.length === 0) return [];
     const entries: Entry[] = graph.groups.slice(0, slots).map((g) => ({
       name: g,
       color: colors.get(g) ?? NEUTRAL,
@@ -101,6 +107,8 @@ export function Legend({
   }, [graph, edgeColors, slots]);
 
   const rankingLabel = RANK_LABELS[style.nodeColor] ?? colorColumn ?? "Value";
+  const rankedBy = CENTRALITY_TOKENS[style.nodeColor];
+  const estimated = rankedBy !== undefined && isEstimate(rankedBy, graph.nodes.length);
 
   const item = (
     key: string,
@@ -152,6 +160,8 @@ export function Legend({
           />
           <span>
             {rankingLabel} {formatMetric(graph.ranking.min)} to {formatMetric(graph.ranking.max)}
+            {estimated && " (estimated)"}
+            {rankedBy !== undefined && unsettled.includes(rankedBy) && " (did not settle)"}
           </span>
         </span>
       )}

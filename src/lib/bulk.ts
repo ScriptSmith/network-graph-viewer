@@ -1,8 +1,10 @@
 import type { CellValue, Column, ColumnRole, ColumnType, GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, parseCell } from "./cells";
-import { hasColumn, reconcileNodes, uniqueColumnName } from "./doc";
+import { columnNames, hasColumn, reconcileNodes, sameColumns, uniqueColumnName } from "./doc";
 import { coalesceById, tableOf, withTable, type EditTarget } from "./edit";
-import { asNumber } from "./parse";
+import { columnsEdited } from "./methods";
+import { asNumber, numbersIn } from "./parse";
+import { copyWritten, keepWritten, writtenText } from "./written";
 
 /**
  * Bulk edits: one act over many cells, many rows or a whole column. Same shape
@@ -11,8 +13,9 @@ import { asNumber } from "./parse";
  * touched.
  *
  * Renaming or deleting a column changes more than the document: style tokens,
- * filter steps and the drawer's own grouping all name columns by string. Those
- * live outside the document, so the caller repairs them; what is in here is
+ * filter steps, saved compute runs and layout settings all name columns by
+ * string. Those live outside the document, and `followColumns` in setup.ts
+ * brings them along within the same step of the history; what is in here is
  * only ever the document's half of the change.
  */
 
@@ -46,26 +49,36 @@ export function mapColumn(
   });
   if (!changed) return doc;
 
+  const columns = columnsEdited(table.columns, column);
   if (target === "edges") {
-    const next = withTable(doc, "edges", { ...table, rows });
+    const next = withTable(doc, "edges", { ...table, columns, rows });
     return column === doc.mapping.source || column === doc.mapping.target
       ? reconcileNodes(next)
       : next;
   }
 
   if (column !== doc.nodeIdColumn) {
-    return withTable(doc, "nodes", { ...table, rows });
+    return withTable(doc, "nodes", { ...table, columns, rows });
   }
 
   const renames = new Map<string, string>();
+  const given = new Set<string>();
+  const kept = new Set<string>();
   table.rows.forEach((row, i) => {
     const from = cellToId(row[doc.nodeIdColumn]);
     const to = cellToId(rows[i][doc.nodeIdColumn]);
-    if (from !== null && to !== null && from !== to) renames.set(from, to);
+    if (from === to) {
+      if (from !== null) kept.add(from);
+      return;
+    }
+    if (to !== null) given.add(to);
+    if (from !== null && to !== null) renames.set(from, to);
   });
+  // An id that a row out of scope still carries keeps its edges.
+  for (const id of kept) renames.delete(id);
   return {
     ...doc,
-    nodes: { ...table, rows: coalesceById(rows, doc.nodeIdColumn) },
+    nodes: { ...table, rows: coalesceById(rows, doc.nodeIdColumn, given) },
     edges: renames.size === 0 ? doc.edges : remapEndpoints(doc, renames),
     nodesDeclared: true,
   };
@@ -185,16 +198,6 @@ export function renameValues(
   });
 }
 
-/** Merge nodes into one, rewiring every edge that named any of them. */
-export function mergeNodes(doc: GraphDoc, ids: string[], into: string): GraphDoc {
-  const renames = new Map<string, string>();
-  for (const id of ids) {
-    if (id !== into) renames.set(id, into);
-  }
-  if (renames.size === 0) return doc;
-  return renameValues(doc, "nodes", doc.nodeIdColumn, renames, null);
-}
-
 /**
  * Write one value across a column. "Only blanks" is the common case by a long
  * way: filling holes left by an import is not the same act as overwriting data
@@ -248,7 +251,7 @@ export function renameColumn(
     rows: table.rows.map((row) => {
       const next: Row = {};
       for (const [key, value] of Object.entries(row)) next[key === from ? name : key] = value;
-      return next;
+      return keepWritten(row, next);
     }),
   };
 
@@ -333,9 +336,35 @@ export function reorderColumns(doc: GraphDoc, target: EditTarget, order: string[
       for (const [key, value] of Object.entries(row)) {
         if (!Object.hasOwn(next, key)) next[key] = value;
       }
-      return next;
+      return keepWritten(row, next);
     }),
   });
+}
+
+/**
+ * New tables with their columns in the order that the ones before them had. A
+ * column that wasn't there stays behind the one it stands behind now.
+ */
+export function inOrderOf(was: GraphDoc, doc: GraphDoc): GraphDoc {
+  const order = (target: EditTarget, sameAs: ReadonlyMap<string, string>) => {
+    const now = columnNames(tableOf(doc, target));
+    const names = columnNames(tableOf(was, target))
+      .map((name) => sameAs.get(name) ?? name)
+      .filter((name) => now.includes(name));
+    now.forEach((name, i) => {
+      if (!names.includes(name)) names.splice(i === 0 ? 0 : names.indexOf(now[i - 1]) + 1, 0, name);
+    });
+    return names;
+  };
+  const ends = sameColumns(was.edges, doc.edges, [
+    [was.mapping.source, doc.mapping.source],
+    [was.mapping.target, doc.mapping.target],
+  ]);
+  const id = sameColumns(was.nodes, doc.nodes, [[was.nodeIdColumn, doc.nodeIdColumn]]);
+  const edges = reorderColumns(doc, "edges", order("edges", ends));
+  const next = reorderColumns(edges, "nodes", order("nodes", id));
+  // Only what the user does to the node table makes it one of its own.
+  return next.nodes === doc.nodes ? next : { ...next, nodesDeclared: doc.nodesDeclared };
 }
 
 /** A new empty column at the end of the table. */
@@ -367,11 +396,12 @@ export function duplicateColumn(doc: GraphDoc, target: EditTarget, name: string)
 
   const copy: Column = { name: uniqueColumnName(table, `${name} copy`), type: source.type };
   const at = table.columns.indexOf(source) + 1;
-  return withTable(doc, target, {
+  const copied = {
     ...table,
     columns: [...table.columns.slice(0, at), copy, ...table.columns.slice(at)],
     rows: table.rows.map((row) => ({ ...row, [copy.name]: row[name] ?? null })),
-  });
+  };
+  return withTable(doc, target, copyWritten(copied, source, copy.name));
 }
 
 /**
@@ -401,9 +431,9 @@ export function setColumnRole(
  * Read a cell the way a column of this type holds it, or null when it cannot be
  * read that way at all.
  */
-export function coerceCell(value: CellValue, type: ColumnType): CellValue {
+export function coerceCell(value: CellValue, type: ColumnType, read = asNumber): CellValue {
   if (value === null) return null;
-  if (type === "number") return asNumber(value);
+  if (type === "number") return read(value);
   if (type === "bool") {
     if (typeof value === "boolean") return value;
     const lowered = String(value).trim().toLowerCase();
@@ -414,12 +444,21 @@ export function coerceCell(value: CellValue, type: ColumnType): CellValue {
   return typeof value === "string" ? value : String(value);
 }
 
+/** The same for a cell of a column, which as text is what the file had in it. */
+export const retypedCell = (row: Row, column: Column, type: ColumnType): CellValue =>
+  coerceCell(
+    type === "text" ? writtenText(row, column) : (row[column.name] ?? null),
+    type,
+    numbersIn(column),
+  );
+
 /** Cells that a retype would empty, because they cannot be read as that type. */
 export function retypeLosses(table: Table, name: string, type: ColumnType): number {
+  const read = numbersIn(table.columns.find((column) => column.name === name));
   let losses = 0;
   for (const row of table.rows) {
     const value = row[name] ?? null;
-    if (value !== null && coerceCell(value, type) === null) losses++;
+    if (value !== null && coerceCell(value, type, read) === null) losses++;
   }
   return losses;
 }
@@ -439,12 +478,21 @@ export function retypeColumn(
   const column = table.columns.find((c) => c.name === name);
   if (!column || column.type === type) return doc;
 
+  // From here on it is of the type it was given, whether or not it is an end. As
+  // text it says what the file did, which takes the same reading to be a number.
+  const { text, ...settled } = column;
+  const given = {
+    ...settled,
+    type,
+    ...(text && type === "text" ? { text: { ...text, isGiven: true } } : {}),
+  };
   const retyped = withTable(doc, target, {
     ...table,
-    columns: table.columns.map((c) => (c.name === name ? { ...c, type } : c)),
-    rows: table.rows.map((row) => ({ ...row, [name]: coerceCell(row[name] ?? null, type) })),
+    columns: table.columns.map((c) => (c === column ? given : c)),
+    rows: table.rows.map((row) => ({ ...row, [name]: retypedCell(row, column, type) })),
   });
   // Emptying the id column would orphan the edges that still name those nodes,
-  // so the reconcile puts the rows back rather than leaving a broken document.
-  return target === "nodes" && name === doc.nodeIdColumn ? reconcileNodes(retyped) : retyped;
+  // and a retyped end can name one that has no row ("02" as a number is 2). The
+  // reconcile puts in the rows rather than leaving a broken document.
+  return structuralColumns(doc, target).has(name) ? reconcileNodes(retyped) : retyped;
 }

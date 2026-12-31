@@ -13,24 +13,39 @@ const TOKEN_KEY = "ngv.gist.token";
 
 export interface GistFile {
   name: string;
+  /** The start of a long file, and none of one after it; `gistFileText` has it all. */
   content: string;
+  /** Where the whole of it is, when `content` is not. */
+  rawUrl?: string;
 }
 
 export interface Gist {
   id: string;
-  description: string;
   files: GistFile[];
   htmlUrl: string;
+  /** GitHub would not have the saved token, and the gist was read without it. */
+  tokenRefused?: boolean;
+}
+
+/** What an id has looked like for years: 20 or 32 hex digits. */
+const HASHED_ID = /^[0-9a-f]{20,32}$/i;
+/** The first gists were numbered instead, and still answer to their numbers. */
+const NUMBERED_ID = /^\d{1,19}$/;
+
+function isGistId(text: string | undefined): text is string {
+  return text !== undefined && (HASHED_ID.test(text) || NUMBERED_ID.test(text));
 }
 
 /**
  * Pull a gist id out of whatever the user pasted: the gist page, a raw file
- * URL, an API URL, or the bare id.
+ * URL, an API URL, or the bare id. Any of them may end in the `#file-…` that
+ * `extractGistFileHint` reads.
  */
 export function extractGistId(input: string): string | null {
   const trimmed = input.trim();
   if (trimmed === "") return null;
-  if (/^[0-9a-f]{20,32}$/i.test(trimmed)) return trimmed;
+  const [bare] = trimmed.split("#");
+  if (isGistId(bare)) return bare;
 
   let url: URL;
   try {
@@ -47,10 +62,13 @@ export function extractGistId(input: string): string | null {
     host === "github.com";
   if (!isGistHost) return null;
 
-  // api.github.com/gists/<id> and github.com/<user>/<id> both end up here.
-  const afterGists = segments.indexOf("gists");
-  const candidates = afterGists === -1 ? segments : segments.slice(afterGists + 1);
-  return candidates.find((segment) => /^[0-9a-f]{20,32}$/i.test(segment)) ?? null;
+  // api.github.com/gists/<id>, gist.github.com/<user>/<id> and the raw form of
+  // the same. A number is an id only in that second place. In the first it is a
+  // user, which is who GitHub shows at gist.github.com/<number> if there is one,
+  // and on github.com it is a repository.
+  const idComesSecond = host === "api.github.com" ? segments[0] === "gists" : host !== "github.com";
+  if (idComesSecond && isGistId(segments[1])) return segments[1];
+  return segments.find((segment) => HASHED_ID.test(segment)) ?? null;
 }
 
 /** `#file-my-data-csv` in a gist URL points at one file; recover its name. */
@@ -60,9 +78,9 @@ export function extractGistFileHint(input: string): string | null {
   return hash.slice(5);
 }
 
-/** Does a hinted fragment name this file? GitHub slugifies dots to dashes. */
+/** Does a hinted fragment name this file? GitHub turns all but letters, digits and `_` to dashes. */
 export function matchesFileHint(fileName: string, hint: string): boolean {
-  return fileName.toLowerCase().replace(/[^a-z0-9]+/g, "-") === hint.toLowerCase();
+  return fileName.toLowerCase().replace(/[^a-z0-9_]+/g, "-") === hint.toLowerCase();
 }
 
 function authHeaders(token: string | null): HeadersInit {
@@ -97,7 +115,6 @@ async function failure(response: Response, action: string): Promise<Error> {
 
 interface RawGist {
   id: string;
-  description: string | null;
   html_url: string;
   files: Record<
     string,
@@ -106,21 +123,78 @@ interface RawGist {
 }
 
 export async function fetchGist(id: string, token = readToken()): Promise<Gist> {
-  const response = await fetch(`${API}/gists/${id}`, { headers: authHeaders(token) });
-  if (!response.ok) throw await failure(response, "load that gist");
+  const url = `${API}/gists/${id}`;
+  let response = await fetch(url, { headers: authHeaders(token) });
+  // An expired token is refused even for a gist anyone may read, so the read
+  // gets a second try as anyone.
+  const tokenRefused = response.status === 401 && Boolean(token);
+  if (tokenRefused) response = await fetch(url, { headers: authHeaders(null) });
+  if (!response.ok) {
+    const error = await failure(response, "load that gist");
+    if (!tokenRefused) throw error;
+    throw new Error(`GitHub refused the saved token (401). Without it: ${error.message}`);
+  }
   const raw = (await response.json()) as RawGist;
 
   const files: GistFile[] = [];
   for (const entry of Object.values(raw.files)) {
     if (!entry) continue;
-    // Large files come back truncated, with the whole thing at raw_url.
-    const content = entry.truncated
-      ? await fetch(entry.raw_url).then((r) => r.text())
-      : entry.content;
-    files.push({ name: entry.filename, content });
+    files.push({
+      name: entry.filename,
+      content: entry.content,
+      rawUrl: entry.truncated ? entry.raw_url : undefined,
+    });
   }
   if (files.length === 0) throw new Error("That gist has no files.");
-  return { id: raw.id, description: raw.description ?? "", files, htmlUrl: raw.html_url };
+  return {
+    id: raw.id,
+    files,
+    htmlUrl: raw.html_url,
+    tokenRefused,
+  };
+}
+
+/**
+ * A file from where the whole of it is. The API sends about a megabyte for a
+ * gist and says where the rest is, which is another host, so the token stays
+ * out of the request. Asked for one file at a time, because the raw host does
+ * not serve every size and a file nobody is opening should not fail the one
+ * they are.
+ */
+async function fetchRaw(name: string, rawUrl: string): Promise<Response> {
+  const response = await fetch(rawUrl);
+  if (response.ok) return response;
+  throw new Error(`Could not load the whole of ${name} from that gist (${response.status}).`);
+}
+
+/** The whole text of a file. */
+export async function gistFileText({ name, content, rawUrl }: GistFile): Promise<string> {
+  return rawUrl === undefined ? content : (await fetchRaw(name, rawUrl)).text();
+}
+
+/**
+ * The whole text of a file GitHub cut short, or null when the first so many
+ * characters show that it isn't wanted. The rest is then not downloaded.
+ */
+export async function gistFileIf(
+  { name, content, rawUrl }: GistFile,
+  isWanted: (opening: string) => boolean,
+  chars: number,
+): Promise<string | null> {
+  const { body } = rawUrl === undefined ? new Response(content) : await fetchRaw(name, rawUrl);
+  if (body === null) return null;
+  const [start, whole] = body.tee();
+  const reader = start.pipeThrough(new TextDecoderStream()).getReader();
+  let opening = "";
+  while (opening.length < chars) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    opening += value;
+  }
+  void reader.cancel();
+  if (isWanted(opening)) return new Response(whole).text();
+  void whole.cancel();
+  return null;
 }
 
 export interface SaveGistOptions {
@@ -149,7 +223,6 @@ export async function saveGist(options: SaveGistOptions): Promise<Gist> {
   const raw = (await response.json()) as RawGist;
   return {
     id: raw.id,
-    description: raw.description ?? "",
     files: Object.values(raw.files)
       .filter((f): f is NonNullable<typeof f> => f !== null)
       .map((f) => ({ name: f.filename, content: f.content })),

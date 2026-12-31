@@ -9,8 +9,7 @@
  * the `data-nodes` attribute comes and goes with that focus so the app's
  * single-key shortcuts give way exactly while someone is walking the graph.
  *
- * `paintScene` is exported on purpose: the PNG export paints the same scene
- * into an offscreen canvas at export scale, whichever renderer is live.
+ * The painting is `paintScene` in paint.ts, which the PNG export shares.
  */
 import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import { select } from "d3-selection";
@@ -304,10 +303,19 @@ export function CanvasScene({ shared, ref }: CanvasSceneProps) {
       const node = entry === null ? undefined : shared.scene.nodes.find((n) => n.id === entry);
       if (node) shared.callbacks.onNodeFocus(node);
     };
-    const onBlur = () => shared.callbacks.onNodeBlur();
+    // The keyboard leaves the node when it leaves the graph, and when the
+    // pointer takes over. The controller remembers which one for its return.
+    const onLetGo = () => {
+      if (focusedRef.current === null) return;
+      focusedRef.current = null;
+      canvas.removeAttribute("data-nodes");
+      canvas.setAttribute("aria-label", "Network graph");
+      shared.callbacks.onNodeBlur();
+    };
     canvas.addEventListener("keydown", onKeyDown);
     canvas.addEventListener("focus", onFocus);
-    canvas.addEventListener("blur", onBlur);
+    canvas.addEventListener("blur", onLetGo);
+    canvas.addEventListener("pointerdown", onLetGo);
 
     return () => {
       sel.on(".zoom", null).on(".drag", null);
@@ -317,7 +325,8 @@ export function CanvasScene({ shared, ref }: CanvasSceneProps) {
       canvas.removeEventListener("dblclick", onDblClick);
       canvas.removeEventListener("keydown", onKeyDown);
       canvas.removeEventListener("focus", onFocus);
-      canvas.removeEventListener("blur", onBlur);
+      canvas.removeEventListener("blur", onLetGo);
+      canvas.removeEventListener("pointerdown", onLetGo);
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -354,9 +363,10 @@ export function CanvasScene({ shared, ref }: CanvasSceneProps) {
         duration,
       );
     },
-    centerOn(x: number, y: number, k: number, duration: number) {
+    centerOn(x: number, y: number, atLeast: number, duration: number) {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      const k = Math.max(zoomTransform(canvas).k, atLeast);
       applyTransform(
         { x: canvas.clientWidth / 2 - k * x, y: canvas.clientHeight / 2 - k * y, k },
         duration,

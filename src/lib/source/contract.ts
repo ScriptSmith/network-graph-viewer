@@ -11,11 +11,10 @@ import type { DataSource, EdgeSelection } from "./types";
  * pass over rows and a SQL engine's semi-joins have to come back with the same
  * neighbourhood or the app is two apps.
  *
- * Under vitest it runs against the native source only: the engine starts
- * inside a browser and cannot be spun up here. The engine is held to the same
- * answers by the SQL tests, which pin the statements it would run, and by
- * headed browser sessions; a divergence between the two implementations is a
- * bug in whichever one the chain's own semantics disagree with.
+ * `native.test.ts` runs it with the rest of the suite and `duckdb.contract.ts`
+ * runs it against the real engine, on its own because starting one per test is
+ * slow. A divergence between the two implementations is a bug in whichever one
+ * the chain's own semantics disagree with.
  */
 
 /** The fixture: a small directed graph with a type column and a weight. */
@@ -96,13 +95,6 @@ export function runContract(name: string, make: () => Promise<DataSource>): void
     });
   });
 
-  test(`${name}: a numeric column reports its range, a text column reports none`, async () => {
-    await withSource(async (source) => {
-      expect(await source.range("Edges", "w")).toEqual({ min: 1, max: 6 });
-      expect(await source.range("Edges", "line")).toBeNull();
-    });
-  });
-
   test(`${name}: node counts cover both endpoint columns`, async () => {
     await withSource(async (source) => {
       const count = await source.nodeCount(ENDS);
@@ -120,10 +112,70 @@ export function runContract(name: string, make: () => Promise<DataSource>): void
     });
   });
 
+  test(`${name}: searching follows the endpoint columns when they change`, async () => {
+    await withSource(async (source) => {
+      const byLine = { ...ENDS, source: "line" };
+      const search = async (ends: typeof ENDS, query: string) =>
+        (await source.searchNodes(ends, query, 10)).map((hit) => hit.id);
+      expect(await search(ENDS, "x")).toEqual(["x"]);
+      expect(await search(ENDS, "rail")).toEqual([]);
+      expect(await search(byLine, "rail")).toEqual(["rail"]);
+      expect(await search(byLine, "x")).toEqual([]);
+      expect(await search(ENDS, "x")).toEqual(["x"]);
+    });
+  });
+
+  test(`${name}: questions asked at once are answered as if asked in turn`, async () => {
+    await withSource(async (source) => {
+      const near = selection({ seeds: ["a"], depth: 1 });
+      const far = selection({ seeds: ["d"], depth: 2 });
+      const apart = selection({ seeds: ["x"], depth: 1 });
+      const ask = [
+        () => source.neighborhood(near),
+        () => nodesOf(source, far),
+        () => source.neighborhood(apart),
+        () => source.searchNodes(ENDS, "c", 10),
+        () => nodesOf(source, near),
+        () => source.neighborhood(far),
+      ];
+      const together = await Promise.all(ask.map((question) => question()));
+      for (const [i, question] of ask.entries()) expect(together[i]).toEqual(await question());
+    });
+  });
+
   test(`${name}: a pasted list is validated by point lookup, kept in its own order`, async () => {
     await withSource(async (source) => {
       expect(await source.lookupIds(ENDS, ["x", "nobody", "a", "x"])).toEqual(["x", "a"]);
       expect(await source.lookupIds(ENDS, [])).toEqual([]);
+    });
+  });
+
+  test(`${name}: a list can be as long as anything that is pasted`, async () => {
+    // Real ones at the end, past where an engine might have stopped reading.
+    const pasted = (...last: string[]) => [
+      ...Array.from({ length: 200_000 }, (_, i) => `nobody ${i}`),
+      ...last,
+    ];
+    await withSource(async (source) => {
+      expect(await source.lookupIds(ENDS, pasted("x", "a"))).toEqual(["x", "a"]);
+      const seeds = pasted("a");
+      expect(await nodesOf(source, { seeds, depth: 1 })).toEqual(["a", "b", "c"]);
+      const where = { column: "line", values: pasted("bus") };
+      expect(await nodesOf(source, { seeds: ["a"], where })).toEqual(["a", "c"]);
+      const op = { kind: "values" as const, excluded: pasted("bus") };
+      const predicates = [{ column: "line", op }];
+      expect(await nodesOf(source, { seeds: ["a"], predicates })).toEqual(["a", "b"]);
+      // It is still there to answer the next question.
+      expect(await source.lookupIds(ENDS, ["y"])).toEqual(["y"]);
+    });
+  });
+
+  test(`${name}: an id is looked for whole, whatever characters are in it`, async () => {
+    const joined = [31, 32, 33].map((code) => `a${String.fromCharCode(code)}b`);
+    await withSource(async (source) => {
+      expect(await source.lookupIds(ENDS, [...joined, "c"])).toEqual(["c"]);
+      expect(await source.lookupIds(ENDS, joined)).toEqual([]);
+      expect(await source.lookupIds(ENDS, [""])).toEqual([]);
     });
   });
 
@@ -248,6 +300,30 @@ export function runContract(name: string, make: () => Promise<DataSource>): void
     });
   });
 
+  test(`${name}: a walk the budget stops says so, and one that just fits does not`, async () => {
+    await withSource(async (source) => {
+      const cut = async (over: Partial<EdgeSelection>) => {
+        const counts = await source.neighborhood(selection({ seeds: ["a"], ...over }));
+        const { doc, truncated } = await source.materialize(selection({ seeds: ["a"], ...over }));
+        expect(counts.truncated).toBe(truncated !== undefined);
+        if (truncated !== undefined) {
+          expect(truncated.read).toBe(doc.edges.rows.length);
+          // A total nobody counted to is not given as one.
+          if (truncated.total !== null) expect(truncated.total).toBeGreaterThan(truncated.read);
+        }
+        return counts.truncated;
+      };
+      // "a" has two neighbours and there are three edges among them. Room for
+      // one stops the walk in the middle of its first step.
+      expect(await cut({ depth: 1, edgeLimit: 1 })).toBe(true);
+      expect(await cut({ depth: 1, edgeLimit: 2 })).toBe(true);
+      expect(await cut({ depth: 1, edgeLimit: 3 })).toBe(false);
+      expect(await cut({ depth: 1, edgeLimit: 2, walkedOnly: true })).toBe(false);
+      expect(await cut({ depth: 3, edgeLimit: 3 })).toBe(true);
+      expect(await cut({ depth: 3, edgeLimit: 5 })).toBe(false);
+    });
+  });
+
   test(`${name}: counting agrees with materializing`, async () => {
     await withSource(async (source) => {
       for (const over of [
@@ -272,6 +348,8 @@ export function runContract(name: string, make: () => Promise<DataSource>): void
           predicates: [{ column: "w", op: { kind: "range" as const, min: 3, max: null } }],
         },
         { seeds: [] as string[], edgeLimit: 2 },
+        { seeds: ["a", "x"], depth: 1, edgeLimit: 4 },
+        { seeds: ["a", "x"], depth: 2, edgeLimit: 1 },
       ]) {
         const counts = await source.neighborhood(selection(over));
         const result = await source.materialize(selection(over));

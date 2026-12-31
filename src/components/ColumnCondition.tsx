@@ -1,5 +1,7 @@
 import { useMemo } from "react";
 import type { Column, ColumnFilter, Row } from "../types";
+import { isRangeCondition } from "../lib/filter";
+import { numbersIn } from "../lib/parse";
 import { distinctsOf, numericBinsOf, rangeOf } from "../lib/stats";
 import { Histogram } from "./Histogram";
 
@@ -24,7 +26,7 @@ const MAX_VALUE_ROWS = 40;
  * express "this column, these values".
  */
 export function ColumnCondition({ rows, column, value, binRows, onChange }: ColumnConditionProps) {
-  if (column.type === "number") {
+  if (isRangeCondition(value, column)) {
     return (
       <RangeCondition
         rows={rows}
@@ -89,12 +91,13 @@ function ValueCondition({ rows, column, value, onChange }: ColumnConditionProps)
 }
 
 function RangeCondition({ rows, column, value, binRows, onChange }: ColumnConditionProps) {
-  const range = useMemo(() => rangeOf(rows, column.name), [rows, column]);
+  const read = numbersIn(column);
+  const range = useMemo(() => rangeOf(rows, column.name, read), [rows, column.name, read]);
   const current = value.kind === "range" ? value : { kind: "range" as const, min: null, max: null };
 
   const bins = useMemo(
-    () => (binRows === undefined ? null : numericBinsOf(binRows, column.name)),
-    [binRows, column.name],
+    () => (binRows === undefined ? null : numericBinsOf(binRows, column.name, read)),
+    [binRows, column.name, read],
   );
 
   const update = (part: "min" | "max", raw: string) => {

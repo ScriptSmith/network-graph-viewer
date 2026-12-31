@@ -1,9 +1,13 @@
 import type { ColumnFilter } from "../../types";
 import type { EgoWhere } from "../filter";
+import { PARQUET_EXTENSIONS } from "../parquet";
+import { amountOf, cellSql, keyOf, parseType } from "./cellSql";
+import { ident, literal } from "./quote";
 import type { ColumnPredicate, EdgeSelection, Endpoints } from "./types";
 
 /**
- * Every statement the engine runs, built here and nowhere else.
+ * Every statement the engine runs, built here and, for what reading delimited
+ * text takes, in csvSql.ts.
  *
  * These are pure functions from a selection to SQL, which is the whole point:
  * an engine that only starts inside a browser with a wasm heap is awkward to
@@ -25,59 +29,134 @@ export type SqlParam = string | number | boolean | null;
 
 export interface Query {
   sql: string;
-  params: SqlParam[];
+  /**
+   * In the order of the placeholders. A list among them stands where the
+   * statement wants its number in the table of lists, which it is put in first.
+   */
+  params: (SqlParam | string[])[];
 }
 
-/** An identifier, quoted so that any name a file can hold survives. */
-export function ident(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`;
+/** Lists of values to look for one in. No file is called this either: see `REACHED`. */
+const LISTS = "ngv/lists";
+
+/** How much of a list goes to the engine at a time, in characters. */
+const LIST_PART = 10_000;
+
+/** How many values, and no more than a part of them, are parameters of their own. */
+const FEW = 100;
+
+/**
+ * What to look for a value in. A list of nodes is pasted in at any length, and
+ * a long one can't be parameters: see `PARAMS_LIMIT` in duckdb.ts. A short one
+ * is, since a table to join would leave the order of the rows to the engine.
+ */
+function anyOf(values: string[]): Query {
+  const few =
+    values.length <= FEW && values.reduce((sum, value) => sum + value.length, 0) <= LIST_PART;
+  return few
+    ? { sql: `(${values.map(() => "?").join(", ")})`, params: values }
+    : { sql: `(SELECT value FROM ${ident(LISTS)} WHERE list = ?)`, params: [values] };
+}
+
+export function createLists(): Query {
+  return {
+    sql: `CREATE OR REPLACE TEMP TABLE ${ident(LISTS)} (list INTEGER, value VARCHAR)`,
+    params: [],
+  };
 }
 
 /**
- * An endpoint column read as text. Ids are compared as strings everywhere in
- * the app, and a file is free to store them as integers; casting once here is
- * what stops `1` and `'1'` being two different nodes.
+ * Put a list in the table, some values at a time. They go in as one text, which
+ * the engine takes apart at a character that none of them holds: a placeholder
+ * for each would take it seconds.
  */
-export function idOf(column: string): string {
-  return `CAST(${ident(column)} AS VARCHAR)`;
-}
-
-/** The reader for a file, by extension. */
-export function readerFor(fileName: string): string {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith(".parquet") || lower.endsWith(".pq")) return "read_parquet";
-  if (lower.endsWith(".json") || lower.endsWith(".ndjson") || lower.endsWith(".jsonl")) {
-    return "read_json_auto";
+export function fillList(list: number, values: string[]): Query[] {
+  const parts: string[][] = [];
+  let room = 0;
+  for (const value of values) {
+    if (parts.length === 0 || room < value.length) {
+      parts.push([]);
+      room = LIST_PART;
+    }
+    parts[parts.length - 1].push(value);
+    room -= value.length + 1;
   }
-  return "read_csv_auto";
+  return parts.map((part) => {
+    let mark = 0x1f;
+    while (part.some((value) => value.includes(String.fromCharCode(mark)))) mark++;
+    const between = String.fromCharCode(mark);
+    return {
+      sql: `INSERT INTO ${ident(LISTS)} SELECT ?, unnest(string_split(?, ?))`,
+      params: [list, part.join(between), between],
+    };
+  });
 }
 
 /**
- * A string literal, quoted by doubling.
- *
- * Used in exactly one place, and only because the engine will not take it any
- * other way: DDL cannot be prepared, so `CREATE VIEW ... read_csv_auto(?)` is
- * refused outright. Everything that can bind, binds.
+ * An endpoint column read as ids: `cellToId` in cells.ts, in SQL. A file is
+ * free to store them as numbers or with spaces around them, and the walk has to
+ * go by what the app will call them, or a node it is asked for is not found.
  */
-export function literal(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+export function idOf(column: string, from?: string): string {
+  return keyOf(from === undefined ? ident(column) : `${from}.${ident(column)}`);
+}
+
+/** Whether a file is parquet, by extension. Anything else is taken for delimited text. */
+export function isParquet(fileName: string): boolean {
+  return PARQUET_EXTENSIONS.some((extension) => fileName.toLowerCase().endsWith(extension));
 }
 
 /**
- * A file registered with the engine, presented as a named view. Every other
- * statement then names the view, so nothing else has to know whether the
- * source was parquet, CSV or a URL.
+ * Settings for a new engine. Left to itself it fetches an extension it finds
+ * it needs from its makers' server; it gets the one it needs from us.
+ */
+export const OWN_EXTENSIONS: Query[] = [
+  { sql: "SET autoinstall_known_extensions = false", params: [] },
+  { sql: "SET autoload_known_extensions = false", params: [] },
+];
+
+/** Load an extension from an address of ours. The engine checks its signature. */
+export function loadExtension(url: string): Query {
+  return { sql: `LOAD ${literal(url)}`, params: [] };
+}
+
+/** A column of the file as the engine describes it. */
+export interface FileColumn {
+  name: string;
+  type: string;
+}
+
+/**
+ * A parquet file registered with the engine, presented as a named view, as
+ * `createTextView` in csvSql.ts does for text. Every other statement then names
+ * the view, so nothing else has to know which it was, or whether it was a URL.
+ *
+ * Created twice: once to find out what columns the file has, then again with
+ * those, so that the view holds the app's cells rather than the file's values.
  *
  * The file name is inlined rather than bound, which is what a statement that
  * cannot be prepared leaves as the only option. It is the name the app itself
  * registered the handle under, and it is escaped either way.
  */
-export function createView(view: string, fileName: string): Query {
+export function createView(view: string, fileName: string, columns?: FileColumn[]): Query {
+  const cells = columns?.map(
+    ({ name, type }) => `${cellSql(ident(name), parseType(type))} AS ${ident(name)}`,
+  );
   return {
     sql:
       `CREATE OR REPLACE VIEW ${ident(view)} AS ` +
-      `SELECT * FROM ${readerFor(fileName)}(${literal(fileName)})`,
+      `SELECT ${cells?.join(", ") ?? "*"} FROM read_parquet(${literal(fileName)})`,
     params: [],
+  };
+}
+
+/** What a parquet file declares, a column with parts to it followed by those parts. */
+export function declaredTypes(fileName: string, limit: number): Query {
+  return {
+    sql:
+      "SELECT type_length, num_children, precision, logical_type " +
+      "FROM parquet_schema(?) LIMIT ?",
+    params: [fileName, limit],
   };
 }
 
@@ -85,54 +164,23 @@ export function describeTable(view: string): Query {
   return { sql: `DESCRIBE SELECT * FROM ${ident(view)}`, params: [] };
 }
 
+export function firstRows(view: string, limit: number): Query {
+  return { sql: `SELECT * FROM ${ident(view)} LIMIT ?`, params: [limit] };
+}
+
 export function countRows(view: string): Query {
   return { sql: `SELECT count(*) AS n FROM ${ident(view)}`, params: [] };
 }
 
 export function distinctValues(view: string, column: string, limit: number): Query {
+  // Grouped as stored before it is grouped by key: there are few different
+  // values, and only those have to be worked out rather than every row.
   return {
     sql:
-      `SELECT ${ident(column)} AS value, count(*) AS n FROM ${ident(view)} ` +
-      `GROUP BY 1 ORDER BY n DESC, 1 LIMIT ?`,
+      `SELECT coalesce(${keyOf("value")}, '') AS value, CAST(sum(n) AS BIGINT) AS n FROM (` +
+      `SELECT ${ident(column)} AS value, count(*) AS n FROM ${ident(view)} GROUP BY 1` +
+      `) GROUP BY 1 ORDER BY n DESC, 1 LIMIT ?`,
     params: [limit],
-  };
-}
-
-export function columnRange(view: string, column: string): Query {
-  // TRY_CAST rather than CAST: a text column asked for its range answers with
-  // nulls instead of failing the query, which is what the native source does.
-  const value = `TRY_CAST(${ident(column)} AS DOUBLE)`;
-  return {
-    sql: `SELECT min(${value}) AS lo, max(${value}) AS hi FROM ${ident(view)}`,
-    params: [],
-  };
-}
-
-/** How many cells in a column read as numbers, the way `numericValues` counts. */
-export function countNumeric(view: string, column: string): Query {
-  return {
-    sql:
-      `SELECT count(*) AS n FROM ${ident(view)} ` +
-      `WHERE TRY_CAST(${ident(column)} AS DOUBLE) IS NOT NULL`,
-    params: [],
-  };
-}
-
-/** Bucket counts over a known range, which `columnRange` has already found. */
-export function binCounts(
-  view: string,
-  column: string,
-  min: number,
-  max: number,
-  count: number,
-): Query {
-  const value = `TRY_CAST(${ident(column)} AS DOUBLE)`;
-  // The top of the range would land one past the last bucket, so it is pinned.
-  return {
-    sql:
-      `SELECT least(CAST(floor((${value} - ?) / ?) AS INTEGER), ?) AS bin, count(*) AS n ` +
-      `FROM ${ident(view)} WHERE ${value} IS NOT NULL GROUP BY 1 ORDER BY 1`,
-    params: [min, (max - min) / count, count - 1],
   };
 }
 
@@ -194,44 +242,42 @@ export function searchScan(ends: Endpoints, query: string, limit: number): Query
 
 /** Ids that actually exist, for validating a pasted list by point lookup. */
 export function knownIds(ends: Endpoints, ids: string[]): Query {
-  const holes = ids.map(() => "?").join(", ");
+  const asked = anyOf(ids);
   return {
-    sql: `SELECT DISTINCT id FROM (${nodesQuery(ends)}) WHERE id IN (${holes}) LIMIT ?`,
-    params: [...ids, ids.length],
+    sql: `SELECT DISTINCT id FROM (${nodesQuery(ends)}) WHERE id IN ${asked.sql} LIMIT ?`,
+    params: [...asked.params, ids.length],
   };
 }
 
 /** One column condition as a SQL fragment, in the two forms the app has. */
 export function conditionSql(column: string, op: ColumnFilter): Query | null {
   const col = ident(column);
+  const key = `coalesce(${keyOf(col)}, '')`;
   if (op.kind === "range") {
     const parts: string[] = [];
-    const params: SqlParam[] = [];
-    const value = `TRY_CAST(${col} AS DOUBLE)`;
+    const params: Query["params"] = [];
+    const value = amountOf(col);
     if (op.min !== null) {
-      parts.push(`${value} >= ?`);
+      parts.push(`(${value}) >= ?`);
       params.push(op.min);
     }
     if (op.max !== null) {
-      parts.push(`${value} <= ?`);
+      parts.push(`(${value}) <= ?`);
       params.push(op.max);
     }
     // An unbounded range still drops rows whose cell is not a number, which is
     // what the compiled condition does in memory.
-    parts.push(`${value} IS NOT NULL`);
+    parts.push(`(${value}) IS NOT NULL`);
     return { sql: parts.join(" AND "), params };
   }
   if ("excluded" in op) {
     if (op.excluded.length === 0) return null;
-    const holes = op.excluded.map(() => "?").join(", ");
-    return {
-      sql: `COALESCE(CAST(${col} AS VARCHAR), '') NOT IN (${holes})`,
-      params: [...op.excluded],
-    };
+    const excluded = anyOf(op.excluded);
+    return { sql: `${key} NOT IN ${excluded.sql}`, params: excluded.params };
   }
   if (op.selected.length === 0) return { sql: "false", params: [] };
-  const holes = op.selected.map(() => "?").join(", ");
-  return { sql: `COALESCE(CAST(${col} AS VARCHAR), '') IN (${holes})`, params: [...op.selected] };
+  const selected = anyOf(op.selected);
+  return { sql: `${key} IN ${selected.sql}`, params: selected.params };
 }
 
 /** The walk constraint as a fragment, or null when everything is walkable. */
@@ -248,7 +294,7 @@ export function whereSql(where: EgoWhere | undefined): Query | null {
 /** Every pushed-down predicate, joined. */
 export function predicatesSql(predicates: ColumnPredicate[] | undefined): Query | null {
   const parts: string[] = [];
-  const params: SqlParam[] = [];
+  const params: Query["params"] = [];
   for (const predicate of predicates ?? []) {
     const one = conditionSql(predicate.column, predicate.op);
     if (one === null) continue;
@@ -261,7 +307,7 @@ export function predicatesSql(predicates: ColumnPredicate[] | undefined): Query 
 /** What a row must satisfy to be walked at all: the constraint and the predicates. */
 export function walkableSql(selection: EdgeSelection): Query | null {
   const parts: string[] = [];
-  const params: SqlParam[] = [];
+  const params: Query["params"] = [];
   for (const piece of [whereSql(selection.where), predicatesSql(selection.predicates)]) {
     if (piece === null) continue;
     parts.push(`(${piece.sql})`);
@@ -270,7 +316,8 @@ export function walkableSql(selection: EdgeSelection): Query | null {
   return parts.length === 0 ? null : { sql: parts.join(" AND "), params };
 }
 
-const REACHED = "ngv_reached";
+/** What a walk has reached. No file is called this: its name cannot hold a slash. */
+const REACHED = "ngv/reached";
 
 export function createReached(): Query {
   return {
@@ -279,19 +326,14 @@ export function createReached(): Query {
   };
 }
 
-export function seedReached(seeds: string[]): Query {
-  const holes = seeds.map(() => "(?, 0)").join(", ");
-  return { sql: `INSERT INTO ${ident(REACHED)} VALUES ${holes}`, params: [...seeds] };
-}
-
 /** Seeds are only nodes if the source names them; the rest are reported missing. */
 export function seedFromSource(ends: Endpoints, seeds: string[]): Query {
-  const holes = seeds.map(() => "?").join(", ");
+  const asked = anyOf(seeds);
   return {
     sql:
       `INSERT INTO ${ident(REACHED)} ` +
-      `SELECT DISTINCT id, 0 FROM (${nodesQuery(ends)}) WHERE id IN (${holes})`,
-    params: [...seeds],
+      `SELECT DISTINCT id, 0 FROM (${nodesQuery(ends)}) WHERE id IN ${asked.sql}`,
+    params: asked.params,
   };
 }
 
@@ -299,15 +341,20 @@ export function seedFromSource(ends: Endpoints, seeds: string[]): Query {
  * One hop: everything adjacent to the last frontier that has not been reached
  * yet, inserted at the new depth. This is the semi-join the whole design turns
  * on, since it never materializes more than the frontier's own neighbourhood.
+ *
+ * The limit has to be past what the budget has room for. Each node arrives over
+ * an edge of its own, so one node too many is what makes the edges come to more
+ * than the budget when they are counted, and a hop stopped short of that would
+ * look complete.
  */
-export function expandHop(selection: EdgeSelection, depth: number): Query {
+export function expandHop(selection: EdgeSelection, depth: number, limit: number): Query {
   const table = ident(selection.table);
   const reached = ident(REACHED);
   const walk = walkableSql(selection);
   const filter = walk === null ? "" : ` AND ${walk.sql}`;
 
   const arms: string[] = [];
-  const armParams: SqlParam[] = [];
+  const armParams: Query["params"] = [];
   // Following an arrow out means arriving at the target of an edge whose
   // source is in the frontier; "in" is the same sentence backwards.
   if (selection.direction !== "in") {
@@ -334,7 +381,7 @@ export function expandHop(selection: EdgeSelection, depth: number): Query {
     sql:
       `INSERT INTO ${reached} SELECT DISTINCT id, ? FROM (${arms.join(" UNION ALL ")}) ` +
       `WHERE id IS NOT NULL AND id NOT IN (SELECT id FROM ${reached}) LIMIT ?`,
-    params: [depth, ...armParams, selection.edgeLimit],
+    params: [depth, ...armParams, limit],
   };
 }
 
@@ -362,7 +409,7 @@ export function countReachedAt(depth: number): Query {
 export function selectRows(selection: EdgeSelection, limit: number): Query {
   const table = ident(selection.table);
   const reached = ident(REACHED);
-  const params: SqlParam[] = [];
+  const params: Query["params"] = [];
 
   const conditions: string[] = [];
   if (selection.walkedOnly === true) {
@@ -375,11 +422,14 @@ export function selectRows(selection: EdgeSelection, limit: number): Query {
         : selection.direction === "in"
           ? backward
           : `(${forward} OR ${backward})`;
+    // The constraint goes first, on the rows alone: beside the depths, a column
+    // the file calls `id` or `depth` could be either one.
+    const rows = walk === null ? table : `(SELECT * FROM ${table} WHERE ${walk.sql})`;
     const sql =
-      `SELECT e.* FROM ${table} e ` +
-      `JOIN ${reached} a ON ${idOf(selection.source)} = a.id ` +
-      `JOIN ${reached} b ON ${idOf(selection.target)} = b.id ` +
-      `WHERE ${step}${walk === null ? "" : ` AND ${walk.sql}`} LIMIT ?`;
+      `SELECT e.* FROM ${rows} e ` +
+      `JOIN ${reached} a ON ${idOf(selection.source, "e")} = a.id ` +
+      `JOIN ${reached} b ON ${idOf(selection.target, "e")} = b.id ` +
+      `WHERE ${step} LIMIT ?`;
     return { sql, params: [...(walk?.params ?? []), limit] };
   }
 
@@ -448,10 +498,10 @@ export function countNodesFromTop(selection: EdgeSelection, limit: number): Quer
   const top = selectFromTop(selection, limit);
   return {
     sql:
-      `WITH ngv_top AS (${top.sql}) ` +
+      `WITH "ngv/top" AS (${top.sql}) ` +
       `SELECT count(DISTINCT id) AS n FROM (` +
-      `SELECT ${idOf(selection.source)} AS id FROM ngv_top ` +
-      `UNION ALL SELECT ${idOf(selection.target)} FROM ngv_top` +
+      `SELECT ${idOf(selection.source)} AS id FROM "ngv/top" ` +
+      `UNION ALL SELECT ${idOf(selection.target)} FROM "ngv/top"` +
       `) WHERE id IS NOT NULL`,
     params: top.params,
   };

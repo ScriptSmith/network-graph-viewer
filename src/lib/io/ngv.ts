@@ -10,9 +10,30 @@ import type {
 import { DEFAULT_STYLE, isColumnRole, isStyleCurve, type ColumnFilter } from "../../types";
 import { isColumnFilter, isEgoWhere, isFilterStep, type FilterStep } from "../filter";
 import { isLayoutId, type LayoutId, type LayoutParams } from "../layouts";
-import { DEFAULT_METRIC_OPTIONS, METRIC_IDS, type ComputedRecipe } from "../metrics";
-import { overlayFromJson, overlayIsEmpty, overlayToJson, type EditsOverlay } from "../overlay";
+import { validMethod } from "../methods";
+import {
+  DEFAULT_METRIC_OPTIONS,
+  emptyValues,
+  isWeightMeaning,
+  isWeightMerge,
+  METRIC_IDS,
+} from "../metrics";
+import { columnsOf, type SavedRun } from "../runs";
+import { writtenTo } from "../setup";
+import { cellToId } from "../cells";
+import { withDirection } from "../doc";
+import { extentOf } from "../numbers";
+import { asNumber, asTime, statesZone } from "../parse";
+import {
+  overlayIsEmpty,
+  overlayToJson,
+  validOverlay,
+  type EditsOverlay,
+  type OverlayJson,
+} from "../overlay";
 import { WORKING_SET_LIMIT } from "../source/limits";
+import { plainUrl } from "../source/remote";
+import { takeWritten, withWritten } from "../written";
 import type { ColumnPredicate, EdgeSelection, SourceRef } from "../source/types";
 import type { ImportedGraph, Position } from "./types";
 
@@ -23,7 +44,6 @@ import type { ImportedGraph, Position } from "./types";
  */
 
 export const NGV_VERSION = 1;
-export const NGV_EXTENSION = ".ngv.json";
 
 export interface Workspace {
   format: "network-graph-viewer";
@@ -31,6 +51,11 @@ export interface Workspace {
   doc: GraphDoc;
   style: GraphStyle;
   chain: FilterStep[];
+  /**
+   * That a time window's bounds were worked out with dates that name no zone
+   * read as UTC. Files from before that was so do not say.
+   */
+  times?: "utc";
   layout: LayoutId;
   layoutParams: LayoutParams;
   showIsolated: boolean;
@@ -39,14 +64,18 @@ export interface Workspace {
   positions: Record<string, Position>;
   /** Nodes held where they were put, layout after layout. */
   pinned?: string[];
-  scripts?: Record<string, string>;
   /**
-   * The compute runs the user made, as instructions: "update data" re-runs
-   * them against the new file rather than trusting the snapshotted values.
+   * The runs that wrote the computed columns, as instructions: "update data"
+   * makes them again on the new file rather than trusting the values here. One
+   * that was a script has its code.
    */
-  computed?: ComputedRecipe[];
-  /** The user's table edits, so a future reload can lay them back on top. */
-  edits?: ReturnType<typeof overlayToJson>;
+  computed?: SavedRun[];
+  /**
+   * The user's table edits, so a future reload can lay them back on top. Null
+   * when there are none, and absent when nobody knows, as in a file from before
+   * they were kept or from the Python package, which puts them in the tables.
+   */
+  edits?: OverlayJson | null;
   /**
    * Where the working set was carved from, when it came out of a source too
    * large to embed: which file, and the recipe that selected it.
@@ -60,6 +89,12 @@ export interface Workspace {
   source?: SavedSource;
 }
 
+/** The tables, and what was done to them. */
+export type WorkspaceTables = Pick<Workspace, "doc" | "computed" | "edits" | "source">;
+
+/** How the graph is shown: a workspace without its tables or the places of its nodes. */
+export type WorkspaceView = Omit<Workspace, keyof WorkspaceTables | "positions">;
+
 /** A source named again: how to find it, and what was taken out of it. */
 export interface SavedSource {
   ref: SourceRef;
@@ -69,6 +104,8 @@ export interface SavedSource {
 export interface WorkspaceInput {
   doc: GraphDoc;
   graph: Graph | null;
+  /** Where every node is, or last was for one a filter is hiding. */
+  positions?: ReadonlyMap<string, Position>;
   style: GraphStyle;
   chain: FilterStep[];
   layout: LayoutId;
@@ -76,8 +113,7 @@ export interface WorkspaceInput {
   showIsolated: boolean;
   preventOverlap: boolean;
   pinned?: string[];
-  scripts?: Record<string, string>;
-  computed?: ComputedRecipe[];
+  computed?: SavedRun[];
   edits?: EditsOverlay;
   source?: SavedSource;
 }
@@ -85,31 +121,82 @@ export interface WorkspaceInput {
 export interface WriteWorkspaceOptions {
   /** Off for links, where every byte is one the address bar has to carry. */
   pretty?: boolean;
+  /**
+   * How finely nodes are placed, as steps across the widest side of the layout.
+   * A share of the layout rather than a number of decimals, because the drawing
+   * can be any size: one that arrived a unit wide is still a drawing.
+   */
+  positionSteps?: number;
 }
 
-export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOptions = {}): string {
-  const positions: Record<string, Position> = {};
-  for (const node of input.graph?.nodes ?? []) {
-    if (node.x !== undefined && node.y !== undefined) {
-      positions[node.id] = { x: Math.round(node.x * 100) / 100, y: Math.round(node.y * 100) / 100 };
-    }
+/** A hundredth of a unit in a layout of the usual size. */
+const FILE_POSITION_STEPS = 100_000;
+
+/** The document's nodes that have a place, by id, rounded to be written down. */
+export function writtenPositions(
+  doc: GraphDoc,
+  positions: ReadonlyMap<string, Position> | undefined,
+  steps = FILE_POSITION_STEPS,
+): Record<string, Position> {
+  const written = Object.create(null) as Record<string, Position>;
+  if (!positions) return written;
+  const placed: [string, Position][] = [];
+  for (const row of doc.nodes.rows) {
+    const id = cellToId(row[doc.nodeIdColumn]);
+    const at = id === null ? undefined : positions.get(id);
+    if (id !== null && at) placed.push([id, at]);
   }
-  const workspace: Workspace = {
+  const xs = extentOf(placed.map(([, at]) => at.x));
+  const ys = extentOf(placed.map(([, at]) => at.y));
+  if (xs === null || ys === null) return written;
+  const extent = Math.max(xs.max - xs.min, ys.max - ys.min);
+  const digits = extent > 0 ? Math.ceil(Math.log10(steps / extent)) : 2;
+  const decimals = Math.max(0, Math.min(digits, 15));
+  // Without a zero's sign, which JSON leaves out as well.
+  const round = (value: number) => Number(value.toFixed(decimals)) + 0;
+  for (const [id, at] of placed) written[id] = { x: round(at.x), y: round(at.y) };
+  return written;
+}
+
+function writtenEdits({ doc, edits }: WorkspaceInput): Pick<Workspace, "edits"> {
+  if (edits === undefined) return {};
+  if (!overlayIsEmpty(edits)) return { edits: overlayToJson(edits, doc) };
+  return edits.incomplete ? {} : { edits: null };
+}
+
+export function writtenTables(input: WorkspaceInput): WorkspaceTables {
+  return {
+    doc: {
+      ...input.doc,
+      edges: withWritten(input.doc.edges),
+      nodes: withWritten(input.doc.nodes),
+    },
+    ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
+    ...writtenEdits(input),
+    ...(input.source ? { source: input.source } : {}),
+  };
+}
+
+export function writtenView(input: WorkspaceInput): WorkspaceView {
+  return {
     format: "network-graph-viewer",
     version: NGV_VERSION,
-    doc: input.doc,
     style: input.style,
     chain: input.chain,
+    times: "utc",
     layout: input.layout,
     layoutParams: input.layoutParams,
     showIsolated: input.showIsolated,
     preventOverlap: input.preventOverlap,
-    positions,
     ...(input.pinned && input.pinned.length > 0 ? { pinned: input.pinned } : {}),
-    scripts: input.scripts,
-    ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
-    ...(input.edits && !overlayIsEmpty(input.edits) ? { edits: overlayToJson(input.edits) } : {}),
-    ...(input.source ? { source: input.source } : {}),
+  };
+}
+
+export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOptions = {}): string {
+  const workspace: Workspace = {
+    ...writtenView(input),
+    positions: writtenPositions(input.doc, input.positions, options.positionSteps),
+    ...writtenTables(input),
   };
   return JSON.stringify(workspace, null, options.pretty === false ? undefined : 2);
 }
@@ -141,15 +228,21 @@ function isTable(value: unknown): value is Table {
   return value.rows.every(isRecord);
 }
 
-/** Roles come off an enum; anything else written in their place is dropped. */
-function cleanRoles(table: Table): Table {
-  if (table.columns.every((c) => c.role === undefined || isColumnRole(c.role))) return table;
+/**
+ * Roles come off an enum, and a method has the shape its sentences are written
+ * from. Anything else written in their place is dropped.
+ */
+function cleanColumns(table: Table): Table {
+  if (table.columns.every((c) => c.role === undefined && c.method === undefined)) return table;
   return {
     ...table,
-    columns: table.columns.map((c) => {
-      if (c.role === undefined || isColumnRole(c.role)) return c;
-      const { role: _dropped, ...rest } = c;
-      return rest;
+    columns: table.columns.map(({ role, method: raw, ...column }) => {
+      const method = column.computed ? validMethod(raw) : null;
+      return {
+        ...column,
+        ...(method === null ? {} : { method }),
+        ...(isColumnRole(role) ? { role } : {}),
+      };
     }),
   };
 }
@@ -227,12 +320,13 @@ function validStyle(value: unknown): GraphStyle {
   const raw = isRecord(value) ? value : {};
   const token = (key: keyof GraphStyle & string): string =>
     typeof raw[key] === "string" ? raw[key] : (DEFAULT_STYLE[key] as string);
-  // The curves come off an enum; anything else written in their place is
-  // dropped so the channel falls back to its unset behaviour.
+  // The curves and the merge come off an enum; anything else written in their
+  // place is dropped so the channel falls back to its unset behaviour.
   const {
     nodeSizeCurve: rawSizeCurve,
     nodeColorCurve: rawColorCurve,
     edgeWidthCurve: rawWidthCurve,
+    edgeWidthMerge: rawWidthMerge,
     ...rest
   } = raw;
   return {
@@ -241,6 +335,7 @@ function validStyle(value: unknown): GraphStyle {
     ...(isStyleCurve(rawSizeCurve) ? { nodeSizeCurve: rawSizeCurve } : {}),
     ...(isStyleCurve(rawColorCurve) ? { nodeColorCurve: rawColorCurve } : {}),
     ...(isStyleCurve(rawWidthCurve) ? { edgeWidthCurve: rawWidthCurve } : {}),
+    ...(isWeightMerge(rawWidthMerge) ? { edgeWidthMerge: rawWidthMerge } : {}),
     nodeColor: token("nodeColor"),
     nodeSize: token("nodeSize"),
     nodeImage: token("nodeImage"),
@@ -258,32 +353,66 @@ function validStyle(value: unknown): GraphStyle {
 }
 
 /**
- * Compute recipes arrive naming metric ids; unknown ids drop, and an entry
- * with nothing left is not a run. Options are rebuilt field by field.
+ * Runs arrive naming metric ids; unknown ids drop, and an entry with nothing
+ * left is not a run. Options are rebuilt field by field. A script is any text
+ * at all, and is only kept here: see `runs.ts` for when it is run.
  */
-function validComputed(value: unknown): ComputedRecipe[] | undefined {
+function validComputed(value: unknown, doc: GraphDoc): SavedRun[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const out: ComputedRecipe[] = [];
+  const out: SavedRun[] = [];
   for (const entry of value) {
-    if (!isRecord(entry) || !Array.isArray(entry.metrics)) continue;
-    const metrics = entry.metrics.filter(
-      (m): m is string => typeof m === "string" && METRIC_IDS.includes(m),
-    );
-    if (metrics.length === 0) continue;
-    const raw = isRecord(entry.options) ? entry.options : {};
-    out.push({
-      metrics,
-      options: {
-        weightColumn: typeof raw.weightColumn === "string" ? raw.weightColumn : null,
-        resolution:
-          typeof raw.resolution === "number" && isFinite(raw.resolution)
-            ? raw.resolution
-            : DEFAULT_METRIC_OPTIONS.resolution,
-        ...(raw.louvainStability === true ? { louvainStability: true } : {}),
-      },
-    });
+    const run = isRecord(entry) ? validRun(entry) : null;
+    if (run === null) continue;
+    const names = isRecord(entry.renamed) ? entry.renamed : {};
+    const renamed = emptyValues<string | null>();
+    for (const own of [...columnsOf(run, "nodes"), ...columnsOf(run, "edges")]) {
+      const name = Object.hasOwn(names, own) ? names[own] : undefined;
+      if (name === null || (typeof name === "string" && name !== "")) renamed[own] = name;
+    }
+    const kept = Object.keys(renamed).length > 0 ? { ...run, renamed } : run;
+    if (hasColumnToWrite(kept, doc)) out.push(kept);
   }
   return out.length > 0 ? out : undefined;
+}
+
+/**
+ * A script or a distance wrote one column, and is only there to write it again.
+ * Without this a file could have one add a column that nobody has seen.
+ */
+function hasColumnToWrite(run: SavedRun, doc: GraphDoc): boolean {
+  if ("metrics" in run) return true;
+  const table = "script" in run ? doc[run.target] : doc.nodes;
+  return writtenTo(run, run.column, table) !== null;
+}
+
+function validRun(entry: Record<string, unknown>): SavedRun | null {
+  if (!Array.isArray(entry.metrics)) {
+    const { script, target, distancesFrom, column } = entry;
+    if (typeof column !== "string" || column === "") return null;
+    if (typeof distancesFrom === "string") return { distancesFrom, column };
+    if (typeof script !== "string" || (target !== "nodes" && target !== "edges")) return null;
+    return { script, target, column };
+  }
+  const metrics = entry.metrics.filter(
+    (m): m is string => typeof m === "string" && METRIC_IDS.includes(m),
+  );
+  if (metrics.length === 0) return null;
+  const raw = isRecord(entry.options) ? entry.options : {};
+  return {
+    metrics,
+    options: {
+      weightColumn: typeof raw.weightColumn === "string" ? raw.weightColumn : null,
+      // Left off when a run names none: that is what says it averaged.
+      ...(isWeightMerge(raw.weightMerge) ? { weightMerge: raw.weightMerge } : {}),
+      // Left off likewise, which says that paths counted steps.
+      ...(isWeightMeaning(raw.weightMeans) ? { weightMeans: raw.weightMeans } : {}),
+      resolution:
+        typeof raw.resolution === "number" && isFinite(raw.resolution)
+          ? raw.resolution
+          : DEFAULT_METRIC_OPTIONS.resolution,
+      ...(raw.louvainStability === true ? { louvainStability: true } : {}),
+    },
+  };
 }
 
 /**
@@ -316,7 +445,8 @@ export function validSource(value: unknown): SavedSource | undefined {
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
     if (parsed.username !== "" || parsed.password !== "") return undefined;
-    checked = { kind: "url", url: parsed.toString() };
+    // Earlier releases saved a signed link whole, key and all.
+    checked = { kind: "url", url: plainUrl(ref.url) };
   } else {
     return undefined;
   }
@@ -386,7 +516,7 @@ export function validSource(value: unknown): SavedSource | undefined {
 /** Positions that are not two finite numbers would place a node at NaN. */
 function validPositions(value: unknown): Record<string, Position> {
   if (!isRecord(value)) return {};
-  const out: Record<string, Position> = {};
+  const out = Object.create(null) as Record<string, Position>;
   for (const [id, point] of Object.entries(value)) {
     if (!isRecord(point)) continue;
     const { x, y } = point;
@@ -395,6 +525,43 @@ function validPositions(value: unknown): Record<string, Position> {
     }
   }
   return out;
+}
+
+/** What the reader's clock shows at a moment, as the moment UTC shows the same. */
+function clockAsUtc(time: number): number {
+  const local = new Date(time);
+  const utc = new Date(0);
+  utc.setUTCFullYear(local.getFullYear(), local.getMonth(), local.getDate());
+  utc.setUTCHours(
+    local.getHours(),
+    local.getMinutes(),
+    local.getSeconds(),
+    local.getMilliseconds(),
+  );
+  return isNaN(utc.getTime()) ? time : utc.getTime();
+}
+
+/**
+ * A time window out of a workspace that does not say how its bounds were worked
+ * out. Dates that name no zone were then read by the reader's own clock, and
+ * are read as UTC now, so the bounds move with them and keep the same rows.
+ */
+function boundsInUtc(step: FilterStep, doc: GraphDoc): FilterStep {
+  if (step.kind !== "timewindow" || (step.min === null && step.max === null)) return step;
+  let moved = 0;
+  let fixed = 0;
+  for (const row of doc[step.table].rows) {
+    const value = row[step.column];
+    if (typeof value !== "string" || asTime(value) === null) continue;
+    if (asNumber(value) !== null || statesZone(value.trim())) fixed++;
+    else moved++;
+  }
+  if (moved <= fixed) return step;
+  return {
+    ...step,
+    min: step.min === null ? null : clockAsUtc(step.min),
+    max: step.max === null ? null : clockAsUtc(step.max),
+  };
 }
 
 export interface ImportedWorkspace extends ImportedGraph {
@@ -431,12 +598,13 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
   const nodeAttrs = Array.isArray(mapping.nodeAttrs)
     ? mapping.nodeAttrs.filter((a): a is string => typeof a === "string")
     : undefined;
-  const doc: GraphDoc = {
-    ...workspace.doc,
+  const { undirected, ...tables } = workspace.doc;
+  const directed: GraphDoc = {
+    ...tables,
     name: workspace.doc.name || name,
     nodesDeclared: workspace.doc.nodesDeclared === true,
-    edges: cleanRoles(workspace.doc.edges),
-    nodes: cleanRoles(workspace.doc.nodes),
+    edges: takeWritten(cleanColumns(workspace.doc.edges)),
+    nodes: takeWritten(cleanColumns(workspace.doc.nodes)),
     mapping: {
       source: mapping.source,
       target: mapping.target,
@@ -444,13 +612,14 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
       ...(nodeAttrs === undefined ? {} : { nodeAttrs }),
     },
   };
+  const doc = withDirection(directed, undirected === true);
   // Steps and layouts the app does not recognise are dropped rather than
   // refused: the graph is still the graph, and a chain is a view of it.
-  const chain = Array.isArray(workspace.chain) ? workspace.chain.filter(isFilterStep) : [];
+  const steps = Array.isArray(workspace.chain) ? workspace.chain.filter(isFilterStep) : [];
+  const chain = workspace.times === "utc" ? steps : steps.map((step) => boundsInUtc(step, doc));
   const positionRecord = validPositions(workspace.positions);
   const positions = new Map<string, Position>(Object.entries(positionRecord));
-  const computed = validComputed(workspace.computed);
-  const edits = overlayFromJson(workspace.edits);
+  const computed = validComputed(workspace.computed, doc);
   const source = validSource(workspace.source);
   return {
     doc,
@@ -461,6 +630,7 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
       doc,
       style: validStyle(workspace.style),
       chain,
+      times: "utc",
       layout: isLayoutId(workspace.layout) ? workspace.layout : "force",
       layoutParams: isRecord(workspace.layoutParams)
         ? (workspace.layoutParams as LayoutParams)
@@ -473,12 +643,9 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
       ...(Array.isArray(workspace.pinned)
         ? { pinned: workspace.pinned.filter((p): p is string => typeof p === "string") }
         : {}),
-      scripts: isRecord(workspace.scripts)
-        ? (workspace.scripts as Record<string, string>)
-        : undefined,
       ...(computed !== undefined ? { computed } : {}),
       ...(source !== undefined ? { source } : {}),
-      ...(overlayIsEmpty(edits) ? {} : { edits: overlayToJson(edits) }),
+      ...(workspace.edits === undefined ? {} : { edits: validOverlay(workspace.edits) }),
     },
   };
 }

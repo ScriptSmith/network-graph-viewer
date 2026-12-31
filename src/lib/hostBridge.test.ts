@@ -21,9 +21,17 @@ test("a workspace may arrive as text or as an object", () => {
     type: "load",
     workspace: '{"a":1}',
   });
-  expect(parseHostCommand(msg({ type: "load", workspace: 5 }))).toBeNull();
+  expect(() => parseHostCommand(msg({ type: "load", workspace: 5 }))).toThrow(/workspace/);
   const huge = "x".repeat(MAX_WORKSPACE_CHARS + 1);
-  expect(parseHostCommand(msg({ type: "load", workspace: huge }))).toBeNull();
+  expect(() => parseHostCommand(msg({ type: "load", workspace: huge }))).toThrow(/too large/);
+  expect(() => parseHostCommand(msg({ type: "link", payload: huge }))).toThrow(/too large/);
+});
+
+test("a workspace JSON has no way to write is refused with the reason", () => {
+  const cycle: Record<string, unknown> = {};
+  cycle.self = cycle;
+  expect(() => parseHostCommand(msg({ type: "load", workspace: { a: 1n } }))).toThrow(/BigInt/);
+  expect(() => parseHostCommand(msg({ type: "load", workspace: cycle }))).toThrow(/circular/);
 });
 
 test("select takes a node id or null, and centres unless told not to", () => {
@@ -37,8 +45,8 @@ test("select takes a node id or null, and centres unless told not to", () => {
     id: null,
     center: false,
   });
-  expect(parseHostCommand(msg({ type: "select", id: 3 }))).toBeNull();
-  expect(parseHostCommand(msg({ type: "select" }))).toBeNull();
+  expect(() => parseHostCommand(msg({ type: "select", id: 3 }))).toThrow(/as text/);
+  expect(() => parseHostCommand(msg({ type: "select" }))).toThrow(/as text/);
 });
 
 test("only layouts that need nothing extra can be asked for", () => {
@@ -46,16 +54,16 @@ test("only layouts that need nothing extra can be asked for", () => {
     type: "layout",
     id: "radial",
   });
-  expect(parseHostCommand(msg({ type: "layout", id: "script" }))).toBeNull();
-  expect(parseHostCommand(msg({ type: "layout", id: "nope" }))).toBeNull();
+  expect(() => parseHostCommand(msg({ type: "layout", id: "script" }))).toThrow(/one of force/);
+  expect(() => parseHostCommand(msg({ type: "layout", id: "nope" }))).toThrow(/one of force/);
 });
 
-test("themes and unknown types are checked", () => {
+test("a bad theme is refused, and a type that is not a command is ignored", () => {
   expect(parseHostCommand(msg({ type: "theme", theme: "light" }))).toEqual({
     type: "theme",
     theme: "light",
   });
-  expect(parseHostCommand(msg({ type: "theme", theme: "pink" }))).toBeNull();
+  expect(() => parseHostCommand(msg({ type: "theme", theme: "pink" }))).toThrow(/light or dark/);
   expect(parseHostCommand(msg({ type: "format-disk" }))).toBeNull();
 });
 

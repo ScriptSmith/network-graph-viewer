@@ -1,4 +1,5 @@
 import type { BaseGraph } from "../../types";
+import { isWeightMerge, type EdgeWeights, type WeightMerge } from "../metrics/model";
 import { circlePackLayout } from "./circlepack";
 import { FORCE_ATLAS_2_DEFAULTS } from "./forceatlas2";
 import { projectGeo } from "./geo";
@@ -44,7 +45,9 @@ export type LayoutParam =
       default: string;
       /** Offer number columns only; a latitude is not a name. */
       numeric?: boolean;
-    };
+    }
+  /** What rows that are one edge come to in the column another param picks. */
+  | { key: string; name: string; kind: "merge"; column: string; default: WeightMerge };
 
 export interface LayoutDefinition {
   id: LayoutId;
@@ -110,6 +113,13 @@ export const LAYOUTS: LayoutDefinition[] = [
         blurb: "Pulls harder the further out a node drifts",
       },
       { key: "weightColumn", name: "Edge weight", kind: "column", scope: "edges", default: "" },
+      {
+        key: "weightMerge",
+        name: "Repeated rows",
+        kind: "merge",
+        column: "weightColumn",
+        default: "mean",
+      },
     ],
   },
   {
@@ -220,8 +230,13 @@ function str(params: LayoutParams, key: string, fallback: string): string {
   return typeof value === "string" ? value : fallback;
 }
 
-export function layoutWeightColumn(params: LayoutParams): string | null {
-  return str(params, "weightColumn", "") || null;
+/** The weight ForceAtlas2 pulls by. Settings saved before the merge could be chosen are averaged. */
+export function layoutWeights(params: LayoutParams): EdgeWeights {
+  const { weightMerge } = params;
+  return {
+    weightColumn: str(params, "weightColumn", "") || null,
+    ...(isWeightMerge(weightMerge) ? { weightMerge } : {}),
+  };
 }
 
 /**
@@ -281,7 +296,7 @@ export function computeTargets(
   }
 }
 
-export { forceAtlas2, type ForceAtlas2Params } from "./forceatlas2";
-export { mercator, projectGeo, MERCATOR_LAT_LIMIT } from "./geo";
-export { labelNoverlap, noverlap, NOVERLAP_DEFAULTS, type NoverlapOptions } from "./noverlap";
-export { nodeDepths } from "./static";
+export { forceAtlas2 } from "./forceatlas2";
+export { coordinateColumns, projectGeo } from "./geo";
+export { placeNewcomers } from "./newcomers";
+export { labelNoverlap, noverlap } from "./noverlap";

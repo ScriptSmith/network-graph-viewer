@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
 import { forceSimulation } from "d3-force";
-import type { BaseGraph, GraphLink, GraphNode } from "../../types";
+import workspacePy from "../../../python/src/network_graph_viewer/workspace.py?raw";
+import type { BaseGraph, CellValue, GraphLink, GraphNode } from "../../types";
 import { circlePackLayout } from "./circlepack";
 import { forceAtlas2 } from "./forceatlas2";
 import { labelNoverlap, noverlap, noverlapPass } from "./noverlap";
-import { computeTargets, defaultParams, forceAtlas2Params, LAYOUTS } from "./index";
+import { computeTargets, defaultParams, forceAtlas2Params, LAYOUTS, layoutWeights } from "./index";
 import { mercator, projectGeo, MERCATOR_LAT_LIMIT } from "./geo";
 
 function node(id: string, radius = 8, group?: string): GraphNode {
@@ -136,7 +137,7 @@ function hubGraph(): { nodes: GraphNode[]; links: GraphLink[] } {
 test("ForceAtlas2 stays finite on a hub-heavy graph", () => {
   const { nodes, links } = hubGraph();
   const sim = forceSimulation<GraphNode, GraphLink>(nodes).velocityDecay(0.45).stop();
-  sim.force("fa2", forceAtlas2(links, forceAtlas2Params(defaultParams("forceatlas2")), null));
+  sim.force("fa2", forceAtlas2(links, forceAtlas2Params(defaultParams("forceatlas2"))));
 
   // Held at full alpha, the way a drag or a slider kick holds the real
   // simulation, so nothing here is rescued by alpha decay.
@@ -158,6 +159,54 @@ test("ForceAtlas2 stays finite on a hub-heavy graph", () => {
   let move = 0;
   for (const n of nodes) move = Math.max(move, Math.hypot(n.vx ?? 0, n.vy ?? 0));
   expect(move).toBeLessThan(extent / 100);
+});
+
+/** Where ForceAtlas2 puts a ring of nodes whose edges hold these weights. */
+const ringOf = (...weights: CellValue[][]) => ringMerged(undefined, ...weights);
+
+function ringMerged(merge: string | undefined, ...weights: CellValue[][]): [number, number][] {
+  const nodes = weights.map((_, i) => {
+    const n = node(`n${i}`);
+    n.degree = 2;
+    return n;
+  });
+  const links: GraphLink[] = weights.map((cells, i) => ({
+    source: nodes[i],
+    target: nodes[(i + 1) % nodes.length],
+    rows: cells.map((Amount) => ({ Amount })),
+    weight: null,
+    colorValue: null,
+    color: null,
+    width: null,
+    curve: false,
+  }));
+  const sim = forceSimulation<GraphNode, GraphLink>(nodes).velocityDecay(0.45).stop();
+  const { weightMerge: _default, ...held } = defaultParams("forceatlas2");
+  const params = { ...held, weightColumn: "Amount", ...(merge ? { weightMerge: merge } : {}) };
+  sim.force("fa2", forceAtlas2(links, forceAtlas2Params(params), layoutWeights(params)));
+  sim.tick(100);
+  return nodes.map((n) => [n.x ?? 0, n.y ?? 0]);
+}
+
+test("a ForceAtlas2 edge with no usable weight pulls like the lightest one", () => {
+  const lightest = ringOf([0.9], [0.2], [0.2], [0.5]);
+  expect(ringOf([0.9], [0.2], [null], [0.5])).toEqual(lightest);
+  expect(ringOf([0.9], [0.2], [-3], [0.5])).toEqual(lightest);
+  expect(ringOf([0.9], [0.2], ["n/a"], [0.5])).toEqual(lightest);
+  expect(ringOf([0.9], [0.2], [1], [0.5])).not.toEqual(lightest);
+
+  // With nothing to go by, every edge pulls the same.
+  expect(ringOf([null], [-1], [""], [null])).toEqual(ringOf([1], [1], [1], [1]));
+});
+
+test("ForceAtlas2 takes repeated rows the way that was chosen, and averages them by default", () => {
+  const rows: CellValue[][] = [[0.25, 0.75], [0.9], [0.3], [null, 0.5]];
+  const averaged = ringOf([0.5], [0.9], [0.3], [0.5]);
+  expect(ringOf(...rows)).toEqual(averaged);
+  expect(ringMerged("mean", ...rows)).toEqual(averaged);
+  expect(ringMerged("median", ...rows)).toEqual(averaged);
+  expect(ringMerged("sum", ...rows)).toEqual(ringOf([1], [0.9], [0.3], [0.5]));
+  expect(ringMerged("max", ...rows)).toEqual(ringOf([0.75], [0.9], [0.3], [0.5]));
 });
 
 test("noverlap leaves an already-clear layout alone", () => {
@@ -295,4 +344,10 @@ test("projectGeo with nothing placeable still parks every node", () => {
   const { targets, parked } = projectGeo(graphOf(nodes), "Lat", "Lon");
   expect(parked).toEqual(["a", "b"]);
   expect(targets.size).toBe(2);
+});
+
+test("a notebook can ask for every layout there is", () => {
+  const [, list] = /^LAYOUTS = \(([^)]*)\)/m.exec(workspacePy)!;
+  const known = [...list.matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  expect(known.sort()).toEqual(LAYOUTS.map((l) => l.id).sort());
 });

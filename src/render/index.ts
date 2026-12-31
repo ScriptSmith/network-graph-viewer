@@ -5,7 +5,6 @@ export {
   type RendererCallbacks,
   type RendererHandle,
   type RendererId,
-  type RendererOption,
   type SharedScene,
   type ViewState,
 } from "./types";

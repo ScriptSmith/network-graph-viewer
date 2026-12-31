@@ -10,7 +10,7 @@
  * is read off the schema rather than guessed from a sample, the way delimited
  * text has no choice but to guess.
  */
-import type { AsyncBuffer, SchemaTree } from "hyparquet";
+import type { AsyncBuffer, FileMetaData, SchemaElement, SchemaTree } from "hyparquet";
 import type { CellValue, ColumnType, Dataset, Row } from "../types";
 import { WORKING_SET_LIMIT } from "./source/limits";
 
@@ -47,10 +47,32 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** What text does not hold, apart from a tab and the ends of lines. */
+// oxlint-disable-next-line no-control-regex
+const NOT_TEXT = /[\x00-\x08\x0b\x0c\x0e-\x1f]/;
+
+/**
+ * Bytes the file does not say are text. Older writers leave the note off their
+ * strings, so bytes that read as text are text. The rest become base64 rather
+ * than hex: `images.ts` already reads bare base64, so a column of thumbnails
+ * works as a node image the moment it lands.
+ */
+function bytesText(bytes: Uint8Array): string {
+  try {
+    const text = strictUtf8.decode(bytes);
+    if (!NOT_TEXT.test(text)) return text;
+  } catch {
+    // Not text at all.
+  }
+  return base64(bytes);
+}
+
 /** Bigints and byte arrays have no JSON of their own; give them one. */
 function jsonSafe(_key: string, value: unknown): unknown {
   if (typeof value === "bigint") return value.toString();
-  if (value instanceof Uint8Array) return base64(value);
+  if (value instanceof Uint8Array) return bytesText(value);
   return value;
 }
 
@@ -74,14 +96,132 @@ export function toCell(value: unknown): CellValue {
       return value <= MAX_SAFE && value >= -MAX_SAFE ? Number(value) : value.toString();
   }
   if (value instanceof Date) return isNaN(value.getTime()) ? null : value.toISOString();
-  // Base64 rather than hex: `images.ts` already reads bare base64, so a column
-  // of thumbnails works as a node image the moment it lands.
-  if (value instanceof Uint8Array) return base64(value);
+  if (value instanceof Uint8Array) return bytesText(value);
   try {
     return JSON.stringify(value, jsonSafe) ?? null;
   } catch {
     return null;
   }
+}
+
+const isNothing = (value: unknown): value is null | undefined =>
+  value === null || value === undefined;
+
+/** The whole number a decimal is stored as, which is bytes when it is a long one. */
+function unscaled(stored: number | bigint | Uint8Array): bigint {
+  if (!(stored instanceof Uint8Array)) return BigInt(stored);
+  let digits = 0n;
+  for (const byte of stored) digits = (digits << 8n) | BigInt(byte);
+  return BigInt.asIntN(stored.length * 8, digits);
+}
+
+/** A length of time as a clock shows it: 01:02:03.5. */
+function clock(microseconds: number): string {
+  const two = (n: number) => String(Math.floor(n)).padStart(2, "0");
+  const seconds = Math.floor(microseconds / 1e6);
+  const part = Math.floor(microseconds % 1e6);
+  const fraction = part === 0 ? "" : `.${String(part).padStart(6, "0").replace(/0+$/, "")}`;
+  return `${two(seconds / 3600)}:${two((seconds / 60) % 60)}:${two(seconds % 60)}${fraction}`;
+}
+
+/** An interval, stored as months, days and milliseconds: 1 month 2 days 00:00:03. */
+function interval(bytes: Uint8Array): string {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const [months, days, milliseconds] = [0, 4, 8].map((at) => view.getUint32(at, true));
+  const parts = [
+    [Math.floor(months / 12), "year"],
+    [months % 12, "month"],
+    [days, "day"],
+  ]
+    .filter(([count]) => count !== 0)
+    .map(([count, unit]) => `${count} ${unit}${count === 1 ? "" : "s"}`);
+  if (milliseconds > 0 || parts.length === 0) parts.push(clock(milliseconds * 1000));
+  return parts.join(" ");
+}
+
+/** How many microseconds a time of day is counted in. */
+const TIME_UNITS: Record<string, number> = { MILLIS: 1000, MICROS: 1, NANOS: 0.001 };
+
+/**
+ * Types read here from what the file stores, since hyparquet refuses them or
+ * reads them at a loss. It scales a decimal by multiplying, which turns 7.10
+ * into 7.1000000000000005 and rounds a long id into its neighbour. It parses
+ * JSON, which rounds a long id too, and gives up on the file at one bad cell.
+ */
+const READ_HERE = new Set(["DECIMAL", "JSON", "BSON", "INTERVAL"]);
+
+const annotation = (element: SchemaElement): string | undefined =>
+  element.logical_type?.type ?? element.converted_type;
+
+/** The file's own description of itself, without the types that are read here. */
+function asStored(metadata: FileMetaData): FileMetaData {
+  const schema = metadata.schema.map((element) =>
+    READ_HERE.has(annotation(element) ?? "")
+      ? { ...element, converted_type: undefined, logical_type: undefined }
+      : element,
+  );
+  return { ...metadata, schema };
+}
+
+type Read = (value: unknown) => unknown;
+
+function leafReader(element: SchemaElement): Read {
+  const type = annotation(element);
+  const read = (value: never): unknown => {
+    switch (type) {
+      case "DECIMAL": {
+        const digits = unscaled(value);
+        const scale = element.scale ?? 0;
+        return scale === 0 ? toCell(digits) : Number(`${digits}e-${scale}`);
+      }
+      case "INTERVAL":
+        return interval(value);
+      case "TIME": {
+        const unit = element.logical_type?.type === "TIME" ? element.logical_type.unit : "MICROS";
+        return clock(Number(value) * TIME_UNITS[unit]);
+      }
+      case "TIME_MILLIS":
+        return clock(Number(value) * TIME_UNITS.MILLIS);
+      case "TIME_MICROS":
+        return clock(Number(value));
+      default:
+        return value;
+    }
+  };
+  return (value) => (isNothing(value) ? null : read(value as never));
+}
+
+const readEach =
+  (read: Read): Read =>
+  (value) =>
+    Array.isArray(value) ? value.map(read) : null;
+
+const readFields =
+  (readerOf: (name: string) => Read): Read =>
+  (value) =>
+    isNothing(value)
+      ? null
+      : Object.fromEntries(
+          Object.entries(value).map(([name, field]) => [name, readerOf(name)(field)]),
+        );
+
+/** How to read a column's values, which for a list or a struct is to read inside them. */
+function columnReader({ element, children }: SchemaTree): Read {
+  const [inner] = children;
+  // The group between a list and its elements, or a map and its entries, is
+  // how parquet says there are many. It is not in the value.
+  if (element.converted_type === "LIST" && inner?.element.repetition_type === "REPEATED") {
+    if (inner.children.length === 1) return readEach(columnReader(inner.children[0]));
+    if (inner.children.length === 0) return readEach(leafReader(inner.element));
+  }
+  if (element.converted_type === "MAP" && inner?.children.length === 2) {
+    const read = columnReader(inner.children[1]);
+    return readFields(() => read);
+  }
+  const fields = new Map(children.map((child) => [child.element.name, columnReader(child)]));
+  const read =
+    children.length === 0 ? leafReader(element) : readFields((name) => fields.get(name)!);
+  return element.repetition_type === "REPEATED" ? readEach(read) : read;
 }
 
 /**
@@ -126,9 +266,9 @@ export function columnType(field: SchemaTree): ColumnType {
   // holds an object is the JSON text `toCell` writes for it.
   if (children.length > 0 || element.repetition_type === "REPEATED") return "text";
 
-  const logical = element.logical_type?.type ?? element.converted_type;
+  const logical = annotation(element);
   if (logical && TEXT_TYPES.has(logical)) return "text";
-  if (logical === "DECIMAL") return "number";
+  if (logical === "DECIMAL" || logical === "FLOAT16") return "number";
 
   switch (element.type) {
     case "BOOLEAN":
@@ -139,7 +279,7 @@ export function columnType(field: SchemaTree): ColumnType {
     case "DOUBLE":
       return "number";
     // INT96 was only ever a timestamp; byte arrays without a logical type are
-    // bytes, and come out of `toCell` as base64.
+    // bytes, which `toCell` makes text of.
     default:
       return "text";
   }
@@ -168,18 +308,19 @@ export async function parseParquet(file: File): Promise<Dataset> {
 
   const raw = await parquetReadObjects({
     file: buffer,
-    metadata,
+    metadata: asStored(metadata),
     compressors,
     rowEnd: Math.min(total, PARQUET_ROW_LIMIT),
+    utf8: false,
   });
 
   // Field order comes from the schema rather than from the first row's keys:
   // parquet declares an order, and a column that is null all the way down
   // still deserves its place in the table.
-  const names = fields.map((f) => f.element.name);
+  const readers = fields.map((f) => ({ name: f.element.name, read: columnReader(f) }));
   const rows: Row[] = raw.map((record) => {
     const row: Row = {};
-    for (const name of names) row[name] = toCell(record[name]);
+    for (const { name, read } of readers) row[name] = toCell(read(record[name]));
     return row;
   });
 

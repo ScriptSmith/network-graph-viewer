@@ -1,23 +1,42 @@
-import { useEffect, useMemo, useState } from "react";
-import type { BaseGraph, Graph, GraphDoc, GraphSelection, GraphStyle, Row } from "../types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { BaseGraph, Column, Graph, GraphDoc, GraphSelection, GraphStyle, Row } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
-import { cellKey, edgeKey } from "../lib/cells";
+import { edgeKey } from "../lib/cells";
 import { componentCount } from "../lib/graph";
 import type { EgoWhere } from "../lib/filter";
 import { groupable as isGroupable } from "../lib/stats";
-import { CENTRALITY_NAMES, graphMetrics, toMetricGraph, type CentralityKind } from "../lib/metrics";
-import { computeCentrality } from "../lib/metrics/runner";
+import {
+  CENTRALITY_NAMES,
+  hasGroups,
+  isEstimate,
+  likeness,
+  SAMPLE_LIMIT,
+  type CentralityKind,
+  type Likeness,
+  type NetworkMetrics,
+} from "../lib/metrics";
+import type { Resolutions } from "../lib/metrics/chance";
+import { PROJECTION_TABLE } from "../lib/project";
+import { useAnswer, useSlow } from "../useAnswer";
 import { maxOf } from "../lib/numbers";
-import { asNumber } from "../lib/parse";
+import { numbersIn } from "../lib/parse";
+import { pivot } from "../lib/pivot";
 import { parseColor, type Palette } from "../theme";
 import { formatMetric, formatNumber } from "../lib/format";
+import { ChanceComparison } from "./ChanceComparison";
 import { NodeDetails } from "./NodeDetails";
 import { EdgeDetails } from "./EdgeDetails";
 
-const METRIC_HELP: { term: string; text: string }[] = [
+/**
+ * What the measures mean, and where it differs, what they mean without
+ * directions. Null for one that means nothing then.
+ */
+const METRIC_HELP: { term: string; text: string; undirected?: string | null }[] = [
   {
     term: "Density",
-    text: "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else.",
+    text: "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else, in both directions.",
+    undirected:
+      "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else.",
   },
   {
     term: "Components",
@@ -33,11 +52,23 @@ const METRIC_HELP: { term: string; text: string }[] = [
   },
   {
     term: "Clustering",
-    text: "How often two neighbors of the same node are also connected to each other, from 0 to 1. High values mean tight cliques.",
+    text: "How often two neighbors of the same node are also connected to each other, from 0 to 1. High values mean tight cliques. Nodes with fewer than two neighbors are left out of the average; tools that count them as 0 give a lower figure.",
+  },
+  {
+    term: "Reciprocity",
+    text: "The share of connections that are returned. 1 means that every connection has one going back the other way, and 0 that none has.",
+    undirected: null,
+  },
+  {
+    term: "Degree assortativity",
+    text: "Whether nodes connect to others with about as many connections as their own, from -1 to 1. Above 0, hubs connect to hubs. Below 0, hubs connect to nodes with few connections. Where every node has the same number there is nothing to compare, and no figure. Direction is not taken into account. By default networkx and igraph compare the out-degree at the start of an edge with the in-degree at its end, which can give another figure, even one of the other sign.",
+    undirected:
+      "Whether nodes connect to others with about as many connections as their own, from -1 to 1. Above 0, hubs connect to hubs. Below 0, hubs connect to nodes with few connections. Where every node has the same number there is nothing to compare, and no figure.",
   },
   {
     term: "Degree",
-    text: "The number of connections a node has. The simplest measure of importance.",
+    text: "The number of connections a node has, in and out. Two nodes joined in both directions count as two. The simplest measure of importance.",
+    undirected: "The number of connections a node has. The simplest measure of importance.",
   },
   {
     term: "Betweenness",
@@ -53,6 +84,16 @@ const METRIC_HELP: { term: string; text: string }[] = [
   },
 ];
 
+/** What the figure for how alike connected nodes are means, or why there is none. */
+function likenessNote({ value, compared }: Likeness, { name, type }: Column, edges: number) {
+  if (edges === 0) return "There are no edges to go by.";
+  if (compared === 0) return `No edge joins two nodes that both have a value for ${name}.`;
+  if (value === null) return `All the nodes compared have the same ${name}, so there is no figure.`;
+  return type === "number"
+    ? "1 means that connected nodes have the same number, 0 that their numbers have nothing to do with each other, and below 0 that high numbers connect to low ones."
+    : "1 means that every connection stays inside a group, 0 that as many do as by chance, and below 0 that fewer do.";
+}
+
 interface StatsPanelProps {
   doc: GraphDoc;
   rows: Row[];
@@ -66,6 +107,10 @@ interface StatsPanelProps {
    * make the panel recount a network that did not change.
    */
   base: BaseGraph;
+  /** Whether it is open. Closed, nothing is worked out for it. */
+  visible: boolean;
+  /** What Louvain and Leiden last looked for communities at. */
+  resolutions: Resolutions;
   /** The partition column currently coloring nodes, if any. */
   colorColumn: string | null;
   palette: Palette;
@@ -115,6 +160,17 @@ interface StatsPanelProps {
 
 const MAX_BARS = 12;
 
+const NO_FIGURES: NetworkMetrics = {
+  density: null,
+  diameter: null,
+  avgPathLength: null,
+  clustering: null,
+  reciprocity: null,
+  assortativity: null,
+  approximate: false,
+};
+const NO_SCORES = new Map<string, number>();
+
 const RANK_OPTION_LABELS: Record<CentralityKind, string> = {
   degree: "Degree (connections)",
   betweenness: "Betweenness centrality",
@@ -124,36 +180,6 @@ const RANK_OPTION_LABELS: Record<CentralityKind, string> = {
   pagerank: "PageRank",
 };
 
-interface PivotRow {
-  key: string;
-  value: number;
-}
-
-function pivot(rows: Row[], groupBy: string, measure: string): PivotRow[] {
-  const sums = new Map<string, number>();
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    const key = cellKey(row[groupBy]);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-    if (measure !== "count") {
-      const col = measure.slice(4);
-      const v = asNumber(row[col]);
-      if (v !== null) sums.set(key, (sums.get(key) ?? 0) + v);
-    }
-  }
-  const result: PivotRow[] = [];
-  for (const [key, count] of counts) {
-    if (measure === "count") {
-      result.push({ key, value: count });
-    } else if (measure.startsWith("sum:")) {
-      result.push({ key, value: sums.get(key) ?? 0 });
-    } else {
-      result.push({ key, value: (sums.get(key) ?? 0) / count });
-    }
-  }
-  return result.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
-}
-
 export function StatsPanel({
   doc,
   rows,
@@ -161,6 +187,8 @@ export function StatsPanel({
   graph,
   style,
   base,
+  visible,
+  resolutions,
   colorColumn,
   palette,
   colors,
@@ -202,10 +230,12 @@ export function StatsPanel({
   );
 
   const groupable = useMemo(() => {
-    const cols = [mapping.source, mapping.target, ...mapping.attrs];
+    // Which end of an undirected edge a node was written on says nothing of it.
+    const ends = doc.undirected ? [] : [mapping.source, mapping.target];
+    const cols = [...ends, ...mapping.attrs];
     const limit = Math.max(40, rows.length / 2);
     return cols.filter((c) => isGroupable(rows, c, limit));
-  }, [rows, mapping]);
+  }, [rows, mapping, doc.undirected]);
 
   // The color column can live on the node table, which these edge-row pivots
   // know nothing about, so it only seeds the pivot when it is groupable here.
@@ -229,49 +259,67 @@ export function StatsPanel({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [numericColumns]);
 
-  const bars = useMemo(() => pivot(rows, groupBy, measure), [rows, groupBy, measure]);
+  const bars = useMemo(() => {
+    const measured = doc.edges.columns.find(({ name }) => name === measure.slice(4));
+    return pivot(rows, groupBy, measure, numbersIn(measured));
+  }, [rows, doc.edges.columns, groupBy, measure]);
   const maxBar = maxOf(
-    bars.map((b) => b.value),
+    bars.map((b) => b.value ?? 0),
     1e-9,
   );
   const components = useMemo(() => componentCount(base), [base]);
-  const metrics = useMemo(() => graphMetrics(base), [base]);
+
+  const likeColumns = useMemo(() => {
+    if (!visible) return [];
+    return doc.nodes.columns.filter(
+      (c) =>
+        c.name !== doc.nodeIdColumn && (c.type === "number" || hasGroups(doc.nodes.rows, c.name)),
+    );
+  }, [visible, doc.nodes, doc.nodeIdColumn]);
+  // The column that colours the nodes until another one is chosen.
+  const [likeChoice, setLikeChoice] = useState<string | null>(null);
+  const likeColumn =
+    likeColumns.find((c) => c.name === likeChoice) ??
+    likeColumns.find((c) => c.name === colorColumn) ??
+    likeColumns.at(0);
+  const alike = useMemo(
+    () => (likeColumn !== undefined ? likeness(base, likeColumn) : null),
+    [base, likeColumn],
+  );
 
   /**
-   * Rankings are computed in the worker, because two of the six cost a
-   * breadth-first search per node and this panel renders on every change to the
-   * graph. Degree is the exception: it is already counted on the node, so it
-   * answers instantly and the panel opens with a ranking rather than a wait.
+   * The figures and the rankings are worked out in the worker, because most of
+   * them cost a breadth-first search per node and this panel renders on every
+   * change to the graph. The last ones stay up while new ones are on the way,
+   * and give way to a note if that takes long enough to notice.
    */
-  const [centralityKind, setCentralityKind] = useState<CentralityKind>("degree");
-  const [centrality, setCentrality] = useState<Map<string, number>>(() => new Map());
-  const [ranking, setRanking] = useState<"ready" | "working" | "failed">("ready");
+  const asked = visible ? base : null;
+  const figures = useAnswer(asked, "figures");
+  const figuresLate = useSlow(visible && figures === null);
+  const lastFigures = useRef<NetworkMetrics>(NO_FIGURES);
+  if (figures !== null) lastFigures.current = figures === "failed" ? NO_FIGURES : figures;
+  const metrics = figuresLate ? NO_FIGURES : lastFigures.current;
 
-  useEffect(() => {
-    if (centralityKind === "degree") {
-      setCentrality(new Map(base.nodes.map((n) => [n.id, n.degree])));
-      setRanking("ready");
-      return;
-    }
-    let live = true;
-    setRanking("working");
-    void computeCentrality(toMetricGraph(base), centralityKind)
-      .then((scores) => {
-        if (!live) return;
-        setCentrality(scores);
-        setRanking("ready");
-      })
-      .catch(() => {
-        if (!live) return;
-        setCentrality(new Map());
-        setRanking("failed");
-      });
-    // A ranking that is still running when the graph changes under it is an
-    // answer to a question nobody is asking any more.
-    return () => {
-      live = false;
-    };
-  }, [base, centralityKind]);
+  // Degree is the exception: it is already counted on the node, so the panel
+  // opens with a ranking rather than a wait.
+  const [centralityKind, setCentralityKind] = useState<CentralityKind>("degree");
+  const ranked = useAnswer(asked, centralityKind === "degree" ? null : centralityKind);
+  const degrees = useMemo(() => new Map(base.nodes.map((n) => [n.id, n.degree])), [base]);
+  const lastRanked = useRef(degrees);
+  if (centralityKind === "degree") lastRanked.current = degrees;
+  else if (ranked === "failed") lastRanked.current = NO_SCORES;
+  else if (ranked !== null) lastRanked.current = ranked.scores;
+  const centrality = lastRanked.current;
+  const ranking =
+    centralityKind === "degree"
+      ? "ready"
+      : ranked === null
+        ? "working"
+        : ranked === "failed"
+          ? "failed"
+          : ranked.settled
+            ? "ready"
+            : "unsettled";
 
   const topNodes = useMemo(() => {
     if (centrality.size === 0) return [];
@@ -398,7 +446,7 @@ export function StatsPanel({
                         : ", and the only route this short"}
                       .
                     </p>
-                    {!pathDirected && hops > 0 && (
+                    {!pathDirected && !base.undirected && hops > 0 && (
                       <p className="insp-meta">
                         {pathResult.forward === hops
                           ? "Follows the arrows the whole way."
@@ -447,14 +495,16 @@ export function StatsPanel({
                 );
               })()
             )}
-            <label className="check-item">
-              <input
-                type="checkbox"
-                checked={pathDirected}
-                onChange={(e) => onPathDirectedChange(e.target.checked)}
-              />
-              <span className="check-name">Follow arrows only</span>
-            </label>
+            {!base.undirected && (
+              <label className="check-item">
+                <input
+                  type="checkbox"
+                  checked={pathDirected}
+                  onChange={(e) => onPathDirectedChange(e.target.checked)}
+                />
+                <span className="check-name">Follow arrows only</span>
+              </label>
+            )}
           </section>
         )}
 
@@ -514,93 +564,161 @@ export function StatsPanel({
               <span className="metric-name">Clustering</span>
               <span className="metric-value">{formatMetric(metrics.clustering)}</span>
             </div>
+            {!base.undirected && (
+              <div className="metric-row">
+                <span className="metric-name">Reciprocity</span>
+                <span className="metric-value">{formatMetric(metrics.reciprocity)}</span>
+              </div>
+            )}
+            <div className="metric-row">
+              <span className="metric-name">Degree assortativity</span>
+              <span className="metric-value">{formatMetric(metrics.assortativity)}</span>
+            </div>
           </div>
+          {figuresLate && (
+            <p className="note" role="status">
+              Working out the network metrics…
+            </p>
+          )}
+          {figures === "failed" && (
+            <p className="note">Those could not be computed for this graph.</p>
+          )}
           {metrics.approximate && (
-            <p className="note">Large graph: path measures estimated from sampled nodes.</p>
+            <p className="note">
+              Diameter and average path length are estimates from a sample of {SAMPLE_LIMIT} nodes.
+            </p>
           )}
           <details className="metric-help">
             <summary>What do these mean?</summary>
             <dl>
-              {METRIC_HELP.map((h) => (
+              {METRIC_HELP.filter((h) => !base.undirected || h.undirected !== null).map((h) => (
                 <div key={h.term}>
                   <dt>{h.term}</dt>
-                  <dd>{h.text}</dd>
+                  <dd>{(base.undirected && h.undirected) || h.text}</dd>
                 </div>
               ))}
             </dl>
-            <p className="note">All measures treat connections as undirected.</p>
+            {!base.undirected && (
+              <p className="note">
+                Density, reciprocity, PageRank and HITS go by the direction of connections. The
+                other measures treat a connection as running both ways.
+              </p>
+            )}
           </details>
         </section>
 
-        <section className="insp-section">
-          <h4>Breakdown</h4>
-          <div className="pivot-controls">
+        <ChanceComparison
+          doc={doc}
+          base={base}
+          resolutions={resolutions}
+          hasWeights={numericColumns.length > 0}
+          projected={doc.edges.name === PROJECTION_TABLE}
+        />
+
+        {likeColumn !== undefined && alike !== null && (
+          <section className="insp-section">
+            <h4>Like connects to like</h4>
             <label className="field">
-              <span className="field-label">Group by</span>
+              <span className="field-label">Compare nodes by</span>
               <select
                 className="control"
-                value={groupBy}
-                onChange={(e) => setGroupBy(e.target.value)}
+                value={likeColumn.name}
+                onChange={(e) => setLikeChoice(e.target.value)}
               >
-                {groupable.map((c) => (
-                  <option key={c}>{c}</option>
+                {likeColumns.map((c) => (
+                  <option key={c.name}>{c.name}</option>
                 ))}
               </select>
             </label>
-            <label className="field">
-              <span className="field-label">Measure</span>
-              <select
-                className="control"
-                value={measure}
-                onChange={(e) => setMeasure(e.target.value)}
-              >
-                <option value="count">Edge count</option>
-                {numericColumns.map((c) => (
-                  <option key={`sum:${c}`} value={`sum:${c}`}>
-                    Sum of {c}
-                  </option>
-                ))}
-                {numericColumns.map((c) => (
-                  <option key={`avg:${c}`} value={`avg:${c}`}>
-                    Average {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="bar-list">
-            {bars.slice(0, MAX_BARS).map((b) => (
-              <button
-                key={b.key}
-                type="button"
-                className={isActiveBar(b.key) ? "bar-row active" : "bar-row"}
-                onClick={() => onToggleValueFilter("edges", groupBy, b.key)}
-                title={`Filter to ${groupBy} = ${b.key === "" ? "(blank)" : b.key}`}
-              >
-                <span className="bar-head">
-                  <span className="bar-name">{b.key === "" ? "(blank)" : b.key}</span>
-                  <span className="bar-value">{formatNumber(b.value)}</span>
-                </span>
-                <span className="bar-track">
-                  <span
-                    className="bar-fill"
-                    style={{
-                      width: `${Math.max(1.5, (100 * b.value) / maxBar)}%`,
-                      background: barColor(b.key),
-                    }}
-                  />
-                </span>
-              </button>
-            ))}
-            {bars.length > MAX_BARS && (
-              <p className="note">+{bars.length - MAX_BARS} more groups</p>
+            <div className="metric-rows">
+              <div className="metric-row">
+                <span className="metric-name">Assortativity</span>
+                <span className="metric-value">{formatMetric(alike.value)}</span>
+              </div>
+            </div>
+            <p className="note">{likenessNote(alike, likeColumn, base.links.length)}</p>
+            {alike.leftOut > 0 && (
+              <p className="note">
+                {alike.leftOut === 1 ? "1 node has" : `${alike.leftOut} nodes have`} no{" "}
+                {likeColumn.name} and {alike.leftOut === 1 ? "is" : "are"} left out.
+              </p>
             )}
-            {bars.length === 0 && <p className="note">No rows match the current filters.</p>}
-          </div>
-          <p className="note">
-            Click a bar to filter the graph to that value; click again to clear.
-          </p>
-        </section>
+          </section>
+        )}
+
+        {(groupable.length > 0 || !doc.undirected) && (
+          <section className="insp-section">
+            <h4>Breakdown</h4>
+            <div className="pivot-controls">
+              <label className="field">
+                <span className="field-label">Group by</span>
+                <select
+                  className="control"
+                  value={groupBy}
+                  onChange={(e) => setGroupBy(e.target.value)}
+                >
+                  {groupable.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field-label">Measure</span>
+                <select
+                  className="control"
+                  value={measure}
+                  onChange={(e) => setMeasure(e.target.value)}
+                >
+                  <option value="count">Edge count</option>
+                  {numericColumns.map((c) => (
+                    <option key={`sum:${c}`} value={`sum:${c}`}>
+                      Sum of {c}
+                    </option>
+                  ))}
+                  {numericColumns.map((c) => (
+                    <option key={`avg:${c}`} value={`avg:${c}`}>
+                      Average {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="bar-list">
+              {bars.slice(0, MAX_BARS).map((b) => (
+                <button
+                  key={b.key}
+                  type="button"
+                  className={isActiveBar(b.key) ? "bar-row active" : "bar-row"}
+                  onClick={() => onToggleValueFilter("edges", groupBy, b.key)}
+                  title={`Filter to ${groupBy} = ${b.key === "" ? "(blank)" : b.key}`}
+                >
+                  <span className="bar-head">
+                    <span className="bar-name">{b.key === "" ? "(blank)" : b.key}</span>
+                    <span className="bar-value">
+                      {b.value === null ? "none" : formatNumber(b.value)}
+                    </span>
+                  </span>
+                  <span className="bar-track">
+                    <span
+                      className="bar-fill"
+                      style={{
+                        width: b.value === null ? 0 : `${Math.max(1.5, (100 * b.value) / maxBar)}%`,
+                        background: barColor(b.key),
+                      }}
+                    />
+                  </span>
+                </button>
+              ))}
+              {bars.length > MAX_BARS && (
+                <p className="note">+{bars.length - MAX_BARS} more groups</p>
+              )}
+              {bars.length === 0 && <p className="note">No rows match the current filters.</p>}
+            </div>
+            <p className="note">
+              Click a bar to filter the graph to that value; click again to clear.
+            </p>
+          </section>
+        )}
 
         {base.nodes.length > 0 && (
           <section className="insp-section">
@@ -622,6 +740,15 @@ export function StatsPanel({
             {ranking === "working" && (
               <p className="note" role="status">
                 Ranking by {RANK_OPTION_LABELS[centralityKind].toLowerCase()}…
+              </p>
+            )}
+            {ranking === "ready" && isEstimate(centralityKind, base.nodes.length) && (
+              <p className="note">Estimated from a sample of {SAMPLE_LIMIT} nodes.</p>
+            )}
+            {ranking === "unsettled" && (
+              <p className="note">
+                {CENTRALITY_NAMES[centralityKind]} did not settle in the time allowed, so its
+                ranking may be off.
               </p>
             )}
             {ranking === "failed" && (

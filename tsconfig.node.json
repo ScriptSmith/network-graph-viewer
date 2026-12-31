@@ -20,8 +20,9 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  /* Every config: the embed one builds the file the Python package publishes
-     and the standalone one builds what the HTML export inlines, so leaving
-     either out would leave a shipped build un-type-checked. */
-  "include": ["vite.config.ts", "vite.embed.config.ts", "vite.standalone.config.ts"]
+  /* Every config: the embed one builds the file the Python package publishes,
+     the standalone one builds what the HTML export inlines and the kiosk one
+     builds a page of its own, so leaving any out would leave a shipped build
+     un-type-checked. */
+  "include": ["vite.*.ts", "vitest.*.ts"]
 }

@@ -302,6 +302,9 @@ button {
 }
 
 .sidebar {
+  /* Holds on to its hidden labels, which are placed absolutely and would
+     otherwise be laid out below the window and make the page scroll. */
+  position: relative;
   grid-column: 1;
   background: var(--panel);
   overflow-y: auto;
@@ -1605,6 +1608,7 @@ body.resizing-y {
 /* Role-aware attribute values: a link that wraps, a thumbnail that behaves. */
 .cell-link {
   color: var(--accent);
+  text-align: left;
   word-break: break-all;
 }
 
@@ -1934,6 +1938,92 @@ body.resizing-y {
   box-shadow: 0 10px 32px var(--shadow);
 }
 
+/* The one question that has something to read before it is answered. */
+.script-question {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--raised);
+  border: 1px solid var(--hairline-strong);
+  color: var(--ink);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13px;
+  width: 520px;
+  max-width: 100%;
+  box-shadow: 0 10px 32px var(--shadow);
+}
+
+.script-question p,
+.script-question h3 {
+  margin: 0;
+}
+
+.script-question h3 {
+  font-size: 12px;
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.script-question-code {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+/* Code that somebody else wrote. Every line has its number, so one that wraps
+   can't be taken for two, and all of it runs from left to right whatever
+   letters are in it, or part of it could be read somewhere else. */
+.code-view pre {
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  padding: 9px 10px;
+  tab-size: 2;
+}
+
+.code-count {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.code-line {
+  display: block;
+  position: relative;
+  padding-left: 5ch;
+  direction: ltr;
+  unicode-bidi: bidi-override;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.code-line::before {
+  content: attr(data-line);
+  position: absolute;
+  left: 0;
+  color: var(--ink-3);
+}
+
+.code-line mark,
+.script-question h3 mark,
+.toast mark,
+.crash-detail mark,
+.note mark,
+.warn mark {
+  background: var(--raised-2);
+  border-radius: 3px;
+  color: var(--accent);
+  padding: 0 3px;
+}
+
 .toast.error {
   background: var(--danger-bg);
   border-color: var(--danger);
@@ -1951,7 +2041,7 @@ body.resizing-y {
 
 /* A toast that asks for something rather than only reporting it, so this one
    reads as a control instead of as the dismiss cross beside it. */
-.toast-action {
+.toast .toast-action {
   flex: none;
   background: var(--raised-2);
   border: 1px solid var(--hairline-strong);
@@ -1965,7 +2055,7 @@ body.resizing-y {
   white-space: nowrap;
 }
 
-.toast-action:hover {
+.toast .toast-action:hover {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
@@ -1992,7 +2082,12 @@ body.resizing-y {
    panels stop taking a column and take the window instead: one thing at a
    time, the way a screen this size shows anything. The columns still describe
    how wide they are, which is what keeps everything that reads them working,
-   and a collapsed panel zeroes its width the same way it always did. */
+   and a collapsed panel zeroes its width the same way it always did. The width
+   itself is in narrow.ts too.
+
+   This section stands above the ones that style the components, so where both
+   set a property the component's own rule is the later one and wins. A rule
+   here that has to win names one more class, as `.app .drawer` does. */
 @media (max-width: 900px) {
   .app {
     --sidebar-col: 100%;
@@ -2033,8 +2128,7 @@ body.resizing-y {
   }
 
   /* And the data pane stops taking a slice off the bottom and takes the window
-     too. Qualified, because its own box is declared further down the file than
-     this and would otherwise be the last word on its height. */
+     too. */
   .app .drawer {
     position: absolute;
     inset: 0;
@@ -2108,7 +2202,8 @@ body.resizing-y {
      the later rule of two that match is the one that wins: the sidebar comes
      first, the data pane is painted over it, the statistics panel over both.
      So whichever of them the reader is actually looking at is the one holding
-     the cross that puts it away. */
+     the cross that puts it away, and there is always one. A fourth panel's
+     rules go in here where the panel is painted, not after the rest. */
   .app:not(.app-sidebar-collapsed) .sidebar-toggle {
     display: grid;
   }
@@ -2170,10 +2265,9 @@ body.resizing-y {
   }
 
   /* Which leaves the illustration the widest thing on the page: it gives up
-     its padding first, and only scrolls if that was not enough. Qualified,
-     because the cells are styled further down the file than this, and the
-     header and the body only, because the row above them is not cells at all
-     but the arrow drawn across two of them, which has no padding to give. */
+     its padding first, and only scrolls if that was not enough. The header and
+     the body only, because the row above them is not cells at all but the arrow
+     drawn across two of them, which has no padding to give. */
   .app-empty .example-table th,
   .app-empty .example-table tbody td {
     padding: 5px 6px;
@@ -2250,8 +2344,6 @@ body.resizing-y {
     --drawer-shown: min(var(--drawer-height, 200px), 40dvh);
   }
 
-  /* Qualified, because the pane's own height is declared further down the
-     file than this and would otherwise be the last word. */
   .app .drawer {
     height: var(--drawer-shown);
   }
@@ -2291,66 +2383,6 @@ body.resizing-y {
 }
 
 /* ---- Filters ---- */
-
-.filter-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.filter-col {
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 0;
-}
-
-.filter-col summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  font-size: 13px;
-  color: var(--ink);
-  cursor: pointer;
-  list-style: none;
-}
-
-.filter-col summary::-webkit-details-marker {
-  display: none;
-}
-
-.filter-col summary::before {
-  content: "▸";
-  color: var(--ink-3);
-  font-size: 10px;
-  margin-right: 2px;
-}
-
-.filter-col[open] summary::before {
-  content: "▾";
-}
-
-.filter-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.filter-state {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--ink-3);
-}
-
-.filter-state.active {
-  color: var(--accent);
-}
-
-.filter-col > :not(summary) {
-  margin: 0 10px 9px;
-}
 
 .filter-links {
   display: flex;
@@ -3416,6 +3448,13 @@ input.swatch::-moz-color-swatch {
   color: var(--ink);
 }
 
+.cm-code {
+  flex-shrink: 0;
+  max-height: 200px;
+  margin: 0;
+  overflow-y: auto;
+}
+
 .cm-list {
   display: flex;
   flex-direction: column;
@@ -4226,6 +4265,10 @@ input.swatch::-moz-color-swatch {
   gap: 2px;
 }
 
+.field + .metric-rows {
+  margin-top: 6px;
+}
+
 .metric-row {
   display: flex;
   justify-content: space-between;
@@ -4247,6 +4290,57 @@ input.swatch::-moz-color-swatch {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--ink);
+}
+
+/* A figure set against random graphs has its range under it. */
+.chance-row .metric-row {
+  border-bottom: none;
+}
+
+.chance-row {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.chance-row .note {
+  padding: 0 2px;
+}
+
+.chance-row strong {
+  font-weight: 500;
+}
+
+.chance-apart {
+  color: var(--ink);
+}
+
+.chance-part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chance-outcome + .btn-row {
+  margin-top: 8px;
+}
+
+.run-status {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.run-status progress {
+  grid-column: 1;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+.run-status .btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
 }
 
 .metric-help {

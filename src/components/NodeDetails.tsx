@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import type { CellValue, Column, Graph, GraphDoc, GraphLink, GraphStyle, Row } from "../types";
+import { isBlank } from "../lib/cells";
 import { edgeDetailColumnsFor, nodeDetailColumnsFor } from "../lib/doc";
-import { endpointId, markColor } from "../lib/graph";
+import { endpointId, markColor, mergedWidthText } from "../lib/graph";
 import { distinctsOf } from "../lib/stats";
 import { whereWalks, type EgoWhere } from "../lib/filter";
 import { expansionPreview } from "../lib/expand";
 import { imageSource, isRemoteSource } from "../lib/images";
 import { type Palette } from "../theme";
-import { displayCell } from "../lib/format";
+import { connections, counted, displayCell } from "../lib/format";
 
 interface NodeDetailsProps {
   doc: GraphDoc;
@@ -48,10 +49,10 @@ interface NodeDetailsProps {
 
 /**
  * One attribute value, rendered the way its column's role asks: a link as an
- * anchor (http(s) only, opened without a referrer or an opener), an image as a
- * thumbnail behind the same consent every other remote picture waits on, and
- * everything else as text. A role never fetches anything by itself: the anchor
- * is only an anchor, and the thumbnail waits.
+ * anchor (http(s) only, opened without a referrer or an opener), or a button if
+ * a script wrote it, an image as a thumbnail behind the same consent every other
+ * remote picture waits on, and everything else as text. A role never fetches
+ * anything by itself: the anchor is only an anchor, and the thumbnail waits.
  */
 function AttrValue({
   column,
@@ -65,6 +66,21 @@ function AttrValue({
   if (column.role === "url" && typeof value === "string") {
     const href = value.trim();
     if (/^https?:\/\//i.test(href)) {
+      // A script can put anything it has read into an address. A browser may
+      // look up the host of a link before anyone presses it, so this isn't one.
+      // Nothing but a script puts addresses in a computed column.
+      if (column.computed) {
+        return (
+          <button
+            type="button"
+            className="btn-link cell-link"
+            title="A script wrote this address. Opening it sends the address to that site, with any data the script put in it."
+            onClick={() => window.open(href, "_blank", "noopener,noreferrer")}
+          >
+            {href}
+          </button>
+        );
+      }
       return (
         <a className="cell-link" href={href} target="_blank" rel="noopener noreferrer">
           {href}
@@ -85,7 +101,7 @@ function AttrValue({
 const EDGE_PAGE = 50;
 
 /**
- * One direction's incident edges, a page at a time.
+ * One direction's incident edges, or all of them, a page at a time.
  *
  * A card per edge is fine for a node with six of them and is a few thousand
  * DOM nodes for a hub with two thousand, which is long past the point anybody
@@ -95,14 +111,17 @@ const EDGE_PAGE = 50;
 function EdgeList({
   title,
   links,
-  direction,
+  arrow,
+  selectedId,
   doc,
   style,
   onSelect,
 }: {
   title: string;
   links: GraphLink[];
-  direction: "in" | "out";
+  /** Which way these run, seen from the selected node; none where they don't. */
+  arrow?: "→" | "←";
+  selectedId: string;
   doc: GraphDoc;
   style: GraphStyle;
   onSelect: (id: string) => void;
@@ -121,8 +140,10 @@ function EdgeList({
         <EdgeCard
           key={i}
           link={l}
-          direction={direction}
+          arrow={arrow}
+          selectedId={selectedId}
           attrColumns={edgeDetailColumnsFor(doc, style, l.rows as Row[])}
+          drawnBy={mergedWidthText(l, style)}
           onSelect={onSelect}
         />
       ))}
@@ -137,24 +158,29 @@ function EdgeList({
 
 function EdgeCard({
   link,
-  direction,
+  arrow,
+  selectedId,
   attrColumns,
+  drawnBy,
   onSelect,
 }: {
   link: GraphLink;
-  direction: "in" | "out";
+  arrow?: "→" | "←";
+  selectedId: string;
   attrColumns: string[];
+  /** What the rows came to together, when the edge is drawn by that. */
+  drawnBy: string | null;
   onSelect: (id: string) => void;
 }) {
-  const end = direction === "out" ? link.target : link.source;
+  const end = endpointId(link.source) === selectedId ? link.target : link.source;
   const other = endpointId(end);
   const otherLabel = typeof end === "string" ? end : end.label;
   const row = link.rows[0] as Row | undefined;
-  const details = row ? attrColumns.filter((c) => row[c] !== null && row[c] !== "") : [];
+  const details = row ? attrColumns.filter((c) => !isBlank(row[c])) : [];
   return (
     <div className="edge-card">
       <button type="button" className="edge-other" onClick={() => onSelect(other)}>
-        <span className="edge-dir">{direction === "out" ? "→" : "←"}</span>
+        {arrow && <span className="edge-dir">{arrow}</span>}
         {otherLabel}
       </button>
       {details.length > 0 && (
@@ -167,7 +193,12 @@ function EdgeCard({
           ))}
         </dl>
       )}
-      {link.rows.length > 1 && <p className="note">+{link.rows.length - 1} more rows</p>}
+      {link.rows.length > 1 && (
+        <p className="note">
+          +{counted(link.rows.length - 1, "more row")}
+          {drawnBy && ` · ${drawnBy}`}
+        </p>
+      )}
     </div>
   );
 }
@@ -258,20 +289,23 @@ export function NodeDetails({
     () => graph.nodes.find((n) => n.id === selectedId) ?? null,
     [graph, selectedId],
   );
-  const { outgoing, incoming } = useMemo(() => {
+  const { outgoing, incoming, all } = useMemo(() => {
     const out: GraphLink[] = [];
     const inn: GraphLink[] = [];
+    const all: GraphLink[] = [];
     for (const l of graph.links) {
-      if (endpointId(l.source) === selectedId) out.push(l);
-      if (endpointId(l.target) === selectedId) inn.push(l);
+      const [from, to] = [endpointId(l.source) === selectedId, endpointId(l.target) === selectedId];
+      if (from) out.push(l);
+      if (to) inn.push(l);
+      if (from || to) all.push(l);
     }
-    return { outgoing: out, incoming: inn };
+    return { outgoing: out, incoming: inn, all };
   }, [graph, selectedId]);
 
   if (!node) return null;
 
   const nodeAttrs = nodeDetailColumnsFor(doc, style, node.row).filter(
-    (c) => node.row[c.name] !== null && node.row[c.name] !== "",
+    (c) => !isBlank(node.row[c.name]),
   );
   const tint = markColor(node, graph.ranking, colors, palette);
 
@@ -316,7 +350,9 @@ export function NodeDetails({
       <p className="insp-meta">
         {node.label !== node.id ? `${node.id} · ` : ""}
         {node.group ? `${node.group} · ` : ""}
-        {incoming.length} in · {outgoing.length} out
+        {graph.undirected
+          ? connections(all.length)
+          : `${incoming.length} in · ${outgoing.length} out`}
       </p>
       {/* Progressive expansion: each press folds this node's reach into the
           view. The control edits the chain's ego step, so the exploration
@@ -460,14 +496,16 @@ export function NodeDetails({
       {pathArmed && (
         <>
           <p className="note">Now pick the far end: click a node, or walk to it and press Enter.</p>
-          <label className="check-item">
-            <input
-              type="checkbox"
-              checked={pathDirected}
-              onChange={(e) => onPathDirectedChange(e.target.checked)}
-            />
-            <span className="check-name">Follow arrows only</span>
-          </label>
+          {!graph.undirected && (
+            <label className="check-item">
+              <input
+                type="checkbox"
+                checked={pathDirected}
+                onChange={(e) => onPathDirectedChange(e.target.checked)}
+              />
+              <span className="check-name">Follow arrows only</span>
+            </label>
+          )}
         </>
       )}
       {nodeAttrs.length > 0 && (
@@ -487,24 +525,40 @@ export function NodeDetails({
       )}
       {/* Keyed on the node, so a fresh selection starts back at the first
           page rather than inheriting how far the last one was unrolled. */}
-      <EdgeList
-        key={`o${selectedId}`}
-        title="Outgoing"
-        links={outgoing}
-        direction="out"
-        doc={doc}
-        style={style}
-        onSelect={onSelect}
-      />
-      <EdgeList
-        key={`i${selectedId}`}
-        title="Incoming"
-        links={incoming}
-        direction="in"
-        doc={doc}
-        style={style}
-        onSelect={onSelect}
-      />
+      {graph.undirected ? (
+        <EdgeList
+          key={selectedId}
+          title="Connections"
+          links={all}
+          selectedId={selectedId}
+          doc={doc}
+          style={style}
+          onSelect={onSelect}
+        />
+      ) : (
+        <>
+          <EdgeList
+            key={`o${selectedId}`}
+            title="Outgoing"
+            links={outgoing}
+            arrow="→"
+            selectedId={selectedId}
+            doc={doc}
+            style={style}
+            onSelect={onSelect}
+          />
+          <EdgeList
+            key={`i${selectedId}`}
+            title="Incoming"
+            links={incoming}
+            arrow="←"
+            selectedId={selectedId}
+            doc={doc}
+            style={style}
+            onSelect={onSelect}
+          />
+        </>
+      )}
     </section>
   );
 }

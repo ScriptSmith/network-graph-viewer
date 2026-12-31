@@ -1,19 +1,25 @@
 import { expect, test } from "vitest";
+import type { CellValue, ColumnText } from "../../types";
+import { buildDoc } from "../doc";
+import { buildBaseGraph } from "../graph";
 import { centrality, hits, pagerank } from "./centrality";
-import { louvain, louvainStability } from "./community";
+import { louvain, louvainStability, modularity } from "./community";
 import { disparity, embeddedness, simmelian } from "./edges";
-import { components, coreness, triangles } from "./structure";
+import { structuralHoles } from "./holes";
+import { leiden } from "./leiden";
+import { likeness } from "./mixing";
+import { components, coreness, networkMetrics, triangles } from "./structure";
 import {
   SAMPLE_LIMIT,
   directed,
   indexOfId,
-  shortestPath,
-  shortestPathInfo,
+  sampleSources,
   shortestRoutes,
   undirected,
+  weighted,
   type MetricGraph,
 } from "./model";
-import { hopsColumn } from "./index";
+import { hopsColumn, METRIC_IDS, runMetrics } from "./index";
 
 /** Build a metric graph from an explicit edge list, with optional weights. */
 function graphOf(edges: [string, string, number?][], extraNodes: string[] = []): MetricGraph {
@@ -132,11 +138,124 @@ test("Louvain resolution trades community count against size", () => {
   expect(coarse.communityCount).toBeLessThanOrEqual(fine.communityCount);
 });
 
+test("modularity means the same at any resolution", () => {
+  const edges: [string, string][] = [
+    ...clique(["a1", "a2", "a3", "a4"]),
+    ...clique(["b1", "b2", "b3", "b4"]),
+    ["a1", "b1"],
+  ];
+  const g = graphOf(edges);
+  // Everything in one group scores 0, however low the setting that put it there.
+  const coarse = louvain(g, 0.01);
+  expect(coarse.communityCount).toBe(1);
+  expect(coarse.modularity).toBeCloseTo(0, 10);
+  const fine = louvain(g, 3);
+  expect(fine.modularity).toBeCloseTo(modularity(g, fine.communities), 10);
+});
+
 test("Louvain handles an edgeless graph without dividing by zero", () => {
   const g = graphOf([], ["a", "b"]);
   const result = louvain(g);
   expect(result.communityCount).toBe(2);
   expect(result.modularity).toBe(0);
+});
+
+/** A graph for each seed, with weights that are even, sometimes zero, or far apart. */
+function graphFrom(seed: number): MetricGraph {
+  let state = (seed * 16807) % 2147483647;
+  const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+  const weights = [() => 1, () => Math.floor(random() * 5), () => 10 ** (random() * 12 - 6)];
+  random();
+  const n = 2 + Math.floor(random() * 90);
+  const chance = (0.5 + random() * 5) / n;
+  const edges: [string, string, number][] = [];
+  for (let a = 0; a < n; a++) {
+    for (let b = 0; b < a; b++) {
+      if (random() < chance) edges.push([`${a}`, `${b}`, weights[seed % 3]()]);
+    }
+  }
+  return graphOf(edges, ["alone"]);
+}
+
+const GENERATED = Array.from({ length: 60 }, (_, i) => graphFrom(i + 1));
+
+/** Whether every community can be walked through without leaving it. */
+function isWhole(g: MetricGraph, communities: Int32Array): boolean {
+  const inside = [...g.source.keys()].filter(
+    (e) => g.weight[e] > 0 && communities[g.source[e]] === communities[g.target[e]],
+  );
+  const { sizes } = components(
+    undirected({
+      ...g,
+      source: Int32Array.from(inside, (e) => g.source[e]),
+      target: Int32Array.from(inside, (e) => g.target[e]),
+      weight: new Float64Array(inside.length).fill(1),
+    }),
+  );
+  return sizes.length === new Set(communities).size;
+}
+
+test("every Leiden community is in one piece", () => {
+  // Found among 12,000 of these graphs, because few of them tell a sound method
+  // from another. Louvain leaves a community of these in pieces.
+  const torn = [3314, 4924, 8408, 9127].map(graphFrom);
+  // Leiden would too without the step that splits each one up before a merge,
+  const unsplit = [1104, 3468, 5177, 5711, 6281].map(graphFrom);
+  // or if an edge of weight 0 could bring a node in.
+  const zeros = [73, 3727, 7510, 8173].map(graphFrom);
+  const resolutions = [0.2, 1, 3];
+  for (const g of [...torn, ...unsplit, ...zeros, ...GENERATED]) {
+    for (const resolution of resolutions) {
+      const { communities, communityCount } = leiden(g, resolution);
+      expect(isWhole(g, communities)).toBe(true);
+      expect(communityCount).toBe(new Set(communities).size);
+    }
+  }
+  for (const g of torn) {
+    expect(resolutions.every((r) => isWhole(g, louvain(g, r).communities))).toBe(false);
+  }
+});
+
+test("Leiden gives the same communities on every run", () => {
+  for (const g of GENERATED) {
+    expect(leiden({ ...g }).communities).toEqual(leiden(g).communities);
+  }
+});
+
+test("no node would do better in the Leiden community of a neighbour, or alone", () => {
+  for (const g of GENERATED) {
+    const { communities, communityCount, modularity: found } = leiden(g);
+    const { neighbors } = undirected(g);
+    for (let v = 0; v < g.ids.length; v++) {
+      for (const c of [communityCount, ...neighbors[v].map((w) => communities[w])]) {
+        expect(modularity(g, communities.with(v, c))).toBeLessThan(found + 1e-9);
+      }
+    }
+  }
+});
+
+test("Leiden goes by how weights compare, not by how large they are", () => {
+  const edges = (scale: number) =>
+    graphOf([
+      ...clique(["a1", "a2", "a3", "a4"]).map(([a, b]): [string, string, number] => [a, b, scale]),
+      ...clique(["b1", "b2", "b3", "b4"]).map(([a, b]): [string, string, number] => [a, b, scale]),
+      ["a1", "b1", 2 * scale],
+    ]);
+  for (const scale of [1e-15, 1, 1e15]) {
+    const { communities, communityCount, modularity } = leiden(edges(scale));
+    expect([...communities]).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
+    expect(communityCount).toBe(2);
+    expect(modularity).toBeCloseTo(12 / 14 - 1 / 2, 10);
+  }
+  // A larger resolution finds smaller groups, down to single nodes.
+  expect(leiden(edges(1), 0.01).communityCount).toBe(1);
+  expect(leiden(edges(1), 20).communityCount).toBe(8);
+});
+
+test("Leiden leaves every node alone where there are no edges, or none that carry anything", () => {
+  expect(leiden(graphOf([])).communityCount).toBe(0);
+  expect(leiden(graphOf([], ["a", "b"]))).toMatchObject({ communityCount: 2, modularity: 0 });
+  expect(leiden(graphOf([["a", "b", 0]]))).toMatchObject({ communityCount: 2, modularity: 0 });
 });
 
 test("k-core of a clique is one less than its size", () => {
@@ -160,6 +279,92 @@ test("k-core peels a path down to 1 and a pendant off a triangle", () => {
 test("every node of a 4-clique sits in three triangles", () => {
   const g = graphOf(clique(["a", "b", "c", "d"]));
   expect([...triangles(undirected(g))]).toEqual([3, 3, 3, 3]);
+});
+
+test("the clustering figure counts the busiest nodes too", () => {
+  // Every spoke is joined to the hub and to its partner, so its two neighbours
+  // know each other, while hardly any of the hub's 400 do.
+  const spokes = Array.from({ length: 400 }, (_, i) => `s${i}`);
+  const g = graphOf([
+    ...spokes.map((s): [string, string] => ["hub", s]),
+    ...spokes.filter((_, i) => i % 2 === 0).map((s, i): [string, string] => [s, `s${i * 2 + 1}`]),
+  ]);
+  const hub = (2 * 200) / (400 * 399);
+  expect(networkMetrics(g).clustering).toBeCloseTo((400 + hub) / 401, 10);
+});
+
+test("reciprocity is the share of edges that are returned, and nothing without a direction", () => {
+  const g = graphOf([
+    ["a", "b"],
+    ["b", "a"],
+    ["b", "c"],
+    ["c", "d"],
+  ]);
+  expect(networkMetrics(g).reciprocity).toBe(0.5);
+  expect(networkMetrics({ ...g, undirected: true }).reciprocity).toBeNull();
+  expect(networkMetrics(graphOf([], ["a", "b"])).reciprocity).toBeNull();
+});
+
+test("degree assortativity is null with nothing to compare, and exact at its ends", () => {
+  const assortativity = (g: MetricGraph) => networkMetrics(g).assortativity;
+  expect(assortativity(graphOf([], ["a", "b"]))).toBeNull();
+  // Every node of a ring has two connections.
+  expect(
+    assortativity(
+      graphOf([
+        ["a", "b"],
+        ["b", "c"],
+        ["c", "a"],
+      ]),
+    ),
+  ).toBeNull();
+  // A pair and a triangle: each node connects only to others of its degree.
+  expect(assortativity(graphOf([["x", "y"], ...clique(["a", "b", "c"])]))).toBe(1);
+  // A hierarchy has an answer although every report has just one boss.
+  expect(
+    assortativity(
+      graphOf([
+        ["boss", "a"],
+        ["boss", "b"],
+        ["boss", "c"],
+      ]),
+    ),
+  ).toBe(-1);
+});
+
+test("a blank cell is no value, and no other cell is taken for one", () => {
+  const columns = ["From", "To"].map((name) => ({ name, type: "text" as const }));
+  const rows = [
+    { From: "a", To: "b" },
+    { From: "b", To: "c" },
+    { From: "c", To: "d" },
+  ];
+  const by = (type: "text" | "number", cells: CellValue[], text?: ColumnText) => {
+    const nodes = {
+      name: "Nodes",
+      columns: [
+        { name: "Id", type: "text" as const },
+        { name: "Kind", type },
+      ],
+      rows: ["a", "b", "c", "d"].map((Id, i) => ({ Id, Kind: cells[i] })),
+    };
+    const doc = buildDoc("small", { name: "Edges", columns, rows }, { nodes });
+    return likeness(buildBaseGraph(doc), { name: "Kind", type, ...(text && { text }) });
+  };
+  expect(by("text", ["__proto__", "__proto__ ", "x", "x"])).toEqual({
+    value: 1 / 3,
+    compared: 3,
+    leftOut: 0,
+  });
+  expect(by("text", ["x", "", null, "x"])).toEqual({ value: null, compared: 0, leftOut: 2 });
+  expect(by("text", ["x", "x", "x", "x"])).toEqual({ value: null, compared: 3, leftOut: 0 });
+  // Zero is a number like any other, and a word in a number column is none.
+  expect(by("number", [0, 0, 5, 5])).toEqual({ value: 1 / 3, compared: 3, leftOut: 0 });
+  expect(by("number", [0, 1, "about 5", 7])).toEqual({ value: -1, compared: 1, leftOut: 1 });
+  expect(by("number", [0.1, 0.1, 0.1, 0.1])).toEqual({ value: null, compared: 3, leftOut: 0 });
+  // An amount is read the way that its file's others were.
+  const text = { key: "Kind", id: false, delimiter: "," };
+  expect(by("number", [0, "$0", 5, "$5"], text)).toEqual(by("number", [0, 0, 5, 5]));
 });
 
 test("components are numbered largest first", () => {
@@ -234,14 +439,93 @@ test("the disparity filter marks a dominant edge as significant and a uniform on
   expect(alpha[1]).toBeGreaterThan(alpha[0]);
 });
 
-test("a degree-one endpoint always keeps its edge", () => {
+test("an edge to a node with one connection stands or falls at its other end", () => {
+  // Serrano et al., footnote 1: with k = 1 at one end, node j's threshold decides.
   const g = graphOf([
-    ["a", "b"],
-    ["b", "c"],
-    ["b", "d"],
+    ["hub", "heavy", 98],
+    ["hub", "light", 1],
+    ["hub", "faint", 1],
   ]);
-  // Every leaf has degree one, so each edge is maximally significant.
-  expect([...disparity(g)]).toEqual([0, 0, 0]);
+  const [heavy, light] = disparity(g);
+  expect(heavy).toBeCloseTo(0.02 ** 2, 10);
+  expect(light).toBeCloseTo(0.99 ** 2, 10);
+});
+
+test("a pair joined only to each other keeps its edge", () => {
+  const g = graphOf([
+    ["a", "b", 1],
+    ["x", "y", 5],
+  ]);
+  expect([...disparity(g)]).toEqual([0, 0]);
+});
+
+test("a broker is less constrained than its contacts, and a node with none has no answer", () => {
+  const { nodeColumns } = runMetrics(
+    graphOf(
+      [
+        ["broker", "a"],
+        ["broker", "b"],
+        ["broker", "c"],
+        ["a", "b"],
+        ["d", "e", 0],
+      ],
+      ["alone"],
+    ),
+    ["holes"],
+  );
+  const [constraint, size] = nodeColumns.map((c) => c.values);
+  // Two thirds of c's share is its own, and a and b each reach the other.
+  expect(constraint.broker).toBeCloseTo(2 * (1 / 3 + 1 / 6) ** 2 + 1 / 9, 10);
+  expect(constraint.c).toBe(1);
+  expect(size.broker).toBeCloseTo(3 - 2 / 3, 10);
+  expect(size.c).toBe(1);
+  for (const id of ["alone", "d", "e"]) {
+    expect([constraint[id], size[id]]).toEqual([null, null]);
+  }
+});
+
+test("structural holes come to what their definition does, on graphs of any shape", () => {
+  let seed = 11;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let round = 0; round < 30; round++) {
+    const n = 3 + Math.floor(random() * 12);
+    const edges: [string, string, number][] = [];
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < n; b++) {
+        if (a !== b && random() < 0.3) edges.push([`${a}`, `${b}`, Math.floor(random() * 5)]);
+      }
+    }
+    const u = undirected(weighted(graphOf(edges)));
+    const tie = (i: number, j: number) => u.weights[i][u.neighbors[i].indexOf(j)] ?? 0;
+    const all = Array.from({ length: u.n }, (_, i) => i);
+    const { constraint, effectiveSize } = structuralHoles(u);
+    for (const i of all) {
+      const contacts = all.filter((j) => tie(i, j) > 0);
+      const share = (a: number, b: number) => tie(a, b) / u.strength[a];
+      const strongest = (a: number) => Math.max(...u.weights[a]);
+      let constrained = 0;
+      let size = 0;
+      for (const j of contacts) {
+        const others = contacts.filter((q) => q !== j);
+        constrained += others.reduce((s, q) => s + share(i, q) * share(q, j), share(i, j)) ** 2;
+        size += others.reduce((s, q) => s - (share(i, q) * tie(j, q)) / strongest(j), 1);
+      }
+      if (contacts.length === 0) expect([constraint[i], effectiveSize[i]]).toEqual([NaN, NaN]);
+      else {
+        expect(constraint[i]).toBeCloseTo(constrained, 10);
+        expect(effectiveSize[i]).toBeCloseTo(size, 10);
+      }
+    }
+  }
+});
+
+test("a hub of 100,000 contacts does not hold structural holes up", () => {
+  const spokes = Array.from({ length: 100_000 }, (_, i): [string, string] => ["hub", `s${i}`]);
+  // Pairs of contacts, so that there are triangles at the hub to go through.
+  for (let i = 0; i < 100_000; i += 2) spokes.push([`s${i}`, `s${i + 1}`]);
+  const { constraint, effectiveSize } = structuralHoles(undirected(graphOf(spokes)));
+  expect(constraint[0]).toBeCloseTo(100_000 * (1.5 / 100_000) ** 2, 10);
+  expect(effectiveSize[0]).toBeCloseTo(100_000 - 1, 6);
 });
 
 /**
@@ -294,7 +578,45 @@ test("closeness past the sampling limit stays finite and keeps the hub on top", 
   expect([...scores].slice(1).every((s) => s < scores[0])).toBe(true);
 });
 
-test("shortestPath walks hops, ignores direction, and reports the dead ends", () => {
+test("a sample is exactly the limit, evenly spread, from one node past it", () => {
+  expect(sampleSources(SAMPLE_LIMIT)).toHaveLength(SAMPLE_LIMIT);
+  for (const n of [SAMPLE_LIMIT + 1, SAMPLE_LIMIT * 2 - 1, 10_007]) {
+    const sources = sampleSources(n);
+    expect(new Set(sources).size).toBe(SAMPLE_LIMIT);
+    expect(sources[0]).toBe(0);
+    expect(sources[SAMPLE_LIMIT - 1]).toBeLessThan(n);
+    const steps = sources.slice(1).map((s, i) => s - sources[i]);
+    expect(Math.max(...steps) - Math.min(...steps)).toBeLessThanOrEqual(1);
+  }
+});
+
+test("a run names the columns that are estimates, and only those", () => {
+  const ring = (n: number) =>
+    graphOf(Array.from({ length: n }, (_, i) => [`n${i}`, `n${(i + 1) % n}`]));
+  expect(runMetrics(ring(SAMPLE_LIMIT), METRIC_IDS).summary.estimated).toBeUndefined();
+  const past = ring(SAMPLE_LIMIT + 1);
+  // Harmonic closeness is worked out in full at any size.
+  expect(runMetrics(past, METRIC_IDS).summary.estimated).toEqual(["Betweenness", "Closeness"]);
+  expect(runMetrics(past, ["degree"]).summary.estimated).toBeUndefined();
+});
+
+test.each([
+  ["hits", ["Hub", "Authority"]],
+  ["eigenvector", ["Eigenvector"]],
+])("a run of %s names its columns when it ran out of passes", (measure, columns) => {
+  // Every other node points at both its neighbours, so hub scores spread along
+  // the chain as slowly as eigenvector scores do.
+  const chain = (n: number) =>
+    graphOf(
+      Array.from({ length: n - 1 }, (_, i) =>
+        i % 2 === 0 ? [`n${i}`, `n${i + 1}`] : [`n${i + 1}`, `n${i}`],
+      ),
+    );
+  expect(runMetrics(chain(500), [measure]).summary.unsettled).toBeUndefined();
+  expect(runMetrics(chain(10_000), [measure]).summary.unsettled).toEqual(columns);
+});
+
+test("shortestRoutes walks hops, ignores direction, and reports the dead ends", () => {
   const graph = graphOf([
     ["A", "B"],
     ["B", "C"],
@@ -304,25 +626,25 @@ test("shortestPath walks hops, ignores direction, and reports the dead ends", ()
     ["X", "Y"],
   ]);
   // The two-hop route through E beats the three-hop one through B and C.
-  expect(shortestPath(graph, "A", "D")).toEqual(["A", "E", "D"]);
+  expect(shortestRoutes(graph, "A", "D")?.routes).toEqual([["A", "E", "D"]]);
 
   // Direction does not gate the walk: every edge above points one way.
-  expect(shortestPath(graph, "D", "A")).toEqual(["D", "E", "A"]);
+  expect(shortestRoutes(graph, "D", "A")?.routes).toEqual([["D", "E", "A"]]);
 
   // A node reaches itself in zero hops, a stranger not at all.
-  expect(shortestPath(graph, "A", "A")).toEqual(["A"]);
-  expect(shortestPath(graph, "A", "X")).toBeNull();
-  expect(shortestPath(graph, "A", "nobody")).toBeNull();
+  expect(shortestRoutes(graph, "A", "A")?.routes).toEqual([["A"]]);
+  expect(shortestRoutes(graph, "A", "X")).toBeNull();
+  expect(shortestRoutes(graph, "A", "nobody")).toBeNull();
 });
 
-test("shortestPath is unmoved by parallel edges", () => {
+test("shortestRoutes is unmoved by parallel edges", () => {
   const graph = graphOf([
     ["A", "B"],
     ["A", "B"],
     ["B", "A"],
     ["B", "C"],
   ]);
-  expect(shortestPath(graph, "A", "C")).toEqual(["A", "B", "C"]);
+  expect(shortestRoutes(graph, "A", "C")?.routes).toEqual([["A", "B", "C"]]);
 });
 
 test("hopsColumn writes distances and leaves the unreachable blank", () => {
@@ -394,7 +716,7 @@ test("a permuted visit order still finds the same clean split", () => {
   expect(key(shuffled)).toEqual(key(plain));
 });
 
-test("shortestPathInfo counts the equally short routes", () => {
+test("shortestRoutes counts the equally short routes", () => {
   // Two two-hop routes from A to D, via B or via C.
   const g = graphOf([
     ["A", "B"],
@@ -402,11 +724,11 @@ test("shortestPathInfo counts the equally short routes", () => {
     ["B", "D"],
     ["C", "D"],
   ]);
-  const info = shortestPathInfo(g, "A", "D");
-  expect(info?.path).toHaveLength(3);
+  const info = shortestRoutes(g, "A", "D");
+  expect(info?.routes[0]).toHaveLength(3);
   expect(info?.count).toBe(2);
   // A single chain is the only route this short.
-  expect(shortestPathInfo(g, "A", "B")?.count).toBe(1);
+  expect(shortestRoutes(g, "A", "B")?.count).toBe(1);
 });
 
 test("a directed walk follows the arrows and can fail where undirected succeeds", () => {
@@ -416,9 +738,9 @@ test("a directed walk follows the arrows and can fail where undirected succeeds"
     ["C", "D"],
   ]);
   // Undirected, A reaches D in three hops through B and C.
-  expect(shortestPathInfo(g, "A", "D")?.path).toEqual(["A", "B", "C", "D"]);
+  expect(shortestRoutes(g, "A", "D")?.routes).toEqual([["A", "B", "C", "D"]]);
   // Along the arrows, B has no way out, so there is no route at all.
-  expect(shortestPathInfo(g, "A", "D", { directed: true })).toBeNull();
+  expect(shortestRoutes(g, "A", "D", { directed: true })).toBeNull();
 
   const ring = graphOf([
     ["A", "B"],
@@ -426,8 +748,8 @@ test("a directed walk follows the arrows and can fail where undirected succeeds"
     ["C", "A"],
   ]);
   // The arrows force the long way round.
-  expect(shortestPathInfo(ring, "A", "C", { directed: true })?.path).toEqual(["A", "B", "C"]);
-  expect(shortestPathInfo(ring, "A", "C")?.path).toEqual(["A", "C"]);
+  expect(shortestRoutes(ring, "A", "C", { directed: true })?.routes).toEqual([["A", "B", "C"]]);
+  expect(shortestRoutes(ring, "A", "C")?.routes).toEqual([["A", "C"]]);
 });
 
 test("shortestRoutes lists the alternatives, capped and deterministic", () => {

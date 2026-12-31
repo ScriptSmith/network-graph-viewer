@@ -1,6 +1,5 @@
 import type { CellValue, Column, ColumnFilter } from "../../types";
 import type { EgoWhere } from "../filter";
-import type { Bins } from "../histogram";
 import type { ImportedGraph } from "../io/types";
 
 /**
@@ -23,12 +22,15 @@ import type { ImportedGraph } from "../io/types";
  * end of a comms channel.
  */
 export interface DataSource {
-  readonly kind: SourceKind;
+  /**
+   * The file itself, where a link turns out to lead to one that is small enough
+   * to open whole. Costs less than anything else that can be asked, and is of
+   * no use after it.
+   */
+  whole?(): Promise<File | null>;
   /** Table names, their columns and their exact row counts. Metadata only. */
   schema(): Promise<SourceSchema>;
   distinct(table: string, column: string, limit: number): Promise<DistinctValue[]>;
-  range(table: string, column: string): Promise<{ min: number; max: number } | null>;
-  bins(table: string, column: string, count: number): Promise<Bins | null>;
   /**
    * How many distinct nodes the endpoint columns name.
    *
@@ -56,10 +58,15 @@ export interface DataSource {
   neighborhood(selection: EdgeSelection): Promise<NeighborhoodCounts>;
   /** The selection as a document, bounded by its own edge budget. */
   materialize(selection: EdgeSelection): Promise<MaterializeResult>;
+  /**
+   * Give up whatever is being asked, at once, which fails with an error. The
+   * source can still be asked other things. Optional, for one that never keeps
+   * anybody waiting.
+   */
+  stop?(): void;
+  /** Let go of everything. What is being asked fails here too. */
   dispose(): void;
 }
-
-export type SourceKind = "native" | "duckdb";
 
 export interface SourceTable {
   name: string;
@@ -69,6 +76,8 @@ export interface SourceTable {
 
 export interface SourceSchema {
   tables: SourceTable[];
+  /** What the reader has to know about how the file was opened, a sentence each. */
+  notes?: string[];
 }
 
 export interface DistinctValue {
@@ -84,8 +93,6 @@ export interface NodeCount {
 
 export interface NodeHit {
   id: string;
-  /** A display name when the source has one to offer, else null. */
-  label: string | null;
 }
 
 /** Where the nodes live: one table, and the two columns naming its endpoints. */
@@ -98,7 +105,9 @@ export interface Endpoints {
 /**
  * A condition pushed down to the source, so rows that cannot survive the
  * filter chain are never read. The same `ColumnFilter` the chain itself uses,
- * so a predicate means exactly what the equivalent step would mean.
+ * so a predicate means what the equivalent step would mean, but for a range over
+ * an end of the edges. A step finds the amounts in cells like $20 there, and the
+ * sources read plain numbers alone. Only a workspace written by hand has one.
  */
 export interface ColumnPredicate {
   column: string;
@@ -130,6 +139,12 @@ export interface EdgeSelection extends Endpoints {
   edgeLimit: number;
 }
 
+/** The selection as it is walked for an undirected graph, which has no arrows to follow. */
+export function walkFor(selection: EdgeSelection, undirected: boolean | undefined): EdgeSelection {
+  if (undirected !== true || selection.direction === "any") return selection;
+  return { ...selection, direction: "any" };
+}
+
 export interface HopCount {
   depth: number;
   /** Nodes first reached at this depth. */
@@ -154,13 +169,13 @@ export interface NeighborhoodCounts {
  * round-trip that through a guess.
  */
 export interface MaterializeResult extends ImportedGraph {
-  /** Set when the budget clipped the selection, never left to look complete. */
-  truncated?: { read: number; total: number };
-  hops?: HopCount[];
+  /**
+   * Set when the budget clipped the selection, never left to look complete.
+   * The total is null where counting stopped once it was past the budget, so
+   * all that is known is that there are more.
+   */
+  truncated?: { read: number; total: number | null };
 }
 
 /** A source that was opened from somewhere, for the workspace to name again. */
 export type SourceRef = { kind: "file"; name: string; size: number } | { kind: "url"; url: string };
-
-/** Re-exported so a backend can name what it runs without reaching past the module. */
-export type { Query, SqlParam } from "./sql";

@@ -52,6 +52,19 @@ test("a layout result must be an object of finite points", () => {
   expect(() => interpretResult("layout", { A: 5 })).toThrow(/numeric x and y/);
 });
 
+test("a node or a column called __proto__ is like any other to a script", () => {
+  const rows = [JSON.parse('{ "Source": "__proto__", "Target": "B", "__proto__": 7 }')];
+  const columns = [...table.columns.slice(0, 2), { name: "__proto__", type: "number" as const }];
+  const odd = buildDoc("test", { name: "Edges", columns, rows });
+  const { edges, neighbors } = toScriptGraph(buildBaseGraph(odd), odd);
+  expect(Object.entries(edges[0])).toContainEqual(["__proto__", 7]);
+  expect(Object.keys(neighbors)).toContain("__proto__");
+
+  // The way an answer arrives: parsed, so the name is a key of its own.
+  const placed = interpretResult("layout", JSON.parse('{ "__proto__": { "x": 1, "y": 2 } }'));
+  expect(Object.entries(placed.positions ?? {})).toEqual([["__proto__", { x: 1, y: 2 }]]);
+});
+
 test("edge scripts may key results with the friendlier arrow form", () => {
   expect(normalizeEdgeKeys({ "A->B": 2 })).toEqual({ [edgeKey("A", "B")]: 2 });
   // Ids containing an arrow still resolve, since only the first one splits.

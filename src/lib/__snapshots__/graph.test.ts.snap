@@ -1806,7 +1806,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      11.029677,
+      11.023862,
     ],
     [
       "Alex Rivera",
@@ -1814,7 +1814,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       0,
       4,
-      20.5981,
+      20.630527,
     ],
     [
       "Arjun Mehta",
@@ -1822,7 +1822,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       2,
-      13.128891,
+      13.149178,
     ],
     [
       "Ben Carter",
@@ -1830,7 +1830,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      11.029677,
+      11.023862,
     ],
     [
       "Carla Mendes",
@@ -1838,7 +1838,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       2,
       0,
-      17.616774,
+      17.613727,
     ],
     [
       "Dana Whitfield",
@@ -1846,7 +1846,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       1,
-      14.92273,
+      14.916863,
     ],
     [
       "Daniel Osei",
@@ -1854,7 +1854,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      9.166196,
+      9.162506,
     ],
     [
       "Diego Santos",
@@ -1862,7 +1862,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      13.391024,
+      13.385233,
     ],
     [
       "Emily Stanton",
@@ -1870,7 +1870,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      9.166196,
+      9.162506,
     ],
     [
       "Grace Okafor",
@@ -1878,7 +1878,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       4,
-      19.852974,
+      19.886059,
     ],
     [
       "Hannah Weiss",
@@ -1886,7 +1886,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       1,
-      11.406606,
+      11.42209,
     ],
     [
       "Ingrid Larsen",
@@ -1894,7 +1894,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      11.341748,
+      11.33554,
     ],
     [
       "Josh Kim",
@@ -1902,7 +1902,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       2,
       0,
-      18.250341,
+      18.262307,
     ],
     [
       "Kenji Mori",
@@ -1910,7 +1910,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       2,
-      15.807227,
+      15.800405,
     ],
     [
       "Lena Fischer",
@@ -1918,7 +1918,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      13.391024,
+      13.385233,
     ],
     [
       "Lucas Meyer",
@@ -1926,7 +1926,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      9.166196,
+      9.162506,
     ],
     [
       "Marcus Bell",
@@ -1942,7 +1942,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       2,
       0,
-      15.685424,
+      15.679868,
     ],
     [
       "Nadia Rossi",
@@ -1950,7 +1950,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      14.143623,
+      14.144816,
     ],
     [
       "Nina Kovács",
@@ -1958,7 +1958,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      9.499048,
+      9.494779,
     ],
     [
       "Omar Haddad",
@@ -1966,7 +1966,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       2,
       0,
-      12.973487,
+      12.965957,
     ],
     [
       "Paulo Silva",
@@ -1974,7 +1974,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      8.500374,
+      8.497409,
     ],
     [
       "Priya Sharma",
@@ -1982,7 +1982,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       3,
-      20.479875,
+      20.46887,
     ],
     [
       "Rachel Adler",
@@ -1990,7 +1990,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       1,
-      16.229429,
+      16.249951,
     ],
     [
       "Robert Hayes",
@@ -1998,7 +1998,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       4,
-      12.555354,
+      12.5738,
     ],
     [
       "Sam Whitaker",
@@ -2006,7 +2006,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      11.341748,
+      11.33554,
     ],
     [
       "Sofia Lindqvist",
@@ -2014,7 +2014,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       4,
-      21.177917,
+      21.201388,
     ],
     [
       "Tom Nguyen",
@@ -2022,7 +2022,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      14.143623,
+      14.144816,
     ],
     [
       "Tomás Ferreira",
@@ -2030,7 +2030,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       3,
-      15.77011,
+      15.797005,
     ],
     [
       "Viktor Petrov",
@@ -2038,7 +2038,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      11.029677,
+      11.023862,
     ],
     [
       "Yuki Tanaka",
@@ -2046,7 +2046,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       3,
-      16.30835,
+      16.336721,
     ],
     [
       "Zoe Park",
@@ -2054,7 +2054,7 @@ exports[`sample graph: eigenvector-size 1`] = `
       null,
       1,
       0,
-      9.166196,
+      9.162506,
     ],
   ],
   "ranking": null,

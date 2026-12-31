@@ -19,10 +19,10 @@ import css from "./index.css?inline";
 import App, { type EmbedProps } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { RootContext } from "./RootContext";
-import { parseWorkspace, type Workspace } from "./lib/io";
+import { parseWorkspace, type Position, type Workspace } from "./lib/io";
 import { isThemePreference, type ThemePreference } from "./lib/hostTheme";
 import { isRendererId, type RendererId } from "./render";
-import { PANELS, type GraphDoc, type Panel } from "./types";
+import { PANELS, type Panel } from "./types";
 
 export interface EmbedOptions {
   /** The workspace to open, as the `.ngv.json` text a host writes. */
@@ -50,8 +50,13 @@ export interface EmbedOptions {
    * the app rather than at whatever page it was running in.
    */
   appUrl?: string;
+  /** The node that is selected to begin with. */
+  selected?: string;
   onSelect?: (node: string | null) => void;
-  onDocChange?: (doc: GraphDoc) => void;
+  /** What has changed, once it stops changing: the tables, how they are shown, or both. */
+  onChange?: EmbedProps["onChange"];
+  /** Where every node is, each time the layout comes to rest or an edit is made. */
+  onPositions?: (positions: Record<string, Position>) => void;
 }
 
 export interface EmbedHandle {
@@ -102,8 +107,10 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
     panels: (options.panels ?? []).filter((p): p is Panel => PANELS.includes(p)),
     theme: isThemePreference(options.theme) ? options.theme : "auto",
     renderer: isRendererId(options.renderer) ? options.renderer : undefined,
+    selected: options.selected,
     onSelect: options.onSelect,
-    onDocChange: options.onDocChange,
+    onChange: options.onChange,
+    onPositions: options.onPositions,
   };
 
   const root = createRoot(container);

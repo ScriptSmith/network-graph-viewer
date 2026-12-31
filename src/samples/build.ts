@@ -25,6 +25,8 @@ export interface SampleNetwork {
   dataset: Dataset;
   /** Index into `dataset.tables` of the node attribute table. */
   nodeTable?: number;
+  /** Its edges have no direction, which a table can't say of itself. */
+  undirected?: true;
   /** Appearance worth starting from, merged over the guessed defaults. */
   style?: Partial<GraphStyle>;
   /** The layout the network is meant to be seen in, when force is not it. */
@@ -33,10 +35,9 @@ export interface SampleNetwork {
   /** Node columns worth showing on hover, when the full set would be noise. */
   nodeAttrs?: string[];
   nodeCount: number;
-  edgeCount: number;
 }
 
-export type SampleDefinition = Omit<SampleNetwork, "nodeCount" | "edgeCount">;
+export type SampleDefinition = Omit<SampleNetwork, "nodeCount">;
 
 /**
  * Finish a definition by counting it. The counts are shown on the picker, so
@@ -57,5 +58,5 @@ export function sample(def: SampleDefinition): SampleNetwork {
     }
     nodeCount = ids.size;
   }
-  return { ...def, nodeCount, edgeCount: edges.rows.length };
+  return { ...def, nodeCount };
 }

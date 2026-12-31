@@ -34,11 +34,11 @@ type NodeSel = Selection<SVGCircleElement, GraphNode, SVGGElement, unknown>;
 type LinkSel = Selection<SVGPathElement, GraphLink, SVGGElement, unknown>;
 type LabelSel = Selection<SVGTextElement, GraphNode, SVGGElement, unknown>;
 
-/** Marker id matching an edge stroke color; markers are pre-defined per color. */
-function markerFor(stroke: string, arrowColors: string[], theme: GraphTheme): string {
-  if (stroke === theme.edgeLit) return "url(#arrow-lit)";
-  if (stroke === theme.neutral) return "url(#arrow-cn)";
-  const slot = arrowColors.indexOf(stroke);
+/** Marker id matching an arrowhead's color; markers are pre-defined per color. */
+function markerFor(color: string, arrowColors: string[], theme: GraphTheme): string {
+  if (color === theme.edgeLit) return "url(#arrow-lit)";
+  if (color === theme.neutral) return "url(#arrow-cn)";
+  const slot = arrowColors.indexOf(color);
   return slot === -1 ? "url(#arrow-dim)" : `url(#arrow-c${slot})`;
 }
 
@@ -106,8 +106,7 @@ export function SvgScene({
       .attr("marker-end", (d) => {
         // The ambient background never wears arrowheads, whatever the style.
         if (ambient || !view.arrows) return null;
-        const paint = linkPaint(d, view);
-        return markerFor(paint.stroke, live.current.arrowColors, view.theme);
+        return markerFor(linkPaint(d, view).arrow, live.current.arrowColors, view.theme);
       });
 
     // Colours as well as visibility: a theme change repaints through here,
@@ -349,11 +348,12 @@ export function SvgScene({
         sel.call(behavior.transform, t);
       }
     },
-    centerOn(x: number, y: number, k: number, duration: number) {
+    centerOn(x: number, y: number, atLeast: number, duration: number) {
       const svg = svgRef.current;
       const behavior = zoomRef.current;
       const container = svg?.parentElement;
       if (!svg || !behavior || !container) return;
+      const k = Math.max(zoomTransform(svg).k, atLeast);
       const t = zoomIdentity
         .translate(container.clientWidth / 2 - k * x, container.clientHeight / 2 - k * y)
         .scale(k);

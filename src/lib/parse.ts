@@ -223,9 +223,11 @@ const DELIMITER_SAMPLE = 1024;
  * What separates the cells. `sep=;` on the first line is Excel's way of saying
  * so outright. Otherwise it is a tab when every line has the same number of
  * them, since tabs are not in the cells the way the comma in "Smith, John" is,
- * and failing that whichever candidate the text opens with most of. Quoted
- * cells do not count. It is decided here rather than by SheetJS because what a
- * comma inside a cell means depends on the answer.
+ * and failing that whichever candidate the text opens with most of, out of those
+ * that are on every line. A comma that always has a space after it is part of a
+ * name wherever something else could be the separator. Quoted cells do not
+ * count. It is decided here rather than by SheetJS because what a comma inside a
+ * cell means depends on the answer.
  */
 function delimiterOf(text: string): string {
   const stated = /^sep=(.)[\r\n]/.exec(text);
@@ -233,11 +235,18 @@ function delimiterOf(text: string): string {
   const sample = text.slice(0, DELIMITER_SAMPLE).replace(/"[^"]*(?:"|$)/g, "");
   const lines = sample.split(/[\r\n]+/);
   if (text.length > DELIMITER_SAMPLE) lines.pop(); // Cut off partway.
-  const tabs = lines.filter((line) => line.trim() !== "").map((line) => line.split("\t").length);
+  const rows = lines.filter((line) => line.trim() !== "");
+  const tabs = rows.map((row) => row.split("\t").length);
   if (tabs[0] > 1 && tabs.every((count) => count === tabs[0])) return "\t";
 
-  const counts = DELIMITERS.map((delimiter) => sample.split(delimiter).length - 1);
-  return DELIMITERS[counts.indexOf(Math.max(...counts))];
+  let candidates = DELIMITERS.filter((delimiter) => rows.every((row) => row.includes(delimiter)));
+  if (candidates.length > 1 && !/,(?! )/.test(sample)) {
+    candidates = candidates.filter((delimiter) => delimiter !== ",");
+  }
+  // A title over the cells or a short row has none, and then they all count.
+  if (rows.length === 0 || candidates.length === 0) candidates = DELIMITERS;
+  const counts = candidates.map((delimiter) => sample.split(delimiter).length - 1);
+  return candidates[counts.indexOf(Math.max(...counts))];
 }
 
 /** Text as one quoted cell, whatever is in it. */

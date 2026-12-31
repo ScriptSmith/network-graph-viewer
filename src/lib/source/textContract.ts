@@ -65,6 +65,11 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
   ["dates", "source,target,on\na,b,2024-02-29\nb,c,29 Feb 2024 10:00\nc,a,\n"],
   ["tabs", "source\ttarget\tname\na\tb\tSmith, John\nb\tc\tLee; Ann\n"],
   ["bars", "source|target\na|b\nb|c\n"],
+  ["bars between names with a comma", "from|to\nSmith, John|Doe, Jane\nDoe, Jane|Roe, Ann\n"],
+  [
+    "semicolons between names with a comma, and no header",
+    lines(300, (i) => `Smith, J${i}; Smith, J${i + 1}`),
+  ],
   ["the separator stated", "sep=;\nsource;target\na,1;b\nb;a,1\n"],
   [
     "a SNAP list",

@@ -199,6 +199,44 @@ describe("delimited text", () => {
   });
 
   test.each([
+    ["bars", "from|to\nSmith, John|Doe, Jane\nDoe, Jane|Roe, Ann\n", ["Doe, Jane", "Roe, Ann"]],
+    [
+      "bars, with no header",
+      "Smith, John|Doe, Jane\nDoe, Jane|Roe, Ann\n",
+      ["Doe, Jane", "Roe, Ann"],
+    ],
+    [
+      "semicolons",
+      "Name;Boss;Note\nSmith, John;Doe, Jane;a, b, c\nDoe, Jane;Roe, Ann;d\n",
+      ["Doe, Jane", "Roe, Ann", "d"],
+    ],
+    [
+      "tabs, not as many on every line",
+      "Smith, John\tDoe, Jane\nDoe, Jane\tRoe, Ann\tx\n",
+      ["Doe, Jane", "Roe, Ann", "x"],
+    ],
+    [
+      "semicolons between names with no space in them",
+      "from;to\nSmith,John;Doe,Jane\nDoe,Jane;Roe,Ann\n",
+      ["Doe,Jane", "Roe,Ann"],
+    ],
+  ])("commas in the cells do not separate them: %s", async (_, text, last) => {
+    expect((await open(text)).rows.at(-1)).toEqual(last);
+    expect((await open(text, "Pasted data")).rows.at(-1)).toEqual(last);
+  });
+
+  test.each([
+    ["spaces after them", "ann, bob, red\nbob, cat, blue\n"],
+    ["a list in a cell", "from,to,tags\nann,bob,x;y;z;w\nbob,cat,u;v;w;x;y\n"],
+    ["a list in every last cell", "ann,x;y\nbob,z;w\n"],
+    ["a list in a cell, and spaces after them", "from, to, tags\nann, bob, x|y\nbob, cat, u|v\n"],
+    ["a title over them", "Friends; 2024\nann,bob\nbob,cat\n"],
+    ["a short row", "from,to,tags\nann,bob,x|y|z|w\nbob\n"],
+  ])("commas separate the cells: %s", async (_, text) => {
+    expect((await textLayout(text)).delimiter).toBe(",");
+  });
+
+  test.each([
     // DataFrame.to_csv and R's write.csv leave the name of the row numbers out.
     [",source,target\n0,a,b\n1,b,c\n", ["Column A", "source", "target"]],
     ['"","person","friend"\n"1","a","b"\n"2","b","c"\n', ["Column A", "person", "friend"]],

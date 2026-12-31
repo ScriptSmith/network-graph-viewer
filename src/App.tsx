@@ -1262,7 +1262,10 @@ export default function App({
         }
       };
       const { signal, say, done } = bringRows("Loading more rows.");
-      signal.addEventListener("abort", keepHeld);
+      signal.addEventListener("abort", () => {
+        stopSource();
+        keepHeld();
+      });
       const result = await reloadSource(selection);
       if (signal.aborted) return keepHeld();
       if (result === null) return done();
@@ -1321,6 +1324,7 @@ export default function App({
       refuseProjected,
       reloadSource,
       setLiveSelection,
+      stopSource,
     ],
   );
 
@@ -1379,7 +1383,7 @@ export default function App({
           if (live !== null) void rematerialize(live.selection);
         }}
         loading={src.liveBusy}
-        onStop={stopSource}
+        onStop={stopRows}
         error={src.liveError}
       />
     ) : src.detached !== null ? (

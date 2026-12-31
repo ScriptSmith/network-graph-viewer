@@ -567,6 +567,51 @@ test("loading more rows says what it is working out, and can be stopped", async 
   expect(sidebar().doc?.edges.rows).toHaveLength(2);
 });
 
+test("a load of more rows that is called off leaves everything as it was", async () => {
+  await open(csv(FIRST));
+  await openPart();
+  const picture = { image: "https://pictures.example/ana.png" };
+  await go(() =>
+    sidebar().onStyleChange({ typeStyles: { column: "Id", styles: { ana: picture } } }),
+  );
+  await go(() => only("Load images").click());
+  const before = sidebar().doc;
+
+  // In the message, on a load that was asked for elsewhere, and on the card.
+  const wider = { ...card().selection, seeds: ["ana", "ben"] };
+  const ways = [
+    { ask: () => stats().onExpandFrom("ben"), callOff: () => only("Stop").click(), left: ["ana"] },
+    { ask: () => stats().onExpandFrom("ben"), callOff: () => card().onStop(), left: ["ana"] },
+    { ask: () => card().onLoad(), callOff: () => card().onStop(), left: ["ana", "ben"] },
+  ];
+  for (const { ask, callOff, left } of ways) {
+    let arrive = () => {};
+    held.rows = new Promise((done) => (arrive = done));
+    if (left.length > 1) await go(() => card().onSelectionChange(wider));
+    await go(ask);
+    await linger();
+    expect(card().loading).toBe(true);
+    expect(notice()).toContain("Loading more rows.");
+    await go(callOff);
+    const expectAsBefore = () => {
+      expect(card()).toMatchObject({ loading: false, error: null });
+      expect(card().selection.seeds).toEqual(left);
+      expect(sidebar().doc).toBe(before);
+      expect([notice(), error()]).toEqual(["", null]);
+      expect(canvas().allowRemoteImages).toBe(true);
+    };
+    expectAsBefore();
+    // The source may not have heard in time.
+    await go(() => arrive());
+    await settle();
+    expectAsBefore();
+  }
+  await go(() => card().onLoad());
+  await settle();
+  expect(sidebar().doc?.edges.rows).toHaveLength(2);
+  expect(canvas().allowRemoteImages).toBe(false);
+});
+
 test("loading more rows asks before it runs a script that came with a file", async () => {
   await open(csv(FIRST));
   await openPart();

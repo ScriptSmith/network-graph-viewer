@@ -217,6 +217,14 @@ function localMoving(
     for (let i = 0; i < order.length; i++) rank[order[i]] = i;
   }
 
+  // The communities around the node being looked at, in the order its neighbours
+  // bring them up, and the weight from it into each. `metAt` says at which visit a
+  // community was last met, so that nothing has to be cleared in between.
+  const near = new Int32Array(n);
+  const toCommunity = new Float64Array(n);
+  const metAt = new Int32Array(n).fill(-1);
+  let visit = 0;
+
   for (let sweep = 0; sweep < MAX_PASSES; sweep++) {
     let movedThisSweep = false;
 
@@ -225,21 +233,27 @@ function localMoving(
       const home = community[v];
       sigmaTot[home] -= k[v];
 
-      // Weight from v into each neighbouring community.
-      const toCommunity = new Map<number, number>();
-      toCommunity.set(home, 0);
+      let count = 0;
+      metAt[home] = visit;
+      toCommunity[home] = 0;
       const nv = neighbors[v];
       const wv = weights[v];
       for (let i = 0; i < nv.length; i++) {
         const c = community[nv[i]];
-        toCommunity.set(c, (toCommunity.get(c) ?? 0) + wv[i]);
+        if (metAt[c] !== visit) {
+          metAt[c] = visit;
+          toCommunity[c] = 0;
+          near[count++] = c;
+        }
+        toCommunity[c] += wv[i];
       }
+      visit++;
 
       let best = home;
-      let bestGain = (toCommunity.get(home) ?? 0) - (resolution * sigmaTot[home] * k[v]) / m2;
-      for (const [c, weight] of toCommunity) {
-        if (c === home) continue;
-        const gain = weight - (resolution * sigmaTot[c] * k[v]) / m2;
+      let bestGain = toCommunity[home] - (resolution * sigmaTot[home] * k[v]) / m2;
+      for (let i = 0; i < count; i++) {
+        const c = near[i];
+        const gain = toCommunity[c] - (resolution * sigmaTot[c] * k[v]) / m2;
         const tied = rank !== null && Math.abs(gain - bestGain) <= EPSILON && rank[c] < rank[best];
         if (gain > bestGain + EPSILON || tied) {
           best = c;
@@ -279,33 +293,47 @@ export function compact(community: Int32Array, n: number): { mapping: Int32Array
 
 /** Collapse each community into one node, summing the edge weights between them. */
 export function aggregate(level: Level, mapping: Int32Array, count: number): Level {
-  const merged: Map<number, number>[] = Array.from({ length: count }, () => new Map());
-  const selfLoop = new Float64Array(count);
-
-  for (let v = 0; v < level.n; v++) {
-    const cv = mapping[v];
-    selfLoop[cv] += level.selfLoop[v];
-    const nv = level.neighbors[v];
-    const wv = level.weights[v];
-    for (let i = 0; i < nv.length; i++) {
-      const cu = mapping[nv[i]];
-      // Each undirected edge is visited from both ends, so halve the internal
-      // contribution; cross-community weights are set symmetrically anyway.
-      if (cu === cv) selfLoop[cv] += wv[i] / 2;
-      else merged[cv].set(cu, (merged[cv].get(cu) ?? 0) + wv[i]);
-    }
-  }
+  // The nodes of each community, one community after another.
+  const first = new Int32Array(count + 1);
+  for (let v = 0; v < level.n; v++) first[mapping[v] + 1]++;
+  for (let c = 0; c < count; c++) first[c + 1] += first[c];
+  const members = new Int32Array(level.n);
+  const filled = first.slice(0, count);
+  for (let v = 0; v < level.n; v++) members[filled[mapping[v]]++] = v;
 
   const neighbors: number[][] = [];
   const weights: number[][] = [];
+  const selfLoop = new Float64Array(count);
   const k = new Float64Array(count);
   let m2 = 0;
+  /** Where a community comes among the neighbours of `of[c]`, the last to meet it. */
+  const place = new Int32Array(count);
+  const of = new Int32Array(count).fill(-1);
   for (let c = 0; c < count; c++) {
-    const entries = [...merged[c].entries()];
-    neighbors.push(entries.map(([other]) => other));
-    weights.push(entries.map(([, w]) => w));
+    const near: number[] = [];
+    const shared: number[] = [];
+    for (let at = first[c]; at < first[c + 1]; at++) {
+      const v = members[at];
+      selfLoop[c] += level.selfLoop[v];
+      const nv = level.neighbors[v];
+      const wv = level.weights[v];
+      for (let i = 0; i < nv.length; i++) {
+        const other = mapping[nv[i]];
+        // Each undirected edge is visited from both ends, so halve the internal
+        // contribution; cross-community weights are set symmetrically anyway.
+        if (other === c) selfLoop[c] += wv[i] / 2;
+        else if (of[other] === c) shared[place[other]] += wv[i];
+        else {
+          of[other] = c;
+          place[other] = near.push(other) - 1;
+          shared.push(wv[i]);
+        }
+      }
+    }
+    neighbors.push(near);
+    weights.push(shared);
     let strength = 2 * selfLoop[c];
-    for (const w of weights[c]) strength += w;
+    for (const w of shared) strength += w;
     k[c] = strength;
     m2 += strength;
   }

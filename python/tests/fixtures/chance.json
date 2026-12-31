@@ -45,6 +45,31 @@
         "avgPathLength": 0.927480916,
         "reciprocity": 0.980916031
       }
+    },
+    {
+      "name": "two kinds",
+      "undirected": true,
+      "nodes": 11,
+      "source": [
+        0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 3, 4
+      ],
+      "target": [
+        5, 6, 7, 5, 6, 8, 7, 9, 7, 9, 10, 8
+      ],
+      "sides": [
+        0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1
+      ],
+      "graphs": 3564,
+      "asHigh": {
+        "clustering": 1,
+        "assortativity": 0.728956229,
+        "avgPathLength": 0.161616162
+      },
+      "asLow": {
+        "clustering": 1,
+        "assortativity": 0.664983165,
+        "avgPathLength": 0.919191919
+      }
     }
   ],
   "rewired": [

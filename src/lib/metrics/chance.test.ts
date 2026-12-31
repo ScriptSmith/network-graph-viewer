@@ -24,7 +24,7 @@ interface Reference {
 type Shares = Partial<Record<ChanceFigureId, number>>;
 
 const { writtenOut, rewired } = JSON.parse(text) as {
-  writtenOut: (Reference & { asHigh: Shares; asLow: Shares })[];
+  writtenOut: (Reference & { asHigh: Shares; asLow: Shares; sides?: number[] })[];
   rewired: (Reference & { range: Partial<Record<ChanceFigureId, [number, number]>> })[];
 };
 
@@ -45,11 +45,17 @@ const figure = (result: ChanceResult, id: string) => result.figures.find((f) => 
 
 test.each(writtenOut)(
   "every graph with the degrees of the $name one is as likely",
-  ({ nodes, source, target, undirected, asHigh, asLow }) => {
+  ({ nodes, source, target, undirected, asHigh, asLow, sides }) => {
     const graphs = 4000;
-    const result = compareWithChance(graphOf(nodes, source, target, undirected), STANDARD, {
-      graphs,
-    });
+    const graph = graphOf(nodes, source, target, undirected);
+    const options = { ...STANDARD, ...(sides ? { sides: Int8Array.from(sides) } : {}) };
+    if (sides) {
+      // Which end of an edge comes first is up to its file.
+      graph.source.forEach((s, e) => {
+        if (e % 3 === 0) [graph.source[e], graph.target[e]] = [graph.target[e], s];
+      });
+    }
+    const result = compareWithChance(graph, options, { graphs });
     expect(result.graphs).toBe(graphs);
     for (const [id, share] of Object.entries(asHigh)) {
       const found = figure(result, id);
@@ -94,6 +100,20 @@ test("the same graph gets the same answer, whatever its weights", () => {
 
 const others = (n: number) => Array.from({ length: n - 1 }, (_, i) => i + 1);
 const pairs = (n: number) => others(n).flatMap((b) => Array.from({ length: b }, (_, a) => [a, b]));
+
+test("two kinds that are all connected have nothing to swap, unless they are let mix", () => {
+  const ends = Array.from({ length: 25 }, (_, i) => [i % 5, 5 + Math.floor(i / 5)]);
+  const graph = graphOf(
+    10,
+    ends.map(([a]) => a),
+    ends.map(([, b]) => b),
+    true,
+  );
+  const sides = Int8Array.from(graph.ids, (_, i) => (i < 5 ? 0 : 1));
+  expect(compareWithChance(graph, { ...STANDARD, sides }).short).toBe("rigid");
+  const mixed = compareWithChance(graph, STANDARD, { graphs: LEAST_GRAPHS });
+  expect(figure(mixed, "clustering").low).toBeGreaterThan(0);
+});
 
 test.each([
   ["star", graphOf(500, others(500), others(500).fill(0))],

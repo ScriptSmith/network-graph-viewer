@@ -543,6 +543,24 @@ test("the figures are compared with random graphs as the graph is now, at the re
   expect(compared()).toBe("");
 });
 
+test("the random graphs of a graph with two kinds of node and no direction keep them apart", async () => {
+  // Twelve people, each at three of twelve events.
+  const rows = [...Array(36).keys()].map(
+    (i) => `p${Math.floor(i / 3)},e${(5 * Math.floor(i / 3) + 4 * (i % 3) + (i % 2)) % 12},1,x`,
+  );
+  await open(csv(rows));
+  await act(async () => (field("Edges have a direction") as HTMLInputElement).click());
+  await press("Compare with random graphs");
+  const compared = () =>
+    words(
+      only(host.querySelectorAll(".insp-section"), "Comparison with random graphs").querySelector(
+        ".chance-outcome",
+      ),
+    );
+  await until(() => expect(compared()).toContain("in two groups that only connect"));
+  expect(compared()).toContain("Clustering0Random graphs: 0 to 0. The same in all 200.");
+});
+
 test("a workspace saved from one window opens in another as it was left", async () => {
   const files = downloads();
   await open(csv());

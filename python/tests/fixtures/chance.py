@@ -81,10 +81,10 @@ def graphs_like(given: nx.Graph) -> Iterator[nx.Graph]:
         yield graph
 
 
-def written_out(given: nx.Graph) -> dict:
+def written_out(given: nx.Graph, like: Iterator[nx.Graph] | None = None) -> dict:
     """The share of all those graphs with a figure as high as this one's, and as low."""
     real = figures(given)
-    others = [figures(graph) for graph in graphs_like(given)]
+    others = [figures(graph) for graph in like or graphs_like(given)]
     return {
         "graphs": len(others),
         "asHigh": {k: float(np.mean([o[k] >= v - 1e-9 for o in others])) for k, v in real.items()},
@@ -199,6 +199,11 @@ def projected(name: str, matrix: np.ndarray, pairs: list[tuple[int, int]] | None
 
 LADDER = [(0, 1), (1, 2), (0, 2), (2, 3), (3, 4), (4, 5), (3, 5), (5, 6), (6, 7)]
 RETURNED = [(0, 1), (1, 0), (1, 2), (2, 1), (2, 3), (3, 0), (4, 0), (4, 5), (5, 3)]
+# Five people and the six events that they went to.
+GUESTS = [
+    (p, 5 + e) for p, went in enumerate(["012", "013", "24", "245", "3"]) for e in map(int, went)
+]
+SIDES = [0] * 5 + [1] * 6
 # Four groups of six, all joined up inside and by one edge to the next.
 GROUPS = [
     *(edge for i in range(4) for edge in clique(range(6 * i, 6 * i + 6))),
@@ -210,11 +215,16 @@ if __name__ == "__main__":
     returned = graph_of(nx.DiGraph, 6, RETURNED)
     karate = graph_of(nx.Graph, 34, list(nx.karate_club_graph().edges))
     groups = graph_of(nx.Graph, 24, GROUPS)
+    # With every edge from the one kind to the other, no graph with as many out of
+    # each node and into it has an edge inside a kind.
+    kinds = graph_of(nx.Graph, 11, GUESTS)
+    kept_apart = (graph.to_undirected() for graph in graphs_like(graph_of(nx.DiGraph, 11, GUESTS)))
     sparse = graph_of(nx.DiGraph, 40, scattered(40, 0.06, seed=9))
     answers = {
         "writtenOut": [
             compared("ladder", ladder, written_out(ladder)),
             compared("returned", returned, written_out(returned)),
+            compared("two kinds", kinds, {"sides": SIDES, **written_out(kinds, kept_apart)}),
         ],
         "rewired": [
             compared("karate club", karate, rewired(karate)),

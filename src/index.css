@@ -4316,6 +4316,10 @@ input.swatch::-moz-color-swatch {
   gap: 6px;
 }
 
+.chance-outcome + .btn-row {
+  margin-top: 8px;
+}
+
 .run-status {
   display: grid;
   grid-template-columns: 1fr auto;

@@ -15,7 +15,7 @@ import {
   type Likeness,
   type NetworkMetrics,
 } from "../lib/metrics";
-import type { ChanceOptions } from "../lib/metrics/chance";
+import type { Resolutions } from "../lib/metrics/chance";
 import { PROJECTION_TABLE } from "../lib/project";
 import { useAnswer, useSlow } from "../useAnswer";
 import { maxOf } from "../lib/numbers";
@@ -109,7 +109,7 @@ interface StatsPanelProps {
   /** Whether it is open. Closed, nothing is worked out for it. */
   visible: boolean;
   /** What Louvain and Leiden last looked for communities at. */
-  resolutions: ChanceOptions;
+  resolutions: Resolutions;
   /** The partition column currently coloring nodes, if any. */
   colorColumn: string | null;
   palette: Palette;
@@ -604,6 +604,7 @@ export function StatsPanel({
         </section>
 
         <ChanceComparison
+          doc={doc}
           base={base}
           resolutions={resolutions}
           hasWeights={numericColumns.length > 0}

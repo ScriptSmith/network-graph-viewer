@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { BaseGraph } from "../types";
+import type { BaseGraph, GraphDoc } from "../types";
 import { formatNumber } from "../lib/format";
 import { sameStructure } from "../lib/graphIndex";
 import { SAMPLE_LIMIT, toMetricGraph } from "../lib/metrics";
@@ -10,10 +10,11 @@ import {
   standing,
   type ChanceFigure,
   type ChanceFigureId,
-  type ChanceOptions,
+  type Resolutions,
   type ChanceResult,
 } from "../lib/metrics/chance";
 import { computeChance } from "../lib/metrics/runner";
+import { sidesShown } from "../lib/project";
 import { useRun } from "../useRun";
 import { RunStatus } from "./RunStatus";
 
@@ -47,10 +48,19 @@ function verdict(figure: ChanceFigure, graphs: number): string {
   }
 }
 
+/**
+ * Whether the random graphs keep to the two groups that this one's edges go
+ * between. They can't where it is a guess who is in which. Null when there are no
+ * two such groups, or the direction of the edges already keeps to them.
+ */
+type Groups = "kept" | "guessed" | null;
+
 interface ChanceComparisonProps {
+  doc: GraphDoc;
+  /** The part of it on screen. */
   base: BaseGraph;
   /** What the communities in the graph were looked for at. */
-  resolutions: ChanceOptions;
+  resolutions: Resolutions;
   /** Whether the edges have numbers that could be taken for weights. */
   hasWeights: boolean;
   /** Whether the graph is one side of a two-mode graph. */
@@ -62,6 +72,7 @@ interface ChanceComparisonProps {
  * asked. The answer is about the graph on screen, and goes when that does.
  */
 export function ChanceComparison({
+  doc,
   base,
   resolutions: { louvain, leiden },
   hasWeights,
@@ -70,7 +81,8 @@ export function ChanceComparison({
   const { running, progress, start, stop } = useRun();
   const [asked, setAsked] = useState<{
     base: BaseGraph;
-    options: ChanceOptions;
+    resolutions: Resolutions;
+    groups: Groups;
     result: ChanceResult | null;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,8 +90,8 @@ export function ChanceComparison({
   const holds = useMemo(
     () =>
       asked !== null &&
-      asked.options.louvain === louvain &&
-      asked.options.leiden === leiden &&
+      asked.resolutions.louvain === louvain &&
+      asked.resolutions.leiden === leiden &&
       sameStructure(asked.base, base),
     [asked, base, louvain, leiden],
   );
@@ -92,18 +104,29 @@ export function ChanceComparison({
   }, [asked, holds]);
 
   const compare = async () => {
-    const options = { louvain, leiden };
+    const graph = toMetricGraph(base);
+    const found = graph.undirected ? sidesShown(doc, base) : null;
+    const groups: Groups = found === null ? null : found.guessed > 0 ? "guessed" : "kept";
+    const options = {
+      louvain,
+      leiden,
+      ...(groups === "kept"
+        ? { sides: Int8Array.from(graph.ids, (id) => (found?.of.get(id) === "target" ? 1 : 0)) }
+        : {}),
+    };
+    const now = { base, resolutions: { louvain, leiden }, groups };
     setError(null);
-    setAsked({ base, options, result: null });
+    setAsked({ ...now, result: null });
     try {
-      const result = await start((watch) => computeChance(toMetricGraph(base), options, watch));
-      if (result !== null) setAsked({ base, options, result });
+      const result = await start((watch) => computeChance(graph, options, watch));
+      if (result !== null) setAsked({ ...now, result });
     } catch (e) {
       setError(e instanceof Error ? e.message : "The random graphs could not be made.");
     }
   };
 
   const result = holds ? (asked?.result ?? null) : null;
+  const groups = asked?.groups ?? null;
   const directed = !base.undirected;
 
   return (
@@ -135,11 +158,19 @@ export function ChanceComparison({
       {result !== null && (
         <Outcome
           result={result}
+          groups={groups}
           resolutions={{ louvain, leiden }}
           sampled={base.nodes.length > SAMPLE_LIMIT}
           hasWeights={hasWeights}
           projected={projected}
         />
+      )}
+      {groups === "guessed" && (result?.figures.length ?? 0) > 0 && (
+        <div className="btn-row">
+          <button type="button" className="btn" onClick={() => void compare()}>
+            Compare again
+          </button>
+        </div>
       )}
       <details className="metric-help">
         <summary>How does this work?</summary>
@@ -177,8 +208,8 @@ export function ChanceComparison({
             <dd>
               Density and the degrees, which are the same in every one of these graphs, and edge
               weights: every connection counts once.
-              {!directed &&
-                " If the nodes are of two kinds that only connect to each other, the random graphs don't keep to that."}
+              {directed &&
+                " If the nodes are of two kinds and connections run both ways between those, the random graphs don't keep the two apart."}
             </dd>
           </div>
         </dl>
@@ -189,13 +220,15 @@ export function ChanceComparison({
 
 function Outcome({
   result: { graphs, short, figures, withoutPaths },
+  groups,
   resolutions,
   sampled,
   hasWeights,
   projected,
 }: {
   result: ChanceResult;
-  resolutions: ChanceOptions;
+  groups: Groups;
+  resolutions: Resolutions;
   sampled: boolean;
   hasWeights: boolean;
   projected: boolean;
@@ -205,7 +238,8 @@ function Outcome({
       <p className="note">
         There is nothing to compare with. Hardly any connections of this graph can swap their ends
         without connecting two nodes twice or a node to itself. That is so where one node is
-        connected to nearly all the others, or nearly all of them to each other.
+        connected to nearly all the others, or nearly all of them to each other
+        {groups === "kept" && ", or here nearly all of one group to nearly all of the other"}.
       </p>
     );
   }
@@ -246,6 +280,20 @@ function Outcome({
         By luck alone, each figure is outside its range about 1 time in {oneIn(graphs)}, so one that
         is just outside may mean nothing.
       </p>
+      {groups === "kept" && (
+        <p className="note">
+          The nodes of this graph are in two groups that only connect to each other, and those of
+          the random graphs are in the same two.
+        </p>
+      )}
+      {groups === "guessed" && (
+        <p className="warn">
+          If these nodes are of two kinds that only connect to each other, the random graphs
+          don&apos;t keep to that, since which kind is which would be a guess here. That alone puts
+          clustering below their range and average path length above it. To settle it, add a column
+          to the Nodes table with one value for each kind, and compare again.
+        </p>
+      )}
       {hasWeights && (
         <p className="note">Edge weights are left out: every connection counts once.</p>
       )}

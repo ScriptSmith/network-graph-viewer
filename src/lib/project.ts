@@ -1,4 +1,4 @@
-import type { GraphDoc, Row, Table } from "../types";
+import type { BaseGraph, GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey } from "./cells";
 import { counted as countOf, formatMetric } from "./format";
 import { docIncidence, type DocIncidence } from "./graphIndex";
@@ -168,6 +168,20 @@ export function bipartiteSides(doc: GraphDoc): Sides | null {
     if (side !== -1) of.set(graph.ids[node], side === 0 ? "source" : "target");
   });
   return of.size > 0 ? { of, guessed: found.parts > 1 ? found.parts : 0 } : null;
+}
+
+/**
+ * The sides of what is on screen. The whole graph can hold together what the
+ * filters take apart, and they can take out the edges that cross no side.
+ */
+export function sidesShown(doc: GraphDoc, shown: BaseGraph): Sides | null {
+  const whole = bipartiteSides(doc);
+  if (whole?.guessed === 0) return whole;
+  return bipartiteSides({
+    ...doc,
+    edges: { ...doc.edges, rows: shown.links.flatMap(({ rows }) => rows) },
+    nodes: { ...doc.nodes, rows: shown.nodes.map(({ row }) => row) },
+  });
 }
 
 /* ---- The projection ---- */

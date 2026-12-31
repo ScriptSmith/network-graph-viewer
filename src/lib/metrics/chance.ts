@@ -29,6 +29,13 @@ import { clustering, degreeMixing, pathLengths, reciprocity } from "./structure"
  * have the highest figure, even where the walks are too short to forget where
  * they started (Besag and Clifford 1989, Biometrika 76, 633).
  *
+ * Where every edge goes from one kind of node to another, random graphs that mix
+ * the two have triangles and shortcuts that this one can't have, whatever else is
+ * true of it. So where the kinds are known, only ends of the same kind are
+ * swapped, which still reaches every graph that keeps them apart (Ryser 1957,
+ * Canadian Journal of Mathematics 9, 371). In a directed graph whose edges all go
+ * from the one kind to the other, no swap could mix them.
+ *
  * Weights are left out, and every edge counts as 1. Swapping the ends of edges
  * keeps each node's number of connections but not what their weights add up to,
  * so weighted figures would differ from the random ones for that alone.
@@ -68,9 +75,17 @@ export interface ChanceFigure {
 }
 
 /** The resolutions that communities are looked for at. */
-export interface ChanceOptions {
+export interface Resolutions {
   louvain: number;
   leiden: number;
+}
+
+export interface ChanceOptions extends Resolutions {
+  /**
+   * The side of each node, 0 or 1, for an undirected graph whose edges all go
+   * from one side to the other, where the random graphs are to keep to that.
+   */
+  sides?: Int8Array;
 }
 
 export interface ChanceResult {
@@ -96,7 +111,7 @@ interface Limits {
 
 export function compareWithChance(
   graph: MetricGraph,
-  resolutions: ChanceOptions,
+  { sides, ...resolutions }: ChanceOptions,
   { graphs = CHANCE_GRAPHS, seconds = CHANCE_SECONDS, onProgress }: Limits = {},
 ): ChanceResult {
   const until = performance.now() + 1000 * seconds;
@@ -114,7 +129,7 @@ export function compareWithChance(
 
   const plain = { ...graph, weight: new Float64Array(m).fill(1) };
   const random = generator();
-  const start = edgesOf(plain);
+  const start = edgesOf(plain, sides);
   let steps = 0;
   let swaps = 0;
   while (swaps < SWAPS_PER_EDGE * m || m === 0) {
@@ -192,28 +207,30 @@ interface Edges {
   /** A number for each pair of nodes that has an edge. */
   taken: Set<number>;
   pair: (a: number, b: number) => number;
-  undirected: boolean;
+  /** Whether either end of an edge can go with either end of another. */
+  turns: boolean;
 }
 
-function edgesOf(graph: MetricGraph): Edges {
+function edgesOf(graph: MetricGraph, sides?: Int8Array): Edges {
   const n = graph.ids.length;
   const pair = graph.undirected
     ? (a: number, b: number) => (a < b ? a * n + b : b * n + a)
     : (a: number, b: number) => a * n + b;
   const taken = new Set<number>();
   graph.source.forEach((s, e) => taken.add(pair(s, graph.target[e])));
-  return {
-    source: graph.source.slice(),
-    target: graph.target.slice(),
-    taken,
-    pair,
-    undirected: graph.undirected === true,
-  };
+  const source = graph.source.slice();
+  const target = graph.target.slice();
+  if (sides !== undefined) {
+    for (let e = 0; e < source.length; e++) {
+      if (sides[source[e]] === 1) [source[e], target[e]] = [target[e], source[e]];
+    }
+  }
+  return { source, target, taken, pair, turns: graph.undirected === true && !sides };
 }
 
 /** Take so many steps, and say how many swaps they made. */
 function swapEnds(edges: Edges, steps: number, random: () => number): number {
-  const { source, target, taken, pair, undirected } = edges;
+  const { source, target, taken, pair, turns } = edges;
   const m = source.length;
   let made = 0;
   for (let step = 0; step < steps; step++) {
@@ -221,7 +238,7 @@ function swapEnds(edges: Edges, steps: number, random: () => number): number {
     const other = Math.floor(random() * m);
     // Which end of an undirected edge is written first is up to its file, so
     // both ways of swapping get the same chance.
-    const turned = undirected && random() < 0.5;
+    const turned = turns && random() < 0.5;
     const a = source[one];
     const b = target[one];
     const c = turned ? target[other] : source[other];

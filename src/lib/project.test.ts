@@ -1,7 +1,14 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row, Table } from "../types";
 import { buildDoc, withDirection } from "./doc";
-import { bipartiteSides, projectBipartite, projectionNotice, SHARED_CHANCE } from "./project";
+import { buildBaseGraph } from "./graph";
+import {
+  bipartiteSides,
+  projectBipartite,
+  projectionNotice,
+  SHARED_CHANCE,
+  sidesShown,
+} from "./project";
 
 /** Dishes naming their ingredients, with attributes on the dish nodes. */
 function kitchenDoc(): GraphDoc {
@@ -251,6 +258,26 @@ test("a link gets the chance that luck would make it as strong", () => {
   const bothTwice = 1 - 0.75 ** 4 - 4 * 0.25 * 0.75 ** 3;
   expect(chanceOf(doc, "ana~ben")).toBeCloseTo(bothTwice, 3);
   expect(doc.edges.columns.at(-1)).toEqual({ name: "Chance of as many", type: "number" });
+});
+
+const friends = (list: string) => withDirection(guests(list), true);
+
+test("the sides of what is on screen are taken from the whole graph where that has them", () => {
+  const sides = (list: string, shown: string) => {
+    const part = buildBaseGraph(friends(shown));
+    const found = sidesShown(friends(list), part);
+    return found && { guessed: found.guessed, ben: found.of.get("ben") };
+  };
+  const linked = "ana-tea tea-ben cat-tea cat-ball ball-dan";
+  expect(sides(linked, linked)).toEqual({ guessed: 0, ben: "source" });
+  // Two parts on screen, which the rows that are filtered out hold together.
+  expect(sides(linked, "tea-ben ball-dan")).toEqual({ guessed: 0, ben: "source" });
+  // Three parts, of which only one is on screen.
+  expect(sides("ana-tea ben-tea ball-cat x-y", "ana-tea ben-tea")?.guessed).toBe(0);
+  expect(sides("ana-tea ben-tea ball-cat x-y", "ben-tea ball-cat")?.guessed).toBe(2);
+  // No sides until those who know each other are filtered out.
+  expect(sides("ana-tea ben-tea ana-ben", "ana-tea ben-tea")?.guessed).toBe(0);
+  expect(sides("ana-tea ben-tea ana-ben", "ana-tea ben-tea ana-ben")).toBeNull();
 });
 
 test("repeated rows and weights have no part in the chance", () => {

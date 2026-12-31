@@ -52,11 +52,15 @@ import {
   withoutUrlSource,
   writeDataLink,
   writtenPositions,
+  writtenTables,
+  writtenView,
   type ExportFormat,
   type ImportedGraph,
   type Position,
   type UrlSource,
   type Workspace,
+  type WorkspaceTables,
+  type WorkspaceView,
 } from "./lib/io";
 import {
   applyComputedColumns,
@@ -283,8 +287,13 @@ export interface EmbedProps {
   renderer?: RendererId;
   /** Called when the selected node changes, including when it clears. */
   onSelect?: (node: string | null) => void;
-  /** Called after the tables are edited, so a host can read the changes back. */
-  onDocChange?: (doc: GraphDoc) => void;
+  /**
+   * Called once the changes to a graph pause, so a host can read them back.
+   * Without the half of the workspace that is still as it was last time, since
+   * one of them holds every row. Both are there if one step changed both, as
+   * renaming a column that the style goes by does.
+   */
+  onChange?: (changed: { tables?: WorkspaceTables; view?: WorkspaceView }) => void;
   /**
    * Called with where every node is, once the layout has come to rest or the
    * tables were edited, and not while it moves: a host pays for a message each
@@ -1917,22 +1926,13 @@ export default function App({
   }, [handleUrlSource, embedded]);
 
   /**
-   * Report back to an embedding host. The selection goes out the moment it
-   * changes, which costs nothing; the document waits for a pause first,
-   * because it carries every row and a host on the far end of a message
-   * channel should not be sent one of those for every edit.
+   * Tell an embedding host what is selected the moment it changes, since that
+   * costs nothing. What it is told of the graph waits for a pause (below).
    */
   const onSelect = embed?.onSelect;
   useEffect(() => {
     onSelect?.(selectedId);
   }, [selectedId, onSelect]);
-
-  const onDocChange = embed?.onDocChange;
-  useEffect(() => {
-    if (!onDocChange || !doc) return;
-    const timer = setTimeout(() => onDocChange(doc), 250);
-    return () => clearTimeout(timer);
-  }, [doc, onDocChange]);
 
   /**
    * The page around a kiosk drives it through messages (see `hostBridge.ts`).
@@ -2745,6 +2745,32 @@ export default function App({
   }, [ranking, releaseExports]);
   /** Whatever render it is called from, the document as it is by then. */
   const exportInputNow = useCallback(() => rankingRef.current.exportInput(), []);
+
+  const onChange = embed?.onChange;
+  const reportedRef = useRef<{ made?: unknown; shownAs?: unknown }>({});
+  // Only compared, to tell which half of the workspace has changed.
+  const made = useMemo(
+    () => [doc, computedRuns, overlay, src.live, src.detached, sourceSelection],
+    [doc, computedRuns, overlay, src.live, src.detached, sourceSelection],
+  );
+  const shownAs = useMemo(
+    () => [style, chain, layout, layoutParams, showIsolated, preventOverlap, pinnedIds],
+    [style, chain, layout, layoutParams, showIsolated, preventOverlap, pinnedIds],
+  );
+  useEffect(() => {
+    if (!onChange) return;
+    const timer = setTimeout(() => {
+      const input = exportInputNow();
+      if (!input) return;
+      const reported = reportedRef.current;
+      reportedRef.current = { made, shownAs };
+      onChange({
+        ...(reported.made === made ? {} : { tables: writtenTables(input) }),
+        ...(reported.shownAs === shownAs ? {} : { view: writtenView(input) }),
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [made, shownAs, onChange, exportInputNow]);
 
   /** The current session as a link, built on demand because packing costs. */
   const buildLink = useCallback(async () => {

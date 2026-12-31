@@ -319,7 +319,12 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   both.
 - What the browser reports to the notebook is never sent out again, or the two
   ends answer each other forever. `_opened` and `_reported` number the
-  workspaces, so a late report on an earlier one is dropped.
+  workspaces, so a late report on an earlier one is dropped. A new one has to be
+  in both lists in `widget.py`, for being let go and for being dropped.
+- The tables are most of a workspace, so the notebook is sent the tables or the
+  rest, whichever changed, and both in one message if a step changed both. A new
+  setting in `writtenView` or `writtenTables` (`lib/io/ngv.ts`) gets there and
+  into a saved file by itself.
 - Whatever goes to a host has to be JSON already. A bigint or a Date breaks both
   the traitlets and the workspace writer.
 - Python and TypeScript each implement some rules, and the fixtures in

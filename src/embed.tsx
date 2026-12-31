@@ -22,7 +22,7 @@ import { RootContext } from "./RootContext";
 import { parseWorkspace, type Position, type Workspace } from "./lib/io";
 import { isThemePreference, type ThemePreference } from "./lib/hostTheme";
 import { isRendererId, type RendererId } from "./render";
-import { PANELS, type GraphDoc, type Panel } from "./types";
+import { PANELS, type Panel } from "./types";
 
 export interface EmbedOptions {
   /** The workspace to open, as the `.ngv.json` text a host writes. */
@@ -51,7 +51,8 @@ export interface EmbedOptions {
    */
   appUrl?: string;
   onSelect?: (node: string | null) => void;
-  onDocChange?: (doc: GraphDoc) => void;
+  /** What has changed, once it stops changing: the tables, how they are shown, or both. */
+  onChange?: EmbedProps["onChange"];
   /** Where every node is, each time the layout comes to rest or an edit is made. */
   onPositions?: (positions: Record<string, Position>) => void;
 }
@@ -105,7 +106,7 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
     theme: isThemePreference(options.theme) ? options.theme : "auto",
     renderer: isRendererId(options.renderer) ? options.renderer : undefined,
     onSelect: options.onSelect,
-    onDocChange: options.onDocChange,
+    onChange: options.onChange,
     onPositions: options.onPositions,
   };
 

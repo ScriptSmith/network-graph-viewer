@@ -14,8 +14,8 @@ import type { ImportedGraph } from "./types";
 import { dataLink, encodePayload } from "./url";
 
 export type { ImportedGraph, Position } from "./types";
-export type { SavedSource, Workspace } from "./ngv";
-export { parseWorkspace, writtenPositions } from "./ngv";
+export type { SavedSource, Workspace, WorkspaceTables, WorkspaceView } from "./ngv";
+export { parseWorkspace, writtenPositions, writtenTables, writtenView } from "./ngv";
 export { exportHtml } from "./html";
 export * from "./gist";
 export * from "./url";

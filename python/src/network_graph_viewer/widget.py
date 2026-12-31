@@ -9,8 +9,11 @@ it first.
 
 What crosses the wire is deliberately lopsided. The graph goes out as workspace
 text, which is the app's own format. What comes back is the selection, the
-edited tables and where the nodes came to rest, and nothing that comes back is
-ever sent out again, or the two ends would talk past each other forever.
+edited tables, where the nodes came to rest and how the graph is shown, and
+nothing that comes back is ever sent out again, or the two ends would talk past
+each other forever. It comes back in parts because the tables can be megabytes,
+the positions a tenth of that, and the rest, which changes most, under a
+kilobyte.
 """
 
 from __future__ import annotations
@@ -84,6 +87,13 @@ class GraphWidget(anywidget.AnyWidget):
     #: it is None until then.
     positions = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
 
+    #: The rest of the workspace as it stands in the browser. The tables come with
+    #: how they were made: the measures run on them, the edits and the source.
+    #: The view is the style, the filters, the layout with its settings and pins,
+    #: and whatever else says how they are shown.
+    _work = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
+    _view = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
+
     #: Which workspace this is, counted, and which one the browser's reports are
     #: about. A report can be on its way when another workspace is set.
     _opened = traitlets.Int(0).tag(sync=True)
@@ -113,13 +123,14 @@ class GraphWidget(anywidget.AnyWidget):
             self._opened += 1
             self._sent = {}
             self.doc = self.positions = self.selected_node = None
+            self._work = self._view = None
         return proposal["value"]
 
     def set_state(self, sync_data: dict[str, Any]) -> None:
         """Take what the browser sends, but no report about an earlier workspace."""
         # Only what has changed is sent, so a report may not say which it is about.
         if sync_data.get("_reported", self._reported) != self._opened:
-            reports = {"doc", "positions", "selected_node"}
+            reports = {"doc", "positions", "selected_node", "_work", "_view"}
             sync_data = {key: sync_data[key] for key in sync_data if key not in reports}
         super().set_state(sync_data)
 
@@ -155,11 +166,19 @@ class GraphWidget(anywidget.AnyWidget):
         return _as_frame(self.doc["nodes"], (self.doc["nodeIdColumn"],), self._sent.get("nodes"))
 
     def to_json(self, *, indent: int | None = 2) -> str:
-        """The workspace as ``.ngv.json`` text, with any edits folded back in.
+        """The workspace as ``.ngv.json`` text, as it now stands in the browser.
 
-        The nodes are where they last came to rest in the browser.
+        That is with the edits, the measures, the style, the filters and the
+        layout chosen there, and the nodes where they last came to rest. With the
+        graph open in several views, each part is from the view it changed in
+        last, and opening one counts as a change.
         """
         workspace = json.loads(self.workspace) if self.workspace else {}
+        if self._work is not None and self._view is not None:
+            # Between them they have all of it but the places, so whatever they
+            # leave out is no longer so.
+            places = workspace.get("positions", {})
+            workspace = {**self._view, **self._work, "positions": places}
         if self.doc:
             workspace["doc"] = self.doc
         if self.positions:

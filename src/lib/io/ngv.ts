@@ -81,6 +81,12 @@ export interface Workspace {
   source?: SavedSource;
 }
 
+/** The tables, and what was done to them. */
+export type WorkspaceTables = Pick<Workspace, "doc" | "computed" | "edits" | "source">;
+
+/** How the graph is shown: a workspace without its tables or the places of its nodes. */
+export type WorkspaceView = Omit<Workspace, keyof WorkspaceTables | "positions">;
+
 /** A source named again: how to find it, and what was taken out of it. */
 export interface SavedSource {
   ref: SourceRef;
@@ -143,11 +149,21 @@ export function writtenPositions(
   return written;
 }
 
-export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOptions = {}): string {
-  const workspace: Workspace = {
+export function writtenTables(input: WorkspaceInput): WorkspaceTables {
+  return {
+    doc: input.doc,
+    ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
+    ...(input.edits && !overlayIsEmpty(input.edits)
+      ? { edits: overlayToJson(input.edits, input.doc) }
+      : {}),
+    ...(input.source ? { source: input.source } : {}),
+  };
+}
+
+export function writtenView(input: WorkspaceInput): WorkspaceView {
+  return {
     format: "network-graph-viewer",
     version: NGV_VERSION,
-    doc: input.doc,
     style: input.style,
     chain: input.chain,
     times: "utc",
@@ -155,13 +171,15 @@ export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOpt
     layoutParams: input.layoutParams,
     showIsolated: input.showIsolated,
     preventOverlap: input.preventOverlap,
-    positions: writtenPositions(input.doc, input.positions, options.positionSteps),
     ...(input.pinned && input.pinned.length > 0 ? { pinned: input.pinned } : {}),
-    ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
-    ...(input.edits && !overlayIsEmpty(input.edits)
-      ? { edits: overlayToJson(input.edits, input.doc) }
-      : {}),
-    ...(input.source ? { source: input.source } : {}),
+  };
+}
+
+export function writeWorkspace(input: WorkspaceInput, options: WriteWorkspaceOptions = {}): string {
+  const workspace: Workspace = {
+    ...writtenView(input),
+    positions: writtenPositions(input.doc, input.positions, options.positionSteps),
+    ...writtenTables(input),
   };
   return JSON.stringify(workspace, null, options.pretty === false ? undefined : 2);
 }

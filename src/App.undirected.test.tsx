@@ -100,7 +100,7 @@ async function open(undirected: boolean, columns = ["Person", "Friend", "Weight"
         embed={{
           initial,
           panels: ["sidebar", "table", "stats"],
-          onDocChange: (next) => (doc = next),
+          onChange: ({ tables }) => (doc = tables?.doc ?? doc),
         }}
       />,
     ),

@@ -10,6 +10,7 @@ import { beforeAll, expect, test, vi } from "vitest";
 import { act } from "react";
 import fixture from "../python/tests/fixtures/workspace.json?raw";
 import { mount } from "./embed";
+import { parseWorkspace } from "./lib/io";
 import type { GraphNode } from "./types";
 import widget from "./widget";
 
@@ -197,6 +198,101 @@ test("a closed tab names its panel beside the arrow, not in place of it", async 
     expect(tab?.querySelector(".panel-toggle-label")?.textContent).toBe(name);
   }
 });
+
+/** The notebook's end of the widget, with each message that the view sends it. */
+function kernel(state: Record<string, unknown>) {
+  const messages: Record<string, unknown>[] = [];
+  const handlers = new Map<string, () => void>();
+  let unsaved: Record<string, unknown> = {};
+  const model = {
+    get: (key: string) => state[key],
+    set: (key: string, value: unknown) => {
+      if (state[key] !== value) unsaved[key] = value;
+      state[key] = value;
+    },
+    save_changes() {
+      messages.push(unsaved);
+      unsaved = {};
+    },
+    on: (event: string, handler: () => void) => handlers.set(event, handler),
+    off() {},
+  };
+  return { model, messages, handlers };
+}
+
+test("a notebook hears how the graph is shown, and of the tables only when they change", async () => {
+  const state: Record<string, unknown> = {
+    workspace: fixture,
+    panels: ["sidebar", "table"],
+    _opened: 1,
+  };
+  const { model, messages, handlers } = kernel(state);
+  const el = host();
+  let close!: () => void;
+  await act(async () => {
+    close = widget.render({ model, el });
+  });
+  const root = el.shadowRoot!;
+  const press = (find: () => HTMLElement) => act(async () => find().click());
+  /** What was sent since it was last asked, without the places. */
+  const sent = async () => {
+    await act(async () => new Promise((done) => setTimeout(done, 350)));
+    const reports = messages.splice(0).filter((m) => "doc" in m || "_view" in m);
+    return reports.map((m) => Object.keys(m).sort());
+  };
+  const button = (name: string) =>
+    [...root.querySelectorAll<HTMLElement>("button")].find(
+      (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
+    )!;
+  /** As `to_json` in widget.py puts it together. */
+  const saved = () => {
+    const { _view, _work, doc, positions = {} } = state as Record<string, object>;
+    const text = JSON.stringify({ ..._view, ..._work, positions, doc });
+    return parseWorkspace(text, "saved").workspace!;
+  };
+
+  expect(await sent()).toEqual([["_view", "_work", "doc"]]);
+  const opened = parseWorkspace(fixture, "Graph").workspace!;
+  expect(saved()).toMatchObject({ style: opened.style, layout: opened.layout, chain: [] });
+
+  const item = (within: string, name: string, words: string) =>
+    [...root.querySelectorAll<HTMLElement>(within)].find(
+      (el) => el.querySelector(name)?.textContent === words,
+    )!;
+  await press(() => item(".radio-item", ".radio-name", "Circle").querySelector("input")!);
+  expect(await sent()).toEqual([["_view"]]);
+  expect(saved().layout).toBe("circle");
+
+  await press(() => button("Add filter"));
+  await press(() => item(".chain-kind", "strong", "Reciprocated only"));
+  expect(await sent()).toEqual([["_view"]]);
+  expect(saved().chain).toMatchObject([{ kind: "mutual" }]);
+
+  await press(() => button("Run"));
+  expect(await sent()).toEqual([["_work", "doc"]]);
+  expect(saved().computed).toHaveLength(1);
+  expect(saved().doc.nodes.columns.some((c) => c.computed)).toBe(true);
+
+  // The style goes by this column, so one can't be sent without the other.
+  await press(() => root.querySelector<HTMLElement>(".drawer [role=tab]")!);
+  await press(() => button("Edit the team column"));
+  await press(() => button("Rename column…"));
+  await act(async () => {
+    const input = root.querySelector<HTMLInputElement>(".dt-col-pop .cm-input")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "squad");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press(() => button("Rename"));
+  expect(await sent()).toEqual([["_view", "_work", "doc"]]);
+  expect(saved().style.nodeColor).toBe("column:squad");
+  expect(saved().edits).toBeDefined();
+
+  // Heard by nobody on this end, or it would open the graph again each time.
+  for (const key of ["doc", "_work", "_view", "positions"]) {
+    expect([...handlers.keys()]).not.toContain(`change:${key}`);
+  }
+  await act(async () => close());
+}, 20_000);
 
 test("a notebook is told which of its graphs a report is about", async () => {
   const state: Record<string, unknown> = { workspace: fixture, _opened: 3 };

@@ -325,6 +325,33 @@ def a_report(widget, **state):
     widget.set_state({"_reported": widget._opened, **state})
 
 
+def test_what_is_saved_is_the_graph_as_the_view_shows_it():
+    workspace = ngv.build_workspace(EDGES, source="from", target="to", color="weight")
+    workspace |= {"pinned": ["ana"], "computed": [{"metrics": ["pagerank"]}], "edits": {"old": 1}}
+    workspace["positions"] = {"ana": {"x": 1, "y": 2}}
+    widget = ngv.GraphWidget(workspace)
+    assert json.loads(widget.to_json()) == workspace
+
+    view = {
+        "format": "network-graph-viewer",
+        "version": 1,
+        "style": {**workspace["style"], "nodeColor": "metric:degree"},
+        "chain": [{"id": "s1", "enabled": True, "kind": "mutual"}],
+        "layout": "circle",
+        "layoutParams": {"gap": 2},
+    }
+    work = {"computed": [{"metrics": ["betweenness"]}]}
+    a_report(widget, doc=workspace["doc"], _work=work, _view=view)
+    # The pin was let go and the edit undone, which only their absence says.
+    kept = {"doc": workspace["doc"], "positions": workspace["positions"]}
+    assert json.loads(widget.to_json()) == {**view, **kept, **work}
+
+    a_report(widget, _view={**view, "layout": "grid"}, positions={"ana": {"x": 5, "y": 5}})
+    saved = json.loads(widget.to_json())
+    assert (saved["layout"], saved["positions"]) == ("grid", {"ana": {"x": 5, "y": 5}})
+    assert saved["computed"] == work["computed"]
+
+
 def test_another_workspace_starts_without_the_edits_and_places_of_the_last():
     widget = ngv.show(EDGES, source="from", target="to", positions={"ana": {"x": 1, "y": 2}})
     a_report(
@@ -332,6 +359,8 @@ def test_another_workspace_starts_without_the_edits_and_places_of_the_last():
         doc=json.loads(widget.workspace)["doc"],
         positions={"ana": {"x": 5, "y": 5}},
         selected_node="ana",
+        _work={"computed": [{"metrics": ["pagerank"]}]},
+        _view={"layout": "circle"},
     )
     other = ngv.show([("x", "y")], positions={"x": {"x": 3, "y": 4}}).workspace
     widget.workspace = other
@@ -357,7 +386,9 @@ def test_a_report_on_its_way_from_the_graph_before_is_not_taken_for_this_one():
     # Only what has changed is sent, so it need not say which graph it is for.
     widget.set_state({"positions": {"ana": {"x": 7, "y": 7}}, "selected_node": "ana"})
     widget.set_state({"_reported": before, "doc": {"name": "old"}})
+    widget.set_state({"_work": {"computed": []}, "_view": {"layout": "circle"}})
     assert (widget.doc, widget.positions, widget.selected_node) == (None, None, None)
+    assert widget.to_json() == json.dumps(json.loads(widget.workspace), indent=2)
 
     a_report(widget, positions={"x": {"x": 1, "y": 1}})
     widget.set_state({"selected_node": "x", "theme": "dark"})

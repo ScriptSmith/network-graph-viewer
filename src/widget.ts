@@ -40,8 +40,8 @@ export default {
       handle?.destroy();
       // Said with each report, since another workspace may be on its way here.
       const opened = model.get("_opened");
-      const report = (key: string, value: unknown) => {
-        model.set(key, value);
+      const report = (values: Record<string, unknown>) => {
+        for (const [key, value] of Object.entries(values)) model.set(key, value);
         model.set("_reported", opened);
         model.save_changes();
       };
@@ -52,15 +52,20 @@ export default {
         theme: str(model.get("theme")) as never,
         renderer: str(model.get("renderer")) as never,
         appUrl: str(model.get("app_url")),
-        onSelect: (node) => report("selected_node", node),
-        onDocChange: (doc) => report("doc", doc),
-        onPositions: (positions) => report("positions", positions),
+        onSelect: (selected_node) => report({ selected_node }),
+        onChange: ({ tables, view }) => {
+          const { doc, ...work } = tables ?? {};
+          // In one message. Between two, a graph could be saved with a column
+          // renamed in one and not yet in the other.
+          report({ ...(tables && { doc, _work: work }), ...(view && { _view: view }) });
+        },
+        onPositions: (positions) => report({ positions }),
       });
     };
 
-    // Anything that changes what is mounted rebuilds the view. `doc` and
-    // `positions` are deliberately absent: they are what this end reports, and
-    // reopening on them would restart the app on every edit.
+    // Anything that changes what is mounted rebuilds the view. What this end
+    // reports is deliberately absent: reopening on that would restart the app
+    // on every edit.
     const watched = ["workspace", "height", "panels", "theme", "renderer"];
     for (const key of watched) model.on(`change:${key}`, open);
     open();

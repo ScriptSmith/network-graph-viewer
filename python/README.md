@@ -5,8 +5,8 @@ Interactive network graphs in a Jupyter notebook, from the
 
 The whole app runs in the cell output: the sidebar, the filters, the metrics,
 the data table. Nothing is sent anywhere. The graph goes out to the browser as
-the app's own workspace format, and the selection, the positions and any edits
-come back.
+the app's own workspace format, and the selection, the positions, any edits and
+the way the graph is shown come back.
 
 ## Install
 
@@ -136,11 +136,22 @@ w.positions  # where each node sits, as positions= takes them
 w.save("graph.ngv.json")  # the graph as it now stands, for the app to open
 ```
 
+`w.save()` writes what the cell shows, with the style, the filters, the layout
+and its pins, the measures and the edits. `w.to_json()` is the same as text. The
+browser reports a change once you have stopped for a quarter of a second.
+
 `w.edges` and `w.nodes` are `None` until the browser has reported something,
 which it does shortly after the widget first draws. `w.positions` is reported
 each time the layout comes to rest or the tables are edited, so a graph saved
 while it is still moving has the last places the nodes settled in, if they ever
-have. Setting `w.workspace` to another graph makes all of them `None` again.
+have. Setting `w.workspace` to another graph makes all of them `None` again, and
+what was changed in the view goes with them.
+
+A view always opens the graph as it went out. Showing `w` in a second cell,
+reloading the page, or setting `w.height`, `w.panels`, `w.theme` or `w.renderer`
+starts from there again, so save first if you want to keep what you changed. To
+go on from a saved graph, open it with
+`ngv.GraphWidget(open("graph.ngv.json").read())`.
 
 Ids are always text, in `w.edges`, `w.nodes` and `w.selected_node` alike, even
 where the data that went in had numbers. That way they can be compared and

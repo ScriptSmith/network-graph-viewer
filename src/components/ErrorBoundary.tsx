@@ -21,7 +21,7 @@ interface Props {
   /** Run before remounting; should clear whatever the crash came in on. */
   onReset?: () => void;
   /**
-   * Told of a crash, with a way to mount the app again that isn't the reader's
+   * Told of a crash once, with a way to mount the app again that isn't the reader's
    * button. What it returns is run once the crash is over with.
    */
   onCrash?: (error: Error, restart: () => void) => () => void;
@@ -48,8 +48,9 @@ export class ErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, info: ErrorInfo): void {
     // Nothing is sent to us, so the console is the only record we have.
     console.error("Network Graph Viewer crashed while rendering.", error, info.componentStack);
-    // For something else than what crashed it, so the attempts start over.
-    this.settle = this.props.onCrash?.(error, () => this.remount(0));
+    // One crash can throw several errors, and React calls this for each. The
+    // restart is for another graph, so the attempts start over.
+    this.settle ??= this.props.onCrash?.(error, () => this.remount(0));
   }
 
   componentWillUnmount(): void {

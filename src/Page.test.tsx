@@ -3,10 +3,11 @@
  *
  * What is left of the page once a graph has crashed the app: what the page
  * around a kiosk is told, and what brings the app back. The drawing throws for
- * a node called "boom", since no graph is known to do it.
+ * a node called "boom", since no graph is known to do it, and for one called
+ * "twice" it does so in two places at once.
  */
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import fixture from "../python/tests/fixtures/workspace.json";
 import type { AppMessage } from "./lib/hostBridge";
@@ -16,10 +17,18 @@ import { Page } from "./Page";
 vi.mock("./components/GraphCanvas", async (original) => {
   const real = await original<typeof import("./components/GraphCanvas")>();
   const { GraphCanvas } = real;
+  const Fails = () => {
+    useEffect(() => {
+      throw new Error("It went boom.");
+    });
+    return null;
+  };
   return {
     ...real,
     GraphCanvas: (props: Parameters<typeof GraphCanvas>[0]) => {
       if (props.graph.nodes.some((n) => n.id === "boom")) throw new Error("It went boom.");
+      if (props.graph.nodes.some((n) => n.id === "twice"))
+        return [<Fails key={1} />, <Fails key={2} />];
       return <GraphCanvas {...props} />;
     },
   };
@@ -96,7 +105,9 @@ const link = async (...rows: string[]) => ({
   payload: await encodePayload(edges(...rows)),
 });
 /** The fixture with one of its nodes called something the canvas throws at. */
-const BAD = JSON.parse(JSON.stringify(fixture).replaceAll('"ana"', '"boom"'));
+const withNode = (id: string) =>
+  JSON.parse(JSON.stringify(fixture).replaceAll('"ana"', JSON.stringify(id)));
+const BAD = withNode("boom");
 const load = (workspace: unknown) => ({ type: "load", workspace });
 
 const types = () => sent.map((m) => m.type).filter((type) => type !== "select");
@@ -125,6 +136,19 @@ test("the page around a kiosk is told of a crash, and can send another graph", a
   expect(crashed()).toBe(false);
   expect(errors()).toHaveLength(3);
   expect(types().slice(3)).toEqual(["error", "loaded", "error", "loaded"]);
+});
+
+test("a crash with several errors is one crash, and leaves nothing behind", async () => {
+  await openAt("/?kiosk=display");
+  for (let i = 0; i < 3; i++) await post(load(withNode("twice")));
+  expect(crashed()).toBe(true);
+  expect(errors()).toHaveLength(3);
+
+  sent.length = 0;
+  await post(load(fixture));
+  await post({ type: "sample", id: "kitchen" });
+  expect(crashed()).toBe(false);
+  expect(types()).toEqual(["loaded", "loaded"]);
 });
 
 test("a graph in the kiosk's own address that crashes is not opened again", async () => {

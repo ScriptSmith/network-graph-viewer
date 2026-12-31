@@ -12,6 +12,8 @@
          allowed; this makes sure the one that does go out does not also carry
          which graph is open, since a `#data=` fragment is the graph. -->
     <meta name="referrer" content="no-referrer" />
+    <!-- Nor is the host of a link in a cell looked up before it is pressed. -->
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
     <meta
       name="description"
       content="Turn a spreadsheet, an edge list or a graph file into an interactive network graph. Filter it, style it, try different layouts and export the result. Files are read in your browser, with no server behind it."

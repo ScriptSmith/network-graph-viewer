@@ -75,6 +75,50 @@ test("undo rewinds the overlay with the document, and redo brings both back", ()
   expect(probe.current().overlay.dirtyCells.has(dirty)).toBe(true);
 });
 
+test("a yes to pictures ends with other rows and with what a script made, for good", () => {
+  const probe = mount();
+  const doc = docOf();
+  const held = () => probe.current().imagesAllowed;
+  const allow = () => act(() => probe.current().allowImages());
+  const cell = (value: number) =>
+    act(() =>
+      probe.current().edit("the cell edit", (d) => setCell(d, "edges", 0, "Weight", value)),
+    );
+  const back = () => act(() => probe.current().undo());
+  const on = () => act(() => probe.current().redo());
+  const steps = [
+    () => probe.current().edit("updating", docOf, { overlay: EMPTY_OVERLAY }),
+    () => probe.current().edit("a script", (d) => ({ ...d }), { scripted: true }),
+  ];
+  for (const step of steps) {
+    act(() => probe.current().reset(doc));
+    expect(held()).toBe(false);
+    allow();
+    // The user's own edits and going back over them leave it.
+    cell(9);
+    back();
+    on();
+    expect(held()).toBe(true);
+    act(step);
+    expect(held()).toBe(false);
+    back();
+    expect(held()).toBe(false);
+    // One given for what was there before is none for what comes back.
+    allow();
+    on();
+    expect(held()).toBe(false);
+    allow();
+    cell(7);
+    back();
+    expect(held()).toBe(true);
+    back();
+    expect(held()).toBe(false);
+  }
+  allow();
+  act(() => probe.current().reset(docOf()));
+  expect(held()).toBe(false);
+});
+
 test("the edited cells each step has a list of its own of count against the budget", () => {
   const probe = mount();
   const cells = 1_000;

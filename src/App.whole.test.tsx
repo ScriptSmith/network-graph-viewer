@@ -827,6 +827,59 @@ test("a script that came with a file runs on new rows only when the user lets it
   expect(tableRows()).toEqual(ran.slice(0, 4));
 });
 
+/** Every address that a picture on the page is loaded from. */
+const fetched = () => [
+  ...new Set(
+    [...host.querySelectorAll("image, img.insp-image")].map(
+      (el) => el.getAttribute("href") ?? el.getAttribute("src"),
+    ),
+  ),
+];
+
+test("a yes to pictures doesn't cover which of them other rows would ask for", async () => {
+  const files = downloads();
+  await open(csv());
+  await press("Workspace", step("Export"));
+  const file = JSON.parse(await files[0].text());
+  // Nothing here is a script. Each value a node can have has a picture of its own.
+  const picture = (id: string) => [id, { image: `https://pictures.example/${id}.png` }];
+  const styles = Object.fromEntries(["ana", "eve", "fay", "gus"].map(picture));
+  file.style.typeStyles = { column: "Id", styles };
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
+  const question = "The addresses, and which of them are asked for, can also give away";
+  await until(() => expect(messages()).toContain(question));
+  expect(messages()).not.toContain("A script wrote");
+  await press("Load images");
+  expect(fetched()).toEqual(["https://pictures.example/ana.png"]);
+
+  await update(csv(["eve,gus,1,work"], "more.csv"));
+  await until(() => expect(messages()).toContain('Updated the data from "more.csv"'));
+  expect(fetched()).toEqual([]);
+  expect(messages()).toContain("This graph points at 2 pictures on the web.");
+  expect(messages()).toContain(question);
+  await undo();
+  expect(fetched()).toEqual([]);
+  await press("Load images");
+  expect(fetched()).toEqual(["https://pictures.example/ana.png"]);
+  await press("Redo updating the data", drawer());
+  expect(fetched()).toEqual([]);
+});
+
+test("a sample's pictures are loaded until a script has run", async () => {
+  const called = (el: Element) => words(el.querySelector(".sample-link-name"));
+  const sample = only(
+    step("Data").querySelectorAll<HTMLElement>(".sample-link"),
+    "Web toolchain",
+    called,
+  );
+  await act(async () => sample.click());
+  await until(() => expect(fetched().length).toBeGreaterThan(5));
+  expect(messages()).not.toContain("on the web");
+  await runScript("return Object.fromEntries(graph.nodes.map((node) => [node.id, 1]));");
+  await until(() => expect(messages()).toContain("on the web"));
+  expect(fetched()).toEqual([]);
+});
+
 test("a yes to pictures doesn't cover the addresses that a script writes after it", async () => {
   const files = downloads();
   await open(csv());
@@ -843,18 +896,15 @@ return out;`;
   file.style.nodeImage = "column:Root degree";
   await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
 
-  const fetched = () => [
-    ...new Set(
-      [...host.querySelectorAll("image, img.insp-image")].map((el) => {
-        return el.getAttribute("href") ?? el.getAttribute("src");
-      }),
-    ),
-  ];
   const asked = () => {
     expect(fetched()).toEqual([]);
     expect(messages()).toContain("This graph points at 1 picture on the web.");
     expect(messages()).toContain('A script wrote the addresses in "Root degree"');
   };
+  await until(asked);
+  // Whether or not the file owns up to it.
+  delete file.doc.nodes.columns.at(-1).method;
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
   await until(asked);
   await press("Load images");
   expect(fetched()).toEqual(["https://pictures.example/anabencatdan"]);
@@ -867,9 +917,9 @@ return out;`;
   await press("Load images");
   expect(fetched()).toEqual(["https://pictures.example/anabencatdaneve"]);
 
-  // The addresses from before have been agreed to already.
   await undo();
-  expect(fetched()).toEqual(["https://pictures.example/anabencatdan"]);
+  asked();
+  await press("Load images");
   await runScript(code.replace('join("")', 'join("-")'));
   await until(asked);
 });

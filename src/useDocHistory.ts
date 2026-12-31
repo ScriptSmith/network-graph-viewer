@@ -41,6 +41,13 @@ import {
  * whatever else names a column. It can also change with no step at all, so an
  * undo doesn't put back the setup of the time. It takes back what the step
  * changed and leaves what was chosen before or since.
+ *
+ * And the yes to pictures from the web, since steps are what ends it. It was
+ * given for what the graph held then. Other rows, or what a script made of
+ * these, can ask for other pictures, and which ones they ask for says what they
+ * hold. So a step that brings any in ends it, and so does going back or on over
+ * such a step. No list is kept of the addresses there were, since whoever wrote
+ * the file can have shown every one of them before the yes.
  */
 
 /** How many steps back the table remembers, at most. */
@@ -68,6 +75,8 @@ interface Entry {
   renames?: ColumnRename;
   /** Whether other rows took the place of these, rather than these edited. */
   replaced: boolean;
+  /** Whether the step here or out of here brought in what no yes was given for. */
+  foreign: boolean;
   tables: symbol;
   /** Row objects and edited cells kept for this entry alone, not its successor. */
   weight: number;
@@ -124,6 +133,8 @@ interface State {
   tables: symbol;
   /** The nodes that the last step gave other names, from the old to the new. */
   renames: ReadonlyMap<string, string>;
+  /** Whether pictures may be fetched from the web for what the graph holds now. */
+  imagesAllowed: boolean;
   future: Entry[];
 }
 
@@ -133,7 +144,12 @@ type Loaded = State & { present: GraphDoc };
 function leave(
   s: Loaded,
   next: { doc: GraphDoc; overlay: EditsOverlay; setup: Setup },
-  { label, replaced, renamed }: { label: string; replaced: boolean; renamed?: ColumnRename },
+  {
+    label,
+    replaced,
+    foreign,
+    renamed,
+  }: Pick<Entry, "label" | "replaced" | "foreign"> & { renamed?: ColumnRename },
 ): Entry {
   const { dirtyCells } = s.overlay;
   return {
@@ -143,6 +159,7 @@ function leave(
     setup: { left: s.setup, reached: next.setup },
     renames: renamed && { ...renamed, from: renamed.to, to: renamed.from },
     replaced,
+    foreign,
     tables: s.tables,
     weight:
       entryWeight(s.present, next.doc) +
@@ -180,6 +197,8 @@ export interface EditOptions {
   setup?: (setup: Setup) => Setup;
   /** The column the step renames, which its result alone doesn't say. */
   renamed?: ColumnRename;
+  /** Whether the step writes what a script made. */
+  scripted?: boolean;
 }
 
 export interface DocHistory {
@@ -197,6 +216,9 @@ export interface DocHistory {
   tables: symbol;
   /** The nodes that the last step gave other names, from the old to the new. */
   renames: ReadonlyMap<string, string>;
+  /** Whether the user said yes to pictures from the web for what is here now. */
+  imagesAllowed: boolean;
+  allowImages: () => void;
   /** Whether undo still reaches back to before the projection in force. */
   canUndoProjection: boolean;
   /** Apply a change, recording the document it replaced. */
@@ -221,6 +243,7 @@ export function useDocHistory(): DocHistory {
     setup: EMPTY_SETUP,
     tables: Symbol(),
     renames: NO_RENAMES,
+    imagesAllowed: false,
     future: [],
   });
 
@@ -238,9 +261,11 @@ export function useDocHistory(): DocHistory {
           ? asked
           : followCells(followNodes(asked, s.present, next, "on"), s.present, next);
         const { renamed } = options;
+        // A projection has other rows as well, but they are made of these.
+        const foreign = options.scripted === true || options.overlay?.projected === false;
         const setup = followColumns(named, s.present, next, renamed);
         const overlay = options.overlay ?? recordEdit(s.overlay, s.present, next);
-        const left = leave(s, { doc: next, overlay, setup }, { label, replaced, renamed });
+        const left = leave(s, { doc: next, overlay, setup }, { label, replaced, foreign, renamed });
         return {
           past: trimPast([...s.past, left]),
           present: next,
@@ -248,6 +273,7 @@ export function useDocHistory(): DocHistory {
           setup,
           tables: replaced ? Symbol() : s.tables,
           renames: replaced ? NO_RENAMES : renamesMade(s.present, next, "on"),
+          imagesAllowed: s.imagesAllowed && !foreign,
           future: [],
         };
       });
@@ -270,9 +296,12 @@ export function useDocHistory(): DocHistory {
       setup,
       tables: Symbol(),
       renames: NO_RENAMES,
+      imagesAllowed: false,
       future: [],
     }));
   }, []);
+
+  const allowImages = useCallback(() => setState((s) => ({ ...s, imagesAllowed: true })), []);
 
   // Each entry is weighed against where the history then stands, so one moved
   // from the future back to the past keeps the accounting honest.
@@ -280,7 +309,7 @@ export function useDocHistory(): DocHistory {
     setState((s) => {
       const previous = s.past[s.past.length - 1];
       if (!previous || !isLoaded(s)) return s;
-      const { doc, overlay, label, replaced, renames: renamed } = previous;
+      const { doc, overlay, label, replaced, foreign, renames: renamed } = previous;
       const setup = setupAt(s, previous, "back");
       return {
         past: s.past.slice(0, -1),
@@ -289,7 +318,11 @@ export function useDocHistory(): DocHistory {
         setup,
         tables: previous.tables,
         renames: renamesTo(s, previous, "back"),
-        future: [leave(s, { doc, overlay, setup }, { label, replaced, renamed }), ...s.future],
+        imagesAllowed: s.imagesAllowed && !foreign,
+        future: [
+          leave(s, { doc, overlay, setup }, { label, replaced, foreign, renamed }),
+          ...s.future,
+        ],
       };
     });
   }, []);
@@ -298,18 +331,19 @@ export function useDocHistory(): DocHistory {
     setState((s) => {
       const [next, ...rest] = s.future;
       if (!next || !isLoaded(s)) return s;
-      const { doc, overlay, label, replaced, renames: renamed } = next;
+      const { doc, overlay, label, replaced, foreign, renames: renamed } = next;
       const setup = setupAt(s, next, "on");
       return {
         past: trimPast([
           ...s.past,
-          leave(s, { doc, overlay, setup }, { label, replaced, renamed }),
+          leave(s, { doc, overlay, setup }, { label, replaced, foreign, renamed }),
         ]),
         present: doc,
         overlay,
         setup,
         tables: next.tables,
         renames: renamesTo(s, next, "on"),
+        imagesAllowed: s.imagesAllowed && !foreign,
         future: rest,
       };
     });
@@ -322,6 +356,8 @@ export function useDocHistory(): DocHistory {
     changeSetup,
     tables: state.tables,
     renames: state.renames,
+    imagesAllowed: state.imagesAllowed,
+    allowImages,
     canUndoProjection: state.overlay.projected && state.past.some((e) => !e.overlay.projected),
     edit,
     reset,

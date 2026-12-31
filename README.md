@@ -48,7 +48,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Four categorical palettes, including the published colourblind-safe Okabe-Ito and Tol bright sets, and four ramps for numeric rankings
 - Light and dark, switchable in the View menu, and the graph's own colours change with it rather than only the chrome around them
 - Or build your own: edit any slot, add and remove colours, and the palette travels with the workspace, the export and the shared link
-- Node images from a column of `https` links, data URIs, bare base64, or SVG markup: the picture fills the node and its colour becomes the ring, so an image costs nothing the colours were saying. The shipped **Web toolchain** sample is 42 projects wearing their logos, and the only sample that fetches anything. A graph that arrives from a link or a file asks first, since requesting an image tells that server you opened the graph
+- Node images from a column of `https` links, data URIs, bare base64, or SVG markup: the picture fills the node and its colour becomes the ring, so an image costs nothing the colours were saying. The shipped **Web toolchain** sample is 42 projects wearing their logos, and the only sample that fetches anything. A graph that arrives from a link or a file asks first, since requesting an image tells that server you opened the graph, and which images are requested can give away what is in it. It asks again after "Update data", after loading more of a large file and after a script has run
 
 ### Reading it without a mouse
 
@@ -129,9 +129,9 @@ compiled to WebAssembly inside a Web Worker. A script gets a 3 second deadline,
 a 64 MB ceiling, seeded randomness, and an empty global scope with no network
 access. What it writes can still be a web address with data from the graph in it,
 so a script from someone else could try to get your data out that way. The app
-loads pictures from such an address only if you say yes after it has said that a
-script wrote it, and asks again each time a script has written. It opens a page
-there only when you press the address.
+asks before it loads pictures from the web, says which columns of addresses a
+script wrote, and asks again once a script has run. It opens a page at such an
+address only when you press it.
 
 The code of a script that writes a column is saved with the graph, so it is in
 workspaces, links, gists and HTML pages. A GEXF or GraphML file says only that a

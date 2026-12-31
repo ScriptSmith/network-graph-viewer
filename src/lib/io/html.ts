@@ -51,6 +51,7 @@ export function buildStandaloneHtml({ workspace, bundle, title, appUrl }: Standa
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
     <title>${escapeHtml(title)}</title>
     <style>
       html,

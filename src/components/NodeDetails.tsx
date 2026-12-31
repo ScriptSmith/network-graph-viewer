@@ -50,10 +50,9 @@ interface NodeDetailsProps {
 /**
  * One attribute value, rendered the way its column's role asks: a link as an
  * anchor (http(s) only, opened without a referrer or an opener), or a button if
- * a script wrote it, an image as a
- * thumbnail behind the same consent every other remote picture waits on, and
- * everything else as text. A role never fetches anything by itself: the anchor
- * is only an anchor, and the thumbnail waits.
+ * a script wrote it, an image as a thumbnail behind the same consent every other
+ * remote picture waits on, and everything else as text. A role never fetches
+ * anything by itself: the anchor is only an anchor, and the thumbnail waits.
  */
 function AttrValue({
   column,
@@ -69,7 +68,8 @@ function AttrValue({
     if (/^https?:\/\//i.test(href)) {
       // A script can put anything it has read into an address. A browser may
       // look up the host of a link before anyone presses it, so this isn't one.
-      if (column.method?.by === "script") {
+      // Nothing but a script puts addresses in a computed column.
+      if (column.computed) {
         return (
           <button
             type="button"

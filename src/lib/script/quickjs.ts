@@ -13,10 +13,11 @@ import { DEFAULT_DEADLINE_MS, DEFAULT_MEMORY_BYTES, ranTooLong } from "./limits"
  *
  * It stops accidents, and it stops a script from sending anything itself. It
  * can't stop what a script returns, which goes into a column, from holding all
- * that the script read. The app keeps that in by fetching no address a script
- * wrote until the user has been told and says yes (`imagesAllowed` in App.tsx),
- * and by never making a link of one (`NodeDetails.tsx`). Whatever comes to act
- * on what a cell says has to do the same.
+ * that the script read. The app keeps that in by asking again, once a script
+ * has run, before it fetches any picture (`imagesAllowed` in
+ * `useDocHistory.ts`), and by never making a link of an address that one wrote
+ * (`NodeDetails.tsx`). Whatever comes to act on what a cell says has to do the
+ * same.
  */
 
 const MAX_STACK_BYTES = 1024 * 1024;

@@ -1331,7 +1331,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
             ? ["directed", "undirected"]
             : ["undirected", "directed"];
           parts.push(
-            `The file is ${file}, and the graph stays ${here} as it was. "Edges have a direction" changes that.`,
+            `The file opens as ${file}, and the graph stays ${here} as it was. "Edges have a direction" changes that.`,
           );
         }
         if (guessedEdgeSheet !== null) {

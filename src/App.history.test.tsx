@@ -668,13 +668,17 @@ test("an update says when its file has it the other way about direction", async 
   expect(await updated(graph("undirected"))).toEqual([true, onlyCounts]);
   expect(await updated(graph("directed"))).toEqual([
     true,
-    expect.stringContaining("The file is directed, and the graph stays undirected as it was."),
+    expect.stringContaining(
+      "The file opens as directed, and the graph stays undirected as it was.",
+    ),
   ]);
   await directed(true);
   expect(await updated(graph("directed"))).toEqual([false, onlyCounts]);
   expect(await updated(graph("undirected"))).toEqual([
     false,
-    expect.stringContaining("The file is undirected, and the graph stays directed as it was."),
+    expect.stringContaining(
+      "The file opens as undirected, and the graph stays directed as it was.",
+    ),
   ]);
   // A CSV has no say in it.
   await directed(false);

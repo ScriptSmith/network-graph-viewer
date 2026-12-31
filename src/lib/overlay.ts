@@ -74,6 +74,14 @@ export interface IdRename {
   to: string;
   /** Made at once with the one before it, in a single edit. */
   joined?: true;
+  /**
+   * The file's columns that were ends of the edges then, and so had the name
+   * changed in them, by the file's names. An end of the user's own is not among
+   * them, since its cells are kept as they are. Absent where they are those of
+   * the rename before it. With none to go by, from a version that didn't say,
+   * they are taken to be the ends there are now.
+   */
+  ends?: readonly string[];
 }
 
 /** The key of every row, in the order of the tables' own rows. */
@@ -574,7 +582,16 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
     const columns = comparable(after.nodes, nodeCols);
     const isId = (name: string) => name === idColumn;
     if (!nodeCols.retyped.has(idColumn)) renames = renamedNodes(before, after, match);
-    if (renames.size > 0) idRenames = [...idRenames, ...inOrder(renames)];
+    if (renames.size > 0) {
+      const { source, target } = before.mapping;
+      const renamedIn = [source, target].flatMap(
+        (name) => fileColumn(overlay.columnOps, "edges", name) ?? [],
+      );
+      const were = idRenames.findLast((rename) => rename.ends !== undefined)?.ends;
+      const [first, ...rest] = inOrder(renames);
+      const same = were !== undefined && sameKeys(were, renamedIn) === were;
+      idRenames = [...idRenames, same ? first : { ...first, ends: renamedIn }, ...rest];
+    }
 
     // Nodes that turn up with a new mapping are named by the file's own rows.
     const fromMapping =
@@ -807,6 +824,7 @@ function renameNodes(
   doc: GraphDoc,
   keys: string[],
   renames: EditsOverlay["idRenames"],
+  columnOps: readonly ColumnOp[] = [],
 ): { doc: GraphDoc; keys: string[] } {
   if (renames.length === 0) return { doc, keys };
   const { rows } = doc.nodes;
@@ -858,11 +876,21 @@ function renameNodes(
     for (const from of merged.get(i) ?? []) fillHoles(next, rows[from]);
     nodes.push(next);
   });
-  const final = composeRenames(renames);
   const { source, target } = doc.mapping;
+  const renamesIn = new Map<string, IdRename[]>();
+  for (const rename of renames) {
+    const ends = rename.ends?.map((name) => columnHere(columnOps, "edges", name));
+    for (const column of new Set(ends ?? [source, target])) {
+      if (column === null || !hasColumn(doc.edges, column)) continue;
+      const list = renamesIn.get(column);
+      if (list === undefined) renamesIn.set(column, [rename]);
+      else list.push(rename);
+    }
+  }
+  const finals = [...renamesIn].map(([column, list]) => [column, composeRenames(list)] as const);
   const edges = doc.edges.rows.map((row) => {
     let next = row;
-    for (const column of [source, target]) {
+    for (const [column, final] of finals) {
       const to = final.get(cellToId(row[column]) ?? "");
       if (to === undefined) continue;
       if (next === row) next = { ...row };
@@ -934,8 +962,14 @@ export function mergeWithOverlay(
   const heldNodes = new Map(held.nodes.map((key, i) => [key, i]));
   const heldEdges = new Map(held.edges.map((key, i) => [key, i]));
 
+  let renamedIn: readonly string[] | undefined;
+  const idRenames = overlay.idRenames.map((rename) => {
+    renamedIn = rename.ends ?? renamedIn;
+    return renamedIn === undefined ? rename : { ...rename, ends: renamedIn };
+  });
+
   // The new file's rows, under the names it has for them.
-  const opened = renameNodes(incoming, [], overlay.idRenames.slice(0, overlay.folded)).doc;
+  const opened = renameNodes(incoming, [], idRenames.slice(0, overlay.folded)).doc;
   const ends =
     overlay.ends !== null &&
     hasColumn(opened.edges, overlay.ends.source) &&
@@ -986,15 +1020,15 @@ export function mergeWithOverlay(
     edges: { ...opened.edges, rows: opened.edges.rows.filter(survives(keepEdge)) },
   };
   let made = overlay.folded;
-  const renameUpTo = (count: number) => {
+  const renameUpTo = (count: number, columnOps: readonly ColumnOp[]) => {
     if (count <= made) return;
-    const { doc, keys } = renameNodes(staged, fileNodes, overlay.idRenames.slice(made, count));
+    const { doc, keys } = renameNodes(staged, fileNodes, idRenames.slice(made, count), columnOps);
     staged = doc;
     fileNodes = keys;
     made = count;
   };
-  for (const op of overlay.columnOps) {
-    if (op.op === "retype") renameUpTo(op.after ?? overlay.folded);
+  for (const [i, op] of overlay.columnOps.entries()) {
+    if (op.op === "retype") renameUpTo(op.after ?? overlay.folded, overlay.columnOps.slice(0, i));
     staged = replayColumn(staged, op);
     // An id column read as numbers puts rows back for the names it can't hold.
     // They are no rows of the file's, and the ones still wanted are kept here.
@@ -1003,7 +1037,7 @@ export function mergeWithOverlay(
       staged = { ...staged, nodes: { ...staged.nodes, rows } };
     }
   }
-  renameUpTo(overlay.idRenames.length);
+  renameUpTo(idRenames.length, overlay.columnOps);
 
   // An end can be a column of the user's own. The file knows nothing of it, and
   // the replay has just put it back.
@@ -1250,7 +1284,12 @@ function validColumnOp(v: unknown): ColumnOp | null {
 
 const validIdRename = (v: unknown): IdRename | null =>
   isRecord(v) && typeof v.from === "string" && typeof v.to === "string"
-    ? { from: v.from, to: v.to, ...(v.joined === true ? { joined: true } : {}) }
+    ? {
+        from: v.from,
+        to: v.to,
+        ...(v.joined === true ? { joined: true } : {}),
+        ...(Array.isArray(v.ends) ? { ends: strings(v.ends) } : {}),
+      }
     : null;
 
 const validRowKeys = (v: unknown): RowKeyList =>

@@ -5,6 +5,7 @@ import { projectBipartite, SHARED_COUNT } from "./project";
 import {
   addColumn,
   deleteColumn,
+  duplicateColumn,
   fillColumn,
   renameColumn,
   renameValues,
@@ -131,7 +132,7 @@ test("a rename is a rename, not a delete plus a stranger", () => {
   const before = baseDoc();
   const after = renameNode(before, "B", "Bee");
   const delta = diffDocs(before, after);
-  expect(delta.idRenames).toEqual([{ from: "B", to: "Bee" }]);
+  expect(delta.idRenames).toEqual([{ from: "B", to: "Bee", ends: ["Source", "Target"] }]);
   expect(delta.tombstones.size).toBe(0);
   expect(delta.addedRows.size).toBe(0);
   // The rewritten endpoints are the rename, not edits to the edges.
@@ -142,7 +143,7 @@ test("merging ids reads the rename off the rewritten endpoints", () => {
   const before = baseDoc();
   const after = mergeNodes(before, ["C"], "B");
   const delta = diffDocs(before, after);
-  expect(delta.idRenames).toEqual([{ from: "C", to: "B" }]);
+  expect(delta.idRenames).toEqual([{ from: "C", to: "B", ends: ["Source", "Target"] }]);
   expect(delta.tombstones.size).toBe(0);
 });
 
@@ -478,6 +479,60 @@ test("edges are still known by the file's own ends after the mapping changes", (
     .then((d) => setCell(d, "edges", 0, "Via", "Z"))
     .update(remap(file()));
   expect(doc.edges.rows.map((r) => `${r.Via}:${r.Weight}`)).toEqual(["Z:1", "Y:9"]);
+});
+
+test("a node is renamed again in the columns that were the ends then, and in no other", () => {
+  const friends = (source = "Person", target = "Friend") => {
+    const names = ["Person", "Friend", "Kind", "Place"];
+    const lines = ["ana,ben,work,ben", "ben,cat,work,y", "cat,dan,home,x", "dan,ben,home,cat"];
+    const rows = lines.map((line) =>
+      Object.fromEntries(line.split(",").map((value, i) => [names[i], value])),
+    );
+    const columns = names.map((name) => ({ name, type: "text" as const }));
+    return buildDoc(
+      "friends",
+      { name: "Edges", columns, rows },
+      {
+        mapping: { source, target, attrs: [] },
+      },
+    );
+  };
+  const by = (source: string, target: string) => (doc: GraphDoc) =>
+    reconcileNodes({ ...doc, mapping: { ...doc.mapping, source, target } });
+  const rename = (from: string, to: string) => (doc: GraphDoc) => renameNode(doc, from, to);
+  const same = ({ doc, overlay }: ReturnType<typeof work>, incoming: GraphDoc) => {
+    for (const held of [overlay, reopen(overlay, doc)]) {
+      const once = mergeWithOverlay(doc, held, incoming);
+      expect(once.doc.edges.rows).toEqual(doc.edges.rows);
+      const twice = mergeWithOverlay(once.doc, once.overlay, incoming);
+      expect(twice.doc.edges.rows).toEqual(doc.edges.rows);
+    }
+  };
+
+  // Other ends chosen after it.
+  const moved = work(friends()).then(rename("ben", "Benny")).then(by("Kind", "Place"));
+  expect(moved.doc.edges.rows[0]).toMatchObject({ Friend: "Benny", Place: "ben" });
+  same(moved, friends("Kind", "Place"));
+  // One that is an end both times goes by both names in turn, and is found
+  // when the column is called something else, or is gone.
+  const again = moved
+    .then(rename("ben", "Bengt"))
+    .then(by("Friend", "Kind"))
+    .then(rename("Benny", "Bea"))
+    .then((doc) => renameColumn(doc, "edges", "Friend", "Pal"))
+    .then((doc) => deleteColumn(doc, "edges", "Person"));
+  expect(again.doc.edges.rows[0]).toEqual({ Pal: "Bea", Kind: "work", Place: "Bengt" });
+  same(again, friends("Friend", "Kind"));
+
+  // An end of the user's own in place of one, which then stays as it is.
+  const own = work(friends())
+    .then((doc) => duplicateColumn(doc, "edges", "Kind"))
+    .then(by("Kind copy", "Friend"))
+    .then(rename("ben", "Benny"));
+  expect(own.doc.edges.rows[1]).toMatchObject({ Person: "ben", Friend: "cat" });
+  same(own, friends());
+  const back = own.then(by("Person", "Friend")).then(rename("work", "Work"));
+  same(back, friends());
 });
 
 test("an update can be edited and updated again", () => {

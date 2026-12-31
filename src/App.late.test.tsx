@@ -126,6 +126,10 @@ beforeAll(() => {
     }) as unknown as MediaQueryList) as typeof window.matchMedia;
 });
 
+// The first file opened loads this, and a busy machine takes longer over it
+// than `settle` waits.
+beforeAll(async () => void (await import("xlsx")));
+
 let root: Root | null = null;
 let host: HTMLElement;
 

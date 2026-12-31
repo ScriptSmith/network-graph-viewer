@@ -1442,8 +1442,9 @@ export default function App({
           // Both sheets are found again by name, not by position: sheet order
           // is the first thing a re-export shuffles, and a wrong sheet
           // standing in for either table would merge nonsense silently. An
-          // edge sheet that lost its name falls back to the first sheet that
-          // is not the node sheet, so a rename alone cannot strand the update.
+          // edge sheet that lost its name falls back to the first other sheet
+          // with the two ends in it, or else to the first one that is not the
+          // node sheet, so a rename alone cannot strand the update.
           // A graph that wasn't opened from a table file in this window, but
           // from a workspace of one, has only its node table to say that
           // there was a sheet of them.
@@ -1451,13 +1452,9 @@ export default function App({
             dataset === null ? nodesFromFile(overlay.columnOps, doc) : nodeTableIndex !== null;
           const namedNode = hadNodeSheet ? tables.findIndex((t) => t.name === doc.nodes.name) : -1;
           const namedEdge = tables.findIndex((t) => t.name === doc.edges.name);
-          nextEdgeIndex =
-            namedEdge !== -1
-              ? namedEdge
-              : Math.max(
-                  0,
-                  tables.findIndex((_, i) => i !== namedNode),
-                );
+          const others = tables.flatMap((t, i) => (i === namedNode ? [] : [{ t, i }]));
+          const withEnds = others.find(({ t }) => mappingFor(t) !== undefined);
+          nextEdgeIndex = namedEdge !== -1 ? namedEdge : ((withEnds ?? others[0])?.i ?? 0);
           const edges = tables[nextEdgeIndex];
           if (namedEdge === -1 && tables.length > 1) guessedEdgeSheet = edges.name;
           let nodes;

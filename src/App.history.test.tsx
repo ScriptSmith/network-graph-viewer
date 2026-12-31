@@ -613,6 +613,17 @@ describe("a reopened graph is updated the way it was before it was saved", () =>
     expect(told()).toContain('No sheet named "people" in this file');
   });
 
+  test("its edge sheet, if renamed, is the first with the two ends in it", async () => {
+    await give(() => sidebar().onFile(workbook({ ties: TIES, people: PEOPLE })));
+    await rename("ana", "anna");
+    const notes: Records = [{ note: "Taken in May", by: "eve" }];
+    const more = [...TIES, { from: "cat", to: "dan" }];
+    await give(() => sidebar().onUpdateFile(workbook({ notes, "ties 2": more })));
+    expect(rows()).toMatchObject([{ from: "anna", to: "ben" }, TIES[1], more[2]]);
+    expect(sidebar().edgeTableIndex).toBe(1);
+    expect(told()).toContain('"ties 2"');
+  });
+
   test("a sheet of nodes that was never used stays out of it", async () => {
     await give(() => sidebar().onFile(workbook({ ties: TIES, Nodes: PEOPLE })));
     await rename("ana", "Anna");

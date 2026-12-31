@@ -27,10 +27,11 @@ import { ACCEPTED_EXTENSIONS, guessMapping } from "./lib/parse";
  * old engine attached and double-click re-materializing the old file over the
  * new graph. Here the whole of it lives in one place: a source is `pending`
  * (opened, waiting for a selection), `live` (behind the working set on
- * stage), or `detached` (named by a reopened workspace, its recipe known but
- * its engine gone), and every document arrival calls `release`, which lets
- * all of it go. The only arrival that must not release is the one that
- * promotes the pending source itself, which is `load`'s own act.
+ * stage), or `detached` (named by a reopened workspace or by rows an undo
+ * brought back, its recipe known but its engine gone), and every document
+ * arrival calls `release`, which lets all of it go. The only arrival that must
+ * not release is the one that promotes the pending source itself, which is
+ * `load`'s own act.
  */
 
 /** A source opened and waiting for the reader to say what to take from it. */
@@ -111,7 +112,11 @@ export interface SourceApi {
   load: () => Promise<MaterializeResult | null>;
   /** Materialize a new selection against the live source. */
   reload: (selection: EdgeSelection) => Promise<MaterializeResult | null>;
-  /** Adopt a reopened workspace's saved source as a detached recipe. */
+  /**
+   * Stand behind the rows on stage as they stand in the history or in a
+   * reopened workspace. An engine that is still attached stays, and otherwise
+   * the recipe is detached. Null lets go of both, for rows from no source.
+   */
   restore: (saved: SavedSource | null) => void;
   /** Re-attach a detached file recipe by offering the file again. */
   reattach: (file: File) => Promise<void>;
@@ -423,10 +428,20 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
 
   const restore = useCallback(
     (saved: SavedSource | null) => {
+      const current = liveRef.current;
+      if (current !== null && saved !== null) {
+        if (current.selection !== saved.selection) {
+          putLive({ ...current, selection: saved.selection });
+        }
+        return;
+      }
+      if (current === null && detachedRef.current === saved) return;
+      current?.source.dispose();
+      putLive(null);
       putDetached(saved);
       setLiveError(null);
     },
-    [putDetached],
+    [putLive, putDetached],
   );
 
   /** Turn a detached recipe live again around a freshly offered engine. */
@@ -439,12 +454,14 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
         const source = await engineFor(input);
         try {
           const schema = await source.schema();
-          if (generation.current !== gen || detachedRef.current !== saved) {
+          // An undo can have changed the recipe while the engine was starting.
+          const held = detachedRef.current;
+          if (generation.current !== gen || held?.ref !== saved.ref) {
             source.dispose();
             return;
           }
           const id = ++opened.current;
-          putLive({ id, ref: saved.ref, source, schema, selection: saved.selection });
+          putLive({ id, ref: held.ref, source, schema, selection: held.selection });
           putDetached(null);
         } catch (e) {
           source.dispose();

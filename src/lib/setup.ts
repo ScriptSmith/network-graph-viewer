@@ -5,10 +5,10 @@ import { deleteColumn } from "./bulk";
 import { cellKey, cellToId, compoundKey } from "./cells";
 import { tableOf, type EditTarget } from "./edit";
 import { retargetChain, type FilterStep } from "./filter";
+import type { SavedSource } from "./io/ngv";
 import { LAYOUTS, type LayoutId, type LayoutParams } from "./layouts";
 import { columnsWritten, needsDirection, type ComputedRecipe } from "./metrics";
 import { renamedNodes } from "./overlay";
-import type { EdgeSelection } from "./source/types";
 
 /**
  * What stands around the tables and an edit to them can change: everything
@@ -32,8 +32,8 @@ export interface Setup {
   dataset: Dataset | null;
   edgeTableIndex: number;
   nodeTableIndex: number | null;
-  /** The recipe the tables were read with, when they are part of a source. */
-  sourceSelection: EdgeSelection | null;
+  /** The source the tables are part of, if they are, and the recipe they were read with. */
+  source: SavedSource | null;
 }
 
 export const EMPTY_SETUP: Setup = {
@@ -46,7 +46,7 @@ export const EMPTY_SETUP: Setup = {
   dataset: null,
   edgeTableIndex: 0,
   nodeTableIndex: null,
-  sourceSelection: null,
+  source: null,
 };
 
 export interface ColumnRename {
@@ -367,6 +367,6 @@ export function carrySetup(now: Setup, from: Setup, to: Setup): Setup {
     dataset: held("dataset"),
     edgeTableIndex: held("edgeTableIndex"),
     nodeTableIndex: held("nodeTableIndex"),
-    sourceSelection: held("sourceSelection"),
+    source: held("source"),
   };
 }

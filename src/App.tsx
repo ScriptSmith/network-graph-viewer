@@ -394,7 +394,7 @@ export default function App({
     dataset,
     edgeTableIndex,
     nodeTableIndex,
-    sourceSelection,
+    source,
   } = setup;
   const setStyle = useSetupPart(changeSetup, "style");
   const setChain = useSetupPart(changeSetup, "chain");
@@ -865,7 +865,7 @@ export default function App({
         computedRuns: [],
         showIsolated: next.nodesDeclared,
         pinned: [],
-        sourceSelection: null,
+        source: null,
       }));
       setSelection(null);
       setError(null);
@@ -884,15 +884,14 @@ export default function App({
       // Whatever engine was open belonged to the document being replaced. The
       // one arrival that keeps its engine is the load that just promoted it,
       // which says so; re-materializing does not come through here at all.
-      if (options.keepSource !== true) {
-        releaseSource();
-        // A workspace that names its source gets it back detached: the recipe
-        // on the card, the engine reconnected only when the reader offers the
-        // file (or URL) again. Not embedded, where no engine can exist.
-        if (!embedded && workspace?.source) restoreSource(workspace.source);
-      }
+      if (options.keepSource !== true) releaseSource();
+      const live = liveSourceRef.current;
+      // A workspace that names its source gets it back detached: the recipe
+      // on the card, the engine reconnected only when the reader offers the
+      // file (or URL) again. Not embedded, where no engine can exist.
+      const saved = embedded ? null : (workspace?.source ?? null);
+      if (live === null) restoreSource(saved);
       beginLoad(positions);
-      const source = liveSourceRef.current ?? workspace?.source;
       resetDoc(next, workspace?.edits ? overlayFromJson(workspace.edits, next) : undefined);
       changeSetup((s) => ({
         style: workspace?.style ?? {
@@ -909,7 +908,7 @@ export default function App({
         dataset: null,
         edgeTableIndex: 0,
         nodeTableIndex: null,
-        sourceSelection: source?.selection ?? null,
+        source: live === null ? saved : { ref: live.ref, selection: live.selection },
       }));
       if (workspace) {
         setLayout(workspace.layout);
@@ -1082,8 +1081,8 @@ export default function App({
     [overlay, canUndoProjection],
   );
 
-  /** The recipe of the rows on stage, for what has waited for others. */
-  const sourceSelectionRef = useRef(sourceSelection);
+  /** Where the rows on stage came from, for what has waited for others. */
+  const sourceRef = useRef(source);
 
   /**
    * Draw more (or less) out of the live source.
@@ -1106,8 +1105,8 @@ export default function App({
       // When the rows don't come, the recipe goes back to that of the ones
       // here, unless it was set in the card and can be loaded from there.
       const keepHeld = () => {
-        const held = sourceSelectionRef.current;
-        if (held !== null && asked !== wanted && liveSourceRef.current?.selection === selection) {
+        const held = sourceRef.current?.selection;
+        if (held && asked !== wanted && liveSourceRef.current?.selection === selection) {
           setLiveSelection(held);
         }
       };
@@ -1135,7 +1134,7 @@ export default function App({
         final = inOrderOf(doc, withHoverPicks(final, doc.mapping));
         editDoc("expanding from the source", () => final, {
           overlay: merged.overlay,
-          setup: (s) => ({ ...s, sourceSelection: selection }),
+          setup: (s) => ({ ...s, source: s.source && { ...s.source, selection } }),
         });
         if (result.truncated) {
           setNotice(clippedNotice(result.truncated));
@@ -1159,14 +1158,13 @@ export default function App({
     ],
   );
 
-  // An undo can bring back rows read with another recipe, and the card, which
-  // is also what "Expand from here" adds to, goes back to that one.
+  // An undo can bring back rows read with another recipe, or from a source that
+  // an update let go of. The card, which is also what "Expand from here" adds
+  // to, goes back to what these rows came from.
   useEffect(() => {
-    sourceSelectionRef.current = sourceSelection;
-    const live = liveSourceRef.current;
-    if (live === null || sourceSelection === null || live.selection === sourceSelection) return;
-    setLiveSelection(sourceSelection);
-  }, [sourceSelection, liveSourceRef, setLiveSelection]);
+    sourceRef.current = source;
+    restoreSource(source);
+  }, [source, restoreSource]);
 
   const heldSelection = src.live?.selection ?? null;
   const liveSelection = useMemo(
@@ -1370,6 +1368,7 @@ export default function App({
             dataset: incomingDataset ?? { fileName: file.name, tables },
             edgeTableIndex: nextEdgeIndex,
             nodeTableIndex: incomingDataset === null ? 1 : nextNodeIndex,
+            source: null,
           }),
         });
         setSelection(null);
@@ -2747,22 +2746,12 @@ export default function App({
       // rows travel too, so a shared link opens for anyone; this is what lets
       // whoever has the file go back for more of it.
       // The recipe is the one these rows came by, which the card may have been
-      // changed from since.
-      // A detached recipe still travels: the graph was carved from the source
-      // whether or not its engine is currently attached.
-      ...(src.live !== null
-        ? {
-            source: { ref: src.live.ref, selection: sourceSelection ?? src.live.selection },
-          }
-        : src.detached !== null
-          ? { source: src.detached }
-          : {}),
+      // changed from since, and travels whether or not an engine is attached.
+      ...(source === null ? {} : { source }),
     };
   }, [
     doc,
-    src.live,
-    src.detached,
-    sourceSelection,
+    source,
     graph,
     style,
     palette,
@@ -2810,8 +2799,8 @@ export default function App({
   const reportedRef = useRef<{ made?: unknown; shownAs?: unknown; arranged?: unknown }>({});
   // Only compared, to tell which half of the workspace has changed.
   const made = useMemo(
-    () => [doc, computedRuns, overlay, src.live, src.detached, sourceSelection],
-    [doc, computedRuns, overlay, src.live, src.detached, sourceSelection],
+    () => [doc, computedRuns, overlay, source],
+    [doc, computedRuns, overlay, source],
   );
   const shownAs = useMemo(
     () => [style, chain, layout, layoutParams, showIsolated, preventOverlap, pinnedIds],

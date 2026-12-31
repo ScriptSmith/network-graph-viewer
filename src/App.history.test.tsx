@@ -12,7 +12,7 @@ import App from "./App";
 import type { GraphCanvas } from "./components/GraphCanvas";
 import type { Sidebar } from "./components/Sidebar";
 import type { StatsPanel } from "./components/StatsPanel";
-import type { SourceCard } from "./components/SourceCard";
+import type { DetachedSourceCard, SourceCard } from "./components/SourceCard";
 import type { TableDrawer } from "./components/TableDrawer";
 import type { FilterStep } from "./lib/filter";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
@@ -603,6 +603,45 @@ test("undoing an expansion leaves the source as ready to expand again", async ()
   expect(card().selection.seeds).toEqual(["ana"]);
   await give(() => stats().onExpandFrom("ben"));
   expect(rows()).toHaveLength(2);
+});
+
+test("undoing an update asks for the large file the rows came from again", async () => {
+  await openSource();
+  await give(() => stats().onExpandFrom("ben"));
+  const recipe = card().selection;
+  await update();
+  expect(sidebar().sourcePanel).toBeNull();
+  expect((sidebar().exportInput() as WorkspaceInput).source).toBeUndefined();
+
+  const lost = () =>
+    (sidebar().sourcePanel as ReactElement<ComponentProps<typeof DetachedSourceCard>>).props;
+  await undo();
+  const ref = { kind: "url", url: "https://example.org/far.csv" };
+  expect(lost().saved).toEqual({ ref, selection: recipe });
+  expect((sidebar().exportInput() as WorkspaceInput).source).toEqual(lost().saved);
+  // One step further back, the recipe is that of the rows there.
+  await undo();
+  expect(rows()).toHaveLength(1);
+  expect(lost().saved.selection.seeds).toEqual(["ana"]);
+  await redo();
+  expect(lost().saved.selection.seeds).toEqual(["ana", "ben"]);
+
+  await go(() => lost().onReattachUrl("https://example.org/far.csv?key=1"));
+  await until(() => card().source !== undefined);
+  expect(card().selection).toEqual(recipe);
+  await give(() => stats().onExpandFrom("cat"));
+  expect(rows()).toHaveLength(3);
+  await undo();
+
+  // The rows of the update came from no source.
+  await redo();
+  expect(sidebar().sourcePanel).not.toBeNull();
+  await undo();
+  await update();
+  await undo();
+  await redo();
+  expect(rows()).toHaveLength(CLUBS.length);
+  expect(sidebar().sourcePanel).toBeNull();
 });
 
 test("an edit made while a source brings more rows is not lost to them", async () => {

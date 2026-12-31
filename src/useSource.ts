@@ -141,6 +141,8 @@ export interface SourceApi {
   reattachUrl: (url: string) => Promise<void>;
   /** Give up the load or the reload in flight, and keep its card as it was. */
   stop: () => void;
+  /** The same for a re-attach, which ends its engine too. */
+  stopReattach: () => void;
   /** Back out of the pending source. */
   cancel: () => void;
   /**
@@ -204,12 +206,6 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
     setDetached(next);
   }, []);
 
-  /**
-   * Orphans any re-attach still in flight: one that comes back to find the
-   * world has moved on disposes its own engine instead of installing it. An
-   * open is ended instead, once it is no longer the one in `openingRef`.
-   */
-  const generation = useRef(0);
   const openingRef = useRef<Opening | null>(null);
   const turns = useRef(0);
   const opened = useRef(0);
@@ -217,6 +213,8 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
   /** The load and the reload in flight, for one that is given up to find out. */
   const loadingRef = useRef<symbol | null>(null);
   const reloadingRef = useRef<symbol | null>(null);
+  /** Ends the requests and the engine of the re-attach in flight. */
+  const attachingRef = useRef<AbortController | null>(null);
 
   const endLoad = useCallback(() => {
     loadingRef.current = null;
@@ -227,13 +225,24 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
     setLiveBusy(false);
   }, []);
 
+  const stopReattach = useCallback(() => {
+    if (attachingRef.current === null) return;
+    attachingRef.current.abort();
+    attachingRef.current = null;
+    setLiveBusy(false);
+  }, []);
+  /** End what the live or the detached card was waiting for, since that card goes. */
+  const leaveCard = useCallback(() => {
+    endReload();
+    stopReattach();
+  }, [endReload, stopReattach]);
+
   const putOpening = useCallback((next: Opening | null) => {
     openingRef.current = next;
     setOpening(next !== null);
   }, []);
 
   const dropPending = useCallback(() => {
-    generation.current++;
     endLoad();
     pendingRef.current?.source.dispose();
     putPending(null);
@@ -263,12 +272,12 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
   const release = useCallback(() => {
     dropPending();
     stopOvertaken();
-    endReload();
+    leaveCard();
     liveRef.current?.source.dispose();
     putLive(null);
     setLiveError(null);
     putDetached(null);
-  }, [dropPending, stopOvertaken, endReload, putLive, putDetached]);
+  }, [dropPending, stopOvertaken, leaveCard, putLive, putDetached]);
 
   /** Start an engine over a file or URL and read its schema, unless the URL's file is small. */
   const openSource = useCallback(
@@ -417,6 +426,7 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
       // Promote: the pending engine becomes the live one. Whatever was live
       // belonged to the document this load replaces, and a reopened
       // workspace's detached recipe is likewise superseded.
+      leaveCard();
       liveRef.current?.source.dispose();
       putLive({
         id: current.id,
@@ -436,7 +446,7 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
     } finally {
       if (loadingRef.current === mine) endLoad();
     }
-  }, [endLoad, putLive, putDetached, putPending]);
+  }, [endLoad, leaveCard, putLive, putDetached, putPending]);
 
   const reload = useCallback(
     async (selection: EdgeSelection): Promise<MaterializeResult | null> => {
@@ -474,45 +484,51 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
         }
         return;
       }
-      if (current === null && detachedRef.current === saved) return;
+      const held = detachedRef.current;
+      if (current === null && held === saved) return;
+      // An undo can change the recipe while the engine for it is starting.
+      if (saved === null || saved.ref !== held?.ref) leaveCard();
       current?.source.dispose();
       putLive(null);
       putDetached(saved);
       setLiveError(null);
     },
-    [putLive, putDetached],
+    [leaveCard, putLive, putDetached],
   );
 
   /** Turn a detached recipe live again around a freshly offered engine. */
   const attach = useCallback(
     async (saved: SavedSource, input: File | { url: string }) => {
+      leaveCard();
+      const mine = (attachingRef.current = new AbortController());
+      const { signal } = mine;
       setLiveBusy(true);
       setLiveError(null);
-      const gen = generation.current;
       try {
         const source = await engineFor(input);
+        signal.addEventListener("abort", () => source.dispose());
         try {
+          signal.throwIfAborted();
           const schema = await source.schema();
-          // An undo can have changed the recipe while the engine was starting.
-          const held = detachedRef.current;
-          if (generation.current !== gen || held?.ref !== saved.ref) {
-            source.dispose();
-            return;
-          }
-          const id = ++opened.current;
-          putLive({ id, ref: held.ref, source, schema, selection: held.selection });
+          signal.throwIfAborted();
+          const { ref, selection } = detachedRef.current ?? saved;
+          putLive({ id: ++opened.current, ref, source, schema, selection });
           putDetached(null);
         } catch (e) {
           source.dispose();
           throw e;
         }
       } catch (e) {
+        if (signal.aborted) return;
         setLiveError(e instanceof Error ? e.message : "The engine could not open that.");
       } finally {
-        setLiveBusy(false);
+        if (attachingRef.current === mine) {
+          attachingRef.current = null;
+          setLiveBusy(false);
+        }
       }
     },
-    [engineFor, putLive, putDetached],
+    [engineFor, leaveCard, putLive, putDetached],
   );
 
   const reattach = useCallback(
@@ -564,6 +580,7 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
     reattach,
     reattachUrl,
     stop,
+    stopReattach,
     stopOpening,
     stopOvertaken,
     cancel: dropPending,

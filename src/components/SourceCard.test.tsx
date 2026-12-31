@@ -177,23 +177,27 @@ test("pasted ids join the selection as it is once they are found", async () => {
 
 test("a saved link is asked for again, starting from the part that was kept", () => {
   const onReattachUrl = vi.fn();
+  const onCancel = vi.fn();
   const el = document.createElement("div");
   document.body.appendChild(el);
   const root = createRoot(el);
-  act(() =>
-    root.render(
-      <DetachedSourceCard
-        saved={{
-          ref: { kind: "url", url: "https://example.com/edges.parquet" },
-          selection: selection(),
-        }}
-        busy={false}
-        error={null}
-        onReattach={() => {}}
-        onReattachUrl={onReattachUrl}
-      />,
-    ),
-  );
+  const show = (busy: boolean) =>
+    act(() =>
+      root.render(
+        <DetachedSourceCard
+          saved={{
+            ref: { kind: "url", url: "https://example.com/edges.parquet" },
+            selection: selection(),
+          }}
+          busy={busy}
+          error={null}
+          onReattach={() => {}}
+          onReattachUrl={onReattachUrl}
+          onCancel={onCancel}
+        />,
+      ),
+    );
+  show(false);
   const input = el.querySelector("input")!;
   expect(input.value).toBe("https://example.com/edges.parquet");
   const whole = "https://example.com/edges.parquet?sig=1";
@@ -204,6 +208,10 @@ test("a saved link is asked for again, starting from the part that was kept", ()
   });
   act(() => el.querySelector("button")!.click());
   expect(onReattachUrl).toHaveBeenCalledWith(whole);
+  expect(el.textContent).not.toContain("Cancel");
+  show(true);
+  act(() => [...el.querySelectorAll("button")].at(-1)!.click());
+  expect(onCancel).toHaveBeenCalledOnce();
   act(() => root.unmount());
 });
 

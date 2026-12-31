@@ -215,7 +215,8 @@ function silentSource(): Fake {
     fake.source.dispose();
     close(new Error("This source was closed."));
   };
-  return { ...fake, source: { ...fake.source, whole: () => closed, dispose } };
+  const source = { ...fake.source, whole: () => closed, schema: () => closed, dispose };
+  return { ...fake, source };
 }
 
 test("an opening given up ends its engine, and leaves what was there before it", async () => {
@@ -504,6 +505,111 @@ test("a detached recipe reattaches only to its own file", async () => {
   act(() => root.unmount());
 });
 
+test("a reconnect that was overtaken or given up ends its engine, and says nothing elsewhere", async () => {
+  const link = "https://example.com/far.csv";
+  const saved = {
+    ref: { kind: "url" as const, url: link },
+    selection: {
+      table: "Edges",
+      source: "src",
+      target: "dst",
+      seeds: ["a"],
+      depth: 2,
+      direction: "any" as const,
+      edgeLimit: 1000,
+    },
+  };
+  const engines: Fake[] = [];
+  const { api, root } = mount(async () => engines.at(-1)!.source);
+  /** Take this workspace's source up again, from a server that doesn't answer. */
+  const reconnect = async () => {
+    const engine = silentSource();
+    engines.push(engine);
+    act(() => api().restore(saved));
+    await act(async () => void api().reattachUrl(link));
+    expect(api()).toMatchObject({ liveBusy: true, detached: saved });
+    return engine;
+  };
+  /** The engine has gone, and nobody hears of it. */
+  const isOver = async ({ disposed }: Fake) => {
+    expect(disposed()).toBe(true);
+    await beat();
+    expect(api()).toMatchObject({ liveBusy: false, liveError: null });
+  };
+
+  const given = await reconnect();
+  act(() => api().stopReattach());
+  await isOver(given);
+  expect(api().detached).toBe(saved);
+
+  const released = await reconnect();
+  act(() => api().release());
+  await isOver(released);
+
+  const updated = await reconnect();
+  act(() => api().restore(null));
+  await isOver(updated);
+
+  const changed = await reconnect();
+  const other = { ...saved, ref: { kind: "url" as const, url: "https://example.com/b.csv" } };
+  act(() => api().restore(other));
+  await isOver(changed);
+  expect(api().detached).toBe(other);
+  act(() => api().release());
+
+  // Another card's own rows are still coming when the engine is let go.
+  const replaced = await reconnect();
+  const second = fakeSource();
+  engines.push(second);
+  await act(async () => void (await api().open(hugeCsv("second.csv"), wanted)));
+  expect(replaced.disposed()).toBe(false);
+  await act(async () => void (await api().load()));
+  expect(replaced.disposed()).toBe(true);
+  second.source.materialize = () => new Promise(() => {});
+  await act(async () => void api().reload(api().live!.selection));
+  await beat();
+  expect(api()).toMatchObject({ liveBusy: true, liveError: null });
+  expect(api().live?.source).toBe(second.source);
+  act(() => root.unmount());
+});
+
+test("a reconnect goes on under a card that is backed out of, and takes the recipe of an undo", async () => {
+  const link = "https://example.com/far.csv";
+  const [far, card] = [fakeSource(), fakeSource()];
+  const engines = [far.source, card.source];
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  far.source.schema = async () => {
+    await answered;
+    return SCHEMA;
+  };
+  const { api, root } = mount(async () => engines.shift()!);
+  const ref = { kind: "url" as const, url: link };
+  const selection = {
+    table: "Edges",
+    source: "src",
+    target: "dst",
+    seeds: ["a"],
+    depth: 2,
+    direction: "any" as const,
+    edgeLimit: 1000,
+  };
+  act(() => api().restore({ ref, selection }));
+  await act(async () => void api().reattachUrl(link));
+  await act(async () => void (await api().open(hugeCsv(), wanted)));
+  act(() => api().cancel());
+  expect(api()).toMatchObject({ pending: null, liveBusy: true });
+
+  const before = { ...selection, depth: 1 };
+  act(() => api().restore({ ref, selection: before }));
+  expect(api().liveBusy).toBe(true);
+  await act(async () => answer());
+  expect(api().live).toMatchObject({ source: far.source, selection: before });
+  expect(api()).toMatchObject({ liveBusy: false, liveError: null, detached: null });
+  expect([far.disposed(), card.disposed()]).toEqual([false, true]);
+  act(() => root.unmount());
+});
+
 test("a link to a small file gives the file back, and leaves no engine behind", async () => {
   const fake = fakeSource();
   const small = new File(["a,b"], "small.csv");
@@ -672,9 +778,21 @@ test("a load that another file has replaced says nothing on the new card", async
   expect(api().pending?.name).toBe("second.csv");
   expect(api()).toMatchObject({ pendingBusy: false, pendingError: null });
 
-  // Nor does one that was going back for more when a document took its place.
+  // Nor does one that was going back for more when a document took its place, or
+  // an undo went back to rows of no source.
   await act(async () => void (await api().load()));
   act(() => api().release());
+  expect(api()).toMatchObject({ live: null, liveBusy: false, liveError: null });
+  const third = stalledSource();
+  engines.push(third.source);
+  await act(async () => void (await api().open(hugeCsv("third.csv"), wanted)));
+  await act(async () => third.source.stop?.());
+  await act(async () => void (await api().load()));
+  third.stall();
+  await act(async () => void api().reload(api().live!.selection));
+  expect(api().liveBusy).toBe(true);
+  await act(async () => api().restore(null));
+  expect(third.disposed()).toBe(true);
   expect(api()).toMatchObject({ live: null, liveBusy: false, liveError: null });
   act(() => root.unmount());
 });

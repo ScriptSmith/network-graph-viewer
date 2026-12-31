@@ -509,12 +509,14 @@ export function DetachedSourceCard({
   error,
   onReattach,
   onReattachUrl,
+  onCancel,
 }: {
   saved: SavedSource;
   busy: boolean;
   error: string | null;
   onReattach: (file: File) => void;
   onReattachUrl: (url: string) => void;
+  onCancel: () => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const { ref, selection } = saved;
@@ -575,6 +577,13 @@ export function DetachedSourceCard({
           busy={busy}
           onOpen={onReattachUrl}
         />
+      )}
+      {busy && (
+        <div className="source-actions">
+          <button type="button" className="btn btn-quiet" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
       )}
     </section>
   );

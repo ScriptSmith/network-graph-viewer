@@ -1463,6 +1463,7 @@ export default function App({
         error={src.liveError}
         onReattach={(file) => void reattachSource(file)}
         onReattachUrl={(url) => void reattachSourceUrl(url)}
+        onCancel={src.stopReattach}
       />
     ) : null;
 

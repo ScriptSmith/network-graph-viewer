@@ -26,5 +26,9 @@ export function formatMetric(v: number | null): string {
 /** How many edges a node has, where they have no direction to be told apart by. */
 export const connections = (n: number): string => (n === 1 ? "1 connection" : `${n} connections`);
 
+/** How many of a thing there are, with its name in the singular where it is one. */
+export const counted = (n: number, one: string): string =>
+  `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+
 /** Names as they read in a sentence: "a, b and c". */
 export const listed = (names: string[]): string => new Intl.ListFormat("en-GB").format(names);

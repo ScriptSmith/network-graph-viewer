@@ -29,7 +29,7 @@ import type {
 import { OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
-import { connections, listed } from "./lib/format";
+import { connections, counted, listed } from "./lib/format";
 import { clippedNotice, fetchFile, isJsonUrl, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
 import { useSource } from "./useSource";
@@ -1300,15 +1300,17 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         setSelection(null);
 
         const parts = [
-          `Updated the data from "${file.name}": ${final.edges.rows.length.toLocaleString()} edge rows, ${final.nodes.rows.length.toLocaleString()} nodes.`,
+          `Updated the data from "${file.name}": ${counted(final.edges.rows.length, "edge row")}, ${counted(final.nodes.rows.length, "node")}.`,
         ];
         if (report) {
           const kept: string[] = [
-            `${report.updated.toLocaleString()} rows updated`,
+            `${counted(report.updated, "row")} updated`,
             `${report.added.toLocaleString()} new`,
           ];
-          if (report.editsKept > 0) kept.push(`your ${report.editsKept} edits kept`);
-          if (report.deletionsHeld > 0) kept.push(`${report.deletionsHeld} deletions held`);
+          if (report.editsKept > 0) kept.push(`your ${counted(report.editsKept, "edit")} kept`);
+          if (report.deletionsHeld > 0) {
+            kept.push(`${counted(report.deletionsHeld, "deletion")} held`);
+          }
           if (report.keptExtras > 0) {
             kept.push(
               `${report.keptExtras} edited ${report.keptExtras === 1 ? "row" : "rows"} no longer in the file (kept)`,

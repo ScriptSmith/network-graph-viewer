@@ -573,6 +573,21 @@ test.each(["SVG", "Canvas", "WebGL"])(
   },
 );
 
+test("the notice of an update counts one of a thing as one", async () => {
+  await open(csv(["ana,ben,1,work", "ben,cat,2,work"]));
+  await editCell("ana,ben,1,work", "Weight", "10");
+  await act(async () => {
+    [...drawer().querySelectorAll<HTMLElement>("[aria-label='Delete this row']")][1].click();
+  });
+
+  await hand(csv(["ana,ben,11,work", "ben,cat,12,work"]), "Update the data from a file");
+  await until(() => expect(message()).toContain("1 edge row, 3 nodes."));
+  expect(message()).toContain("4 rows updated, 0 new, your 1 edit kept, 1 deletion held.");
+
+  await hand(csv(["ben,ben,13,work"]), "Update the data from a file");
+  await until(() => expect(message()).toContain("1 row updated, 1 new, 1 edited row"));
+});
+
 test("a workspace saved by version 0.3.0 opens with its work in it, and can be updated", async () => {
   await hand(new File([savedByOldVersion], "friends.ngv.json"));
   await until(() => expect(marks()).toHaveLength(3));
@@ -585,7 +600,7 @@ test("a workspace saved by version 0.3.0 opens with its work in it, and can be u
   // The name and the cell it had typed over hold, and its measure is run again.
   const fresh = ["ana,ben,11,work", "cat,dan,13,home", "dan,ana,14,home", "ana,eve,15,home"];
   await hand(csv(fresh), "Update the data from a file");
-  await until(() => expect(message()).toContain("edits kept"));
+  await until(() => expect(message()).toContain("your 1 edit kept"));
   expect(tableRows()).toEqual(["cat,dan,30,home", "dan,Anna,14,home", "Anna,eve,15,home"]);
   expect(chosen("Color edges by")).toBe("Kind");
   await showTable("Nodes");

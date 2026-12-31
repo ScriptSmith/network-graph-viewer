@@ -262,6 +262,20 @@ test("the sides of an undirected graph are named by nodes that are on them", asy
   expect((await projection()).buttons).toEqual(["Keep sources", "Keep targets"]);
 });
 
+test("sides that are a guess are said to be one before the graph is projected", async () => {
+  const apart = [ROWS[0], { Person: "dan", Friend: "eve", Weight: 1 }];
+  await open(true, undefined, apart);
+  const { text, buttons } = await projection();
+  expect(text).toContain(
+    "in 2 separate parts, and no column of the nodes tells the two kinds apart",
+  );
+  expect(buttons).toHaveLength(2);
+
+  await act(async () => root?.unmount());
+  await open(true);
+  expect((await projection()).text).not.toContain("guess");
+});
+
 test("a graph without two sides is not offered a projection", async () => {
   await open(true, undefined, [...ROWS, { Person: "cat", Friend: "ana", Weight: 5 }]);
   const { text, buttons } = await projection();

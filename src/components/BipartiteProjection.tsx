@@ -26,7 +26,7 @@ export function BipartiteProjection({
     if (sides === null) return `${side}s`;
     const labels = nodeLabels(doc, labelColumn);
     const names: string[] = [];
-    for (const [id, on] of sides) {
+    for (const [id, on] of sides.of) {
       if (on === side) names.push(labels.get(id) ?? id);
       if (names.length > 2) return `${names.slice(0, 2).join(", ")}…`;
     }
@@ -47,14 +47,24 @@ export function BipartiteProjection({
         {doc.undirected && sides === null ? (
           <p className="note">The nodes of this graph do not fall into two such kinds.</p>
         ) : (
-          <div className="btn-row">
-            <button type="button" className="btn" onClick={() => onProject("source")}>
-              Keep {nameOf("source")}
-            </button>
-            <button type="button" className="btn" onClick={() => onProject("target")}>
-              Keep {nameOf("target")}
-            </button>
-          </div>
+          <>
+            {sides !== null && sides.guessed > 0 && (
+              <p className="warn">
+                This graph is in {sides.guessed} separate parts, and no column of the nodes tells
+                the two kinds apart. Which side of each part goes with which is a guess from the way
+                its rows are written, so some parts can be the wrong way round. To settle it, add a
+                column to the Nodes table with one value for each kind.
+              </p>
+            )}
+            <div className="btn-row">
+              <button type="button" className="btn" onClick={() => onProject("source")}>
+                Keep {nameOf("source")}
+              </button>
+              <button type="button" className="btn" onClick={() => onProject("target")}>
+                Keep {nameOf("target")}
+              </button>
+            </div>
+          </>
         )}
       </div>
     </details>

@@ -121,7 +121,7 @@ import {
 import { edgeKey } from "./lib/cells";
 import {
   projectBipartite,
-  PROJECTION_PAIR_LIMIT,
+  projectionNotice,
   SHARED_COUNT,
   type ProjectionSide,
 } from "./lib/project";
@@ -2446,13 +2446,7 @@ export default function App({
         }),
       });
       setSelection(null);
-      const summary = `Projected ${counted(report.nodes, "node")} into ${counted(report.edges, "shared-counterpart link")}.`;
-      const { used, total } = report.counterparts;
-      const skipped =
-        used < total
-          ? ` Skipped ${total - used} of ${total} counterpart nodes, whose pairs would go past the limit of ${PROJECTION_PAIR_LIMIT.toLocaleString()}.`
-          : "";
-      setNotice(summary + skipped);
+      setNotice(projectionNotice(report));
     },
     [doc, editDoc],
   );

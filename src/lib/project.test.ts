@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row, Table } from "../types";
 import { buildDoc, withDirection } from "./doc";
-import { bipartiteSides, projectBipartite } from "./project";
+import { bipartiteSides, projectBipartite, projectionNotice } from "./project";
 
 /** Dishes naming their ingredients, with attributes on the dish nodes. */
 function kitchenDoc(): GraphDoc {
@@ -58,12 +58,16 @@ test("projection onto sources links dishes by shared ingredients, weighted exact
   });
   expect(report.edges).toBe(3);
   expect(report.nodes).toBe(3);
-  expect(report.counterparts).toEqual({ used: 3, total: 3 });
+  expect(report.counterparts).toEqual({ used: 3, total: 3, tied: false });
 
   // Kept-side attributes survive; the other side's rows are gone.
   expect(doc.nodes.rows.map((r) => r.Id).sort()).toEqual(["salad", "soup", "stew"]);
   expect(doc.nodes.rows.find((r) => r.Id === "stew")?.Course).toBe("main");
-  expect(doc.mapping).toEqual({ source: "Source", target: "Target", attrs: ["Shared count"] });
+  expect(doc.mapping).toEqual({
+    source: "Source",
+    target: "Target",
+    attrs: ["Shared count"],
+  });
   expect(doc.nodesDeclared).toBe(true);
 });
 
@@ -92,12 +96,42 @@ test("duplicate edge rows do not inflate the shared count", () => {
   expect(linkSet(projectBipartite(doubled, "source").doc)["soup~stew"]).toBe(2);
 });
 
+/** People at events, from a list such as "ana-ball ben-ball". */
+function guests(list: string): GraphDoc {
+  const rows = list.split(" ").map((row) => {
+    const [Person, Event] = row.split("-");
+    return { Person, Event };
+  });
+  const columns = ["Person", "Event"].map((name) => ({ name, type: "text" as const }));
+  const mapping = { source: "Person", target: "Event", attrs: [] };
+  return buildDoc("guests", { name: "Edges", columns, rows }, { mapping });
+}
+
+/** The links, each written the same way round, and what each of them says. */
+const said = (doc: GraphDoc) =>
+  doc.edges.rows.map((r) => [[r.Source, r.Target].sort().join("~"), r["Shared count"]]).sort();
+
+test("the counterparts with the fewest links are counted first, in whatever order they come", () => {
+  // The ball makes 6 pairs, the other four 1 each, and the limit is 6.
+  const list =
+    "ana-ball ben-ball cat-ball dan-ball ana-tea ben-tea ana-walk cat-walk ben-quiz dan-quiz cat-swim dan-swim";
+  const { doc, report } = projectBipartite(guests(list), "source", 6);
+  expect(report.counterparts).toEqual({ used: 4, total: 5, tied: false });
+  expect(linkSet(doc)).toEqual({ "ana~ben": 1, "ana~cat": 1, "ben~dan": 1, "cat~dan": 1 });
+
+  // With room for three of the four, the ids say which.
+  const three = projectBipartite(guests(list), "source", 3);
+  expect(three.report.counterparts).toEqual({ used: 3, total: 5, tied: true });
+  const backwards = guests(list.split(" ").reverse().join(" "));
+  expect(said(projectBipartite(backwards, "source", 3).doc)).toEqual(said(three.doc));
+});
+
 test("a counterpart over the pair budget is skipped and the rest still fold in", () => {
   const doc = kitchenDoc();
   // Onion's three dishes make 3 pairs, stock's two make 1, and beef's one makes
   // none, so a budget of 2 leaves out onion alone, although it comes first.
   const { doc: projected, report } = projectBipartite(doc, "source", 2);
-  expect(report.counterparts).toEqual({ used: 2, total: 3 });
+  expect(report.counterparts).toEqual({ used: 2, total: 3, tied: false });
   // Every written weight is exact for the counterparts that were folded in.
   expect(linkSet(projected)).toEqual({ "soup~stew": 1 });
 });
@@ -134,7 +168,7 @@ function undirected(pairs: [string, string][], kinds?: Record<string, string>): 
 }
 
 const sideOf = (doc: GraphDoc, side: "source" | "target") =>
-  [...(bipartiteSides(doc) ?? [])].flatMap(([id, on]) => (on === side ? [id] : []));
+  [...(bipartiteSides(doc)?.of ?? [])].flatMap(([id, on]) => (on === side ? [id] : []));
 
 test("an undirected graph is projected the same whichever way round its rows are", () => {
   const kitchen = kitchenDoc();
@@ -173,6 +207,19 @@ test("a column that tells the two kinds apart puts every part of the graph the s
   expect(sideOf(undirected(pairs), "source")).toEqual(["ana", "ben", "golf"]);
 });
 
+test("sides that are only a guess are said to be one", () => {
+  const pairs: [string, string][] = [
+    ["ana", "chess"],
+    ["ben", "chess"],
+    ["golf", "cat"],
+  ];
+  expect(bipartiteSides(undirected(pairs))?.guessed).toBe(2);
+  // In one part the sides are certain, and so they are with a column to go by.
+  expect(bipartiteSides(undirected([...pairs, ["ben", "golf"]]))?.guessed).toBe(0);
+  const kinds = { ana: "person", ben: "person", cat: "person", chess: "club", golf: "club" };
+  expect(bipartiteSides(undirected(pairs, kinds))?.guessed).toBe(0);
+});
+
 test("a graph with an odd ring in it has no two sides", () => {
   const path: [string, string][] = [
     ["a", "b"],
@@ -185,4 +232,15 @@ test("a graph with an odd ring in it has no two sides", () => {
   expect(bipartiteSides(undirected([...path, ["c", "a"]]))).toBeNull();
   expect(bipartiteSides(undirected([["a", "a"]]))).toBeNull();
   expect(() => projectBipartite(undirected([...path, ["c", "a"]]), "source")).toThrow("two sides");
+});
+
+test("the notice says which counterparts were left out", () => {
+  const counterparts = { used: 40, total: 40, tied: false };
+  expect(projectionNotice({ nodes: 100, edges: 900, counterparts })).toBe(
+    "Projected 100 nodes into 900 shared-counterpart links.",
+  );
+  const skipped = { ...counterparts, used: 38, tied: true };
+  expect(projectionNotice({ nodes: 100, edges: 1, counterparts: skipped })).toBe(
+    "Projected 100 nodes into 1 shared-counterpart link. Left out 2 counterparts of 40, those with the most links, whose pairs would go past the limit of 250,000. The shared counts are of the others alone. Between those with equally many links, their ids decided.",
+  );
 });

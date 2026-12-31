@@ -1,5 +1,6 @@
 import type { GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey } from "./cells";
+import { counted as countOf } from "./format";
 import { docIncidence, type DocIncidence } from "./graphIndex";
 
 /**
@@ -20,8 +21,10 @@ export type ProjectionSide = "source" | "target";
 /**
  * Ceiling on generated pairs. The work is the sum over counterpart nodes of
  * their degree squared, so one counterpart with ten thousand neighbours means
- * fifty million pairs. A counterpart that would go past what is left of this is
- * skipped whole and counted, rather than silently thinned.
+ * fifty million pairs. Those with the fewest links are taken first, so that as
+ * many as possible fit, and the rest are skipped whole and counted rather than
+ * silently thinned. Between two with as many links their ids decide, and never
+ * the order of the rows.
  */
 export const PROJECTION_PAIR_LIMIT = 250_000;
 
@@ -34,8 +37,11 @@ export interface ProjectionReport {
   nodes: number;
   /** Distinct projected links. */
   edges: number;
-  /** Counterpart nodes folded in, against how many there were. */
-  counterparts: { used: number; total: number };
+  /**
+   * Counterpart nodes folded in, against how many there were. `tied` when one
+   * that was skipped has no more links than one that was not.
+   */
+  counterparts: { used: number; total: number; tied: boolean };
 }
 
 /* ---- The sides of a graph whose edges have no direction ---- */
@@ -76,13 +82,15 @@ function sidesByColumn(doc: GraphDoc, graph: DocIncidence): Int8Array | null {
 /**
  * The same by the edges alone, going from node to node and changing sides each
  * time. Null when that comes back to a node from its own side. Each part of the
- * graph can be told only from the way its rows are written.
+ * graph can be told only from the way its rows are written, so where there are
+ * several, whether they agree is a guess.
  */
-function sidesByEdges(graph: DocIncidence): Int8Array | null {
+function sidesByEdges(graph: DocIncidence): { sides: Int8Array; parts: number } | null {
   const { ids, offsets, neighbor } = graph;
   const sides = new Int8Array(ids.length).fill(-1);
   const met = new Int32Array(ids.length);
   let end = 0;
+  let parts = 0;
   for (let start = 0; start < ids.length; start++) {
     if (sides[start] !== -1) continue;
     const first = end;
@@ -100,9 +108,12 @@ function sidesByEdges(graph: DocIncidence): Int8Array | null {
       }
     }
     if (end === first + 1) sides[start] = -1;
-    else asWritten(graph, sides, met.subarray(first, end));
+    else {
+      parts++;
+      asWritten(graph, sides, met.subarray(first, end));
+    }
   }
-  return sides;
+  return { sides, parts };
 }
 
 /** Turn the sides of these nodes round if most of their rows go from 1 to 0. */
@@ -118,19 +129,32 @@ function asWritten(graph: DocIncidence, sides: Int8Array, nodes: Int32Array): vo
   for (const node of nodes) if (sides[node] !== -1) sides[node] = 1 - sides[node];
 }
 
+export interface Sides {
+  /** The side of each node that has an edge. */
+  of: ReadonlyMap<string, ProjectionSide>;
+  /**
+   * How many separate parts the graph is in, where nothing but the way their
+   * rows are written says which side of one goes with which of another. 0 when
+   * the sides are known.
+   */
+  guessed: number;
+}
+
 /**
  * Which of two sides each node of an undirected graph is on, where every edge
  * goes from one side to the other. Null when it has no such sides. A node with
  * no edges is on neither.
  */
-export function bipartiteSides(doc: GraphDoc): ReadonlyMap<string, ProjectionSide> | null {
+export function bipartiteSides(doc: GraphDoc): Sides | null {
   const graph = docIncidence(doc);
-  const sides = sidesByColumn(doc, graph) ?? sidesByEdges(graph);
-  const named = new Map<string, ProjectionSide>();
-  sides?.forEach((side, node) => {
-    if (side !== -1) named.set(graph.ids[node], side === 0 ? "source" : "target");
+  const told = sidesByColumn(doc, graph);
+  const found = told === null ? sidesByEdges(graph) : { sides: told, parts: 1 };
+  if (found === null) return null;
+  const of = new Map<string, ProjectionSide>();
+  found.sides.forEach((side, node) => {
+    if (side !== -1) of.set(graph.ids[node], side === 0 ? "source" : "target");
   });
-  return named.size > 0 ? named : null;
+  return of.size > 0 ? { of, guessed: found.parts > 1 ? found.parts : 0 } : null;
 }
 
 /* ---- The projection ---- */
@@ -152,7 +176,7 @@ function endsOf(doc: GraphDoc, keep: ProjectionSide): Ends {
   return (row) => {
     const [from, to] = read(row);
     if (from === null || to === null || from === to) return [null, null];
-    return sides.get(from) === keep ? [from, to] : [to, from];
+    return sides.of.get(from) === keep ? [from, to] : [to, from];
   };
 }
 
@@ -195,16 +219,24 @@ export function projectBipartite(
     }
   }
 
-  const counts = new Map<string, { a: string; b: string; count: number }>();
+  const fewestFirst = [...neighbours].sort(
+    ([a, some], [b, others]) => some.length - others.length || (a < b ? -1 : 1),
+  );
+  const counted = new Set<string>();
   let budget = pairLimit;
-  let used = 0;
-  for (const kept of neighbours.values()) {
-    const pairs = (kept.length * (kept.length - 1)) / 2;
+  for (const [id, { length }] of fewestFirst) {
     // Skipping it whole keeps every written weight exact for the counterparts
     // that were folded in.
-    if (pairs > budget) continue;
-    budget -= pairs;
-    used++;
+    budget -= (length * (length - 1)) / 2;
+    if (budget < 0) break;
+    counted.add(id);
+  }
+  const used = counted.size;
+  const linksAt = (at: number): number | undefined => fewestFirst[at]?.[1].length;
+
+  const counts = new Map<string, { a: string; b: string; count: number }>();
+  for (const [counterpart, kept] of neighbours) {
+    if (!counted.has(counterpart)) continue;
     for (let i = 0; i < kept.length; i++) {
       for (let j = i + 1; j < kept.length; j++) {
         const flip = (appearance.get(kept[i]) as number) > (appearance.get(kept[j]) as number);
@@ -261,7 +293,26 @@ export function projectBipartite(
     report: {
       nodes: nodeRows.length,
       edges: edgeRows.length,
-      counterparts: { used, total: neighbours.size },
+      counterparts: {
+        used,
+        total: neighbours.size,
+        tied: used > 0 && linksAt(used - 1) === linksAt(used),
+      },
     },
   };
+}
+
+/** What a projection came to, and what is missing from it. */
+export function projectionNotice(report: ProjectionReport): string {
+  const { used, total, tied } = report.counterparts;
+  const said = [
+    `Projected ${countOf(report.nodes, "node")} into ${countOf(report.edges, "shared-counterpart link")}.`,
+  ];
+  if (used < total) {
+    said.push(
+      `Left out ${countOf(total - used, "counterpart")} of ${total.toLocaleString()}, those with the most links, whose pairs would go past the limit of ${PROJECTION_PAIR_LIMIT.toLocaleString()}. The shared counts are of the others alone.`,
+    );
+    if (tied) said.push("Between those with equally many links, their ids decided.");
+  }
+  return said.join(" ");
 }

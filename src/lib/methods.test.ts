@@ -92,7 +92,7 @@ test("a measure is told with its weight, its settings and the graph it saw", () 
   expect(saying(columns, "Betweenness")).toEqual([
     'The measure "Betweenness".',
     "How often a node sits on the shortest path between two others.",
-    "It takes no account of edge weights.",
+    "The length of a path was the number of its edges, whatever their weights.",
     "The graph had 3 nodes and 3 edges.",
     "The edges had a direction, but were taken as running both ways.",
     "No filters were in force.",
@@ -103,6 +103,71 @@ test("a measure is told with its weight, its settings and the graph it saw", () 
   expect(saying(plain, "PageRank")).toContain("The edges had no direction.");
   const averaged = measured(DOC, { ...weighted, weightMerge: undefined });
   expect(saying(averaged, "PageRank").join(" ")).toContain("were averaged.");
+});
+
+test("which measures went by the weight, and how, is said as the measures have it", () => {
+  const weighted = { ...DEFAULT_METRIC_OPTIONS, weightColumn: "Amount", louvainStability: true };
+  const byWeight = (options: MetricOptions) =>
+    measured(DOC, options)
+      .filter(({ method }) => method?.by === "metric" && method.weight !== undefined)
+      .map(({ name }) => name);
+  const always = byWeight(weighted);
+  expect(always).toEqual([
+    "PageRank",
+    "Hub",
+    "Authority",
+    "Modularity class",
+    "Modularity stability",
+    "Leiden community",
+    "Constraint",
+    "Effective size",
+    "Disparity alpha",
+  ]);
+  const paths = ["Betweenness", "Closeness", "Harmonic closeness"];
+  for (const weightMeans of ["closer", "further"] as const) {
+    expect(byWeight({ ...weighted, weightMeans }).toSorted()).toEqual(
+      [...always, ...paths].toSorted(),
+    );
+    // Without a weight there is nothing for it to say.
+    const steps = measured(DOC, { ...weighted, weightColumn: null, weightMeans });
+    expect(steps).toEqual(measured(DOC, { ...weighted, weightColumn: null }));
+  }
+
+  const closer = measured(DOC, { ...weighted, weightMeans: "closer" });
+  expect(saying(closer, "Betweenness")).toEqual([
+    'The measure "Betweenness".',
+    "How often a node sits on the shortest path between two others.",
+    'Edges were weighted by "Amount", and the weights of repeated rows were added up.',
+    "The length of an edge was 1 divided by its weight, and one with a weight of 0 was left out.",
+    "1 edge without a usable weight was left out.",
+    "The graph had 3 nodes and 3 edges.",
+    "The edges had a direction, but were taken as running both ways, and the weights of two that ran opposite ways were added up.",
+    "No filters were in force.",
+  ]);
+  const further = measured(DOC, { ...weighted, weightMeans: "further" });
+  expect(saying(further, "Closeness")).toEqual([
+    'The measure "Closeness".',
+    "How short the way is from a node to everyone else.",
+    'Edges were weighted by "Amount", and the smallest weight of repeated rows was taken.',
+    "The length of an edge was its weight.",
+    "1 edge without a usable weight was left out.",
+    "The graph had 3 nodes and 3 edges.",
+    "The edges had a direction, but were taken as running both ways, and the shorter of two that ran opposite ways was taken.",
+    "No filters were in force.",
+  ]);
+  // The others take the sum all the same.
+  expect(saying(further, "Constraint").join(" ")).toContain("were added up.");
+  const largest = { ...weighted, weightMeans: "further", weightMerge: "max" } as const;
+  expect(saying(measured(DOC, largest), "Closeness").join(" ")).toContain(
+    "the largest weight of repeated rows was taken.",
+  );
+  const plain = measured(withDirection(DOC, true), { ...weighted, weightMeans: "closer" });
+  expect(saying(plain, "Betweenness")).toContain("The edges had no direction.");
+
+  const resolution = { ...weighted, resolution: 1.4 };
+  for (const name of ["Modularity class", "Leiden community"]) {
+    expect(saying(measured(DOC, resolution), name)).toContain("The resolution was 1.4.");
+  }
 });
 
 test("an estimate and an unsettled answer are told as what they are", () => {

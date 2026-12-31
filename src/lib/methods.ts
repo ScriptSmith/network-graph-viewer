@@ -3,13 +3,16 @@ import type { EgoWhere, FilterStep } from "./filter";
 import { hasColumn, presentWeights } from "./doc";
 import { counted, listed } from "./format";
 import {
+  isWeightMeaning,
   isWeightMerge,
   METRICS,
   SAMPLE_LIMIT,
   STABILITY_COLUMN,
+  weightedColumns,
   type EdgeWeights,
   type MetricOptions,
   type MetricRunResult,
+  type WeightMeaning,
   type WeightMerge,
 } from "./metrics";
 import { PAGERANK_DAMPING } from "./metrics/centrality";
@@ -29,7 +32,8 @@ import { timeColumns } from "./timeline";
  *
  * What only the run knows is stored, and the sentences are written from it when
  * they are asked for. A new measure needs nothing here, since its name and what
- * it means come from `METRICS`. A new option needs its line in `settingsOf`.
+ * it means come from `METRICS`. A new option needs its line in `settingsOf`, or
+ * beside the weight if it says what is made of that.
  *
  * A workspace can come from a stranger and brings its methods along, so they
  * are only ever shown and written as text.
@@ -41,7 +45,7 @@ type Maker =
       /** What the measure calls the column, whatever it is called here. */
       own: string;
       /** Null where edges counted as 1, and absent from a measure that never weighs them. */
-      weight?: { column: string; merge: WeightMerge } | null;
+      weight?: { column: string; merge: WeightMerge; means?: WeightMeaning } | null;
       /** How many edges were left out for want of a usable weight. */
       leftOut?: number;
       /** How many nodes an estimate was worked out from. */
@@ -99,6 +103,7 @@ function settingsOf(own: string, options: MetricOptions): Setting[] {
     case "PageRank":
       return [["damping factor", PAGERANK_DAMPING]];
     case "Modularity class":
+    case "Leiden community":
       return [["resolution", options.resolution]];
     case STABILITY_COLUMN:
       return [
@@ -117,17 +122,20 @@ export function metricMethod(
   { undirected, ...subject }: Subject,
 ): Method {
   const metric = METRICS.find((m) => m.columns.includes(own) || m.id === ADDED[own]?.metric);
-  const weighted =
-    metric?.weighted?.includes(own) ||
-    (Object.hasOwn(ADDED, own) && metric?.weighted !== undefined);
   const { weightColumn: column, weightMerge: merge = "mean" } = options;
+  const weightMeans = column === null ? undefined : options.weightMeans;
+  const isPath = metric?.byPath?.includes(own);
+  const goingByWeight = metric ? weightedColumns(metric, { weightMeans }) : [];
+  const weighted =
+    goingByWeight.includes(own) || (Object.hasOwn(ADDED, own) && goingByWeight.length > 0);
+  const weight = column === null ? null : { column, merge, ...(isPath && { means: weightMeans }) };
   const used = metric?.directed?.includes(own) || metric?.oriented?.includes(own);
   const settings = settingsOf(own, options);
   return {
     by: "metric",
     metric: metric?.id ?? own,
     own,
-    ...(weighted ? { weight: column === null ? null : { column, merge } } : {}),
+    ...(weighted ? { weight } : {}),
     ...(weighted && edgesLeftOut ? { leftOut: edgesLeftOut } : {}),
     ...(estimated?.includes(own) ? { sampled: SAMPLE_LIMIT } : {}),
     ...(unsettled?.includes(own) ? { unsettled: true as const } : {}),
@@ -301,14 +309,25 @@ function makerWords(method: Method, inFile?: GraphDoc): string[] {
       : `"${own}", from the measure "${metric.name}".`,
     ...(blurb === undefined ? [] : [blurb]),
   ];
-  if (weight === undefined) words.push("It takes no account of edge weights.");
-  else if (weight === null) words.push("Every edge counted as 1.");
+  if (weight === undefined) {
+    words.push(
+      metric?.byPath?.includes(own)
+        ? "The length of a path was the number of its edges, whatever their weights."
+        : "It takes no account of edge weights.",
+    );
+  } else if (weight === null) words.push("Every edge counted as 1.");
   else {
     const gone = inFile && !hasColumn(inFile.edges, weight.column);
     const by = gone
       ? "a column that had another name then or is no longer there"
       : `"${weight.column}"`;
-    words.push(`Edges were weighted by ${by}, and ${MERGED[weight.merge]}.`);
+    // Adding up says how strong several ties are together, not how long.
+    const merged =
+      weight.means === "further" && weight.merge === "sum"
+        ? "the smallest weight of repeated rows was taken"
+        : MERGED[weight.merge];
+    words.push(`Edges were weighted by ${by}, and ${merged}.`);
+    if (weight.means !== undefined) words.push(LENGTHS[weight.means]);
   }
   if (leftOut !== undefined) {
     words.push(
@@ -332,12 +351,30 @@ function makerWords(method: Method, inFile?: GraphDoc): string[] {
   return words;
 }
 
+const LENGTHS: Record<WeightMeaning, string> = {
+  closer:
+    "The length of an edge was 1 divided by its weight, and one with a weight of 0 was left out.",
+  further: "The length of an edge was its weight.",
+};
+
 const DIRECTION_WORDS: Record<Method["direction"], string> = {
   none: "The edges had no direction.",
   used: "The edges had a direction, which the measure goes by.",
   ignored: "The edges had a direction, but were taken as running both ways.",
   given: "The edges had a direction.",
 };
+
+function directionWords(method: Method): string {
+  const { direction } = method;
+  if (direction !== "ignored" || method.by !== "metric" || !method.weight) {
+    return DIRECTION_WORDS[direction];
+  }
+  const pair =
+    method.weight.means === "further"
+      ? "the shorter of two that ran opposite ways was taken"
+      : "the weights of two that ran opposite ways were added up";
+  return `The edges had a direction, but were taken as running both ways, and ${pair}.`;
+}
 
 function filtersInForce(filters: string[], inFile: boolean): string {
   if (filters.length === 0) return "No filters were in force.";
@@ -359,11 +396,11 @@ export function methodSentences(column: Column, inFile?: GraphDoc): string[] {
   if (method === undefined) {
     return ["How this column was made isn't known."];
   }
-  const { nodes, edges, direction, filters, whole, edited } = method;
+  const { nodes, edges, filters, whole, edited } = method;
   return [
     ...makerWords(method, inFile),
     `The graph had ${counted(nodes, "node")} and ${counted(edges, "edge")}.`,
-    DIRECTION_WORDS[direction],
+    directionWords(method),
     whole
       ? "The whole graph was used, whatever the filters showed."
       : filtersInForce(filters, inFile !== undefined),
@@ -418,8 +455,9 @@ function validMaker(raw: Record<string, unknown>): Maker | null {
   if (weight === null) maker.weight = null;
   else if (weight !== undefined) {
     if (!isRecord(weight) || typeof weight.column !== "string") return null;
-    if (!isWeightMerge(weight.merge)) return null;
-    maker.weight = { column: weight.column, merge: weight.merge };
+    const { column, merge, means } = weight;
+    if (!isWeightMerge(merge) || (means !== undefined && !isWeightMeaning(means))) return null;
+    maker.weight = { column, merge, ...(means === undefined ? {} : { means }) };
   }
   for (const [key, value] of Object.entries({ leftOut, sampled })) {
     if (value === undefined) continue;

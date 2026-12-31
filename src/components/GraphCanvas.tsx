@@ -1385,6 +1385,8 @@ export function GraphCanvas({
   useEffect(() => {
     if (justBuiltRef.current || editRef.current) return;
     applyLayoutForces(0.08);
+    // The name a node is read out by says that it is pinned.
+    rendererRef.current?.graphChanged?.();
     restyle();
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [pinned]);

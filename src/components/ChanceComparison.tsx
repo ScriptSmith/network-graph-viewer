@@ -49,6 +49,16 @@ function verdict(figure: ChanceFigure, graphs: number): string {
   }
 }
 
+/** What it does to these figures that the random graphs let two kinds of node mix. */
+function mixed(figures: ChanceFigure[]): string {
+  const has = (id: ChanceFigureId) => figures.some((figure) => figure.id === id);
+  const [low, high] = [has("clustering"), has("avgPathLength")];
+  if (!low && !high) return "";
+  const lower = low ? "clustering below their range" : "";
+  const higher = high ? `average path length above ${low ? "it" : "their range"}` : "";
+  return ` That can put ${lower}${low && high ? " and " : ""}${higher}.`;
+}
+
 /**
  * Whether the random graphs keep to the two groups that this one's edges go
  * between. They can't where it is a guess who is in which. Null when there are no
@@ -294,9 +304,9 @@ function Outcome({
       {groups === "guessed" && (
         <p className="warn">
           If these nodes are of two kinds that only connect to each other, the random graphs
-          don&apos;t keep to that, since which kind is which would be a guess here. That alone puts
-          clustering below their range and average path length above it. To settle it, add a column
-          to the Nodes table with one value for each kind, and compare again.
+          don&apos;t keep to that, since which kind is which would be a guess here.{mixed(figures)}{" "}
+          To settle it, add a column to the Nodes table with one value for each kind, and compare
+          again.
         </p>
       )}
       {hasWeights && (

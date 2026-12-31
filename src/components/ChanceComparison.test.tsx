@@ -194,13 +194,31 @@ test("the random graphs keep to two groups where the graph says who is in which"
   await press("Compare with random graphs");
   expect(asked[1].options.sides).toBeUndefined();
   await answer(ANSWER);
-  expect(said()).toMatch(/would be a guess here.*clustering below their range.*path length above/);
+  expect(said()).toMatch(/would be a guess here\. That can put clustering below their range and /);
+  expect(said()).toContain("and average path length above it. To settle it");
 
   show(graphOf("ax bx cy", true, "abc"));
   await press("Compare again");
   expect([...(asked[2].options.sides ?? [])]).toEqual([0, 1, 0, 0, 1]);
   await answer(ANSWER);
   expect(said()).toContain("in two groups that only connect to each other");
+
+  // It says nothing of a figure that isn't there.
+  const without = (...left: string[]) => ({
+    ...ANSWER,
+    figures: ANSWER.figures.filter(({ id }) => !left.includes(id)),
+  });
+  for (const [left, that] of [
+    [["avgPathLength"], "That can put clustering below their range. To settle it"],
+    [["clustering"], "That can put average path length above their range. To settle it"],
+    [["clustering", "avgPathLength"], "would be a guess here. To settle it"],
+  ] as const) {
+    show(graphOf("ax bx", true));
+    show(graphOf("ax bx cy", true));
+    await press("Compare with random graphs");
+    await answer(without(...left));
+    expect(said()).toContain(that);
+  }
 
   // Nothing to say of a graph with a ring of three, or with a direction.
   for (const other of [graphOf("ab bc ca", true), graphOf("ax bx by")]) {

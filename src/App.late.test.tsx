@@ -903,6 +903,9 @@ test("loading more rows asks before it runs a script that came with a file", asy
   expect(sidebar().doc?.edges.rows).toHaveLength(2);
   expect(nodeColumns()).toEqual(["Id"]);
   expect(notice()).toContain('"Mine" could not be worked out');
+  expect(notice()).toContain("Undo brings it back.");
+  await go(() => table().onUndo());
+  expect(nodeColumns()).toEqual(["Id", "Mine"]);
 });
 
 test("a colour and a filter chosen while an update is prepared are kept", async () => {

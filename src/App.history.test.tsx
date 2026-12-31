@@ -22,6 +22,7 @@ import {
   duplicateColumn,
   fillColumn,
   renameValues,
+  deleteColumn,
   reorderColumns,
   retypeColumn,
   setColumnRole,
@@ -737,6 +738,47 @@ describe("the columns that no measure wrote", () => {
     await undo();
     expect(nodeColumns()).toContain("Ana");
     expect(runs()).toHaveLength(5);
+  });
+
+  test("are named when an update leaves without them, and undo brings them back", async () => {
+    await open();
+    await compute();
+    await script("ties", "Ties");
+    await script("heavy", "Heavy", "edge");
+    await distances("ana");
+    const was = sidebar().doc!;
+    await update(["ben,chess,2,b"]);
+    expect(told()).toContain('"Hops from ana" could not be worked out');
+    expect(told()).toContain("Undo brings it back.");
+    await undo();
+    expect(sidebar().doc).toBe(was);
+
+    // As versions wrote it that kept no record of anything but the measures.
+    const old = JSON.parse(saved());
+    for (const table of [old.doc.nodes, old.doc.edges]) {
+      for (const column of table.columns) delete column.method;
+    }
+    old.computed = old.computed.filter((run: object) => "metrics" in run);
+    await reopen(JSON.stringify(old));
+    await colour("column:Ties");
+    const columns = () => [nodeColumns(), edgeColumns(), values("Ties"), values("Heavy", "edges")];
+    const were = columns();
+    await update();
+    expect(nodeColumns()).toEqual(["Id", "PageRank"]);
+    expect(told()).toContain(
+      '"Ties", "Hops from ana" and "Heavy" could not be worked out on the new rows and are gone. The graph has no record of how they were made. Undo brings them back.',
+    );
+    await undo();
+    expect(columns()).toEqual(were);
+    expect(sidebar().style.nodeColor).toBe("column:Ties");
+    // There is nothing to say when all of them are made again.
+    await reopen(saved());
+    await bulk((doc) =>
+      ["Ties", "Hops from ana"].reduce((d, c) => deleteColumn(d, "nodes", c), doc),
+    );
+    await bulk((doc) => deleteColumn(doc, "edges", "Heavy"));
+    await update();
+    expect(told()).not.toMatch(/gone|Undo/);
   });
 
   test("are lost to an update only if nothing wrote them again", async () => {

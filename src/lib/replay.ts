@@ -1,7 +1,7 @@
 import type { BaseGraph, GraphDoc } from "../types";
 import { deleteColumn, retypeColumn, setColumnRole } from "./bulk";
 import { compoundKey, edgeKeys } from "./cells";
-import { applyComputedColumns, nameNow, presentWeights } from "./doc";
+import { applyComputedColumns, hasColumn, nameNow, presentWeights } from "./doc";
 import { tableOf } from "./edit";
 import { listed, progressWords } from "./format";
 import { buildBaseGraph, endpointId } from "./graph";
@@ -147,7 +147,7 @@ function asDeclared(doc: GraphDoc, was: GraphDoc, run: SavedRun): GraphDoc {
  * Make the runs again on other rows, over the whole graph: the filters may name
  * the very columns being worked out. The columns keep what was declared of them
  * in the document from before, `was`. A script or a distance that no longer
- * works costs its own column and no more, and `lost` says which and why. So does
+ * works costs its own column and no more, and `lost` says why for each. So does
  * one the reader would not have run. Each run is said as it begins and as it goes
  * on. The signal ends the one that is under way, and no other begins.
  */
@@ -164,7 +164,7 @@ export async function makeRunsAgain(
     signal?: AbortSignal;
     say?: (what: string, howFar?: string) => void;
   } = {},
-): Promise<{ doc: GraphDoc; lost: string[] }> {
+): Promise<{ doc: GraphDoc; lost: ReadonlyMap<string, string> }> {
   let next = doc;
   const lost = new Map<string, string>();
   for (const [i, run] of runs.entries()) {
@@ -195,5 +195,36 @@ export async function makeRunsAgain(
       if (older !== null) next = deleteColumn(next, target, older);
     }
   }
-  return { doc: next, lost: [...lost.values()] };
+  return { doc: next, lost };
+}
+
+/**
+ * What to say of the computed columns that were there before other rows came in
+ * and aren't any more. `lost` has the words for those that could not be made
+ * again. A file from before there was a record of every run has columns that
+ * nothing makes again either.
+ */
+export function columnsGone(
+  was: GraphDoc,
+  now: GraphDoc,
+  runs: SavedRun[],
+  lost: ReadonlyMap<string, string>,
+): string[] {
+  const gone = (["nodes", "edges"] as const).flatMap((table) =>
+    was[table].columns.flatMap(({ name, computed }) =>
+      computed && !hasColumn(now[table], name) ? [{ name, key: compoundKey(table, name) }] : [],
+    ),
+  );
+  const made = new Set(runs.flatMap(keysOf));
+  const said = [...lost.values()];
+  for (const recorded of [true, false]) {
+    const unsaid = gone.filter(({ key }) => !lost.has(key) && made.has(key) === recorded);
+    if (unsaid.length === 0) continue;
+    const names = listed([...new Set(unsaid.map(({ name }) => `"${name}"`))]);
+    const [are, were] = unsaid.length === 1 ? ["is", "it was"] : ["are", "they were"];
+    said.push(`${names} could not be worked out on the new rows and ${are} gone.`);
+    if (!recorded) said.push(`The graph has no record of how ${were} made.`);
+  }
+  if (gone.length > 0) said.push(`Undo brings ${gone.length === 1 ? "it" : "them"} back.`);
+  return said;
 }

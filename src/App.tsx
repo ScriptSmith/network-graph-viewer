@@ -107,7 +107,7 @@ import {
   type Setup,
 } from "./lib/setup";
 import { filterWords } from "./lib/methods";
-import { givenTheSame, makeRun, makeRunsAgain } from "./lib/replay";
+import { columnsGone, givenTheSame, makeRun, makeRunsAgain } from "./lib/replay";
 import { withRun, type SavedRun, type ScriptRecipe } from "./lib/runs";
 import { deleteColumn, inOrderOf, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
@@ -1369,7 +1369,7 @@ export default function App({
           ...typedOver(doc, final),
           ...ofWholeGraph(final, chain),
           ...sayDrawnOff(style, doc.mapping, final.mapping),
-          ...again.lost,
+          ...columnsGone(doc, final, computedRuns, again.lost),
         ];
         if (notices.length > 0) setNotice(notices.join(" "));
       } catch (e) {
@@ -1655,7 +1655,7 @@ export default function App({
           ...typedOver(doc, final),
           ...ofWholeGraph(final, nextChain),
           ...sayDrawnOff(nextStyle, doc.mapping, final.mapping),
-          ...again.lost,
+          ...columnsGone(doc, final, computedRuns, again.lost),
         );
         if (droppedSteps > 0 || changedChannels > 0) {
           const what: string[] = [];

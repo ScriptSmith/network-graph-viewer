@@ -195,6 +195,11 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   build. The parquet extension in `lib/source/extension/` fits that version's
   engine (1.4.3) and no other, so replace both together.
 - `xlsx` comes from SheetJS's own CDN. The version on npm is old and vulnerable.
+- The `integrity` hash of `xlsx` in `pnpm-lock.yaml` keeps a changed file at
+  that address from being installed. pnpm 11.3 drops it when another package is
+  added or updated, and `lockfile.test.ts` fails until it is put back. For a new
+  version, work it out with `openssl dgst -sha512 -binary <tgz> | base64 -w0`
+  and put `sha512-` before it.
 - License texts for the fonts and DuckDB are in `public/licenses/`, which
   `licenses.test.ts` looks for in both site builds.
 

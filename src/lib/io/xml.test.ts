@@ -395,6 +395,17 @@ test("a file says whether its edges have a direction, and an edge can say otherw
   expect(undirected("undirected", "directed")).toEqual([undefined, undefined]);
 });
 
+test("a GEXF that says nothing of its edges has undirected ones, as the format has it", () => {
+  const read = (edge: string) =>
+    parseGexf(
+      `<gexf><graph><nodes><node id="a"/><node id="b"/></nodes><edges>${edge}</edges></graph></gexf>`,
+      "x",
+    ).doc;
+  expect(read('<edge source="a" target="b"/>').undirected).toBe(true);
+  expect(read("").undirected).toBe(true);
+  expect(read('<edge source="a" target="b" type="directed"/>').undirected).toBeUndefined();
+});
+
 test("a file that mixes the two is directed, with a column for which edge is which", () => {
   const nodes = '<node id="a"/><node id="b"/><node id="c"/>';
   const gexf = parseGexf(

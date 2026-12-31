@@ -26,7 +26,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Import Graphviz DOT (`.dot`, `.gv`): defaults, subgraphs and edge chains are flattened onto the tables, clusters arrive as a node column, and a file Graphviz has already laid out keeps its positions
 - Import GML (`.gml`) and Pajek (`.net`), the formats most published example networks come in: the names in the file become the nodes, its own numbering stays in a column, and coordinates are kept
 - Open plain edge lists as SNAP and KONECT publish them, separated by tabs or spaces and with comment lines at the top
-- A graph whose file says it is undirected opens as undirected. A file with both kinds of edge opens as directed, with a column saying which edges are which
+- A graph whose file says it is undirected opens as undirected, and so does a GEXF that says nothing, which is what the format takes that to mean. A file with both kinds of edge opens as directed, with a column saying which edges are which
 - Open a `#data=…` link and the graph it carries is already there; nothing is fetched
 - Load from a public GitHub gist by URL or id, or share a `?gist=…` link that opens straight into the graph
 - A workbook with several sheets can use one as the edges and another as node attributes

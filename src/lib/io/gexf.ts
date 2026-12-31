@@ -222,7 +222,8 @@ export function parseGexf(text: string, name: string): ImportedGraph {
   });
 
   // Each edge can say for itself what the graph has said for all of them.
-  const defaultType = graph.getAttribute("defaultedgetype") ?? "directed";
+  // One that says nothing is undirected, by the format's own account of itself.
+  const defaultType = graph.getAttribute("defaultedgetype") ?? "undirected";
   const edgeElements = [...graph.querySelectorAll("edges > edge")];
   const edgeTypes = edgeElements.map((e) => e.getAttribute("type") ?? defaultType);
   const directed =

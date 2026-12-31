@@ -1,5 +1,7 @@
 import datetime
 import json
+import pathlib
+import re
 
 import pandas as pd
 import pytest
@@ -26,6 +28,13 @@ def test_the_bundle_the_widget_loads_is_actually_there():
     # that a git install has no way to rebuild.
     assert ngv.BUNDLE.exists()
     assert ngv.BUNDLE.stat().st_size > 100_000
+
+
+def test_the_version_is_the_one_the_package_is_released_as():
+    # Found the way release.yml finds it, when it checks a tag against it.
+    pyproject = pathlib.Path(__file__).parents[1] / "pyproject.toml"
+    released = re.search(r'^version = "(.+)"$', pyproject.read_text(), re.MULTILINE)
+    assert ngv.__version__ == released.group(1)
 
 
 def test_nothing_is_selected_and_no_document_has_come_back_yet():

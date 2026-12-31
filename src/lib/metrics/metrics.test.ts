@@ -160,23 +160,24 @@ test("Louvain handles an edgeless graph without dividing by zero", () => {
   expect(result.modularity).toBe(0);
 });
 
-/** Graphs of many shapes, with weights that are even, sometimes zero, or far apart. */
-function* generated(count: number): Generator<MetricGraph> {
-  let seed = 9;
-  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+/** A graph for each seed, with weights that are even, sometimes zero, or far apart. */
+function graphFrom(seed: number): MetricGraph {
+  let state = (seed * 16807) % 2147483647;
+  const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
   const weights = [() => 1, () => Math.floor(random() * 5), () => 10 ** (random() * 12 - 6)];
-  for (let i = 0; i < count; i++) {
-    const n = 2 + Math.floor(random() * 90);
-    const chance = (0.5 + random() * 5) / n;
-    const edges: [string, string, number][] = [];
-    for (let a = 0; a < n; a++) {
-      for (let b = 0; b < a; b++) {
-        if (random() < chance) edges.push([`${a}`, `${b}`, weights[i % 3]()]);
-      }
+  random();
+  const n = 2 + Math.floor(random() * 90);
+  const chance = (0.5 + random() * 5) / n;
+  const edges: [string, string, number][] = [];
+  for (let a = 0; a < n; a++) {
+    for (let b = 0; b < a; b++) {
+      if (random() < chance) edges.push([`${a}`, `${b}`, weights[seed % 3]()]);
     }
-    yield graphOf(edges, ["alone"]);
   }
+  return graphOf(edges, ["alone"]);
 }
+
+const GENERATED = Array.from({ length: 60 }, (_, i) => graphFrom(i + 1));
 
 /** Whether every community can be walked through without leaving it. */
 function isWhole(g: MetricGraph, communities: Int32Array): boolean {
@@ -194,23 +195,35 @@ function isWhole(g: MetricGraph, communities: Int32Array): boolean {
   return sizes.length === new Set(communities).size;
 }
 
-test("every Leiden community is in one piece, and the same on every run", () => {
-  let brokenByLouvain = 0;
-  for (const g of generated(600)) {
-    for (const resolution of [0.2, 1, 3]) {
+test("every Leiden community is in one piece", () => {
+  // Found among 12,000 of these graphs, because few of them tell a sound method
+  // from another. Louvain leaves a community of these in pieces.
+  const torn = [3314, 4924, 8408, 9127].map(graphFrom);
+  // Leiden would too without the step that splits each one up before a merge,
+  const unsplit = [1104, 3468, 5177, 5711, 6281].map(graphFrom);
+  // or if an edge of weight 0 could bring a node in.
+  const zeros = [73, 3727, 7510, 8173].map(graphFrom);
+  const resolutions = [0.2, 1, 3];
+  for (const g of [...torn, ...unsplit, ...zeros, ...GENERATED]) {
+    for (const resolution of resolutions) {
       const { communities, communityCount } = leiden(g, resolution);
       expect(isWhole(g, communities)).toBe(true);
       expect(communityCount).toBe(new Set(communities).size);
-      expect([...leiden({ ...g }, resolution).communities]).toEqual([...communities]);
-      if (!isWhole(g, louvain(g, resolution).communities)) brokenByLouvain++;
     }
   }
-  // Or these graphs would say nothing.
-  expect(brokenByLouvain).toBeGreaterThan(0);
+  for (const g of torn) {
+    expect(resolutions.every((r) => isWhole(g, louvain(g, r).communities))).toBe(false);
+  }
+});
+
+test("Leiden gives the same communities on every run", () => {
+  for (const g of GENERATED) {
+    expect(leiden({ ...g }).communities).toEqual(leiden(g).communities);
+  }
 });
 
 test("no node would do better in the Leiden community of a neighbour, or alone", () => {
-  for (const g of generated(60)) {
+  for (const g of GENERATED) {
     const { communities, communityCount, modularity: found } = leiden(g);
     const { neighbors } = undirected(g);
     for (let v = 0; v < g.ids.length; v++) {

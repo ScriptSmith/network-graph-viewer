@@ -9,12 +9,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import { act, type ComponentProps, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "./App";
+import type { GraphCanvas } from "./components/GraphCanvas";
 import type { Sidebar } from "./components/Sidebar";
 import type { StatsPanel } from "./components/StatsPanel";
 import type { SourceCard } from "./components/SourceCard";
 import type { TableDrawer } from "./components/TableDrawer";
 import type { FilterStep } from "./lib/filter";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
+import { renameValues } from "./lib/bulk";
 import { DEFAULT_METRIC_OPTIONS, type MetricOptions } from "./lib/metrics";
 import { computeMetrics } from "./lib/metrics/runner";
 import { SAMPLES, type SampleNetwork } from "./samples";
@@ -24,6 +26,7 @@ const panels = vi.hoisted(() => ({
   sidebar: null as unknown,
   table: null as unknown,
   stats: null as unknown,
+  canvas: null as unknown,
 }));
 
 /** What the source waits for before it reads anything. */
@@ -48,7 +51,12 @@ vi.mock("./components/StatsPanel", () => ({
   },
 }));
 vi.mock("./lib/metrics/runner", { spy: true });
-vi.mock("./components/GraphCanvas", () => ({ GraphCanvas: () => null }));
+vi.mock("./components/GraphCanvas", () => ({
+  GraphCanvas: (props: { ambient?: boolean }) => {
+    if (!props.ambient) panels.canvas = props;
+    return null;
+  },
+}));
 
 /** A file behind a URL, opened as a source: ana to ben to cat to dan. */
 vi.mock("#duckdb", async () => {
@@ -79,6 +87,7 @@ vi.mock("#duckdb", async () => {
 const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
 const stats = () => panels.stats as ComponentProps<typeof StatsPanel>;
 const table = () => panels.table as ComponentProps<typeof TableDrawer>;
+const canvas = () => panels.canvas as ComponentProps<typeof GraphCanvas>;
 
 beforeAll(() => {
   // Most of what happens here waits for something, and React wants telling that
@@ -275,6 +284,12 @@ test("undoing a deleted column brings back what named it, and no more", async ()
   expect(filtered()).toEqual(["Club", "Kind", "Person"]);
 });
 
+/** Give the node another name, or merge it into the one that has it. */
+function rename(from: string, to: string) {
+  const at = sidebar().doc?.nodes.rows.findIndex((row) => row.Id === from) as number;
+  return go(() => table().onEditCell("nodes", at, "Id", to));
+}
+
 test("a filter around a node follows it to its new name, and back", async () => {
   await open();
   const around = (...centers: string[]): FilterStep => ({
@@ -287,10 +302,6 @@ test("a filter around a node follows it to its new name, and back", async () => 
   });
   const centres = () =>
     sidebar().chain.flatMap((step) => (step.kind === "ego" ? step.centers : []));
-  const rename = (from: string, to: string) => {
-    const at = sidebar().doc?.nodes.rows.findIndex((row) => row.Id === from) as number;
-    return go(() => table().onEditCell("nodes", at, "Id", to));
-  };
   await filter(around("ana"));
   expect(links()).toBe(1);
 
@@ -319,6 +330,75 @@ test("a filter around a node follows it to its new name, and back", async () => 
   expect(centres()).toEqual(["ana", "ben"]);
   await undo();
   expect(centres()).toEqual(["ana", "ben"]);
+});
+
+test("a renamed node stays selected, and so does an edge of it, both ways", async () => {
+  await open();
+  const selected = () => stats().selection;
+  await go(() => stats().onSelectNode("ben"));
+  await rename("ben", "Benedict");
+  expect(selected()).toEqual({ kind: "node", id: "Benedict" });
+  await undo();
+  expect(selected()).toEqual({ kind: "node", id: "ben" });
+  await redo();
+  expect(selected()).toEqual({ kind: "node", id: "Benedict" });
+
+  // Names that change places in one step.
+  await go(() => canvas().onSelect({ kind: "edge", source: "Benedict", target: "rugby" }));
+  const swap = new Map([
+    ["Benedict", "rugby"],
+    ["rugby", "Benedict"],
+  ]);
+  await go(() =>
+    table().onBulkEdit("swapping two", (doc) => renameValues(doc, "nodes", "Id", swap, null)),
+  );
+  expect(selected()).toEqual({ kind: "edge", source: "rugby", target: "Benedict" });
+  await undo();
+  expect(selected()).toEqual({ kind: "edge", source: "Benedict", target: "rugby" });
+
+  // Merged into another, which is the one that is left.
+  await go(() => stats().onSelectNode("ana"));
+  await rename("ana", "cat");
+  expect(selected()).toEqual({ kind: "node", id: "cat" });
+
+  // An update brings other rows, and is no rename.
+  await go(() => stats().onSelectNode("cat"));
+  await update();
+  expect(selected()).toBeNull();
+});
+
+test("a traced path stays lit through a rename, and an edit that leaves the links alone", async () => {
+  await open([...CLUBS, "ana,rugby,5,a"]);
+  const trace = async () => {
+    await go(() => stats().onPathFrom("ana"));
+    await go(() => stats().onSelectNode("cat"));
+  };
+  const lit = () => canvas().highlightPath && [...canvas().highlightPath!.nodes];
+  await trace();
+  expect(lit()).toEqual(["ana", "rugby", "cat"]);
+
+  await go(() => table().onEditCell("edges", 0, "Weight", 9));
+  expect(lit()).toEqual(["ana", "rugby", "cat"]);
+  await rename("ana", "Anna");
+  expect(lit()).toEqual(["Anna", "rugby", "cat"]);
+  expect(stats().pathResult).toMatchObject({ from: "Anna", to: "cat", count: 1 });
+  await undo();
+  expect(lit()).toEqual(["ana", "rugby", "cat"]);
+
+  // An answer about links that are no longer there goes with them.
+  await rename("rugby", "chess");
+  expect([stats().pathResult, lit()]).toEqual([null, null]);
+  await trace();
+  await filter(only("Kind", "a"));
+  expect([stats().pathResult, lit()]).toEqual([null, null]);
+});
+
+test("the end a path is being traced from can be renamed before the other is picked", async () => {
+  await open();
+  await go(() => stats().onPathFrom("ana"));
+  await rename("ana", "Anna");
+  await go(() => stats().onSelectNode("chess"));
+  expect(stats().pathResult?.routes).toEqual([["Anna", "chess"]]);
 });
 
 test("undoing a projection brings back the filters and the edge width", async () => {

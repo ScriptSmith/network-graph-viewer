@@ -26,7 +26,14 @@ import type {
   Overlay,
   Panel,
 } from "./types";
-import { OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
+import {
+  OVERLAYS,
+  PANELS,
+  nodeSelection,
+  renamedSelection,
+  selectedNode,
+  styleColumn,
+} from "./types";
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
 import { connections, counted, listed } from "./lib/format";
@@ -117,6 +124,7 @@ import {
 import { timeColumns, type TimeColumnOption } from "./lib/timeline";
 import { asTime } from "./lib/parse";
 import { endpointId } from "./lib/graph";
+import { sameStructure } from "./lib/graphIndex";
 import { carryAnswers } from "./lib/metrics/answers";
 import { computeMetrics, runScriptInWorker } from "./lib/metrics/runner";
 import { interpretResult, normalizeEdgeKeys, toScriptGraph } from "./lib/script/payload";
@@ -407,7 +415,6 @@ export default function App({
   // what the route is and the reader can walk it.
   const [pathFrom, setPathFrom] = useState<string | null>(null);
   const [followArrows, setFollowArrows] = useState(false);
-  const [pathHighlight, setPathHighlight] = useState<PathHighlight | null>(null);
   const [pathResult, setPathResult] = useState<{
     from: string;
     to: string;
@@ -420,6 +427,34 @@ export default function App({
     /** Hops of the lit route that run along the arrows. */
     forward: number;
   } | null>(null);
+  // A step can give nodes other names, and whatever goes by a node's id goes
+  // along. Done while rendering, so that nothing is drawn under an old one.
+  const [followed, setFollowed] = useState(renames);
+  if (followed !== renames) {
+    setFollowed(renames);
+    const now = (id: string) => renames.get(id) ?? id;
+    setSelection((held) => renamedSelection(held, now));
+    setPathFrom((held) => held && now(held));
+    setPathResult(
+      (held) =>
+        held && {
+          ...held,
+          from: now(held.from),
+          to: now(held.to),
+          routes: held.routes.map((route) => route.map(now)),
+        },
+    );
+    setScriptedTargets((held) => {
+      if (held === null || renames.size === 0) return held;
+      // The old names stay, for when the step is undone.
+      const next = new Map(held);
+      for (const [from, to] of renames) {
+        const at = held.get(from);
+        if (at && (!held.has(to) || renames.has(to))) next.set(to, at);
+      }
+      return next;
+    });
+  }
   // Spoken updates for the tools that answer without moving focus.
   const [liveMessage, setLiveMessage] = useState("");
   // The Style step's "apply to" scopes. Held here rather than in the section
@@ -1509,29 +1544,29 @@ export default function App({
     [graph],
   );
 
-  /**
-   * Light one route and count how much of it runs along the arrows. Shared
-   * by the first trace and the card's route pager.
-   */
-  const lightRoute = useCallback(
-    (path: string[], directed: boolean): number => {
+  /** How many of a route's hops run along the arrows. */
+  const hopsAlong = useCallback(
+    (route: string[]): number => {
       const present = new Set(
         (base?.links ?? []).map((l) => edgeKey(endpointId(l.source), endpointId(l.target))),
       );
-      const nodes = new Set(path);
-      const links = new Set<string>();
-      let forward = 0;
-      for (let i = 1; i < path.length; i++) {
-        links.add(edgeKey(path[i - 1], path[i]));
-        // An undirected walk can ride an edge stored the other way round.
-        if (!directed) links.add(edgeKey(path[i], path[i - 1]));
-        if (present.has(edgeKey(path[i - 1], path[i]))) forward++;
-      }
-      setPathHighlight({ nodes, links });
-      return forward;
+      return route.filter((id, i) => i > 0 && present.has(edgeKey(route[i - 1], id))).length;
     },
     [base],
   );
+
+  /** The marks of the route that is lit. */
+  const pathHighlight = useMemo<PathHighlight | null>(() => {
+    const route = pathResult?.routes[pathResult.routeIndex];
+    if (route === undefined) return null;
+    const links = new Set<string>();
+    for (let i = 1; i < route.length; i++) {
+      links.add(edgeKey(route[i - 1], route[i]));
+      // An undirected walk can ride an edge stored the other way round.
+      if (!pathDirected) links.add(edgeKey(route[i], route[i - 1]));
+    }
+    return { nodes: new Set(route), links };
+  }, [pathResult, pathDirected]);
 
   /** How many equally short routes are worth listing for the pager. */
   const ROUTE_LIMIT = 12;
@@ -1549,14 +1584,13 @@ export default function App({
         limit: ROUTE_LIMIT,
       });
       if (info === null) {
-        setPathHighlight(null);
         setPathResult({ from, to, routes: [], count: 0, routeIndex: 0, forward: 0 });
         setLiveMessage(
           `No path between ${labelFor(from)} and ${labelFor(to)}${directed ? " along the arrows" : ""}.`,
         );
         return;
       }
-      const forward = lightRoute(info.routes[0], directed);
+      const forward = hopsAlong(info.routes[0]);
       setPathResult({ from, to, routes: info.routes, count: info.count, routeIndex: 0, forward });
       const hops = info.routes[0].length - 1;
       setLiveMessage(
@@ -1565,17 +1599,17 @@ export default function App({
         }.`,
       );
     },
-    [base, labelFor, lightRoute],
+    [base, labelFor, hopsAlong],
   );
 
   /** The card's pager: light another of the equally short routes. */
   const handlePickRoute = useCallback(
     (index: number) => {
       if (pathResult === null || index < 0 || index >= pathResult.routes.length) return;
-      const forward = lightRoute(pathResult.routes[index], pathDirected);
+      const forward = hopsAlong(pathResult.routes[index]);
       setPathResult({ ...pathResult, routeIndex: index, forward });
     },
-    [pathResult, lightRoute, pathDirected],
+    [pathResult, hopsAlong],
   );
 
   /** What the information panel was last opened to describe, until it has been. */
@@ -1615,7 +1649,6 @@ export default function App({
           setPathFrom(null);
           setLiveMessage("Path tracing cancelled.");
         }
-        setPathHighlight(null);
         setPathResult(null);
       }
       setSelection(next);
@@ -1634,12 +1667,17 @@ export default function App({
   );
 
   // Filters or edits that change the structure take the route with them: the
-  // path was an answer about a graph that is no longer on screen.
+  // path was an answer about a graph that is no longer on screen. Another name
+  // for a node, or another value in a cell, leaves it as true as it was.
+  const tracedOnRef = useRef({ base, renames });
   useEffect(() => {
+    const was = tracedOnRef.current;
+    tracedOnRef.current = { base, renames };
+    const named = was.renames === renames ? undefined : renames;
+    if (was.base && base && sameStructure(was.base, base, named)) return;
     setPathFrom(null);
-    setPathHighlight(null);
     setPathResult(null);
-  }, [base]);
+  }, [base, renames]);
 
   // A stale timeline preview is the same kind of leftover, but the base
   // cannot be its trigger: starting a preview changes the base on purpose,
@@ -1676,7 +1714,6 @@ export default function App({
   }, []);
 
   const clearPath = useCallback(() => {
-    setPathHighlight(null);
     setPathResult(null);
     setLiveMessage("Path cleared.");
   }, []);
@@ -1772,7 +1809,7 @@ export default function App({
         // An armed path tool is the most immediate thing to let go of, then
         // a route still lit from the last trace.
         if (pathFrom !== null) cancelPath();
-        else if (pathHighlight !== null || pathResult !== null) clearPath();
+        else if (pathResult !== null) clearPath();
         else showEverything();
       }
     };
@@ -1790,7 +1827,6 @@ export default function App({
     redo,
     pathFrom,
     cancelPath,
-    pathHighlight,
     pathResult,
     clearPath,
   ]);

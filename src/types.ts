@@ -330,6 +330,19 @@ export function selectedNode(selection: GraphSelection | null): string | null {
   return selection?.kind === "node" ? selection.id : null;
 }
 
+/** The same marks once their nodes have other names. */
+export function renamedSelection(
+  selection: GraphSelection | null,
+  now: (id: string) => string,
+): GraphSelection | null {
+  if (selection === null) return null;
+  const next: GraphSelection =
+    selection.kind === "node"
+      ? nodeSelection(now(selection.id))
+      : { ...selection, source: now(selection.source), target: now(selection.target) };
+  return sameSelection(selection, next) ? selection : next;
+}
+
 /** Whether an edge joins these two, either way round where edges have no direction. */
 export function edgeJoins(
   edge: { source: string; target: string },

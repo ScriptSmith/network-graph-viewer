@@ -163,6 +163,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - Renaming a column means passing `renamed` to `edit`, or `followColumns` takes
   the old name for a deleted column and drops the style, filters and runs that
   use it.
+- State in `App.tsx` that holds a node's id (the selection, the traced path, a
+  script's places) follows `renames` where that is read, just below it. Pins and
+  filter centres are in the setup, and `followNodes` moves those.
 - A step that replaces the data passes its own `overlay` to `edit`, because
   recording it as an edit would add the new rows to the user's work. After a
   projection nothing is recorded, and "Update data" and loading more from a

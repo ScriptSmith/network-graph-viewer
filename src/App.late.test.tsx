@@ -569,6 +569,27 @@ test("a layout script places the graph it was run on and no other", async () => 
   expect(canvas().scriptedTargets).toBeNull();
 });
 
+test("a node that a script placed keeps its place under another name, and back", async () => {
+  await open(csv(FIRST));
+  held.script = { ana: { x: 1, y: 2 }, ben: { x: 3, y: 4 }, cat: { x: 5, y: 6 } };
+  void told(() => sidebar().onScript({ code: "", mode: "layout", column: "" }));
+  await settle();
+  await answer();
+  const at = (id: string) => canvas().scriptedTargets?.get(id);
+
+  await go(() => table().onEditCell("nodes", 0, "Id", "anna"));
+  expect(at("anna")).toEqual({ x: 1, y: 2 });
+  // Merged into one that has a place of its own.
+  await go(() => table().onEditCell("nodes", 0, "Id", "ben"));
+  expect(at("ben")).toEqual({ x: 3, y: 4 });
+  await go(() => table().onUndo());
+  await go(() => table().onUndo());
+  expect([at("ana"), at("ben")]).toEqual([
+    { x: 1, y: 2 },
+    { x: 3, y: 4 },
+  ]);
+});
+
 /** Two places on the map, with their coordinates in columns of these names. */
 const placed = (lat: string, lon: string) =>
   new File(

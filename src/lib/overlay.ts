@@ -17,6 +17,7 @@ import {
   hasColumn,
   reconcileNodes,
   sameColumns,
+  uniqueColumnName,
 } from "./doc";
 import { fillHoles, foldedInto, tableOf, type EditTarget } from "./edit";
 import { readForEnds } from "./parse";
@@ -924,20 +925,80 @@ function renameNodes(
   };
 }
 
-/** Make a column edit again, through the transform that made it. */
-function replayColumn(doc: GraphDoc, op: ColumnOp): GraphDoc {
+/** What a deleted end is called until it can go, which no column can be. */
+const setAside = (at: number): string => compoundKey("", at);
+
+/**
+ * Make a column edit again, through the transform that made it. An end can't be
+ * deleted, and the ends are the file's own until the user's take their place. So
+ * one that is to go is set aside, which leaves its name free.
+ */
+function replayColumn(doc: GraphDoc, op: ColumnOp, at: number): GraphDoc {
   switch (op.op) {
     case "add":
       return addColumn(doc, op.table, op.name, op.type);
     case "rename":
       return renameColumn(doc, op.table, op.from, op.to);
-    case "delete":
-      return deleteColumn(doc, op.table, op.name);
+    case "delete": {
+      const without = deleteColumn(doc, op.table, op.name);
+      return without === doc && op.table === "edges"
+        ? renameColumn(doc, op.table, op.name, setAside(at))
+        : without;
+    }
     case "retype":
       return retypeColumn(doc, op.table, op.name, op.type);
     case "role":
       return setColumnRole(doc, op.table, op.name, op.role ?? undefined);
   }
+}
+
+/**
+ * The ends of a new file's edges, once the edits to its columns are made. One
+ * can be a column of the user's own, which the file knows nothing of.
+ */
+function endsNow(staged: GraphDoc, ops: readonly ColumnOp[], wanted: Mapping): Mapping {
+  const { source, target } = wanted;
+  const isThere = (name: string) => hasColumn(staged.edges, name);
+  const isOwn = (name: string) => isThere(name) && fileColumn(ops, "edges", name) === null;
+  if (!isOwn(source) && !isOwn(target)) return staged.mapping;
+  return {
+    ...staged.mapping,
+    source: isThere(source) ? source : staged.mapping.source,
+    target: isThere(target) ? target : staged.mapping.target,
+  };
+}
+
+/**
+ * The edits to the columns that a new file can take. A column that was deleted
+ * here may be an end in the file, with none of the user's to take its place. It
+ * stays then, and its deletion is left out for good, or the next update would
+ * take what has been done to the column since. It has the name that it had,
+ * unless a column of the user's has that now.
+ */
+function possibleEdits(
+  incoming: GraphDoc,
+  ops: readonly ColumnOp[],
+  wanted: Mapping,
+): readonly ColumnOp[] {
+  const { nodes, edges } = incoming;
+  const columnsOnly = {
+    ...incoming,
+    nodes: { ...nodes, rows: [] },
+    edges: { ...edges, rows: [] },
+  };
+  const after = ops.reduce(replayColumn, columnsOnly);
+  const { source, target } = endsNow(after, ops, wanted);
+  return ops.flatMap((op, i): ColumnOp[] => {
+    if (op.op !== "delete" || (source !== setAside(i) && target !== setAside(i))) return [op];
+    const later = ops
+      .slice(i + 1)
+      .filter((next) => next.table === "edges")
+      .flatMap((next) => (next.op === "rename" ? [next.from, next.to] : [next.name]))
+      .map((name): Column => ({ name, type: "text" }));
+    const taken = { ...after.edges, columns: [...after.edges.columns, ...later] };
+    const to = uniqueColumnName(taken, op.name);
+    return to === op.name ? [] : [{ op: "rename", table: "edges", from: op.name, to }];
+  });
 }
 
 /** A row cut down to the given columns, so stray cells do not ride along. */
@@ -1042,9 +1103,10 @@ export function mergeWithOverlay(
     fileNodes = keys;
     made = count;
   };
-  for (const [i, op] of overlay.columnOps.entries()) {
-    if (op.op === "retype") renameUpTo(op.after ?? overlay.folded, overlay.columnOps.slice(0, i));
-    staged = replayColumn(staged, op);
+  const columnOps = possibleEdits(incoming, overlay.columnOps, current.mapping);
+  for (const [i, op] of columnOps.entries()) {
+    if (op.op === "retype") renameUpTo(op.after ?? overlay.folded, columnOps.slice(0, i));
+    staged = replayColumn(staged, op, i);
     // An id column read as numbers puts rows back for the names it can't hold.
     // They are no rows of the file's, and the ones still wanted are kept here.
     if (staged.nodes.rows.length > fileNodes.length) {
@@ -1052,30 +1114,21 @@ export function mergeWithOverlay(
       staged = { ...staged, nodes: { ...staged.nodes, rows } };
     }
   }
-  renameUpTo(idRenames.length, overlay.columnOps);
+  renameUpTo(idRenames.length, columnOps);
 
-  // An end can be a column of the user's own. The file knows nothing of it, and
-  // the replay has just put it back.
   const fileMapping = staged.mapping;
   const { source, target } = current.mapping;
-  const isThere = (name: string) => hasColumn(staged.edges, name);
-  const isOwn = (name: string) =>
-    isThere(name) && fileColumn(overlay.columnOps, "edges", name) === null;
-  if (isOwn(source) || isOwn(target)) {
-    const mapping = {
-      ...fileMapping,
-      source: isThere(source) ? source : fileMapping.source,
-      target: isThere(target) ? target : fileMapping.target,
-    };
+  const mapping = endsNow(staged, columnOps, current.mapping);
+  if (mapping !== fileMapping) {
     staged = { ...staged, mapping, edges: readForEnds(staged.edges, mapping, fileMapping) };
   }
-  // Such a column was replayed empty. It gets its cells from the rows here, and
-  // so it has to be read the way it is here.
+  // A column of the user's own was replayed empty. It gets its cells from the
+  // rows here, and so it has to be read the way it is here.
   const ownColumns: Record<EditTarget, Column[]> = { nodes: [], edges: [] };
   for (const target of ["nodes", "edges"] as const) {
     const table = tableOf(staged, target);
     const columns = table.columns.map((column) => {
-      if (fileColumn(overlay.columnOps, target, column.name) !== null) return column;
+      if (fileColumn(columnOps, target, column.name) !== null) return column;
       const here = findColumn(tableOf(current, target), column.name);
       if (here === undefined) return column;
       ownColumns[target].push(here);
@@ -1219,12 +1272,14 @@ export function mergeWithOverlay(
     edgeKeys.push(held.edges[i]);
   });
 
-  const doc: GraphDoc = reconcileNodes({
+  let doc: GraphDoc = reconcileNodes({
     ...staged,
     nodes: { ...staged.nodes, rows: nodeRows },
     edges: { ...staged.edges, rows: edgeRows },
     nodesDeclared: staged.nodesDeclared || current.nodesDeclared,
   });
+  // Until here the rows could still have to be told apart by a deleted end.
+  for (const at of columnOps.keys()) doc = deleteColumn(doc, "edges", setAside(at));
   // What is left without a key is a node that only the edges name.
   const taken = new Set([...held.nodes, ...nodesLeft]);
   const keyed = doc.nodes.rows.map((row, i) => {
@@ -1239,6 +1294,7 @@ export function mergeWithOverlay(
     doc,
     overlay: {
       ...overlay,
+      columnOps,
       dirtyCells,
       addedRows,
       rowKeys: { nodes: keyed, edges: edgeKeys },

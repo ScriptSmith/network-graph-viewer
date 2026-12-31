@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row, Table } from "../types";
-import { buildDoc, reconcileNodes, withDirection } from "./doc";
+import { buildDoc, columnNames, reconcileNodes, withDirection } from "./doc";
 import { projectBipartite, SHARED_COUNT } from "./project";
 import {
   addColumn,
@@ -14,7 +14,7 @@ import {
   setColumnRole,
 } from "./bulk";
 import { addRow, deleteRows, renameNode, setCell } from "./edit";
-import { compoundKey } from "./cells";
+import { compoundKey, splitKey } from "./cells";
 import {
   EMPTY_OVERLAY,
   mergeWithOverlay,
@@ -533,6 +533,147 @@ test("a node is renamed again in the columns that were the ends then, and in no 
   same(own, friends());
   const back = own.then(by("Person", "Friend")).then(rename("work", "Work"));
   same(back, friends());
+});
+
+test("an end the user deleted stays away once a column of their own has its place", () => {
+  const by = (source: string, target: string) => (doc: GraphDoc) =>
+    reconcileNodes({ ...doc, mapping: { ...doc.mapping, source, target } });
+  const without = (name: string) => (doc: GraphDoc) => deleteColumn(doc, "edges", name);
+  const file = () =>
+    docOf([
+      ["A", "B", { Weight: 1 }],
+      ["B", "C"],
+    ]);
+  const edges = ({ doc }: { doc: GraphDoc }) => [
+    doc.edges.columns.map((c) => c.name).sort(),
+    doc.edges.rows,
+    [doc.mapping.source, doc.mapping.target],
+  ];
+  const same = (held: ReturnType<typeof work>, incoming: GraphDoc) => {
+    const once = mergeWithOverlay(held.doc, reopen(held.overlay, held.doc), incoming);
+    expect(edges(once)).toEqual(edges(held));
+    expect(edges(mergeWithOverlay(once.doc, once.overlay, incoming))).toEqual(edges(held));
+  };
+
+  const one = work(file())
+    .then((doc) => duplicateColumn(doc, "edges", "Target"))
+    .then(by("Source", "Target copy"))
+    .then(without("Target"));
+  expect(one.doc.edges.rows[0]).toEqual({ Source: "A", "Target copy": "B", Weight: 1 });
+  same(one, file());
+
+  // Both of them, and the name put to another use since.
+  const both = one
+    .then((doc) => duplicateColumn(doc, "edges", "Source"))
+    .then(by("Source copy", "Target copy"))
+    .then(without("Source"))
+    .then((doc) => addColumn(doc, "edges", "Target", "number"))
+    .then((doc) => setCell(doc, "edges", 0, "Target", 7));
+  expect(both.doc.edges.rows[0]).toMatchObject({ Target: 7, "Target copy": "B" });
+  expect(both.doc.edges.columns.map((c) => c.name)).not.toContain("Source");
+  same(both, file());
+
+  // A file without the column that has its place needs it for an end again.
+  const moved = work(file()).then(by("Source", "Weight")).then(without("Target"));
+  const bare = file();
+  const back = moved.update(deleteColumn(bare, "edges", "Weight"));
+  expect(back.doc.mapping.target).toBe("Target");
+  expect(back.doc.edges.rows.map((row) => row.Target)).toEqual(["B", "C"]);
+  expect(back.doc.edges.columns.map((c) => c.name)).toEqual(["Source", "Target"]);
+
+  // An edge the file has turned round is turned back to where it was edited.
+  const turned = work(withDirection(file(), true))
+    .then((doc) => duplicateColumn(doc, "edges", "Target"))
+    .then(by("Source", "Target copy"))
+    .then(without("Target"))
+    .then((doc) => setCell(doc, "edges", 0, "Source", "Z"));
+  const kept = turned.update(withDirection(docOf([["B", "A", { Weight: 1 }]]), true));
+  expect(kept.doc.edges.rows[0]).toEqual({ Source: "Z", "Target copy": "B", Weight: 1 });
+});
+
+test("a deleted column that a new file needs for an end comes back with the edits", () => {
+  const NAMES = ["Person", "Friend", "Weight", "Kind"];
+  const LINES = ["ana,ben,1,work", "ben,cat,2,home", "cat,dan,3,work"];
+  /** The file with only some of its columns, which has the first two as ends. */
+  const file = (...names: string[]) => {
+    const columns = names.map((name) => ({ name, type: "text" as const }));
+    const rows = LINES.map((line) =>
+      Object.fromEntries(names.map((name) => [name, line.split(",")[NAMES.indexOf(name)]])),
+    );
+    const [source, target, ...attrs] = names;
+    return buildDoc(
+      "mine",
+      { name: "Edges", columns, rows },
+      { mapping: { source, target, attrs } },
+    );
+  };
+  const by = (target: string) => (doc: GraphDoc) =>
+    reconcileNodes({ ...doc, mapping: { ...doc.mapping, target } });
+  const type = (row: number, column: string, value: string) => (doc: GraphDoc) =>
+    setCell(doc, "edges", row, column, value);
+  const cells = (doc: GraphDoc) =>
+    doc.edges.rows.map((row) => doc.edges.columns.map(({ name }) => row[name]).join());
+  /** Updated, with what is held read back from a saved file. */
+  const updated = (held: ReturnType<typeof work>, incoming: GraphDoc) => {
+    const next = mergeWithOverlay(held.doc, reopen(held.overlay, held.doc), incoming);
+    for (const { column } of [...next.overlay.dirtyCells].map(cellOf)) {
+      expect(columnNames(next.doc.edges)).toContain(column);
+    }
+    return work(next.doc, next.overlay);
+  };
+  const cellOf = (key: string) => ({ column: splitKey(key).at(-1) });
+
+  // The end that took its place isn't in the new file.
+  const moved = work(file(...NAMES))
+    .then(by("Kind"))
+    .then((doc) => deleteColumn(doc, "edges", "Friend"))
+    .then(type(0, "Kind", "mine"));
+  const bare = () => file("Person", "Friend", "Weight");
+  const first = updated(moved, bare());
+  expect(first.doc.mapping).toMatchObject({ source: "Person", target: "Friend" });
+  expect(cells(first.doc)).toEqual(["ana,mine,1", "ben,cat,2", "cat,dan,3"]);
+  // From then on it is a column like any other, to edit and to rename.
+  const second = first
+    .then(type(1, "Friend", "Zoe"))
+    .then((doc) => renameColumn(doc, "edges", "Friend", "Pal"));
+  const third = updated(second, bare());
+  expect(columnNames(third.doc.edges)).toEqual(["Person", "Pal", "Weight"]);
+  expect(cells(third.doc)).toEqual(["ana,mine,1", "ben,Zoe,2", "cat,dan,3"]);
+
+  // No end was chosen here: it is the new file that makes one of it.
+  const plain = work(file(...NAMES))
+    .then((doc) => deleteColumn(doc, "edges", "Kind"))
+    .then(type(0, "Friend", "mine"));
+  const taken = updated(plain, file("Person", "Kind"));
+  expect(taken.doc.mapping).toMatchObject({ source: "Person", target: "Kind" });
+  expect(cells(taken.doc)).toContain("ana,mine");
+  const typed = updated(taken.then(type(1, "Kind", "typed")), file("Person", "Kind"));
+  expect(cells(typed.doc)).toEqual(cells(taken.then(type(1, "Kind", "typed")).doc));
+
+  // Its name is now that of a column of the user's own.
+  const named = moved
+    .then((doc) => addColumn(doc, "edges", "Friend", "text"))
+    .then(type(2, "Friend", "note"));
+  const beside = updated(named, bare());
+  expect(beside.doc.mapping).toMatchObject({ source: "Person", target: "Friend 2" });
+  expect(beside.doc.edges.rows).toEqual([
+    { Person: "ana", "Friend 2": "mine", Weight: "1", Friend: null },
+    { Person: "ben", "Friend 2": "cat", Weight: "2", Friend: null },
+    { Person: "cat", "Friend 2": "dan", Weight: "3", Friend: "note" },
+  ]);
+  expect(updated(beside, bare()).doc.edges.rows).toEqual(beside.doc.edges.rows);
+
+  // A node goes by its new name in it too.
+  const renamed = work(file(...NAMES))
+    .then((doc) => renameNode(doc, "ben", "Benny"))
+    .then(by("Kind"))
+    .then((doc) => deleteColumn(doc, "edges", "Friend"))
+    // The name of a column of the nodes is no hindrance.
+    .then((doc) => addColumn(doc, "nodes", "Friend", "text"));
+  const benny = updated(renamed, bare());
+  expect(benny.doc.mapping.target).toBe("Friend");
+  expect(cells(benny.doc)).toEqual(["ana,Benny,1", "Benny,cat,2", "cat,dan,3"]);
+  expect(cells(updated(benny, bare()).doc)).toEqual(cells(benny.doc));
 });
 
 test("an update can be edited and updated again", () => {

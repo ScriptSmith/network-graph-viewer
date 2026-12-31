@@ -284,12 +284,24 @@ async function layOut(name: string) {
 
 /** What the message over the graph says, good news or bad. */
 const message = () => words(host.querySelector(".toast span"));
+/** Everything said there, of which a question can come before the message. */
+const messages = () => [...host.querySelectorAll(".toast span")].map(words).join("\n");
 const filters = () =>
   [...step("Filter").querySelectorAll(".chain-step")].map((el) =>
     [".chain-name", ".chain-count"].map((part) => words(el.querySelector(part))).join(": "),
   );
 const legend = () =>
   [...host.querySelectorAll(".legend button")].map(nameOf).filter((name) => !/^Hide/.test(name));
+
+async function runScript(code: string) {
+  const box = step("Compute").querySelector("textarea")!;
+  await act(async () => {
+    const { set } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
+    set!.call(box, code);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Run script");
+}
 
 /** Every file the app hands the browser to save, in the order it does. */
 function downloads(): File[] {
@@ -721,13 +733,7 @@ test("a script's column says how it was made, and an update runs the script agai
   const code = `const out = {};
 for (const { id } of graph.nodes) out[id] = "<b>" + graph.neighbors[id].length + "</b>";
 return out;`;
-  const box = step("Compute").querySelector("textarea")!;
-  await act(async () => {
-    const { set } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
-    set!.call(box, code);
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await press("Run script");
+  await runScript(code);
   const ties = async () => {
     await showTable("Nodes");
     return tableRows();
@@ -765,6 +771,51 @@ return out;`;
     ...["ben", "cat", "dan"].map((id) => tied(id, 2)),
     tied("eve", 1),
   ]);
+});
+
+test("a yes to pictures doesn't cover the addresses that a script writes after it", async () => {
+  const files = downloads();
+  await open(csv());
+  // What the script makes of an address can hold anything that is in the graph.
+  const code = `const out = {};
+const sent = graph.edges.map((edge) => edge.source).join("");
+for (const { id } of graph.nodes) out[id] = "https://pictures.example/" + sent;
+return out;`;
+  await runScript(code);
+  await until(() => expect(words(step("Compute"))).toContain('Wrote "Root degree"'));
+  await press("Workspace", step("Export"));
+  const file = JSON.parse(await files[0].text());
+  Object.assign(file.doc.nodes.columns.at(-1), { type: "text", role: "image" });
+  file.style.nodeImage = "column:Root degree";
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
+
+  const fetched = () => [
+    ...new Set(
+      [...host.querySelectorAll("image, img.insp-image")].map((el) => {
+        return el.getAttribute("href") ?? el.getAttribute("src");
+      }),
+    ),
+  ];
+  const asked = () => {
+    expect(fetched()).toEqual([]);
+    expect(messages()).toContain("This graph points at 1 picture on the web.");
+    expect(messages()).toContain('A script wrote the addresses in "Root degree"');
+  };
+  await until(asked);
+  await press("Load images");
+  expect(fetched()).toEqual(["https://pictures.example/anabencatdan"]);
+
+  await update(csv([...ROWS, "eve,ana,5,work"], "more.csv"));
+  await until(() => expect(messages()).toContain('Updated the data from "more.csv"'));
+  asked();
+  await press("Load images");
+  expect(fetched()).toEqual(["https://pictures.example/anabencatdaneve"]);
+
+  // The addresses from before have been agreed to already.
+  await undo();
+  expect(fetched()).toEqual(["https://pictures.example/anabencatdan"]);
+  await runScript(code.replace('join("")', 'join("-")'));
+  await until(asked);
 });
 
 test("part of a large file can be updated from a file that fits, and undone", async () => {

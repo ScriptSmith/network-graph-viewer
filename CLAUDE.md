@@ -281,6 +281,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   refuse URLs that hold one, and only `plainUrl`, the part before `?`, is saved.
 - `http(s)` node images wait for the user's yes, since fetching one tells its
   host that the graph was opened. A column's `role` never fetches anything.
+- An address that a script wrote can hold anything in the graph. The yes to
+  images doesn't cover what a script writes after it (`imagesAllowed`), and such
+  an address is never made a link.
 - Opening the page loads nothing from another host. Fonts, the query engine and
   its extension are served with it. `origins.test.ts` checks `index.html` and
   the stylesheets.

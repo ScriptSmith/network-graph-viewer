@@ -1608,6 +1608,7 @@ body.resizing-y {
 /* Role-aware attribute values: a link that wraps, a thumbnail that behaves. */
 .cell-link {
   color: var(--accent);
+  text-align: left;
   word-break: break-all;
 }
 

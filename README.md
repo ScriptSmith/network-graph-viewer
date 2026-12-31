@@ -127,7 +127,11 @@ with the graph.
 Metrics and layouts you write yourself, run in [QuickJS](https://bellard.org/quickjs/)
 compiled to WebAssembly inside a Web Worker. A script gets a 3 second deadline,
 a 64 MB ceiling, seeded randomness, and an empty global scope with no network
-access.
+access. What it writes can still be a web address with data from the graph in it,
+so a script from someone else could try to get your data out that way. The app
+loads pictures from such an address only if you say yes after it has said that a
+script wrote it, and asks again each time a script has written. It opens a page
+there only when you press the address.
 
 The code of a script that writes a column is saved with the graph, so it is in
 workspaces, links, gists and HTML pages, and in the notes that GEXF and GraphML

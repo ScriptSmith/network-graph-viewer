@@ -11,8 +11,12 @@ import { DEFAULT_DEADLINE_MS, DEFAULT_MEMORY_BYTES, ranTooLong } from "./limits"
  * and a global scope that starts empty, so there is no `fetch`, no DOM and no
  * storage to reach for rather than a list of globals to remember to delete.
  *
- * It is not a defence against a determined attacker whose script you chose to
- * paste and run. It stops accidents and exfiltration, and that is the claim.
+ * It stops accidents, and it stops a script from sending anything itself. It
+ * can't stop what a script returns, which goes into a column, from holding all
+ * that the script read. The app keeps that in by fetching no address a script
+ * wrote until the user has been told and says yes (`imagesAllowed` in App.tsx),
+ * and by never making a link of one (`NodeDetails.tsx`). Whatever comes to act
+ * on what a cell says has to do the same.
  */
 
 const MAX_STACK_BYTES = 1024 * 1024;

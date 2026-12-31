@@ -146,6 +146,12 @@ export const distanceMethod = (from: string, { undirected, ...subject }: Subject
   direction: undirected ? "none" : "ignored",
 });
 
+/** What scripts have written into the document: a method for each time one ran. */
+export const writtenByScripts = (doc: GraphDoc): Method[] =>
+  [...doc.nodes.columns, ...doc.edges.columns].flatMap(({ method }) =>
+    method?.by === "script" ? [method] : [],
+  );
+
 /** The columns once a value in one of them has been typed over. */
 export function columnsEdited(columns: Column[], name: string): Column[] {
   const method = columns.find((c) => c.name === name)?.method;

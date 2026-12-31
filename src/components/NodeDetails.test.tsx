@@ -4,11 +4,13 @@
  * The inspector over rows with cells missing. A node that only the edges name
  * gets a row holding its id and nothing else, and selecting it has to work.
  */
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import { buildDoc, withDirection } from "../lib/doc";
+import { setColumnRole } from "../lib/bulk";
+import { applyComputedColumns, buildDoc, withDirection } from "../lib/doc";
 import { applyStyle, buildBaseGraph } from "../lib/graph";
+import { scriptMethod } from "../lib/methods";
 import { DEFAULT_STYLE, type GraphStyle, type Table } from "../types";
 import { resolvePalette } from "../theme";
 import { EdgeDetails } from "./EdgeDetails";
@@ -86,6 +88,30 @@ test("a node with no cells of its own lists no attributes", () => {
   expect(el.querySelector("h3")?.textContent).toBe("zed");
   expect(el.querySelectorAll(".edge-attr")).toHaveLength(0);
   expect(el.textContent).not.toContain("undefined");
+});
+
+test("an address that a script wrote is no link, and opens only when pressed", () => {
+  const address = "https://pages.example/?about=a";
+  const column = { name: "page", type: "number" as const, values: { a: address } };
+  const subject = { nodes: 2, edges: 1, undirected: false, filters: [] };
+  const written = applyComputedColumns(
+    doc,
+    { nodeColumns: [column], edgeColumns: [], summary: {} },
+    undefined,
+    () => scriptMethod("return {};", subject),
+  );
+  const paged = setColumnRole(written, "nodes", "page", "url");
+  const el = inspect("a", {
+    doc: paged,
+    graph: applyStyle(buildBaseGraph(paged), paged, DEFAULT_STYLE),
+  });
+  expect(el.querySelector("a")).toBeNull();
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  onTestFinished(() => open.mockRestore());
+  const page = [...el.querySelectorAll("button")].find((b) => b.textContent === address);
+  expect(page?.title).toContain("A script wrote this address.");
+  act(() => page?.click());
+  expect(open.mock.calls).toEqual([[address, "_blank", "noopener,noreferrer"]]);
 });
 
 test("the connections of an undirected graph keep the order of the rows, whichever way round", () => {

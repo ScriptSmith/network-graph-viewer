@@ -94,12 +94,12 @@ import {
   type MergeReport,
 } from "./lib/overlay";
 import { EMPTY_SETUP, followColumns, withoutDirected, writtenTo, type Setup } from "./lib/setup";
-import { filterWords } from "./lib/methods";
+import { filterWords, writtenByScripts, type Method } from "./lib/methods";
 import { makeRun, makeRunsAgain } from "./lib/replay";
 import { withRun, type SavedRun } from "./lib/runs";
 import { deleteColumn, inOrderOf, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
-import { isRemoteSource } from "./lib/images";
+import { imageSource, isRemoteSource } from "./lib/images";
 import { applyChain, findValueStep, newStepId, type EgoWhere } from "./lib/filter";
 import {
   coordinateColumns,
@@ -478,8 +478,25 @@ export default function App({
    * whoever chose them that the graph was opened, and from where, which is the
    * one thing the rest of the app is careful never to say. So it waits to be
    * asked, and the answer resets whenever different data arrives.
+   *
+   * An address that a script wrote can say more than that, since the script had
+   * the whole graph to put into it. So a yes covers what scripts had written by
+   * then, which is what it holds, and once one has written again it is no yes.
    */
-  const [allowRemoteImages, setAllowRemoteImages] = useState(false);
+  const [imagesAllowed, setImagesAllowed] = useState<ReadonlySet<Method> | null>(null);
+  const allowRemoteImages = useMemo(
+    () =>
+      imagesAllowed !== null &&
+      (doc === null || writtenByScripts(doc).every((method) => imagesAllowed.has(method))),
+    [doc, imagesAllowed],
+  );
+  const allowImages = useCallback(
+    (over: GraphDoc | null) =>
+      setImagesAllowed(
+        (current) => new Set([...(current ?? []), ...(over ? writtenByScripts(over) : [])]),
+      ),
+    [],
+  );
   // Overlays the user has dismissed, so the graph can be presented or
   // screenshotted clean. Nothing underneath changes: showing them again brings
   // each one back as it was.
@@ -872,7 +889,7 @@ export default function App({
       setSelection(null);
       setError(null);
       setNotice(null);
-      setAllowRemoteImages(false);
+      setImagesAllowed(null);
     },
     [beginLoad, releaseSource, resetDoc, changeSetup],
   );
@@ -919,7 +936,7 @@ export default function App({
       setSelection(null);
       setError(null);
       setNotice(imported.notice ?? null);
-      setAllowRemoteImages(false);
+      setImagesAllowed(null);
       revealGraph();
     },
     [
@@ -1859,7 +1876,7 @@ export default function App({
       }
       // A shipped sample is ours. Its images are a known list on a known CDN,
       // not somebody else's choice of who this machine should talk to.
-      setAllowRemoteImages(true);
+      setImagesAllowed(new Set());
     },
     [makeRequest, adoptDataset, forgetUrlSource, setParamsByLayout],
   );
@@ -2960,16 +2977,24 @@ export default function App({
   /**
    * How many distinct web addresses the current graph would like this machine
    * to fetch pictures from. Counted rather than merely detected, because "42
-   * images" and "one image" are different questions to be asked.
+   * images" and "one image" are different questions to be asked. A yes is good
+   * for every column, so any that a script put addresses in are named with it.
    */
-  const heldBackImages = useMemo(() => {
-    if (graph === null || allowRemoteImages) return 0;
+  const { heldBackImages, scriptedImages } = useMemo(() => {
     const sources = new Set<string>();
-    for (const node of graph.nodes) {
+    for (const node of (allowRemoteImages ? null : graph)?.nodes ?? []) {
       if (node.image !== null && isRemoteSource(node.image)) sources.add(node.image);
     }
-    return sources.size;
-  }, [graph, allowRemoteImages]);
+    const scripted = (sources.size === 0 ? [] : (doc?.nodes.columns ?? [])).filter(
+      ({ name, method }) =>
+        method?.by === "script" &&
+        doc?.nodes.rows.some((row) => isRemoteSource(imageSource(row[name] ?? null) ?? "")),
+    );
+    return {
+      heldBackImages: sources.size,
+      scriptedImages: scripted.map(({ name }) => `"${name}"`).join(", "),
+    };
+  }, [graph, doc, allowRemoteImages]);
 
   /**
    * A graph too big for the renderer in force is suggested a lighter one,
@@ -3561,12 +3586,10 @@ export default function App({
                     {heldBackImages === 1 ? "picture" : "pictures"} on the web. Loading{" "}
                     {heldBackImages === 1 ? "it" : "them"} tells{" "}
                     {heldBackImages === 1 ? "that site" : "those sites"} you opened this graph.
+                    {scriptedImages !== "" &&
+                      ` A script wrote the addresses in ${scriptedImages}. It can have put data from the graph into them, and loading them would send that too.`}
                   </span>
-                  <button
-                    type="button"
-                    className="toast-action"
-                    onClick={() => setAllowRemoteImages(true)}
-                  >
+                  <button type="button" className="toast-action" onClick={() => allowImages(doc)}>
                     Load images
                   </button>
                 </div>

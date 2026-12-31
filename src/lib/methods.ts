@@ -1,6 +1,6 @@
 import type { Column, ColumnFilter, GraphDoc } from "../types";
 import type { EgoWhere, FilterStep } from "./filter";
-import { hasColumn } from "./doc";
+import { hasColumn, presentWeights } from "./doc";
 import { counted, listed } from "./format";
 import {
   isWeightMerge,
@@ -23,8 +23,9 @@ import { timeColumns } from "./timeline";
  * changes it afterwards except to say that a value was typed over. So it has
  * the names that columns and nodes went by at the time, and goes wherever the
  * column does: through a rename, an undo and a saved workspace. A column from
- * before the app kept one has none, and that is said rather than worked out
- * from what the filters and the settings happen to be now.
+ * before the app kept one has none, nor has one whose record a file got wrong.
+ * That it isn't known is all that is said then, rather than working one out from
+ * what the filters and the settings happen to be now.
  *
  * What only the run knows is stored, and the sentences are written from it when
  * they are asked for. A new measure needs nothing here, since its name and what
@@ -176,12 +177,13 @@ function named(values: string[]): string {
   return listed([...values.slice(0, MOST_NAMED).map(quoted), `${rest.toLocaleString()} others`]);
 }
 
-/** "at least 2", "at most 5" or "between 2 and 5", or null with no bounds. */
+/** "at least 2", "at most 5", "between 2 and 5" or "exactly 2", or null with no bounds. */
 function within(
   min: number | null,
   max: number | null,
   write: (value: number) => string = String,
 ): string | null {
+  if (min !== null && min === max) return `exactly ${write(min)}`;
   if (min !== null && max !== null) return `between ${write(min)} and ${write(max)}`;
   if (min !== null) return `at least ${write(min)}`;
   return max === null ? null : `at most ${write(max)}`;
@@ -263,7 +265,7 @@ function stepWords(step: FilterStep, doc: GraphDoc): string | null {
     case "mutual":
       return doc.undirected ? null : "edges that have one running back";
     case "backbone":
-      return `edges in the disparity backbone at an alpha of ${step.alpha}, ${weightWords(step)}`;
+      return `edges in the disparity backbone at an alpha of ${step.alpha}, ${weightWords(presentWeights(doc, step))}`;
     case "timewindow": {
       const dates = timeColumns(doc).find(
         (c) => c.table === step.table && c.column === step.column,
@@ -359,7 +361,7 @@ function filtersInForce(filters: string[], inFile: boolean): string {
 export function methodSentences(column: Column, inFile?: GraphDoc): string[] {
   const { method } = column;
   if (method === undefined) {
-    return ["How this column was made isn't known. It was computed before the app kept a record."];
+    return ["How this column was made isn't known."];
   }
   const { nodes, edges, direction, filters, whole, edited } = method;
   return [

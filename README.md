@@ -89,7 +89,7 @@ A computed column keeps a record of how it was made: the measure, the weight,
 the settings, the filters in force, and how many nodes and edges there were. It
 is in the column's menu under "How it was made", and "Copy methods" in the Export
 step copies it for every computed column, as text for a paper. "Update data"
-works the columns out again on the new rows, without any filters.
+works the columns out again on all of the new rows, whatever the filters show.
 
 ### Layouts
 

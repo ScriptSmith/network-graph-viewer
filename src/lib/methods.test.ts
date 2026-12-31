@@ -130,7 +130,7 @@ test("a script and a distance say what they are, and an old column that nobody k
   );
 
   const old = { ...text("Degree"), computed: true };
-  expect(methodSentences(old).join(" ")).toContain("isn't known");
+  expect(methodSentences(old)).toEqual(["How this column was made isn't known."]);
   const nodes = { ...DOC.nodes, columns: [...DOC.nodes.columns, script, hops, old] };
   const parts = methodsSummary({ ...DOC, nodes }).split("\n\n");
   expect(parts[0]).toMatch(/^How the computed columns of "payments" were made/);
@@ -201,6 +201,8 @@ test("a filter is told by what it keeps", () => {
     [column({ kind: "range", min: null, max: null }), 'edges where "From" is a number'],
     [{ kind: "degree", mode: "all", min: 1, max: null }, "nodes with at least 1 connection"],
     [{ kind: "degree", mode: "in", min: 1, max: 3 }, "nodes with between 1 and 3 incoming edges"],
+    [{ kind: "degree", mode: "all", min: 1, max: 1 }, "nodes with exactly 1 connection"],
+    [column({ kind: "range", min: 0, max: 0 }), 'edges where "From" is exactly 0'],
     [{ kind: "kcore", k: 2 }, "nodes in the 2-core"],
     [{ kind: "component", count: 1 }, "nodes in the largest connected component"],
     [{ ...ego }, 'nodes within 2 steps of "a", going the way the edges point'],
@@ -213,6 +215,10 @@ test("a filter is told by what it keeps", () => {
     [
       { kind: "backbone", alpha: 0.05, ...amount },
       'edges in the disparity backbone at an alpha of 0.05, weighted by "Amount" (the largest weight of repeated rows was taken)',
+    ],
+    [
+      { kind: "backbone", alpha: 0.05, ...amount, weightColumn: "Gone" },
+      "edges in the disparity backbone at an alpha of 0.05, with every edge counting as 1",
     ],
     [
       {
@@ -236,11 +242,12 @@ test("a filter is told by what it keeps", () => {
   expect(words({ kind: "degree", mode: "all", min: null, max: null })).toEqual([]);
   expect(words({ kind: "mutual" }, {}, withDirection(DOC, true))).toEqual([]);
 
-  const chain = cases.slice(5, 8).map(([step], i) => ({ id: `${i}`, enabled: true, ...step }));
+  const three = cases.filter(([step]) => step.kind === "degree" || step.kind === "kcore");
+  const chain = three.map(([step], i) => ({ id: `${i}`, enabled: true, ...step }));
   const filters = filterWords(DOC, chain, { showIsolated: false, nodes: 2 });
   const method = metricMethod("Degree", DEFAULT_METRIC_OPTIONS, {}, { ...SEEN, filters });
   expect(methodSentences({ ...text("Degree"), method })).toContain(
-    "The filters in force kept nodes with at least 1 connection; then nodes with between 1 and 3 incoming edges; then nodes in the 2-core; then nodes with an edge.",
+    "The filters in force kept nodes with at least 1 connection; then nodes with between 1 and 3 incoming edges; then nodes with exactly 1 connection; then nodes in the 2-core; then nodes with an edge.",
   );
 });
 

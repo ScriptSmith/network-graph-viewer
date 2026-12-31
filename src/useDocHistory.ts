@@ -4,6 +4,7 @@ import { EMPTY_OVERLAY, recordEdit, type EditsOverlay } from "./lib/overlay";
 import {
   carrySetup,
   EMPTY_SETUP,
+  followCells,
   followColumns,
   followNodes,
   NO_RENAMES,
@@ -154,8 +155,9 @@ function leave(
 function setupAt(s: Loaded, { doc, setup, renames, replaced }: Entry, way: "on" | "back"): Setup {
   const [before, after] = way === "on" ? [s.present, doc] : [doc, s.present];
   // What the step left is put in the same names, or a rename would look like a
-  // node let go and another taken up.
-  const follow = (held: Setup) => (replaced ? held : followNodes(held, before, after, way));
+  // node let go and another taken up. The same goes for the values of a filter.
+  const follow = (held: Setup) =>
+    replaced ? held : followCells(followNodes(held, before, after, way), s.present, doc);
   const carried = carrySetup(follow(s.setup), follow(setup.reached), setup.left);
   return followColumns(carried, s.present, doc, renames);
 }
@@ -232,7 +234,9 @@ export function useDocHistory(): DocHistory {
         if (next === s.present) return asked === s.setup ? s : { ...s, setup: asked };
         // New rows under the old edits are not the old rows with new names.
         const replaced = options.overlay !== undefined;
-        const named = replaced ? asked : followNodes(asked, s.present, next, "on");
+        const named = replaced
+          ? asked
+          : followCells(followNodes(asked, s.present, next, "on"), s.present, next);
         const { renamed } = options;
         const setup = followColumns(named, s.present, next, renamed);
         const overlay = options.overlay ?? recordEdit(s.overlay, s.present, next);

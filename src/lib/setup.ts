@@ -1,8 +1,8 @@
-import type { Dataset, GraphDoc, GraphStyle, Table } from "../types";
+import type { Dataset, GraphDoc, GraphStyle, Table, TypeStyles } from "../types";
 import { DEFAULT_STYLE } from "../types";
 import { columnNames, computedColumnName, findColumn, hasColumn, retargetStyle } from "./doc";
 import { deleteColumn } from "./bulk";
-import { cellToId } from "./cells";
+import { cellKey, cellToId, compoundKey } from "./cells";
 import { tableOf, type EditTarget } from "./edit";
 import { retargetChain, type FilterStep } from "./filter";
 import { LAYOUTS, type LayoutId, type LayoutParams } from "./layouts";
@@ -219,6 +219,80 @@ export function followNodes(
     step.kind === "ego" ? { ...step, centers: renamed(step.centers) } : step,
   );
   return { ...setup, chain, pinned: renamed(setup.pinned) };
+}
+
+/* ---- Following the cells ---- */
+
+/**
+ * What the cells of a column say in another reading of it, by what they said
+ * before: 1.5 can be both 1.5 and 1.50 in the file. Null when it is read the
+ * same way. A step that reads a column again keeps its rows in their places.
+ */
+function rereadCells(before: Table, after: Table, name: string): Map<string, Set<string>> | null {
+  const [was, now] = [findColumn(before, name), findColumn(after, name)];
+  if (was === undefined || now === undefined || before.rows === after.rows) return null;
+  const isSame =
+    was.type === now.type &&
+    was.text?.id === now.text?.id &&
+    was.text?.dropFloat === now.text?.dropFloat;
+  if (isSame) return null;
+  const said = new Map<string, Set<string>>();
+  for (let i = 0; i < Math.min(before.rows.length, after.rows.length); i++) {
+    const key = cellKey(before.rows[i][name]);
+    const values = said.get(key);
+    if (values === undefined) said.set(key, new Set([cellKey(after.rows[i][name])]));
+    else values.add(cellKey(after.rows[i][name]));
+  }
+  return said;
+}
+
+/**
+ * The setup once columns are read another way, as an end of the edges or as
+ * another type. A filter on the values of one goes on to what its cells say
+ * now, and so do the styles given to them.
+ */
+export function followCells(setup: Setup, before: GraphDoc, after: GraphDoc): Setup {
+  const cached = new Map<string, Map<string, Set<string>> | null>();
+  const reread = (table: EditTarget, name: string) => {
+    const key = compoundKey(table, name);
+    if (!cached.has(key)) {
+      cached.set(key, rereadCells(tableOf(before, table), tableOf(after, table), name));
+    }
+    return cached.get(key)!;
+  };
+  /** The same with its lists of values in the new reading. */
+  const follow = <T extends object>(held: T, table: EditTarget, name: string): T => {
+    const said = reread(table, name);
+    if (said === null) return held;
+    const next = { ...held } as Record<string, unknown>;
+    for (const key of ["selected", "excluded", "values"]) {
+      const list = next[key];
+      if (Array.isArray(list)) {
+        next[key] = [...new Set(list.flatMap((value) => [...(said.get(value) ?? [value])]))];
+      }
+    }
+    return next as T;
+  };
+  const followStyles = <T>(types: TypeStyles<T>, table: EditTarget): TypeStyles<T> => {
+    const said = reread(table, types.column);
+    if (said === null) return types;
+    const styles = Object.create(null) as Record<string, T>;
+    for (const [value, style] of Object.entries(types.styles)) {
+      for (const now of said.get(value) ?? [value]) styles[now] ??= style;
+    }
+    return { ...types, styles };
+  };
+
+  const chain = setup.chain.map((step): FilterStep => {
+    if (step.kind === "column") return { ...step, op: follow(step.op, step.table, step.column) };
+    if (step.kind !== "ego" || step.where === undefined) return step;
+    return { ...step, where: follow(step.where, "edges", step.where.column) };
+  });
+  const style = { ...setup.style };
+  if (style.typeStyles) style.typeStyles = followStyles(style.typeStyles, "nodes");
+  if (style.edgeTypeStyles) style.edgeTypeStyles = followStyles(style.edgeTypeStyles, "edges");
+  if ([...cached.values()].every((said) => said === null)) return setup;
+  return { ...setup, chain, style };
 }
 
 /* ---- Going back and forth ---- */

@@ -10,10 +10,13 @@ import { afterEach, expect, test } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { GraphDoc, Row, Table } from "./types";
-import { buildDoc } from "./lib/doc";
+import { retypeColumn } from "./lib/bulk";
+import { buildDoc, withMapping } from "./lib/doc";
 import { setCell } from "./lib/edit";
+import { applyChain, type FilterStep } from "./lib/filter";
 import { compoundKey } from "./lib/cells";
 import { EMPTY_OVERLAY } from "./lib/overlay";
+import { parsePastedText } from "./lib/parse";
 import { MIN_DEPTH, ROW_BUDGET, useDocHistory, type DocHistory } from "./useDocHistory";
 
 let root: Root | null = null;
@@ -129,4 +132,88 @@ test("reset clears the overlay unless one is handed in", () => {
   expect(probe.current().overlay.dirtyCells.size).toBe(1);
   act(() => probe.current().reset(docOf()));
   expect(probe.current().overlay.dirtyCells.size).toBe(0);
+});
+
+const STOPS = "when,line,stop,next\nmon,red,1.50,1.5\ntue,red,1.5,2.0\nwed,blue,2.0,1.50\n";
+
+const values = (table: "nodes" | "edges", column: string, selected: string[]): FilterStep => ({
+  id: `${table} ${column}`,
+  enabled: true,
+  kind: "column",
+  table,
+  column,
+  op: { kind: "values", selected },
+});
+
+test("a filter on values follows a column that is read again, and back", async () => {
+  const probe = mount();
+  const doc = buildDoc("x", (await parsePastedText(STOPS)).tables[0]);
+  const inside = () => {
+    const { doc: now, setup } = probe.current();
+    return applyChain(now!, setup.chain, { showIsolated: false }).graph.links.length;
+  };
+  act(() => probe.current().reset(doc));
+  act(() =>
+    probe.current().changeSetup((setup) => ({
+      ...setup,
+      chain: [
+        values("edges", "stop", ["1.5", "gone"]),
+        {
+          id: "around",
+          enabled: true,
+          kind: "ego",
+          centers: ["mon", "tue", "wed"],
+          depth: 1,
+          direction: "any",
+          where: { column: "stop", excluded: ["2"] },
+        },
+      ],
+      style: {
+        ...setup.style,
+        edgeTypeStyles: { column: "stop", styles: { "1.5": { color: "#ff0000" } } },
+      },
+    })),
+  );
+  expect(inside()).toBe(2);
+  const start = probe.current().setup;
+
+  const pick = (source: string, target: string) =>
+    act(() =>
+      probe
+        .current()
+        .edit("the column mapping", (d) => withMapping(d, { ...d.mapping, source, target })),
+    );
+  const [kept, around] = [0, 1].map((i) => () => probe.current().setup.chain[i]);
+  pick("stop", "next");
+  expect(kept()).toMatchObject({ op: { selected: ["1.50", "1.5", "gone"] } });
+  expect(around()).toMatchObject({ where: { excluded: ["2.0"] } });
+  expect(Object.keys(probe.current().setup.style.edgeTypeStyles!.styles)).toEqual(["1.50", "1.5"]);
+
+  // One left out since stays out of it on the way back, in the reading there.
+  act(() =>
+    probe.current().changeSetup((setup) => ({
+      ...setup,
+      chain: [values("edges", "stop", ["1.50", "2.0"]), setup.chain[1]],
+    })),
+  );
+  act(() => probe.current().undo());
+  expect(kept()).toMatchObject({ op: { selected: ["1.5", "2"] } });
+  act(() => probe.current().redo());
+  act(() => probe.current().undo());
+
+  act(() => probe.current().changeSetup(() => start));
+  pick("stop", "next");
+  act(() => probe.current().undo());
+  expect(probe.current().setup).toEqual(start);
+  act(() => probe.current().redo());
+  expect(kept()).toMatchObject({ op: { selected: ["1.50", "1.5", "gone"] } });
+
+  // As text a column says what the file has as well.
+  pick("when", "line");
+  expect(kept()).toMatchObject({ op: { selected: ["1.5", "gone"] } });
+  act(() =>
+    probe.current().edit("the type", (current) => retypeColumn(current, "edges", "stop", "text")),
+  );
+  expect(kept()).toMatchObject({ op: { selected: ["1.50", "1.5", "gone"] } });
+  expect(inside()).toBe(2);
 });

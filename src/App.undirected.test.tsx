@@ -62,14 +62,14 @@ const CHAIN = [
 ].map(step);
 
 /** The whole app over a small graph, with all three panels open. */
-async function open(undirected: boolean) {
+async function open(undirected: boolean, columns = ["Person", "Friend", "Weight"]) {
   const table = {
     name: "Edges",
     columns: [
       { name: "Person", type: "text" as const },
       { name: "Friend", type: "text" as const },
       { name: "Weight", type: "number" as const },
-    ],
+    ].filter(({ name }) => columns.includes(name)),
     rows: [
       { Person: "ana", Friend: "ben", Weight: 1 },
       { Person: "ben", Friend: "ana", Weight: 2 },
@@ -207,6 +207,28 @@ test("the switch turns the direction off and on again", async () => {
   await click(box("Edges have a direction"));
   await vi.waitFor(() => expect(doc).not.toHaveProperty("undirected"));
   expect(direction()).toBeDefined();
+});
+
+test("the breakdown of an undirected graph goes by neither end of an edge", async () => {
+  const section = () =>
+    [...host.querySelectorAll(".insp-section")].find(
+      (s) => s.querySelector("h4")?.textContent === "Breakdown",
+    );
+  const groups = () =>
+    [...(section()?.querySelector("select")?.options ?? [])].map((option) => option.value);
+  const bars = () =>
+    [...(section()?.querySelectorAll(".bar-name") ?? [])].map((b) => b.textContent);
+  await open(false);
+  expect(groups()).toEqual(["Person", "Friend", "Weight"]);
+  expect(bars()).toEqual(["ben", "ana", "cat"]);
+  await click(box("Edges have a direction"));
+  await vi.waitFor(() => expect(groups()).toEqual(["Weight"]));
+  expect(bars()).toEqual(["1", "2", "3", "4"]);
+
+  // With no other column there is nothing to go by, and so no breakdown.
+  await act(async () => root?.unmount());
+  await open(true, ["Person", "Friend"]);
+  expect(section()).toBeUndefined();
 });
 
 test("the edge of a row is selected whichever way round the row has it", async () => {

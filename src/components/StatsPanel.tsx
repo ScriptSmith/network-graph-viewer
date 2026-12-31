@@ -194,10 +194,12 @@ export function StatsPanel({
   );
 
   const groupable = useMemo(() => {
-    const cols = [mapping.source, mapping.target, ...mapping.attrs];
+    // Which end of an undirected edge a node was written on says nothing of it.
+    const ends = doc.undirected ? [] : [mapping.source, mapping.target];
+    const cols = [...ends, ...mapping.attrs];
     const limit = Math.max(40, rows.length / 2);
     return cols.filter((c) => isGroupable(rows, c, limit));
-  }, [rows, mapping]);
+  }, [rows, mapping, doc.undirected]);
 
   // The color column can live on the node table, which these edge-row pivots
   // know nothing about, so it only seeds the pivot when it is groupable here.
@@ -538,77 +540,79 @@ export function StatsPanel({
           </details>
         </section>
 
-        <section className="insp-section">
-          <h4>Breakdown</h4>
-          <div className="pivot-controls">
-            <label className="field">
-              <span className="field-label">Group by</span>
-              <select
-                className="control"
-                value={groupBy}
-                onChange={(e) => setGroupBy(e.target.value)}
-              >
-                {groupable.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span className="field-label">Measure</span>
-              <select
-                className="control"
-                value={measure}
-                onChange={(e) => setMeasure(e.target.value)}
-              >
-                <option value="count">Edge count</option>
-                {numericColumns.map((c) => (
-                  <option key={`sum:${c}`} value={`sum:${c}`}>
-                    Sum of {c}
-                  </option>
-                ))}
-                {numericColumns.map((c) => (
-                  <option key={`avg:${c}`} value={`avg:${c}`}>
-                    Average {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="bar-list">
-            {bars.slice(0, MAX_BARS).map((b) => (
-              <button
-                key={b.key}
-                type="button"
-                className={isActiveBar(b.key) ? "bar-row active" : "bar-row"}
-                onClick={() => onToggleValueFilter("edges", groupBy, b.key)}
-                title={`Filter to ${groupBy} = ${b.key === "" ? "(blank)" : b.key}`}
-              >
-                <span className="bar-head">
-                  <span className="bar-name">{b.key === "" ? "(blank)" : b.key}</span>
-                  <span className="bar-value">
-                    {b.value === null ? "none" : formatNumber(b.value)}
+        {(groupable.length > 0 || !doc.undirected) && (
+          <section className="insp-section">
+            <h4>Breakdown</h4>
+            <div className="pivot-controls">
+              <label className="field">
+                <span className="field-label">Group by</span>
+                <select
+                  className="control"
+                  value={groupBy}
+                  onChange={(e) => setGroupBy(e.target.value)}
+                >
+                  {groupable.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field-label">Measure</span>
+                <select
+                  className="control"
+                  value={measure}
+                  onChange={(e) => setMeasure(e.target.value)}
+                >
+                  <option value="count">Edge count</option>
+                  {numericColumns.map((c) => (
+                    <option key={`sum:${c}`} value={`sum:${c}`}>
+                      Sum of {c}
+                    </option>
+                  ))}
+                  {numericColumns.map((c) => (
+                    <option key={`avg:${c}`} value={`avg:${c}`}>
+                      Average {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="bar-list">
+              {bars.slice(0, MAX_BARS).map((b) => (
+                <button
+                  key={b.key}
+                  type="button"
+                  className={isActiveBar(b.key) ? "bar-row active" : "bar-row"}
+                  onClick={() => onToggleValueFilter("edges", groupBy, b.key)}
+                  title={`Filter to ${groupBy} = ${b.key === "" ? "(blank)" : b.key}`}
+                >
+                  <span className="bar-head">
+                    <span className="bar-name">{b.key === "" ? "(blank)" : b.key}</span>
+                    <span className="bar-value">
+                      {b.value === null ? "none" : formatNumber(b.value)}
+                    </span>
                   </span>
-                </span>
-                <span className="bar-track">
-                  <span
-                    className="bar-fill"
-                    style={{
-                      width: b.value === null ? 0 : `${Math.max(1.5, (100 * b.value) / maxBar)}%`,
-                      background: barColor(b.key),
-                    }}
-                  />
-                </span>
-              </button>
-            ))}
-            {bars.length > MAX_BARS && (
-              <p className="note">+{bars.length - MAX_BARS} more groups</p>
-            )}
-            {bars.length === 0 && <p className="note">No rows match the current filters.</p>}
-          </div>
-          <p className="note">
-            Click a bar to filter the graph to that value; click again to clear.
-          </p>
-        </section>
+                  <span className="bar-track">
+                    <span
+                      className="bar-fill"
+                      style={{
+                        width: b.value === null ? 0 : `${Math.max(1.5, (100 * b.value) / maxBar)}%`,
+                        background: barColor(b.key),
+                      }}
+                    />
+                  </span>
+                </button>
+              ))}
+              {bars.length > MAX_BARS && (
+                <p className="note">+{bars.length - MAX_BARS} more groups</p>
+              )}
+              {bars.length === 0 && <p className="note">No rows match the current filters.</p>}
+            </div>
+            <p className="note">
+              Click a bar to filter the graph to that value; click again to clear.
+            </p>
+          </section>
+        )}
 
         {base.nodes.length > 0 && (
           <section className="insp-section">

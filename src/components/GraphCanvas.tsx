@@ -90,6 +90,11 @@ export interface GraphCanvasHandle {
    * simulation moves its own copies of the nodes the app has.
    */
   positions: () => Map<string, Point>;
+  /**
+   * The places that are certain while a layout is still at work: those of the
+   * pins, and wherever a script puts the nodes, which a saved graph can't say.
+   */
+  settledPositions: () => Map<string, Point>;
   /** The scene painted afresh at export scale, under any renderer. */
   exportPng: () => Promise<Blob | null>;
   /** Hold the layout simulation where it stands, whoever is running it. */
@@ -1204,11 +1209,17 @@ export function GraphCanvas({
     // the one on stage before an edit. Any heat at all would let the links pull
     // it toward what would be their equilibrium, so the forces are hooked up
     // and given none. The Layout button is there for whoever wants it re-run.
+    // A file with the places of the pins alone was saved with the layout still
+    // at work, and says nothing of the others however many are pinned.
     const missing = new Set<string>();
-    for (const { id } of base.nodes) if (!places.has(id)) missing.add(id);
+    let pins = 0;
+    for (const { id } of base.nodes) {
+      if (!places.has(id)) missing.add(id);
+      else if (seeds !== null && liveRef.current.pinned.has(id)) pins++;
+    }
     const kept =
       seededBaseRef.current === base ||
-      (missing.size * 2 <= base.nodes.length &&
+      (missing.size * 2 <= base.nodes.length - pins &&
         missing.size < base.nodes.length &&
         (seeds !== null ||
           (edited && !linksReplaced(shared.scene.links, graph.links, (id) => places.has(id)))));
@@ -1505,6 +1516,22 @@ export function GraphCanvas({
       rendererRef.current?.syncPositions?.();
       rememberPlaces();
       return new Map(placesRef.current.at);
+    },
+    settledPositions: () => {
+      rendererRef.current?.syncPositions?.();
+      rememberPlaces();
+      const places = placesRef.current.at;
+      const settled = new Map<string, Point>();
+      if (liveRef.current.layout === "script" && liveRef.current.scriptedTargets) {
+        for (const { id, x = 0, y = 0, tx = x, ty = y } of shared.scene.nodes) {
+          settled.set(id, { x: tx, y: ty });
+        }
+      }
+      for (const id of liveRef.current.pinned) {
+        const at = places.get(id);
+        if (at) settled.set(id, at);
+      }
+      return settled;
     },
     pauseLayout: () => {
       const r = rendererRef.current;

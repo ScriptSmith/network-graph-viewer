@@ -294,8 +294,9 @@ export interface EmbedProps {
    * Called once the changes to a graph pause, so a host can read them back.
    * Without the half of the workspace that is still as it was last time, since
    * one of them holds every row. Both are there if one step changed both, as
-   * renaming a column that the style goes by does. With no places when another
-   * layout was chosen, since the last ones have nothing to do with that.
+   * renaming a column that the style goes by does. With the layout still at
+   * work, also the places as far as they are certain: the last ones, unless it is
+   * another layout, and those of the pins.
    */
   onChange?: (changed: {
     tables?: WorkspaceTables;
@@ -693,6 +694,8 @@ export default function App({
   const onPositions = embed?.onPositions;
   const restTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const layoutMovingRef = useRef(false);
+  /** The places that the host was told last, or that it opened the graph with. */
+  const toldPlacesRef = useRef(embed?.initial?.positions ?? {});
   /** Tell the host where the nodes are, unless they turn out to be on the move. */
   const reportPositions = useCallback(() => {
     clearTimeout(restTimerRef.current);
@@ -700,7 +703,8 @@ export default function App({
     restTimerRef.current = setTimeout(() => {
       const positions = canvasRef.current?.positions();
       if (layoutMovingRef.current || !docRef.current || !positions) return;
-      onPositions(writtenPositions(docRef.current, positions));
+      toldPlacesRef.current = writtenPositions(docRef.current, positions);
+      onPositions(toldPlacesRef.current);
     }, 250);
   }, [onPositions]);
   // An edit made at rest can rename, add or remove a node with no layout run.
@@ -2765,7 +2769,7 @@ export default function App({
   const exportInputNow = useCallback(() => rankingRef.current.exportInput(), []);
 
   const onChange = embed?.onChange;
-  const reportedRef = useRef<{ made?: unknown; shownAs?: unknown; layoutParams?: unknown }>({});
+  const reportedRef = useRef<{ made?: unknown; shownAs?: unknown; arranged?: unknown }>({});
   // Only compared, to tell which half of the workspace has changed.
   const made = useMemo(
     () => [doc, computedRuns, overlay, src.live, src.detached, sourceSelection],
@@ -2775,23 +2779,34 @@ export default function App({
     () => [style, chain, layout, layoutParams, showIsolated, preventOverlap, pinnedIds],
     [style, chain, layout, layoutParams, showIsolated, preventOverlap, pinnedIds],
   );
+  const arranged = useMemo(() => [layoutParams, scriptedTargets], [layoutParams, scriptedTargets]);
   useEffect(() => {
     if (!onChange) return;
     const timer = setTimeout(() => {
       const input = exportInputNow();
       if (!input) return;
       const reported = reportedRef.current;
-      reportedRef.current = { made, shownAs, layoutParams };
-      const rearranging =
-        reported.shownAs && reported.layoutParams !== layoutParams && layoutMovingRef.current;
+      reportedRef.current = { made, shownAs, arranged };
+      // Until the layout is at rest, the places are the ones from before, and none
+      // of those if it is another layout, with the few that are certain already.
+      const settled = layoutMovingRef.current && canvasRef.current?.settledPositions();
+      const rearranging = settled && reported.arranged && reported.arranged !== arranged;
+      if (settled) {
+        toldPlacesRef.current = {
+          ...(rearranging ? {} : toldPlacesRef.current),
+          ...writtenPositions(input.doc, settled),
+        };
+      }
       onChange({
         ...(reported.made === made ? {} : { tables: writtenTables(input) }),
         ...(reported.shownAs === shownAs ? {} : { view: writtenView(input) }),
-        ...(rearranging ? { positions: {} } : {}),
+        ...(settled && (rearranging || settled.size > 0)
+          ? { positions: toldPlacesRef.current }
+          : {}),
       });
     }, 250);
     return () => clearTimeout(timer);
-  }, [made, shownAs, layoutParams, onChange, exportInputNow]);
+  }, [made, shownAs, arranged, onChange, exportInputNow]);
 
   /** The current session as a link, built on demand because packing costs. */
   const buildLink = useCallback(async () => {

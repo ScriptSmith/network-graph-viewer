@@ -78,6 +78,7 @@ const worker = vi.hoisted(() => ({
   asked: [] as string[],
   todo: [] as (() => void)[],
   settles: true,
+  script: null as unknown,
 }));
 
 vi.mock("#worker", async () => {
@@ -101,7 +102,7 @@ vi.mock("#worker", async () => {
             if (kind === "metrics") {
               return { result: runMetrics(request.graph, request.metrics, request.options) };
             }
-            throw new Error("No scripts here.");
+            return { result: worker.script };
           };
           worker.asked.push(kind === "centrality" ? request.centrality : kind);
           const reply = () => hear({ data: { id, ok: true, kind, elapsedMs: 0, ...answer() } });
@@ -170,7 +171,7 @@ afterEach(async () => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   Object.assign(gpu, { available: false, starts: true });
-  Object.assign(worker, { waits: false, asked: [], todo: [], settles: true });
+  Object.assign(worker, { waits: false, asked: [], todo: [], settles: true, script: null });
 });
 
 /** One thing done to the app, as a click would do it. */
@@ -491,6 +492,81 @@ test.each(["", "ben"])(
   },
 );
 
+test.each([1, 4])(
+  "a file with the places of %i pinned nodes alone lays out the rest",
+  async (n) => {
+    await openArranged(EDGES, (w) => {
+      w.layout = "grid";
+      delete w.positions;
+    });
+    const grid = places();
+    const pinned = NAMES.slice(0, n);
+    const before = await openArranged(EDGES, (w) => {
+      w.layout = "grid";
+      w.pinned = pinned;
+      w.positions = Object.fromEntries(pinned.map((id, i) => [id, { x: 500 + i * 60, y: 300 }]));
+    });
+    for (const [i, id] of NAMES.entries()) {
+      const at = i < n ? { x: 500 + i * 60, y: 300 } : grid[id];
+      expect(before[id].x, id).toBeCloseTo(at.x, 0);
+      expect(before[id].y, id).toBeCloseTo(at.y, 0);
+    }
+  },
+);
+
+test("a notebook hears of the pins and of a script's places while the rest are under way", async () => {
+  const before = await openArranged(EDGES, (w) => (w.pinned = ["ben"]));
+  const { workspace: initial } = parseWorkspace(await saved("workspace").text(), "Graph");
+  type Report = Parameters<NonNullable<EmbedProps["onChange"]>>[0];
+  const reports: Report[] = [];
+  await start(false, { initial, onChange: (changed) => reports.push(changed) });
+  await wait(300);
+  const last = () => Object.fromEntries(Object.entries(reports.at(-1)?.positions ?? {}));
+
+  await go(() => sidebar().onLayoutChange("grid"));
+  await wait(300);
+  expect(reports.at(-1)?.view?.layout).toBe("grid");
+  expectSamePlaces(last(), { ben: before.ben });
+
+  // One pinned on the way is where it was put, with a change that moves nothing.
+  await pin("eve");
+  await wait(300);
+  expect(reports.at(-1)?.view?.pinned).toEqual(["ben", "eve"]);
+  expectSamePlaces(last(), { ben: before.ben, eve: places().eve });
+
+  worker.script = Object.fromEntries(NAMES.map((id, i) => [id, { x: i * 100, y: 40 }]));
+  const placed = { ...(worker.script as Places), ben: before.ben, eve: places().eve };
+  await go(() => sidebar().onScript({ code: "", mode: "layout", column: "" }));
+  await wait(300);
+  expect(reports.at(-1)?.view?.layout).toBe("script");
+  expectSamePlaces(last(), placed);
+  // And of the next one, which changes nothing else.
+  for (const at of Object.values(worker.script as Places)) at.y = 90;
+  await go(() => sidebar().onScript({ code: "", mode: "layout", column: "" }));
+  await wait(300);
+  expect(last().ana).toEqual({ x: 0, y: 90 });
+});
+
+test("a notebook hears where a node was pinned before the layout is at rest", async () => {
+  const before = await openArranged();
+  const { workspace: initial } = parseWorkspace(await saved("workspace").text(), "Graph");
+  const reports: Places[] = [];
+  await start(false, {
+    initial,
+    onPositions: (at) => reports.push(at),
+    onChange: ({ positions }) => positions && reports.push(positions),
+  });
+  await wait(300);
+  expectSamePlaces(reports.at(-1)!, before);
+  await click(host.querySelector('[title="Run the layout again"]'));
+  await wait(100);
+  await pin("ben");
+  const at = places().ben;
+  await wait(300);
+  expect(Math.hypot(at.x - before.ben.x, at.y - before.ben.y)).toBeGreaterThan(5);
+  expectSamePlaces(reports.at(-1)!, { ...before, ben: at });
+});
+
 test("a notebook hears where the nodes are after an edit made with the layout at rest", async () => {
   await openArranged();
   const { workspace: initial } = parseWorkspace(await saved("workspace").text(), "Graph");
@@ -570,6 +646,12 @@ const markOf = (id: string) =>
   ) as Element;
 const click = (element: Element | null) =>
   go(() => element?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+
+/** Pin a node where it is, by the button on its card. */
+async function pin(id: string) {
+  await click(markOf(id));
+  await click(host.querySelector(".insp-pin"));
+}
 
 /** Where a node shows on the stage, and at what scale. */
 function onStage(id: string) {

@@ -89,8 +89,8 @@ class GraphWidget(anywidget.AnyWidget):
     doc = traitlets.Dict(default_value=None, allow_none=True).tag(**REPORT)
     #: Where each node sits in the browser, by id, as ``{"x": ..., "y": ...}``.
     #: Reported each time the layout comes to rest or the tables are edited, so
-    #: it is None until then. It is empty from when another layout is chosen until
-    #: the nodes have got there.
+    #: it is None until then. From when another layout is chosen until the nodes
+    #: have got there, it has only the pinned ones.
     positions = traitlets.Dict(default_value=None, allow_none=True).tag(**REPORT)
 
     #: The rest of the workspace as it stands in the browser. The tables come with

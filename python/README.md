@@ -144,9 +144,10 @@ browser reports a change once you have stopped for a quarter of a second.
 which it does shortly after the widget first draws. `w.positions` is reported
 each time the layout comes to rest or the tables are edited, so a graph saved
 while it is still moving has the last places the nodes settled in. If they never
-have, or you have just picked another layout, it has none and is laid out when it
-is opened. Setting `w.workspace` to another graph makes all of them `None` again,
-and what was changed in the view goes with them.
+have, or you have just picked another layout, it has the places of the pinned
+nodes alone, and the others are laid out when it is opened. Setting `w.workspace`
+to another graph makes all of them `None` again, and what was changed in the view
+goes with them.
 
 Showing `w` in a second cell, reloading the page, or setting `w.height`,
 `w.panels`, `w.theme` or `w.renderer` opens the graph as you left it, with the

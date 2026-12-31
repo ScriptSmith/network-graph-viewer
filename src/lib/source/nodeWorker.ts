@@ -70,7 +70,7 @@ interface Answer {
 }
 
 /** Fetch without returning to the event loop, which another thread has to do. */
-let fetchNow = (url: string, init: RequestInit): Answer => {
+let fetchNow = (url: string, init: RequestInit, timeout: number): Answer => {
   const { port1, port2 } = new MessageChannel();
   const done = new Int32Array(new SharedArrayBuffer(4));
   new Worker(
@@ -87,22 +87,28 @@ let fetchNow = (url: string, init: RequestInit): Answer => {
     });`,
     { eval: true, workerData: { port: port2, done }, transferList: [port2] },
   );
-  fetchNow = (url, init) => {
+  fetchNow = (url, init, timeout) => {
     Atomics.store(done, 0, 0);
     port1.postMessage({ url, init });
-    Atomics.wait(done, 0, 0);
+    if (Atomics.wait(done, 0, 0, timeout) === "timed-out") {
+      throw new DOMException("It took too long.", "TimeoutError");
+    }
     const answer = receiveMessageOnPort(port1)?.message as Answer | string;
     if (typeof answer === "string") throw new Error(answer);
     return answer;
   };
-  return fetchNow(url, init);
+  return fetchNow(url, init, timeout);
 };
+
+/** How much sooner than in a browser a request here is given up. */
+const HASTE = 15;
 
 scope.XMLHttpRequest = class {
   private url = "";
   private method = "";
   private readonly asked = new Headers();
   private answer: Answer | null = null;
+  timeout = Infinity;
   get status(): number {
     return this.answer?.status ?? 0;
   }
@@ -111,6 +117,9 @@ scope.XMLHttpRequest = class {
   }
   getResponseHeader(name: string): string | null {
     return new Headers(this.answer?.headers).get(name);
+  }
+  getAllResponseHeaders(): string {
+    return this.answer!.headers.map(([name, value]) => `${name}: ${value}\r\n`).join("");
   }
   setRequestHeader(name: string, value: string): void {
     this.asked.set(name, value);
@@ -129,7 +138,8 @@ scope.XMLHttpRequest = class {
     if (new URL(this.url).hostname !== "127.0.0.1") {
       throw new Error(`The engine asked for ${this.url}`);
     }
-    this.answer = fetchNow(this.url, { method: this.method, headers: [...this.asked] });
+    const init = { method: this.method, headers: [...this.asked] };
+    this.answer = fetchNow(this.url, init, this.timeout / HASTE);
   }
 };
 readInParts();

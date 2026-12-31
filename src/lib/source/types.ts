@@ -58,6 +58,13 @@ export interface DataSource {
   neighborhood(selection: EdgeSelection): Promise<NeighborhoodCounts>;
   /** The selection as a document, bounded by its own edge budget. */
   materialize(selection: EdgeSelection): Promise<MaterializeResult>;
+  /**
+   * Give up whatever is being asked, at once, which fails with an error. The
+   * source can still be asked other things. Optional, for one that never keeps
+   * anybody waiting.
+   */
+  stop?(): void;
+  /** Let go of everything. What is being asked fails here too. */
   dispose(): void;
 }
 

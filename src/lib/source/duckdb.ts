@@ -23,7 +23,7 @@ import * as Csv from "./csvSql";
 import { probeFile } from "./index";
 import { WORKING_SET_LIMIT } from "./limits";
 import { partsUrl, type LinkedParts } from "./parts";
-import { fetchFile, openLink, remoteError, urlFileName } from "./remote";
+import { fetchFile, isStalled, openLink, remoteError, urlFileName } from "./remote";
 import * as Sql from "./sql";
 import { asUtf8, encodingOf, openingOf, scanQuotes } from "./textFile";
 import type {
@@ -100,6 +100,9 @@ interface OpenedText {
 
 type Ends = Pick<Endpoints, "source" | "target">;
 
+/** What a question fails with when the engine was let go before it had an answer. */
+const CLOSED = "This source was closed.";
+
 interface Engine {
   db: AsyncDuckDB;
   connection: AsyncDuckDBConnection;
@@ -150,6 +153,10 @@ export function duckdbSource(
   let parts: LinkedParts | null = null;
   let engine: Engine | null = null;
   let opening: Promise<Engine> | null = null;
+  /** The engine's thread, which there is before the file is open. */
+  let worker: Worker | null = null;
+  /** How often the engine has been let go, for a start to know that it was. */
+  let closings = 0;
   let disposed = false;
   let schema: SourceSchema | null = null;
   /** The columns of a parquet file that the engine would read wrong. */
@@ -161,30 +168,37 @@ export function duckdbSource(
 
   const unreadable = (line: string) => `Line ${line} of "${fileName}" could not be read.`;
 
-  const teardown = (started: Engine) => {
-    void started.connection
-      .close()
-      .then(() => started.db.terminate())
-      .finally(() => started.worker.terminate());
-  };
-
+  /**
+   * Let the engine go. Its thread is ended as it is: asking it to finish first
+   * would wait for a server that has stopped answering.
+   */
   const close = () => {
-    const started = engine;
+    closings++;
+    worker?.terminate();
+    worker = null;
     engine = null;
     opening = null;
     directory = null;
-    if (started !== null) teardown(started);
   };
 
   /** The engine, started once and only when something actually asks. */
   const open = async (): Promise<Engine> => {
-    if (disposed) throw new Error("This source was closed.");
+    if (disposed) throw new Error(CLOSED);
     if (engine !== null) return engine;
     opening ??= (async () => {
+      const mine = closings;
+      // It can be let go while the start is in flight. An engine that nobody has
+      // must take itself down rather than hold a worker forever.
+      const checkWanted = () => {
+        if (closings !== mine) throw new Error(CLOSED);
+      };
       let started: Engine | null = null;
       try {
         await follow();
+        checkWanted();
         started = await start();
+        checkWanted();
+        worker = started.worker;
         for (const setting of Sql.OWN_EXTENSIONS) await run(started, setting);
         if (Sql.isParquet(fileName)) {
           await run(started, Sql.loadExtension(PARQUET_READER()));
@@ -216,23 +230,15 @@ export function duckdbSource(
         } else {
           delimited = await openText(started);
         }
-        // Disposal can arrive while the start was in flight; an engine with no
-        // owner left must take itself down rather than hold a worker forever.
-        if (disposed) throw new Error("This source was closed.");
+        checkWanted();
         engine = started;
         return started;
       } catch (e) {
+        started?.worker.terminate();
         // A failed start must not jam the source: the next question asked
         // starts a fresh attempt instead of re-reading a held rejection.
-        opening = null;
-        if (started !== null) teardown(started);
-        if (started === null || parts === null || schema !== null) throw e;
-        // The server may not be up to sending parts after all. Nothing has been
-        // answered from them yet, so the whole file will do.
-        const { url } = parts;
-        parts = null;
-        file = await fetchFile(url);
-        return open();
+        if (closings === mine) opening = null;
+        throw e;
       }
     })();
     return opening;
@@ -665,6 +671,44 @@ export function duckdbSource(
     },
   };
 
+  /** How to fail each question that has no answer yet. */
+  const waiting = new Set<(reason: Error) => void>();
+
+  const giveUp = () => {
+    close();
+    const all = [...waiting];
+    waiting.clear();
+    for (const fail of all) fail(new Error(CLOSED));
+  };
+
+  /**
+   * Answer a question, or say why there is no answer. `isWanted` says whether
+   * anybody still waits for it.
+   */
+  const answered = async <T>(question: () => Promise<T>, isWanted: () => boolean): Promise<T> => {
+    try {
+      return await question();
+    } catch (e) {
+      const line = lineOf(e);
+      // The engine's own words go on to repeat the line, and what comes after it.
+      const error = line === undefined ? e : new Error(unreadable(line));
+      // Once the file is here the server has no more to do with it.
+      if (parts === null || !isWanted()) throw error;
+      const { url } = parts;
+      // A part that did not come is kept by the engine as if it had, so what
+      // that engine answers from here on can't be trusted. The next question
+      // starts another, over the same version of the file.
+      close();
+      // The server may not be up to sending parts after all. As long as nothing
+      // has been answered from them, the whole file will do.
+      if (schema !== null || isStalled(e)) throw await remoteError(url, error);
+      parts = null;
+      file = await fetchFile(url);
+      if (!isWanted()) throw error;
+      return question();
+    }
+  };
+
   /**
    * One question at a time. A walk keeps what it has reached in a table and
    * reads it back over several statements, so a second walk started in between
@@ -672,17 +716,20 @@ export function duckdbSource(
    */
   let last: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(question: () => Promise<T>): Promise<T> => {
-    const answer = last.then(question).catch(async (e: unknown) => {
-      const line = lineOf(e);
-      // The engine's own words go on to repeat the line, and what comes after it.
-      const error = line === undefined ? e : new Error(unreadable(line));
-      // Once the file is here the server has no more to do with it.
-      if (parts === null || disposed) throw error;
-      // A part that did not come is kept by the engine as if it had, so what
-      // that engine answers from here on can't be trusted. The next question
-      // starts another, over the same version of the file.
-      close();
-      throw await remoteError(parts.url, error);
+    const answer = new Promise<T>((resolve, reject) => {
+      const isWanted = () => waiting.has(reject);
+      waiting.add(reject);
+      const settle = async () => {
+        if (!isWanted()) return;
+        try {
+          resolve(await answered(question, isWanted));
+        } catch (e) {
+          reject(e);
+        } finally {
+          waiting.delete(reject);
+        }
+      };
+      void last.then(settle);
     });
     last = answer.catch(() => {});
     return answer;
@@ -703,11 +750,13 @@ export function duckdbSource(
       return directory.name === null ? "scan" : "directory";
     },
 
+    stop: giveUp,
+
     dispose() {
-      // Terminal, and safe mid-start: the open path checks the flag when the
-      // engine finally arrives and takes it down itself.
+      // Terminal, and safe mid-start: the open path finds out when the engine
+      // finally arrives and takes it down itself.
       disposed = true;
-      close();
+      giveUp();
     },
   };
 }

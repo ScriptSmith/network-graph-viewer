@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { STALLED } from "./parts";
 import { checkUrl, fetchFile, openLink, plainUrl, remoteError } from "./remote";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -27,7 +28,7 @@ test("a failed read says what the server answered", async () => {
   expect(refused.message).not.toMatch(/CORS/);
   // Asked as the engine asks, or a server that minds the difference would
   // answer some other question.
-  expect(fetch.mock.calls).toEqual([[SIGNED]]);
+  expect(fetch.mock.calls).toEqual([[SIGNED, { signal: expect.any(AbortSignal) }]]);
 
   status(404);
   expect((await remoteError(SIGNED, engine)).message).toMatch(/no file.*404/);
@@ -51,6 +52,13 @@ test("where the file can be read, the engine's own words stand, without the sign
   expect(said.message).toBe(
     "Failed to load 'https://example.com/edges.parquet': too small to be a Parquet file",
   );
+});
+
+test("a server that went quiet is not asked what is wrong", async () => {
+  const fetch = answering(async () => new Response("rows"));
+  const said = await remoteError(SIGNED, new Error(`Range request failed: ${STALLED}`));
+  expect(said.message).toMatch(/^The server stopped answering/);
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test("a file is fetched under the name in its link's path", async () => {

@@ -318,6 +318,10 @@ describe("a file behind a link", () => {
     headers: Record<string, string>;
     /** The length of the file next to that of the part, which it also hides. */
     contentRange: boolean;
+    /** The part it sends when it is asked for this one. */
+    part: (first: number, last: number) => [first: number, last: number];
+    /** Leave requests without an answer. */
+    stalls: boolean;
     /** Refuse these, as a link does that is signed for something else. */
     refuses: string[];
     /** Called with every request before it is answered. */
@@ -334,6 +338,8 @@ describe("a file behind a link", () => {
       ranges: true,
       headers: { "Last-Modified": "Wed, 01 Jan 2025 00:00:00 GMT" },
       contentRange: true,
+      part: (first, last) => [first, last],
+      stalls: false,
       refuses: [],
       onRequest: () => {},
       ...options,
@@ -341,6 +347,7 @@ describe("a file behind a link", () => {
     const seen: { method: string; range: string | null; bytes: number }[] = [];
     const server = createServer((request, response) => {
       state.onRequest();
+      if (state.stalls) return;
       const { file, headers } = state;
       const method = request.method!;
       const range = request.headers.range ?? null;
@@ -349,8 +356,11 @@ describe("a file behind a link", () => {
         return;
       }
       const asked = state.ranges ? /^bytes=(\d+)-(\d*)$/.exec(range ?? "") : null;
-      const first = Number(asked?.[1] ?? 0);
-      const last = Math.min(Number(asked?.[2] || Infinity), file.length - 1);
+      const end = file.length - 1;
+      const [first, last] =
+        asked === null
+          ? [0, end]
+          : state.part(Number(asked[1]), Math.min(Number(asked[2] || Infinity), end));
       const body = file.subarray(first, last + 1);
       const isPart = asked !== null;
       response.writeHead(isPart ? 206 : 200, {
@@ -373,6 +383,11 @@ describe("a file behind a link", () => {
     onTestFinished(() => source.dispose());
     return { source, state, seen, sent: () => seen.reduce((sum, { bytes }) => sum + bytes, 0) };
   }
+
+  /** A server that sends no more than this at once. */
+  const upTo =
+    (most: number): Server["part"] =>
+    (first, last) => [first, Math.min(last, first + most - 1)];
 
   const COUNT = 200_000;
   const at = (i: number) => `n${String(i % COUNT).padStart(6, "0")}`;
@@ -439,6 +454,8 @@ describe("a file behind a link", () => {
     ["the link is signed for GET alone", { refuses: ["HEAD"] }],
     ["the browser hides how long the file is", { contentRange: false, refuses: ["HEAD"] }],
     ["the server goes by an ETag", { headers: { ETag: '"1"' } }],
+    ["it sends a megabyte at most", { part: upTo(1_000_000) }],
+    ["it sends less than a block at a time", { part: upTo(100_000) }],
   ])("is also read in parts where %s", async ([_what, options], context) => {
     const { source, seen } = await serve(context, "ring.parquet", { file, ...options });
     await source.schema();
@@ -455,6 +472,64 @@ describe("a file behind a link", () => {
     expect(await weights(source, at(COUNT - 7))).toEqual(LAST);
     expect(seen).toHaveLength(requests);
     expect(seen.filter(({ bytes }) => bytes === file.length)).toHaveLength(1);
+  });
+
+  test("goes by a strong ETag, whatever the date beside it says", async (context) => {
+    const { source, state, seen } = await serve(context, "ring.parquet", { file });
+    // Two servers have the file, put there a second apart.
+    const answer = (ETag: string) => () =>
+      (state.headers = {
+        ETag,
+        "Last-Modified": `Wed, 01 Jan 2025 00:00:0${seen.length % 2} GMT`,
+      });
+    state.onRequest = answer('"1"');
+    await source.schema();
+    expect(await weights(source, at(COUNT - 7))).toEqual(LAST);
+    expect(seen.every(({ range }) => range !== null)).toBe(true);
+
+    const weak = await serve(context, "ring.parquet", { file });
+    weak.state.headers = { ETag: 'W/"1"', "Last-Modified": "Wed, 01 Jan 2025 00:00:00 GMT" };
+    await weak.source.schema();
+    weak.state.headers["Last-Modified"] = "Wed, 01 Jan 2025 00:00:01 GMT";
+    expect(await failure(weights(weak.source, at(COUNT - 7)))).toMatch(/has changed/);
+  });
+
+  test("is downloaded if any part fails before there is an answer", async (context) => {
+    const { source, seen } = await serve(context, "ring.parquet", { file });
+    await source.schema();
+    // The first two are the page's own look at the file.
+    for (let good = 1; good < seen.length; good++) {
+      const next = await serve(context, "ring.parquet", { file });
+      next.state.onRequest = () => {
+        if (next.seen.length === good) next.state.headers = changed.headers;
+      };
+      expect((await next.source.schema()).tables[0]).toMatchObject({ rowCount: COUNT });
+      expect(next.seen.at(-1)).toMatchObject({ range: null, bytes: file.length });
+      expect(await weights(next.source, at(7))).toEqual(FIRST);
+      expect(next.seen.filter(({ range }) => range === null)).toHaveLength(1);
+      next.source.dispose();
+    }
+  });
+
+  const longer = new Uint8Array([...file, 0]);
+  test.for<[string, Partial<Server>, RegExp]>([
+    ["nothing in it", { part: upTo(0) }, /did not send the part/],
+    [
+      "another part in it",
+      { part: (first, last) => [first - 1, last - 1] },
+      /did not send the part/,
+    ],
+    ["more than the part in it", { part: (first, last) => [first, last + 9] }, /did not send the/],
+    ["a part of a longer file in it", { file: longer }, /has changed/],
+    ["a longer file in it", { file: longer, ranges: false }, /has changed/],
+  ])("gives no rows out of an answer with %s", async ([_what, wrong, said], context) => {
+    const { source, state } = await serve(context, "ring.parquet", { file });
+    await source.schema();
+    const right = { ...state };
+    Object.assign(state, wrong);
+    expect(await failure(weights(source, at(COUNT - 7)))).toMatch(said);
+    Object.assign(state, right);
+    expect(await weights(source, at(COUNT - 7))).toEqual(LAST);
   });
 
   test("is downloaded where no two parts are of the same version", async (context) => {
@@ -534,6 +609,40 @@ describe("a file behind a link", () => {
     expect(large.sent()).toBeLessThan(long.length);
     expect((await large.source.schema()).tables[0].rowCount).toBe(WORKING_SET_LIMIT + 1);
   });
+
+  test("says so when the server stops answering, and goes on once it does", async (context) => {
+    const { source, state } = await serve(context, "ring.parquet", { file });
+    await source.schema();
+    state.stalls = true;
+    expect(await failure(weights(source, at(COUNT - 7)))).toMatch(/^The server stopped answering/);
+    state.stalls = false;
+    expect(await weights(source, at(COUNT - 7))).toEqual(LAST);
+  });
+
+  test.for(["stop", "dispose"] as const)(
+    "is let go of at once by %s while the server keeps it waiting",
+    async (letGo, context) => {
+      const { source, state } = await serve(context, "ring.parquet", { file });
+      await source.schema();
+      state.stalls = true;
+      const waits = new Promise<void>((done) => (state.onRequest = done));
+      const answers = [weights(source, at(COUNT - 7)), source.lookupIds(ends, [at(7)])];
+      const failures = Promise.all(answers.map(failure));
+      await waits;
+      const before = [...threads];
+      const start = performance.now();
+      source[letGo]!();
+      expect(await failures).toEqual(["This source was closed.", "This source was closed."]);
+      expect(performance.now() - start).toBeLessThan(500);
+      await vi.waitFor(() => expect(before.some((thread) => !threads.has(thread))).toBe(true));
+
+      // What was asked can be asked again of one that was only stopped.
+      state.stalls = false;
+      const again = weights(source, at(COUNT - 7));
+      if (letGo === "stop") expect(await again).toEqual(LAST);
+      else expect(await failure(again)).toBe("This source was closed.");
+    },
+  );
 
   test("is downloaded once if it is text", async (context) => {
     const lines = Array.from({ length: 50_000 }, (_, i) => `a${i},a${i + 1}\n`);

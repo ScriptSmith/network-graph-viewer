@@ -1,4 +1,4 @@
-import { NOT_THE_SAME, type FileVersion, type LinkedParts } from "./parts";
+import { NOT_SENT, NOT_THE_SAME, STALLED, type FileVersion, type LinkedParts } from "./parts";
 
 /**
  * A link without its query and fragment, which is as much of one as is ever
@@ -135,6 +135,26 @@ function answerError(response: Response | null): Error | null {
   return null;
 }
 
+/** What became of a request for a part, in words the reader can act on. */
+const PART_ERRORS: [said: string, words: string][] = [
+  [
+    NOT_THE_SAME,
+    "The file behind that link has changed since it was opened. Open the link again to read it as it is now.",
+  ],
+  [NOT_SENT, "The server did not send the part of the file it was asked for."],
+  [
+    STALLED,
+    "The server stopped answering before the rows were here. Try again, or download the file and open it from your disk.",
+  ],
+];
+
+/** Whether an error says that the server went quiet, so that more requests won't help. */
+export const isStalled = (error: unknown): boolean =>
+  error instanceof Error && error.message.includes(STALLED);
+
+/** How long to wait for a server to say what is wrong. */
+const DIAGNOSIS_MS = 10_000;
+
 /**
  * Why a remote file could not be read, in words the reader can act on.
  *
@@ -142,17 +162,11 @@ function answerError(response: Response | null): Error | null {
  * more, the same way the engine asks, and the answer dropped once it has begun.
  */
 export async function remoteError(url: string, error: unknown): Promise<Error> {
-  if (error instanceof Error && error.message.includes(NOT_THE_SAME)) {
-    return new Error(
-      "The file behind that link has changed since it was opened. Open the link again to read it as it is now.",
-    );
-  }
-  const response = await fetch(url).catch(() => null);
+  const message = error instanceof Error ? error.message : "The engine could not read that.";
+  const known = PART_ERRORS.find(([said]) => message.includes(said));
+  if (known !== undefined) return new Error(known[1]);
+  const signal = AbortSignal.timeout(DIAGNOSIS_MS);
+  const response = await fetch(url, { signal }).catch(() => null);
   void response?.body?.cancel();
-  return (
-    answerError(response) ??
-    new Error(
-      withPlainUrls(error instanceof Error ? error.message : "The engine could not read that."),
-    )
-  );
+  return answerError(response) ?? new Error(withPlainUrls(message));
 }

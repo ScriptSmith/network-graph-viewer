@@ -230,7 +230,10 @@ export function columnsFor(metric: MetricDefinition, undirected?: boolean): stri
 }
 
 /** The columns of a metric that go by the chosen weight, given how it is read. */
-export function weightedColumns(metric: MetricDefinition, { weightMeans }: EdgeWeights): string[] {
+export function weightedColumns(
+  metric: MetricDefinition,
+  { weightMeans }: Pick<EdgeWeights, "weightMeans">,
+): string[] {
   const { weighted = [], byPath = [] } = metric;
   return weightMeans === undefined ? weighted : [...weighted, ...byPath];
 }
@@ -238,7 +241,7 @@ export function weightedColumns(metric: MetricDefinition, { weightMeans }: EdgeW
 /** Written beside the modularity class when a run asks for the estimate. */
 const STABILITY_COLUMN = "Modularity stability";
 
-export interface MetricOptions extends EdgeWeights {
+export interface RunOptions {
   /** For Louvain and Leiden: higher finds more, smaller communities. */
   resolution: number;
   /**
@@ -247,6 +250,9 @@ export interface MetricOptions extends EdgeWeights {
    */
   louvainStability?: boolean;
 }
+
+/** What the user chooses: how to weigh the graph, and what to do with it then. */
+export interface MetricOptions extends EdgeWeights, RunOptions {}
 
 export const DEFAULT_METRIC_OPTIONS: MetricOptions = {
   weightColumn: null,
@@ -338,11 +344,14 @@ export function hopsColumn(graph: MetricGraph, from: string, name: string): Comp
  * Run the selected metrics over an already-projected graph. Pure and
  * synchronous, so it works on the main thread as in the worker, which can give
  * the ones that have to settle a larger `budget` to do it in.
+ *
+ * What the weights are is settled in the graph by `toMetricGraph`, and isn't
+ * asked of the options again: their column may be gone from the document.
  */
 export function runMetrics(
   graph: MetricGraph,
   selected: string[],
-  options: MetricOptions = DEFAULT_METRIC_OPTIONS,
+  options: RunOptions = DEFAULT_METRIC_OPTIONS,
   budget?: number,
 ): MetricRunResult {
   const wanted = new Set(
@@ -401,11 +410,9 @@ export function runMetrics(
     if (!settled) unsettled.push("Hub", "Authority");
   }
 
-  const { weightColumn, weightMeans } = options;
+  const { weightMeans } = graph;
   const lengths =
-    weightColumn !== null &&
-    weightMeans !== undefined &&
-    (wanted.has("betweenness") || wanted.has("closeness"))
+    weightMeans !== undefined && (wanted.has("betweenness") || wanted.has("closeness"))
       ? edgeLengths(graph, weightMeans)
       : null;
   const byPath = (kind: "betweenness" | "closeness" | "harmonic") =>
@@ -491,7 +498,7 @@ export function runMetrics(
   const leftOut = graph.source.length - weighted(graph).source.length;
   if (
     leftOut > 0 &&
-    METRICS.some((m) => wanted.has(m.id) && weightedColumns(m, options).length > 0)
+    METRICS.some((m) => wanted.has(m.id) && weightedColumns(m, graph).length > 0)
   ) {
     summary.edgesLeftOut = leftOut;
   }

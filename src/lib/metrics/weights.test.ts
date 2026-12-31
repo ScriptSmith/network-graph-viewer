@@ -271,9 +271,9 @@ test("path measures count the edges left out once they go by weight", () => {
   expect(runMetrics(graph, ["closeness"], all).summary.edgesLeftOut).toBe(3);
   expect(runMetrics(graph, ["degree"], all).summary.edgesLeftOut).toBeUndefined();
   // A run whose weight column has gone has weights of 1, which are steps.
-  const gone = { ...all, weightColumn: null };
-  const steps = toMetricGraph(buildBaseGraph(docOf(PATCHY)));
-  expect(runMetrics(steps, ["closeness"], gone)).toEqual(runMetrics(steps, ["closeness"]));
+  const gone = toMetricGraph(buildBaseGraph(docOf(PATCHY)), { ...all, weightColumn: null });
+  expect(runMetrics(gone, ["closeness"], all)).toEqual(runMetrics(gone, ["closeness"]));
+  expect(gone).toEqual(toMetricGraph(buildBaseGraph(docOf(PATCHY))));
 });
 
 test("the count is not raised by measures that ignore the weight", () => {

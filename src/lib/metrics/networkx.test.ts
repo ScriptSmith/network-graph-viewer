@@ -12,7 +12,7 @@ import { edgeKey } from "../cells";
 import { buildDoc, withDirection } from "../doc";
 import { buildBaseGraph } from "../graph";
 import { louvain, modularity } from "./community";
-import { DEFAULT_METRIC_OPTIONS, METRIC_IDS, runMetrics, type WeightMeaning } from "./index";
+import { METRIC_IDS, runMetrics, type WeightMeaning } from "./index";
 import { leiden } from "./leiden";
 import { likeness } from "./mixing";
 import type { MetricGraph } from "./model";
@@ -122,16 +122,18 @@ for (const reference of REFERENCES) {
       });
     }
 
-    test.each(["closer", "further"] as const)("paths where a larger weight is %s", (means) => {
-      const options = { ...DEFAULT_METRIC_OPTIONS, weightColumn: "weight", weightMeans: means };
-      const run = runMetrics(graph, ["betweenness", "closeness"], options);
-      for (const { name, values } of run.nodeColumns) {
-        const key = NODE_COLUMNS[name as keyof typeof NODE_COLUMNS] as keyof ByLength;
-        const ours = graph.ids.map((id) => values[id] as number);
-        expect(firstGap(ours, expected[means][key]), name).toBeNull();
-      }
-      expect(run.nodeColumns).toHaveLength(3);
-    });
+    test.each(["closer", "further"] as const)(
+      "paths where a larger weight is %s",
+      (weightMeans) => {
+        const run = runMetrics({ ...graph, weightMeans }, ["betweenness", "closeness"]);
+        for (const { name, values } of run.nodeColumns) {
+          const key = NODE_COLUMNS[name as keyof typeof NODE_COLUMNS] as keyof ByLength;
+          const ours = graph.ids.map((id) => values[id] as number);
+          expect(firstGap(ours, expected[weightMeans][key]), name).toBeNull();
+        }
+        expect(run.nodeColumns).toHaveLength(3);
+      },
+    );
 
     for (const [name, key] of Object.entries(EDGE_COLUMNS)) {
       test(name, () => {

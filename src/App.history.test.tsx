@@ -425,6 +425,29 @@ test("a saved run and a layout follow the weight they use to its new name", asyn
   expect(weight()).toEqual(["Weight", "Weight"]);
 });
 
+test("paths count steps again when an update has no column for their length", async () => {
+  const measures = ["betweenness", "closeness", "holes"];
+  const byWeight = { ...DEFAULT_METRIC_OPTIONS, weightColumn: "Weight" };
+  const names = ["Betweenness", "Closeness", "Harmonic closeness", "Constraint"];
+  const values = () => sidebar().doc?.nodes.rows.map((row) => names.map((name) => row[name]));
+  // Joined both ways round, ana and ben are closer than one step if both count.
+  const pairs = ["ana,ben,1", "ben,ana,1", "ben,cat,1", "ana,dan,1", "dan,cat,1"];
+  const bare = csv(
+    pairs.map((row) => row.slice(0, -2)),
+    "Person,Friend",
+  );
+  await give(() => sidebar().onFile(bare));
+  await go(() => sidebar().onCompute(measures, DEFAULT_METRIC_OPTIONS));
+  const steps = values();
+
+  for (const weightMeans of ["closer", "further"] as const) {
+    await give(() => sidebar().onFile(csv(pairs, "Person,Friend,Weight")));
+    await go(() => sidebar().onCompute(measures, { ...byWeight, weightMeans }));
+    await give(() => sidebar().onUpdateFile(bare));
+    expect(values()).toEqual(steps);
+  }
+});
+
 test("undoing an update goes back to the file before it", async () => {
   await open();
   await update([...CLUBS, "dan,rugby,5,a"]);

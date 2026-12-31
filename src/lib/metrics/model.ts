@@ -21,6 +21,11 @@ export interface MetricGraph {
    * NaN where the weight is.
    */
   distance?: Float64Array;
+  /**
+   * What the weights say to the path measures. Absent where those count steps,
+   * which they do whenever there is no weight column.
+   */
+  weightMeans?: WeightMeaning;
   /** Set when an edge's source and target are only its two ends. */
   undirected?: true;
 }
@@ -79,12 +84,13 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
   // component count use, and only the weights depend on the column asked for.
   const { ids, index } = nodeIndex(graph);
   const column = weights?.weightColumn ?? null;
+  const means = column === null ? undefined : weights?.weightMeans;
 
   const source = new Int32Array(graph.links.length);
   const target = new Int32Array(graph.links.length);
   const weight = new Float64Array(graph.links.length);
   const distance =
-    column !== null && weights?.weightMeans === "further" && weights.weightMerge === "sum"
+    means === "further" && weights?.weightMerge === "sum"
       ? new Float64Array(graph.links.length)
       : null;
 
@@ -109,6 +115,7 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
     target: target.slice(0, kept),
     weight: weight.slice(0, kept),
     ...(distance !== null ? { distance: distance.slice(0, kept) } : {}),
+    ...(means !== undefined ? { weightMeans: means } : {}),
     ...(graph.undirected ? { undirected: true } : {}),
   };
 }

@@ -45,7 +45,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Four categorical palettes, including the published colourblind-safe Okabe-Ito and Tol bright sets, and four ramps for numeric rankings
 - Light and dark, switchable in the View menu, and the graph's own colours change with it rather than only the chrome around them
 - Or build your own: edit any slot, add and remove colours, and the palette travels with the workspace, the export and the shared link
-- Node images from a column of `https` links, data URIs, bare base64, or SVG markup: the picture fills the node and its colour becomes the ring, so an image costs nothing the colours were saying. The shipped **Web toolchain** sample is 42 projects wearing their logos, and the one place the app fetches anything from a third party. A graph that arrives from a link or a file asks first, since requesting an image tells that server you opened the graph
+- Node images from a column of `https` links, data URIs, bare base64, or SVG markup: the picture fills the node and its colour becomes the ring, so an image costs nothing the colours were saying. The shipped **Web toolchain** sample is 42 projects wearing their logos, and the only sample that fetches anything. A graph that arrives from a link or a file asks first, since requesting an image tells that server you opened the graph
 
 ### Reading it without a mouse
 
@@ -118,7 +118,7 @@ access.
 
 ### Getting data out
 
-- SVG and PNG of the current view
+- SVG and PNG of the whole graph as it is drawn, whatever part of it is on screen
 - GEXF including positions and colours, so Gephi opens it looking like it did here
 - GraphML with typed attribute keys, and a note of the column the nodes are shown by
 - Graphviz DOT carrying the colours and sizes on screen, and, for a graph that has been laid out, every node pinned where it sits so `neato` draws the same picture. A column named after something Graphviz draws by, such as `label` or `width`, is written as `column_label` and gets its own name back when the file is opened here

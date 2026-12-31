@@ -171,9 +171,8 @@ and lengths with their unit, as in `5h`.
 
 The graph is handed to the browser as the app's own `.ngv.json` workspace, so a
 notebook goes in through the same door as a dropped file or a shared link, and
-meets the same reader on the other side. What comes back is the selection, the
-edited tables and the nodes' positions. Nothing is uploaded: the kernel and the browser are talking
-over the notebook's own connection.
+meets the same reader on the other side. The kernel and the browser talk over
+the notebook's own connection.
 
 `build_workspace` is that translation on its own, if you want the dictionary
 without a widget:

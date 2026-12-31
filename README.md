@@ -64,7 +64,7 @@ neighbourhood_. Reordering the same two steps asks a different question.
 
 - Column values on either the nodes or the edges
 - Degree range, k-core, largest components, ego networks, reciprocated edges only
-- A time window over a column of dates, years or any other numbers. Where a column reads as dates or years there is also a timeline on the graph, which sets the same filter: drag its window, or press play to watch it move along
+- A time window over a column that reads as dates or years, or any that you set to "Treat as time". The timeline on the graph sets the same filter: drag its window, or press play to watch it move along
 - Disparity backbone: keep only the edges carrying more weight than their endpoints' other edges can explain, by a number column on the edges
 
 ### Measures

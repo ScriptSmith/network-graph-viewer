@@ -1,4 +1,3 @@
-import { JSON_EXTENSIONS } from "../io/json";
 import { NOT_THE_SAME, type FileVersion, type LinkedParts } from "./parts";
 
 /**
@@ -43,12 +42,6 @@ export function checkUrl(url: string): string | null {
     return "URLs carrying credentials are not opened: a workspace must never hold a secret.";
   }
   return null;
-}
-
-/** Whether a link is to JSON, which the app reads itself, as it does a dropped file. */
-export function isJsonUrl(url: string): boolean {
-  const name = urlFileName(url).toLowerCase();
-  return JSON_EXTENSIONS.some((ext) => name.endsWith(ext));
 }
 
 /** The file behind a link, brought here whole. */

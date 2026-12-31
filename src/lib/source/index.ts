@@ -18,7 +18,7 @@ export type {
 
 export { WORKING_SET_LIMIT } from "./limits";
 export { walkFor } from "./types";
-export { checkUrl, fetchFile, isJsonUrl, plainUrl } from "./remote";
+export { checkUrl, fetchFile, plainUrl, urlFileName } from "./remote";
 
 /**
  * How much of a delimited file to read to find out how long its rows are.

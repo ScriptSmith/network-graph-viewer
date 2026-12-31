@@ -328,6 +328,19 @@ test("a link to JSON that comes in late does not replace what was opened since",
   }
 });
 
+test("a link to a graph file opens the graph, and not as a table", async () => {
+  const body = "digraph { ana -> ben; ben -> cat }";
+  vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    status: 200,
+    blob: async () => new Blob([body]),
+  } as Response);
+  await go(() => sidebar().onOpenUrl("https://example.org/far.dot"));
+  await settle();
+  expect(error()).toBeNull();
+  expect(sidebar().sourcePanel).toBeFalsy();
+  expect(canvas().base.nodes.map((node) => node.id)).toEqual(["ana", "ben", "cat"]);
+});
+
 test("a link that is read late does not replace what was opened since", async () => {
   await open(csv(FIRST));
   const payload = await encodePayload(writeWorkspace(sidebar().exportInput() as WorkspaceInput));

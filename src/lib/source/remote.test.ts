@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { checkUrl, fetchFile, isJsonUrl, openLink, plainUrl, remoteError } from "./remote";
+import { checkUrl, fetchFile, openLink, plainUrl, remoteError } from "./remote";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -51,13 +51,6 @@ test("where the file can be read, the engine's own words stand, without the sign
   expect(said.message).toBe(
     "Failed to load 'https://example.com/edges.parquet': too small to be a Parquet file",
   );
-});
-
-test("a link to JSON is told by its path alone", () => {
-  expect(isJsonUrl("https://example.com/a.json?format=csv")).toBe(true);
-  expect(isJsonUrl("https://example.com/a.NDJSON")).toBe(true);
-  expect(isJsonUrl("https://example.com/a.csv?from=b.json#c.json")).toBe(false);
-  expect(isJsonUrl("not a link.json")).toBe(false);
 });
 
 test("a file is fetched under the name in its link's path", async () => {

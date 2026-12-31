@@ -555,7 +555,7 @@ test("a selection with nothing in it leaves the rows and what they came from", a
 
 test("a link to a table says how it is read, and a small one opens as a graph of its own", async () => {
   const card = () => host.querySelector(".empty-card")!.textContent;
-  expect(card()).toContain("open a CSV, Parquet or JSON file from a link");
+  expect(card()).toContain("open a file from a link");
   expect(card()).not.toContain("however large");
   let ready = () => {};
   engine.ready = new Promise((done) => (ready = done));

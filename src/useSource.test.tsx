@@ -10,7 +10,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { buildDoc } from "./lib/doc";
 import type { DataSource, MaterializeResult, SourceSchema } from "./lib/source";
-import { useSource, checkSourceUrl, type EngineFactory, type SourceApi } from "./useSource";
+import {
+  useSource,
+  checkSourceUrl,
+  isWholeUrl,
+  type EngineFactory,
+  type SourceApi,
+} from "./useSource";
 
 const SCHEMA: SourceSchema = {
   tables: [
@@ -504,5 +510,16 @@ test("checkSourceUrl mirrors the workspace validator's rules", () => {
   expect(checkSourceUrl("file:///etc/passwd")).not.toBeNull();
   expect(checkSourceUrl("https://a:b@example.com/x")).not.toBeNull();
   // The app opens these itself, and whole.
-  expect(checkSourceUrl("https://example.com/graph.json?v=2")).toMatch(/JSON/);
+  expect(checkSourceUrl("https://example.com/graph.json?v=2")).toMatch(/opened whole/);
+  expect(checkSourceUrl("https://example.com/graph.gexf")).toMatch(/opened whole/);
+});
+
+test("a file the app reads whole is told by the path of its link alone", () => {
+  for (const name of ["a.json?format=csv", "a.NDJSON", "a.gexf", "a.dot", "a.net", "a.xlsx"]) {
+    expect([name, isWholeUrl(`https://example.com/${name}`)]).toEqual([name, true]);
+  }
+  for (const name of ["a.csv?from=b.json#c.json", "a.parquet", "a.txt", "a.csv.gz", "export", ""]) {
+    expect([name, isWholeUrl(`https://example.com/${name}`)]).toEqual([name, false]);
+  }
+  expect(isWholeUrl("not a link.json")).toBe(false);
 });

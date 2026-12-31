@@ -1,11 +1,12 @@
 import { useCallback, useRef, useState } from "react";
 import {
   checkUrl,
-  isJsonUrl,
   plainUrl,
   probeFile,
+  SOURCE_EXTENSIONS,
   sourceRefMatches,
   sourceRefOf,
+  urlFileName,
   WORKING_SET_LIMIT,
 } from "./lib/source";
 import type {
@@ -15,8 +16,8 @@ import type {
   SourceRef,
   SourceSchema,
 } from "./lib/source";
-import type { SavedSource } from "./lib/io";
-import { guessMapping } from "./lib/parse";
+import { TEXT_EXTENSIONS, type SavedSource } from "./lib/io";
+import { ACCEPTED_EXTENSIONS, guessMapping } from "./lib/parse";
 
 /**
  * The one owner of a source engine's lifetime.
@@ -129,13 +130,24 @@ export interface SourceApi {
 }
 
 /**
- * http(s) only, and never credentials: the same rule `validSource` holds. Nor
- * JSON, which a workspace saved by an older version may still name.
+ * Whether a link is to a file that the app reads whole itself, as it does a
+ * dropped one: the graph formats and Excel's. One whose name doesn't say what it
+ * is goes to the engine, as text.
+ */
+export function isWholeUrl(url: string): boolean {
+  const name = urlFileName(url).toLowerCase();
+  const isNamed = (extensions: string[]) => extensions.some((ext) => name.endsWith(ext));
+  return (isNamed(TEXT_EXTENSIONS) || isNamed(ACCEPTED_EXTENSIONS)) && !isNamed(SOURCE_EXTENSIONS);
+}
+
+/**
+ * http(s) only, and never credentials: the same rule `validSource` holds. Nor a
+ * file that is read whole, which a workspace saved by an older version may name.
  */
 export function checkSourceUrl(url: string): string | null {
   const reason = checkUrl(url);
-  if (reason === null && isJsonUrl(url)) {
-    return "JSON is opened whole, so there is no more of it to bring in. Open the link as a file of its own.";
+  if (reason === null && isWholeUrl(url)) {
+    return "A file of that kind is opened whole, so there is no more of it to bring in. Open the link as a file of its own.";
   }
   return reason;
 }

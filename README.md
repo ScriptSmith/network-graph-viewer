@@ -19,7 +19,6 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Parquet is read column-typed straight from its own schema, so a zero-padded id column stays text instead of being guessed into a number, and only the byte ranges the file actually needs are read
 - Ids in a CSV stay exactly as they were written: zero-padded, twenty digits long or shaped like a date, two different ids are always two nodes. That holds for whichever columns you pick as the ends of the edges, then or later. Other columns are typed from every value in them, and semicolon files with decimal commas read as numbers
 - A CSV or Parquet file of more than 200,000 rows is too large to draw whole. It opens on a card instead, where you pick the nodes to start from and how many hops to go, and only the rows around them load. A CSV is typed by the same rules at any size
-- Open a CSV, Parquet or JSON file by its link, if its server lets other sites read it. It opens the way an uploaded one does. A CSV is downloaded whole. A Parquet file of more than 200,000 rows is read in parts as they are needed, if its server can send parts, and no part is fetched twice while the file stays open. Loading rows brings all their columns along, so that can still take most of the file
 - Paste cells straight from Excel or Google Sheets
 - Import JSON and line-delimited JSON (`.json`, `.jsonl`, `.ndjson`): an array of records reads as an edge table, and node-link, the shape d3 and NetworkX write, arrives as nodes and edges at once with the attributes already on the nodes. JSON states its own types, so a zero-padded id stays text here too, and an integer too long for a number keeps all its digits
 - Import Cytoscape networks (`.cyjs`, or Cytoscape.js elements as JSON) with their columns and layout
@@ -30,7 +29,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - A graph whose file says it is undirected opens as undirected, and so does a GEXF that says nothing, which is what the format takes that to mean. A file with both kinds of edge opens as directed, with a column saying which edges are which
 - A node that a graph file only mentions in an edge is added to the graph. A file with several graphs opens on the first, and a notice says how many there were
 - Open a `#data=…` link and the graph it carries is already there; nothing is fetched
-- Open a CSV, Parquet or JSON file by its address. It is downloaded straight into the browser, so the server it is on has to allow other sites to read it. A CSV or Parquet file opens on the card for large files whatever its size, and a JSON file opens the way an uploaded one does
+- Open any file that can be uploaded by its link instead, if its server lets other sites read it. It opens the way an uploaded one does. A CSV is downloaded whole. A Parquet file of more than 200,000 rows is read in parts as they are needed, if its server can send parts, and no part is fetched twice while the file stays open. Loading rows brings all their columns along, so that can still take most of the file
 - Load from a public GitHub gist by URL or id, or share a `?gist=…` link that opens straight into the graph
 - A workbook with several sheets can use one as the edges and another as node attributes
 

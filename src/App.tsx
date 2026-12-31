@@ -30,9 +30,9 @@ import { OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./ty
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
 import { connections, counted, listed } from "./lib/format";
-import { clippedNotice, fetchFile, isJsonUrl, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
+import { clippedNotice, fetchFile, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
-import { useSource } from "./useSource";
+import { isWholeUrl, useSource } from "./useSource";
 import { DetachedSourceCard, SourceCard } from "./components/SourceCard";
 import {
   chooseGistFile,
@@ -998,16 +998,15 @@ export default function App({
   }, [makeRequest, adoptImported, loadSource]);
 
   /**
-   * Open a remote file the way a dropped one is: as a source where it is large,
-   * and otherwise as a document of its own. JSON always is one, since the engine
-   * we ship does not read it.
+   * Open a remote file the way a dropped one is: as a source where it is a large
+   * table, and otherwise as a document of its own.
    */
   const handleOpenUrl = useCallback(
     async (url: string) => {
       const request = makeRequest();
       setError(null);
       try {
-        const file = isJsonUrl(url)
+        const file = isWholeUrl(url)
           ? await fetchFile(url)
           : await openSourceUrl(url, () => !request.overtaken());
         if (file !== null) return await openWhole(file, request);
@@ -3436,9 +3435,7 @@ export default function App({
                       something for its other steps to work on. */}
                     <p className="example-caption">Or load a GitHub gist:</p>
                     <GistLoad onLoad={(reference) => void handleGist(reference)} />
-                    <p className="example-caption">
-                      Or open a CSV, Parquet or JSON file from a link:
-                    </p>
+                    <p className="example-caption">Or open a file from a link:</p>
                     <UrlLoad onOpen={(url) => void handleOpenUrl(url)} />
                   </div>
                 )}

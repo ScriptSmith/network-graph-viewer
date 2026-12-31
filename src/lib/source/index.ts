@@ -3,7 +3,7 @@ import { formatNumber } from "../format";
 import { PARQUET_EXTENSIONS } from "../parquet";
 import { WORKING_SET_LIMIT } from "./limits";
 import type { LinkedParts } from "./parts";
-import { plainUrl, readPart, urlFileName } from "./remote";
+import { isStalled, plainUrl, readPart, urlFileName } from "./remote";
 import type { MaterializeResult, SourceRef } from "./types";
 
 export { nativeSource } from "./native";
@@ -59,18 +59,21 @@ export interface Probe {
  * count. The point is only to choose a path: under the limit the file opens
  * the way it always has, and over it the engine is worth starting.
  */
-export async function probeFile(file: File | LinkedParts): Promise<Probe> {
+export async function probeFile(file: File | LinkedParts, signal?: AbortSignal): Promise<Probe> {
   const lower = (file instanceof File ? file.name : urlFileName(file.url)).toLowerCase();
   if (PARQUET_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
     try {
       const metadata = await parquetMetadataAsync({
         byteLength: file.size,
         slice: (start, end = file.size) =>
-          file instanceof File ? file.slice(start, end).arrayBuffer() : readPart(file, start, end),
+          file instanceof File
+            ? file.slice(start, end).arrayBuffer()
+            : readPart(file, start, end, signal),
       });
       const rows = Number(metadata.num_rows);
       return { rows, exact: true, overLimit: rows > WORKING_SET_LIMIT };
-    } catch {
+    } catch (e) {
+      if (isStalled(e) || signal?.aborted) throw e;
       // A footer that will not parse is not a reason to refuse the file; the
       // reader itself will say so far more usefully than a probe can.
     }

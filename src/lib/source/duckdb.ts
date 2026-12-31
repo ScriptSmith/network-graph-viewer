@@ -109,7 +109,8 @@ interface Engine {
   worker: Worker;
 }
 
-async function start(): Promise<Engine> {
+/** `begin` is handed the thread as soon as there is one, and throws if it is not wanted by then. */
+async function start(begin: (worker: Worker) => void): Promise<Engine> {
   const duckdb = await import("@duckdb/duckdb-wasm");
   // The single-threaded build. Pages cannot set COOP/COEP, so threads are out.
   const worker = new Worker(new URL("./engineWorker.ts", import.meta.url), {
@@ -117,6 +118,7 @@ async function start(): Promise<Engine> {
     name: new URL(engineScript, location.href).href,
   });
   try {
+    begin(worker);
     const logger = new duckdb.VoidLogger();
     const db = new duckdb.AsyncDuckDB(logger, worker);
     await db.instantiate(ehWasm);
@@ -153,8 +155,10 @@ export function duckdbSource(
   let parts: LinkedParts | null = null;
   let engine: Engine | null = null;
   let opening: Promise<Engine> | null = null;
-  /** The engine's thread, which there is before the file is open. */
+  /** The engine's thread, which there is before the engine can answer anything. */
   let worker: Worker | null = null;
+  /** Ends what the page itself is asking the server for. */
+  let requests = new AbortController();
   /** How often the engine has been let go, for a start to know that it was. */
   let closings = 0;
   let disposed = false;
@@ -174,6 +178,8 @@ export function duckdbSource(
    */
   const close = () => {
     closings++;
+    requests.abort(new Error(CLOSED));
+    requests = new AbortController();
     worker?.terminate();
     worker = null;
     engine = null;
@@ -196,9 +202,10 @@ export function duckdbSource(
       try {
         await follow();
         checkWanted();
-        started = await start();
-        checkWanted();
-        worker = started.worker;
+        started = await start((thread) => {
+          checkWanted();
+          worker = thread;
+        });
         for (const setting of Sql.OWN_EXTENSIONS) await run(started, setting);
         if (Sql.isParquet(fileName)) {
           await run(started, Sql.loadExtension(PARQUET_READER()));
@@ -248,7 +255,8 @@ export function duckdbSource(
   const follow = async (): Promise<void> => {
     if (input instanceof File || file !== null || parts !== null) return;
     const { url } = input;
-    const found = Sql.isParquet(fileName) ? await openLink(url) : await fetchFile(url);
+    const { signal } = requests;
+    const found = await (Sql.isParquet(fileName) ? openLink : fetchFile)(url, signal);
     if (found instanceof File) file = found;
     else parts = found;
   };
@@ -534,12 +542,13 @@ export function duckdbSource(
   const answers: Omit<DataSource, "searchMode" | "dispose"> = {
     async whole(): Promise<File | null> {
       if (input instanceof File) return null;
+      const { signal } = requests;
       await follow();
       // How many rows are in a zipped file can't be told from outside, and only
       // the engine unzips one.
       if (fileName.toLowerCase().endsWith(".gz")) return null;
-      const { overLimit } = await probeFile(file ?? parts!);
-      return overLimit ? null : (file ?? fetchFile(input.url));
+      const { overLimit } = await probeFile(file ?? parts!, signal);
+      return overLimit ? null : (file ?? fetchFile(input.url, signal));
     },
 
     async schema(): Promise<SourceSchema> {
@@ -701,9 +710,10 @@ export function duckdbSource(
       close();
       // The server may not be up to sending parts after all. As long as nothing
       // has been answered from them, the whole file will do.
-      if (schema !== null || isStalled(e)) throw await remoteError(url, error);
+      const { signal } = requests;
+      if (schema !== null || isStalled(e)) throw await remoteError(url, error, signal);
       parts = null;
-      file = await fetchFile(url);
+      file = await fetchFile(url, signal);
       if (!isWanted()) throw error;
       return question();
     }

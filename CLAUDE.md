@@ -332,6 +332,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   answers DuckDB's requests inside its worker: each block is fetched once, and
   refused if it is of another version than the one opened. Links to graph files, to
   workbooks and to files under the limit skip DuckDB.
+- The page asks a linked file's server for something with `ask` in `remote.ts` and
+  hands on its `signal`. `ask` ends a request once nothing has come for 30 seconds,
+  and Cancel ends it through the signal.
 - DuckDB keeps a part it failed to read as if it had read it. After any error on a
   file read in parts, `duckdb.ts` throws the engine away and starts another.
 

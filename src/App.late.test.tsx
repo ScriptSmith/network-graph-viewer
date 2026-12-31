@@ -314,8 +314,7 @@ test("a link to JSON that comes in late does not replace what was opened since",
   let body = JSON.stringify([{ From: "ana", To: "ben" }]);
   vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
     await new Promise<void>((done) => (arrive = done));
-    // jsdom's File takes only a Blob of its own.
-    return { status: 200, blob: async () => new Blob([body]) } as Response;
+    return new Response(body);
   });
   const ask = () => go(() => sidebar().onOpenUrl("https://example.org/far.json"));
   await ask();
@@ -337,10 +336,7 @@ test("a link to JSON that comes in late does not replace what was opened since",
 
 test("a link to a graph file opens the graph, and not as a table", async () => {
   const body = "digraph { ana -> ben; ben -> cat }";
-  vi.spyOn(globalThis, "fetch").mockResolvedValue({
-    status: 200,
-    blob: async () => new Blob([body]),
-  } as Response);
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body));
   await go(() => sidebar().onOpenUrl("https://example.org/far.dot"));
   await settle();
   expect(error()).toBeNull();
@@ -384,6 +380,83 @@ test("a link that is read late does not replace what was opened since", async ()
   await settle();
   expect(stage()).toBe(ON_SECOND);
   expect(window.location.hash).toBe("");
+});
+
+test("a link given up while it is on its way leaves the page as it was", async () => {
+  const table = "https://example.org/far.csv";
+  const id = "aa11bb22cc33dd44ee55ff66aa77bb88";
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    (_url, init) =>
+      new Promise((_, reject) => {
+        init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+      }),
+  );
+  const page = () => [host.innerHTML, window.location.href, stage(), sidebar().gistId];
+  const opening = () =>
+    [...host.querySelectorAll(".empty-card, .toast")].find((shown) =>
+      shown.textContent!.startsWith("Opening the file"),
+    );
+  /** Open either kind of link, and give it up before anything has come of it. */
+  const giveUp = async () => {
+    for (const link of [table, "https://example.org/far.json"]) {
+      let start = () => {};
+      held.engine = new Promise((done) => (start = done));
+      const before = page();
+      await go(() => sidebar().onOpenUrl(link));
+      await settle();
+      await go(() => opening()!.querySelector("button")!.click());
+      expect(page()).toEqual(before);
+      // The engine that was on its way finds nobody waiting.
+      await go(start);
+      await settle();
+      expect(page()).toEqual(before);
+    }
+    held.engine = null;
+  };
+  await giveUp();
+
+  // In front of a card on the empty page.
+  await go(() => sidebar().onOpenUrl(table));
+  await settle();
+  expect(host.querySelector(".source-card")).not.toBeNull();
+  await giveUp();
+
+  // And of one over a graph that has its address in the address bar.
+  await open(csv(FIRST));
+  await go(() => sidebar().onGistSaved(id));
+  expect(window.location.href).toContain(id);
+  const picture = { image: "https://pictures.example/ana.png" };
+  await go(() =>
+    sidebar().onStyleChange({ typeStyles: { column: "Id", styles: { ana: picture } } }),
+  );
+  await go(() => only("Load images").click());
+  await giveUp();
+  expect(canvas().allowRemoteImages).toBe(true);
+  await go(() => sidebar().onOpenUrl(table));
+  await settle();
+  await go(() => sidebar().onGistSaved(id));
+  const { selection } = card();
+  await giveUp();
+  expect(card()).toMatchObject({ mode: "open", name: table });
+  expect(card().selection).toBe(selection);
+});
+
+test("rows that are loaded end the link that was asked for before them", async () => {
+  await go(() => sidebar().onOpenUrl("https://example.org/one.csv"));
+  await settle();
+  const load = () =>
+    [...host.querySelectorAll<HTMLButtonElement>(".source-card button")]
+      .find((button) => button.textContent === "Load")!
+      .click();
+  let start = () => {};
+  held.engine = new Promise((done) => (start = done));
+  await go(() => sidebar().onOpenUrl("https://example.org/two.csv"));
+  await go(load);
+  await settle();
+  expect(host.textContent).not.toContain("Opening the file");
+  await go(start);
+  await settle();
+  expect(card()).toMatchObject({ mode: "live", name: "https://example.org/one.csv" });
 });
 
 /* ---- Working on what is open ---- */

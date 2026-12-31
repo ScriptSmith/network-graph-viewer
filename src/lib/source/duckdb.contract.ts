@@ -7,7 +7,7 @@
  * has its own command, `pnpm test:engine`. CI runs both.
  */
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
@@ -309,6 +309,12 @@ test("decimals too wide for the engine are left out, and said to be", async () =
   source.dispose();
 });
 
+const failure = (answer: Promise<unknown>): Promise<string> =>
+  answer.then(
+    () => "It was read.",
+    (e: Error) => e.message,
+  );
+
 describe("a file behind a link", () => {
   /** What the server does with a request, which can be changed between two of them. */
   interface Server {
@@ -325,7 +331,7 @@ describe("a file behind a link", () => {
     /** Refuse these, as a link does that is signed for something else. */
     refuses: string[];
     /** Called with every request before it is answered. */
-    onRequest: () => void;
+    onRequest: (request: IncomingMessage) => void;
   }
 
   /** Under the test's own context, since these run at the same time. */
@@ -346,7 +352,7 @@ describe("a file behind a link", () => {
     };
     const seen: { method: string; range: string | null; bytes: number }[] = [];
     const server = createServer((request, response) => {
-      state.onRequest();
+      state.onRequest(request);
       if (state.stalls) return;
       const { file, headers } = state;
       const method = request.method!;
@@ -433,11 +439,6 @@ describe("a file behind a link", () => {
     [at(COUNT - 8), 1],
     [at(COUNT - 7), 1],
   ];
-  const failure = (answer: Promise<unknown>): Promise<string> =>
-    answer.then(
-      () => "It was read.",
-      (e: Error) => e.message,
-    );
 
   test("is read a part at a time where the server allows it", async (context) => {
     const { source, seen, sent } = await serve(context, "ring.parquet", { file });
@@ -625,7 +626,7 @@ describe("a file behind a link", () => {
       const { source, state } = await serve(context, "ring.parquet", { file });
       await source.schema();
       state.stalls = true;
-      const waits = new Promise<void>((done) => (state.onRequest = done));
+      const waits = new Promise((done) => (state.onRequest = done));
       const answers = [weights(source, at(COUNT - 7)), source.lookupIds(ends, [at(7)])];
       const failures = Promise.all(answers.map(failure));
       await waits;
@@ -644,6 +645,20 @@ describe("a file behind a link", () => {
     },
   );
 
+  test.for(["ring.parquet", "far.csv"])(
+    "ends its requests with it, for %s that is not here yet",
+    async (name, context) => {
+      const { source, state } = await serve(context, name, { file, stalls: true });
+      const asked = new Promise<IncomingMessage>((done) => (state.onRequest = done));
+      const failed = failure(source.whole!());
+      const request = await asked;
+      const gone = new Promise((done) => request.socket.once("close", done));
+      source.dispose();
+      expect(await failed).toBe("This source was closed.");
+      await gone;
+    },
+  );
+
   test("is downloaded once if it is text", async (context) => {
     const lines = Array.from({ length: 50_000 }, (_, i) => `a${i},a${i + 1}\n`);
     const text = `src,dst\n${lines.join("")}`;
@@ -654,4 +669,20 @@ describe("a file behind a link", () => {
     expect(await source.lookupIds({ ...ends, table: "far" }, ["a7"])).toEqual(["a7"]);
     expect(seen).toEqual([{ method: "GET", range: null, bytes: text.length }]);
   });
+});
+
+// On its own, or the threads would be those of other tests as well.
+test.sequential("an engine that has not started yet is ended at once", async () => {
+  const ended = vi.spyOn(ThreadedWorker.prototype, "terminate");
+  const running = new Set(threads);
+  const source = duckdbSource(new File([csv], `${FIXTURE.name}.csv`));
+  const failed = failure(source.schema());
+  await vi.waitFor(() => expect([...threads].some((thread) => !running.has(thread))).toBe(true), {
+    interval: 1,
+  });
+  expect(ended).not.toHaveBeenCalled();
+  source.dispose();
+  expect(ended).toHaveBeenCalledTimes(1);
+  ended.mockRestore();
+  expect(await failed).toBe("This source was closed.");
 });

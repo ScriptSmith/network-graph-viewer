@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { probeFile } from "./index";
 import { STALLED } from "./parts";
 import { checkUrl, fetchFile, openLink, plainUrl, remoteError } from "./remote";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 const SIGNED = "https://example.com/edges.parquet?X-Amz-Signature=s3cret&x=1";
 
@@ -147,5 +151,109 @@ describe("whether a file can be read in parts", () => {
     const fetch = status(200);
     await expect(openLink("https://ana:pw@example.com/a.parquet")).rejects.toThrow(/credentials/);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("a server that goes quiet", () => {
+  const LINK = "https://example.com/edges.parquet";
+  const PARTS = { url: LINK, size: 1000, version: { etag: '"1"', modified: null } };
+  const PARTIAL = { status: 206, headers: { ETag: '"1"' } };
+
+  /** Never answers, as a browser's fetch does it: until the request is ended. */
+  const silence = (_url: unknown, init?: RequestInit) =>
+    new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+    });
+  /** Sends the first bytes and no more. */
+  const halfway = (init?: ResponseInit, ended: (why: unknown) => void = () => {}) =>
+    new Response(
+      new ReadableStream({
+        start: (stream) => stream.enqueue(new Uint8Array(4)),
+        cancel: ended,
+      }),
+      init,
+    );
+
+  /** Every request that opening a link makes, with the server gone quiet at that one. */
+  const REQUESTS: [name: string, ask: (signal?: AbortSignal) => Promise<unknown>, typeof fetch][] =
+    [
+      ["the file", (signal) => fetchFile(LINK, signal), silence],
+      ["the rest of the file", (signal) => fetchFile(LINK, signal), async () => halfway()],
+      ["whether it sends parts", (signal) => openLink(LINK, signal), silence],
+      [
+        "the rest of a file it sends whole",
+        (signal) => openLink(LINK, signal),
+        async () => halfway(),
+      ],
+      [
+        "how long the file is",
+        (signal) => openLink(LINK, signal),
+        async (url, init) => {
+          const isFirst = new Headers(init?.headers).get("Range") === "bytes=0-0";
+          return isFirst ? new Response("0", PARTIAL) : silence(url, init);
+        },
+      ],
+      ["the first look", (signal) => probeFile(PARTS, signal), silence],
+      [
+        "the rest of the first look",
+        (signal) => probeFile(PARTS, signal),
+        async () => halfway(PARTIAL),
+      ],
+    ];
+
+  /** What a request comes to, or that it is still going. */
+  const outcome = (asked: Promise<unknown>) => {
+    let said = "waiting";
+    asked.then(
+      () => (said = "done"),
+      (e: Error) => (said = e.message),
+    );
+    return () => said;
+  };
+
+  test.each(REQUESTS)("is given up after half a minute: %s", async (_name, ask, answer) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", answer);
+    const said = outcome(ask());
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(said()).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(said()).toMatch(/^The server stopped answering/);
+  });
+
+  test.each(REQUESTS)("is let go of at once when asked to be: %s", async (_name, ask, answer) => {
+    vi.useFakeTimers();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return answer(url, init);
+    });
+    const end = new AbortController();
+    const said = outcome(ask(end.signal));
+    await vi.advanceTimersByTimeAsync(1_000);
+    end.abort(new Error("Never mind."));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(said()).toBe("Never mind.");
+    expect(signals.at(-1)?.aborted).toBe(true);
+    // And nothing is asked for after that.
+    const asked = signals.length;
+    await expect(ask(end.signal)).rejects.toThrow("Never mind.");
+    expect(signals).toHaveLength(asked);
+  });
+
+  test("may take as long as it likes while something comes", async () => {
+    vi.useFakeTimers();
+    let sent = 0;
+    const slow = new ReadableStream({
+      pull: async (stream) => {
+        await new Promise((done) => setTimeout(done, 20_000));
+        if (sent++ < 30) stream.enqueue(new TextEncoder().encode("a"));
+        else stream.close();
+      },
+    });
+    answering(async () => new Response(slow));
+    const file = fetchFile("https://example.com/slow.json");
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    expect(await (await file).text()).toBe("a".repeat(30));
   });
 });

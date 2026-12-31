@@ -38,9 +38,9 @@ import {
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
 import { connections, counted, listed } from "./lib/format";
-import { clippedNotice, fetchFile, probeFile, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
+import { clippedNotice, probeFile, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
-import { isWholeUrl, useSource } from "./useSource";
+import { useSource } from "./useSource";
 import { DetachedSourceCard, SourceCard } from "./components/SourceCard";
 import {
   chooseGistFile,
@@ -427,6 +427,8 @@ export default function App({
   const {
     release: releaseSource,
     stop: stopSource,
+    stopOpening,
+    stopOvertaken,
     cancel: cancelSource,
     liveRef: liveSourceRef,
     open: openSourceFile,
@@ -1064,7 +1066,8 @@ export default function App({
       // Whatever engine was open belonged to the document being replaced. The
       // one arrival that keeps its engine is the load that just promoted it,
       // which says so; re-materializing does not come through here at all.
-      if (options.keepSource !== true) releaseSource();
+      if (options.keepSource === true) stopOvertaken();
+      else releaseSource();
       const live = liveSourceRef.current;
       // A workspace that names its source gets it back detached: the recipe
       // on the card, the engine reconnected only when the reader offers the
@@ -1106,6 +1109,7 @@ export default function App({
     [
       beginLoad,
       releaseSource,
+      stopOvertaken,
       restoreSource,
       liveSourceRef,
       embedded,
@@ -1180,35 +1184,40 @@ export default function App({
     [adoptDataset, adoptImported, forgetUrlSource],
   );
 
+  /** Put on stage what a file or link turned out to be: a graph, or a card to pick one from. */
+  const receive = useCallback(
+    async (
+      opened: Awaited<ReturnType<typeof openSourceUrl>>,
+      request: ReturnType<typeof makeRequest>,
+    ) => {
+      if (opened instanceof File) return openWhole(opened, request);
+      if (opened === null || !request.comesThrough()) return;
+      forgetUrlSource();
+      if (docRef.current !== null) revealSidebar();
+    },
+    [openWhole, forgetUrlSource, revealSidebar],
+  );
+
   const handleFile = useCallback(
     async (file: File) => {
       const request = makeRequest();
       try {
         const lowered = file.name.toLowerCase();
-
         // The probe comes first, and before the text reader in particular:
         // delimited files are read as text, so anything asked afterwards would
         // never be asked at all for the one format most likely to be huge.
         // The probe costs a footer read on parquet and one block on delimited
         // text; the engine is fetched only on the branch that needs it, so an
         // ordinary file never pays for any of it.
-        if (SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-          const opened = await openSourceFile(file, () => !request.overtaken());
-          if (opened) {
-            if (!request.comesThrough()) return;
-            forgetUrlSource();
-            if (docRef.current !== null) revealSidebar();
-            return;
-          }
-        }
-
-        await openWhole(file, request);
+        const isTable = SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext));
+        const opened = isTable ? await openSourceFile(file, () => !request.overtaken()) : file;
+        await receive(opened, request);
       } catch (e) {
         if (request.overtaken()) return;
         setError(e instanceof Error ? e.message : "Could not read that file.");
       }
     },
-    [makeRequest, openWhole, forgetUrlSource, revealSidebar, openSourceFile],
+    [makeRequest, openSourceFile, receive],
   );
 
   /** Put the chosen slice of the source on stage, through the import door. */
@@ -1233,19 +1242,13 @@ export default function App({
       const request = makeRequest();
       setError(null);
       try {
-        const file = isWholeUrl(url)
-          ? await fetchFile(url)
-          : await openSourceUrl(url, () => !request.overtaken());
-        if (file !== null) return await openWhole(file, request);
-        if (!request.comesThrough()) return;
-        forgetUrlSource();
-        if (docRef.current !== null) revealSidebar();
+        await receive(await openSourceUrl(url, () => !request.overtaken()), request);
       } catch (e) {
         if (request.overtaken()) return;
         setError(e instanceof Error ? e.message : "Could not open that URL.");
       }
     },
-    [makeRequest, openWhole, openSourceUrl, forgetUrlSource, revealSidebar],
+    [makeRequest, openSourceUrl, receive],
   );
 
   /**
@@ -1378,6 +1381,9 @@ export default function App({
     () => heldSelection && walkFor(heldSelection, doc?.undirected),
     [heldSelection, doc?.undirected],
   );
+
+  /** On its way in, with something on stage that it has yet to replace. */
+  const isOpeningBehind = src.opening && (doc !== null || src.pending !== null);
 
   /**
    * The source behind the graph, as a card in the sidebar's Data step.
@@ -3680,6 +3686,9 @@ export default function App({
                       from a link is downloaded first. Parquet is read in parts, if the server that
                       has it allows that.
                     </p>
+                    <button type="button" className="btn" onClick={stopOpening}>
+                      Cancel
+                    </button>
                   </div>
                 ) : (
                   <div className="empty-card">
@@ -3776,15 +3785,18 @@ export default function App({
             slowRows ||
             scriptsAsked ||
             heldBackImages > 0 ||
-            (src.opening && doc !== null) ||
+            isOpeningBehind ||
             (rendererPrompt !== null && !rendererGate)) && (
             <div className="toast-stack">
-              {/* Between the drop and the card there is an engine to start;
-                  with a graph on stage the card will land in the sidebar, so
-                  this is the only sign anything is happening. */}
-              {src.opening && doc !== null && (
+              {/* Between the drop and the card there is a file to fetch and an
+                  engine to start, and with a graph or a card on stage this is
+                  the only sign that anything is happening. */}
+              {isOpeningBehind && (
                 <div className="toast" role="status">
-                  <span>Opening the file as a source; starting the query engine…</span>
+                  <span>Opening the file…</span>
+                  <button type="button" className="toast-action" onClick={stopOpening}>
+                    Cancel
+                  </button>
                 </div>
               )}
               {rendererPrompt !== null && !rendererGate && (

@@ -5,7 +5,7 @@
  * arrival releases, cancel mid-start disposes on arrival, load promotes
  * exactly one engine, and a detached recipe reattaches only to its own file.
  */
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { buildDoc } from "./lib/doc";
@@ -102,11 +102,10 @@ test("a file under the limit is declined without starting an engine", async () =
     asked++;
     return fakeSource().source;
   });
-  let claimed = true;
+  const small = new File(["a,b\n".repeat(10)], "small.csv");
   await act(async () => {
-    claimed = await api().open(new File(["a,b\n".repeat(10)], "small.csv"), wanted);
+    expect(await api().open(small, wanted)).toBe(small);
   });
-  expect(claimed).toBe(false);
   expect(asked).toBe(0);
   expect(api().pending).toBeNull();
   act(() => root.unmount());
@@ -115,11 +114,11 @@ test("a file under the limit is declined without starting an engine", async () =
 test("an over-limit file opens pending, endpoints defaulted off the schema", async () => {
   const fake = fakeSource();
   const { api, root } = mount(async () => fake.source);
-  let claimed = false;
+  let opened: unknown;
   await act(async () => {
-    claimed = await api().open(hugeCsv(), wanted);
+    opened = await api().open(hugeCsv(), wanted);
   });
-  expect(claimed).toBe(true);
+  expect(opened).toBe(api().pending);
   expect(api().opening).toBe(false);
   expect(api().pending?.name).toBe("big.csv");
   expect(api().pending?.selection.source).toBe("src");
@@ -176,7 +175,7 @@ test("an empty selection reports instead of promoting", async () => {
   act(() => root.unmount());
 });
 
-test("cancel during engine startup disposes the engine when it arrives", async () => {
+test("an opening given up while its engine starts disposes the engine when it arrives", async () => {
   const fake = fakeSource();
   let releaseEngine: (() => void) | null = null;
   const gate = new Promise<void>((resolve) => {
@@ -187,20 +186,105 @@ test("cancel during engine startup disposes the engine when it arrives", async (
     return fake.source;
   });
 
-  let claimed: Promise<boolean> | null = null;
+  let opened: Promise<unknown> | null = null;
   await act(async () => {
-    claimed = api().open(hugeCsv(), wanted);
-    // The probe resolves before the engine; give it a beat, then cancel
+    opened = api().open(hugeCsv(), wanted);
+    // The probe resolves before the engine; give it a beat, then give up
     // while the start is still in flight.
     await Promise.resolve();
   });
-  act(() => api().cancel());
+  await beat();
+  act(() => api().stopOpening());
+  expect(api().opening).toBe(false);
   await act(async () => {
     releaseEngine?.();
-    await claimed;
+    expect(await opened).toBeNull();
   });
   expect(api().pending).toBeNull();
   expect(fake.disposed()).toBe(true);
+  act(() => root.unmount());
+});
+
+/** Whose question about its file is only answered with an error, once it is let go. */
+function silentSource(): Fake {
+  const fake = fakeSource();
+  let close = (_: Error) => {};
+  const closed = new Promise<never>((_, reject) => (close = reject));
+  closed.catch(() => {});
+  const dispose = () => {
+    fake.source.dispose();
+    close(new Error("This source was closed."));
+  };
+  return { ...fake, source: { ...fake.source, whole: () => closed, dispose } };
+}
+
+test("an opening given up ends its engine, and leaves what was there before it", async () => {
+  const first = fakeSource();
+  const second = fakeSource();
+  const silent = [silentSource(), silentSource(), silentSource()];
+  const engines = [first, silent[0], second, silent[1], silent[2]];
+  const { api, root } = mount(async () => engines.shift()!.source);
+  const link = "https://example.com/far.csv";
+  /** Open a link, and give it up while nothing comes. */
+  const giveUp = async ({ disposed }: Fake) => {
+    const opened = api().openUrl(link, wanted);
+    await beat();
+    expect(api().opening).toBe(true);
+    act(() => api().stopOpening());
+    expect(api().opening).toBe(false);
+    expect(disposed()).toBe(true);
+    await act(async () => expect(await opened).toBeNull());
+  };
+
+  await act(async () => void (await api().open(hugeCsv("one.csv"), wanted)));
+  const card = api().pending;
+  await giveUp(silent[0]);
+  expect(api().pending).toBe(card);
+  await act(async () => void (await api().load()));
+
+  await act(async () => void (await api().open(hugeCsv("two.csv"), wanted)));
+  await giveUp(silent[1]);
+  expect(api().live?.source).toBe(first.source);
+  expect(api().pending?.name).toBe("two.csv");
+  // Nor does backing out of the card end what is on its way.
+  const opened = api().openUrl(link, wanted);
+  await beat();
+  act(() => api().cancel());
+  expect(api()).toMatchObject({ pending: null, opening: true });
+  expect([second.disposed(), silent[2].disposed()]).toEqual([true, false]);
+  act(() => api().stopOpening());
+  await act(async () => expect(await opened).toBeNull());
+  expect(first.disposed()).toBe(false);
+  act(() => root.unmount());
+});
+
+test("a file that is read whole has its download ended as well", async () => {
+  const { api, root } = mount(async () => {
+    throw new Error("There is no need of an engine.");
+  });
+  const answers = [Response.json([{ a: 1, b: 2 }])];
+  const signals: AbortSignal[] = [];
+  vi.stubGlobal("fetch", (_url: string, { signal }: { signal: AbortSignal }) => {
+    signals.push(signal);
+    const answer = answers.shift();
+    if (answer) return Promise.resolve(answer);
+    return new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason));
+    });
+  });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const link = "https://example.com/far.json?sig=s3cret";
+  await act(async () => {
+    const file = await api().openUrl(link, wanted);
+    expect(file).toMatchObject({ name: "far.json" });
+  });
+  const opened = api().openUrl(link, wanted);
+  await beat();
+  expect(api().opening).toBe(true);
+  act(() => api().stopOpening());
+  expect(api().opening).toBe(false);
+  expect(signals.map((signal) => signal.aborted)).toEqual([false, true]);
+  await act(async () => expect(await opened).toBeNull());
   act(() => root.unmount());
 });
 

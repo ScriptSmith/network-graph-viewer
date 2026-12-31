@@ -127,7 +127,8 @@ with the graph.
 Metrics and layouts you write yourself, run in [QuickJS](https://bellard.org/quickjs/)
 compiled to WebAssembly inside a Web Worker. A script gets a 3 second deadline,
 a 64 MB ceiling, seeded randomness, and an empty global scope with no network
-access. What it writes can still be a web address with data from the graph in it,
+access. It can't run text as code either: there is no `eval` and no `Function`,
+so all that runs is what the script says. What it writes can still be a web address with data from the graph in it,
 so a script from someone else could try to get your data out that way. The app
 asks before it loads pictures from the web, says which columns of addresses a
 script wrote, and asks again once a script has run. It opens a page at such an

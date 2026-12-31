@@ -62,6 +62,60 @@ test("there is nothing in scope to reach the outside with", async () => {
   expect(missing).toEqual(["fetch", "XMLHttpRequest", "localStorage", "document", "WebSocket"]);
 });
 
+test("a script can't make more code out of text", async () => {
+  // What it was given would otherwise run, and nobody was shown that.
+  const text = "return graph.nodes.length";
+  const ways = [
+    "eval('1')",
+    "(0, eval)('1')",
+    "globalThis.eval('1')",
+    "Function(graph.text)()",
+    "new Function(graph.text)()",
+    "(() => 1).constructor(graph.text)()",
+    "(class {}).constructor(graph.text)()",
+    "Date.constructor(graph.text)()",
+    "Math.max.bind(null).constructor(graph.text)()",
+    "(async () => 1).constructor(graph.text)()",
+    "(function* () {}).constructor(graph.text)()",
+    "(async function* () {}).constructor(graph.text)()",
+    "Object.getPrototypeOf((function* () {}).constructor)(graph.text)()",
+    "Reflect.construct((() => 1).constructor, [graph.text])()",
+  ];
+  for (const way of ways) {
+    await expect(runScript(`return ${way};`, { nodes: [], text }), way).rejects.toThrow(/threw/);
+  }
+  // Nor by leaving the function that it is the body of, to get in first.
+  const early = `return 1; })()); function Object() {} var eval, Function;
+JSON.stringify((function (graph) {
+  return typeof eval + typeof Function + typeof (() => 1).constructor;`;
+  expect(await runScript(early, {})).toBe("undefinedundefinedundefined");
+});
+
+test("no way to any of them is left on what a script can reach", async () => {
+  const found = await runScript<string[]>(
+    `const makers = ["eval", "Function", "AsyncFunction", "GeneratorFunction", "AsyncGeneratorFunction"];
+     const seen = new Set();
+     const found = [];
+     const look = (value, path) => {
+       if ((typeof value !== "object" && typeof value !== "function") || value === null) return;
+       if (seen.has(value)) return;
+       seen.add(value);
+       if (typeof value === "function" && makers.includes(value.name)) found.push(path);
+       look(Object.getPrototypeOf(value), path + ".__proto__");
+       for (const key of Reflect.ownKeys(value)) {
+         const held = Object.getOwnPropertyDescriptor(value, key);
+         for (const part of ["value", "get", "set"]) look(held[part], path + "." + String(key));
+       }
+     };
+     look(globalThis, "globalThis");
+     look([() => 1, async () => 1, function* () {}, async function* () {}, class {}], "made");
+     look([function* () {}(), async function* () {}(), [].values(), new Map().keys()], "going");
+     return [...found, seen.size > 300];`,
+    {},
+  );
+  expect(found).toEqual([true]);
+});
+
 test("a script that throws says what it threw", async () => {
   await expect(runScript(`throw new Error("nope");`, {})).rejects.toThrow(/threw/);
 });

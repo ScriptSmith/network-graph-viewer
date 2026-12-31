@@ -18,6 +18,10 @@ import { DEFAULT_DEADLINE_MS, DEFAULT_MEMORY_BYTES, ranTooLong } from "./limits"
  * `useDocHistory.ts`), and by never making a link of an address that one wrote
  * (`NodeDetails.tsx`). Whatever comes to act on what a cell says has to do the
  * same.
+ *
+ * Nor can a script make code out of text. A script that came with a file is
+ * shown before it is run, and one that ran what it found in a cell would run
+ * what nobody was shown.
  */
 
 const MAX_STACK_BYTES = 1024 * 1024;
@@ -72,6 +76,13 @@ globalThis.Date.now = () => 0;
 globalThis.Date = new Proxy(globalThis.Date, {
   construct: (target, args) => new target(...(args.length === 0 ? [0] : args)),
 });
+// What makes a function out of text is on the prototype of every kind of
+// function as well, whether or not the global is there.
+delete globalThis.eval;
+delete globalThis.Function;
+for (const made of [() => {}, async () => {}, function* () {}, async function* () {}]) {
+  Object.defineProperty(Object.getPrototypeOf(made), "constructor", { value: undefined });
+}
 `;
 
 export class ScriptError extends Error {
@@ -118,7 +129,10 @@ export async function runScript<T = unknown>(
     context.setProp(context.global, "__GRAPH__", json);
     json.dispose();
 
-    const source = `${PRELUDE}
+    // On its own and first, since the script could declare something over what
+    // it uses, and declarations are made before any of the code around them runs.
+    context.unwrapResult(context.evalCode(PRELUDE)).dispose();
+    const source = `
 JSON.stringify((function (graph) {
 ${code}
 })(JSON.parse(__GRAPH__)) ?? null)`;

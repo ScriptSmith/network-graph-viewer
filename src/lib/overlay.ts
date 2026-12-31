@@ -13,6 +13,7 @@ import { cellToId, compoundKey, splitKey } from "./cells";
 import {
   DEFAULT_NODE_ID_COLUMN,
   DERIVED_NODES,
+  findColumn,
   hasColumn,
   reconcileNodes,
   sameColumns,
@@ -20,7 +21,7 @@ import {
 import { fillHoles, foldedInto, tableOf, type EditTarget } from "./edit";
 import { readForEnds } from "./parse";
 import { PROJECTION_TABLE, SHARED_COUNT } from "./project";
-import { keepWritten } from "./written";
+import { keepWritten, keepWrittenIn } from "./written";
 import {
   addColumn,
   deleteColumn,
@@ -883,33 +884,40 @@ function renameNodes(
     for (const from of merged.get(i) ?? []) fillHoles(next, rows[from]);
     nodes.push(next);
   });
-  const { source, target } = doc.mapping;
-  const renamesIn = new Map<string, IdRename[]>();
-  for (const rename of renames) {
-    const ends = rename.ends?.map((name) => columnHere(columnOps, "edges", name));
-    for (const column of new Set(ends ?? [source, target])) {
-      if (column === null || !hasColumn(doc.edges, column)) continue;
-      const list = renamesIn.get(column);
-      if (list === undefined) renamesIn.set(column, [rename]);
-      else list.push(rename);
-    }
+
+  // Each is made in the ends of its time, read as ids the way they were then.
+  let { edges } = doc;
+  let readFor: Pick<Mapping, "source" | "target"> = doc.mapping;
+  for (let start = 0, end; start < renames.length; start = end) {
+    const { ends } = renames[start];
+    end = start + 1;
+    while (end < renames.length && renames[end].ends === ends) end++;
+    const columns = (ends ?? [doc.mapping.source, doc.mapping.target]).flatMap((name) => {
+      const column = ends === undefined ? name : columnHere(columnOps, "edges", name);
+      return column !== null && hasColumn(doc.edges, column) ? [column] : [];
+    });
+    if (columns.length === 0) continue;
+    const [source, target = source] = columns;
+    const table = readForEnds(edges, { source, target }, readFor);
+    readFor = { source, target };
+    const final = composeRenames(renames.slice(start, end));
+    const rows = table.rows.map((row) => {
+      let next = row;
+      for (const column of columns) {
+        const to = final.get(cellToId(row[column]) ?? "");
+        if (to === undefined) continue;
+        if (next === row) next = { ...row };
+        next[column] = to;
+      }
+      return next;
+    });
+    edges = { ...table, rows };
   }
-  const finals = [...renamesIn].map(([column, list]) => [column, composeRenames(list)] as const);
-  const edges = doc.edges.rows.map((row) => {
-    let next = row;
-    for (const [column, final] of finals) {
-      const to = final.get(cellToId(row[column]) ?? "");
-      if (to === undefined) continue;
-      if (next === row) next = { ...row };
-      next[column] = to;
-    }
-    return next;
-  });
   return {
     doc: {
       ...doc,
       nodes: { ...doc.nodes, rows: nodes },
-      edges: { ...doc.edges, rows: edges },
+      edges: readForEnds(edges, doc.mapping, readFor),
       nodesDeclared: true,
     },
     keys: keys.filter((_, i) => !gone.has(i)),
@@ -1059,7 +1067,21 @@ export function mergeWithOverlay(
       source: isThere(source) ? source : fileMapping.source,
       target: isThere(target) ? target : fileMapping.target,
     };
-    staged = { ...staged, mapping };
+    staged = { ...staged, mapping, edges: readForEnds(staged.edges, mapping, fileMapping) };
+  }
+  // Such a column was replayed empty. It gets its cells from the rows here, and
+  // so it has to be read the way it is here.
+  const ownColumns: Record<EditTarget, Column[]> = { nodes: [], edges: [] };
+  for (const target of ["nodes", "edges"] as const) {
+    const table = tableOf(staged, target);
+    const columns = table.columns.map((column) => {
+      if (fileColumn(overlay.columnOps, target, column.name) !== null) return column;
+      const here = findColumn(tableOf(current, target), column.name);
+      if (here === undefined) return column;
+      ownColumns[target].push(here);
+      return here;
+    });
+    staged = { ...staged, [target]: { ...table, columns } };
   }
 
   // The id and the two ends are found by what they are for, since the new file
@@ -1089,8 +1111,9 @@ export function mergeWithOverlay(
     key: string,
     columns: ReadonlySet<string>,
     namedHere: ReadonlyMap<string, string>,
+    own: Column[],
   ): Row => {
-    const merged = { ...row };
+    const merged = keepWrittenIn(own, here, { ...row });
     for (const column of dirty.get(key) ?? []) {
       if (!columns.has(column)) continue;
       merged[column] = here[namedHere.get(column) ?? column] ?? null;
@@ -1127,7 +1150,7 @@ export function mergeWithOverlay(
     report.updated++;
     const key = held.nodes[i];
     const here = current.nodes.rows[i];
-    const merged = lay(row, here, key, nodeColumns, idHere);
+    const merged = lay(row, here, key, nodeColumns, idHere, ownColumns.nodes);
     // As typed, which a rename replayed as text may not be.
     const hereId = here[current.nodeIdColumn] ?? null;
     if (cellToId(hereId) === id) merged[staged.nodeIdColumn] = hereId;
@@ -1187,7 +1210,7 @@ export function mergeWithOverlay(
     report.updated++;
     const key = edgeKeys[j];
     const here = current.edges.rows[i];
-    edgeRows.push(lay(facing(row, here, key), here, key, edgeColumns, endsHere));
+    edgeRows.push(lay(facing(row, here, key), here, key, edgeColumns, endsHere, ownColumns.edges));
   });
   current.edges.rows.forEach((row, i) => {
     if (metEdges.has(i) || !edited(held.edges[i])) return;

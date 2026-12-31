@@ -263,6 +263,48 @@ test("reading a column again is not an edit, and the edits there are still find 
   expect(cells(between(merged, "stop", "next"), "stop")).toEqual(["1.1", "2.0", "2.0", "1.10"]);
 });
 
+test("an update reads every column as it was read, whatever the ends were in between", async () => {
+  const steps = {
+    rename: (doc: GraphDoc) => renameNode(doc, "1.10", "X"),
+    ends: (source: string, target: string) => (doc: GraphDoc) => between(doc, source, target),
+    copy: (name: string) => (doc: GraphDoc) => duplicateColumn(doc, "edges", name),
+  };
+  const { rename, ends, copy } = steps;
+  for (const edits of [
+    // Known by its text in the file, where that is not what is read out of it now.
+    [ends("stop", "next"), rename, ends("when", "line")],
+    [ends("stop", "next"), rename, ends("stop", "line")],
+    [ends("stop", "line"), rename, ends("next", "line"), rename, ends("when", "line")],
+    // An end of the user's own takes the place of one that is a column of the file's.
+    [copy("stop"), ends("stop copy", "line")],
+    [copy("stop"), ends("stop copy", "next"), rename],
+    [copy("stop"), ends("stop copy", "next"), rename, ends("when", "line")],
+  ]) {
+    let doc = await opened();
+    let overlay = EMPTY_OVERLAY;
+    for (const edit of edits) {
+      const next = edit(doc);
+      overlay = recordEdit(overlay, doc, next);
+      doc = next;
+    }
+    const incoming = await opened();
+    const isThere = [doc.mapping.source, doc.mapping.target].every((name) =>
+      incoming.edges.columns.some((column) => column.name === name),
+    );
+    const file = isThere ? between(incoming, doc.mapping.source, doc.mapping.target) : incoming;
+    const once = mergeWithOverlay(doc, overlay, file);
+    const twice = mergeWithOverlay(once.doc, once.overlay, file);
+    for (const updated of [once.doc, twice.doc]) {
+      expect(updated.edges.rows).toEqual(doc.edges.rows);
+      const order = doc.edges.columns.map((column) => column.name);
+      expect(reorderColumns(updated, "edges", order).edges.columns).toEqual(doc.edges.columns);
+      expect(drawn(updated)).toEqual(drawn(doc));
+      const picked = between(updated, "stop", "next");
+      expect(picked.edges.rows).toEqual(between(doc, "stop", "next").edges.rows);
+    }
+  }
+});
+
 test("a saved workspace has the file's text with it, for the cells that need it", async () => {
   const before = setCell(await opened(), "edges", 1, "stop", 9);
   const overlay = recordEdit(EMPTY_OVERLAY, await opened(), before);

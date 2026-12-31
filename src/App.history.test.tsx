@@ -1667,4 +1667,13 @@ test("ids are read from the file again when other columns are chosen for the end
   await reopen(saved());
   await ends("Stop", "Next");
   expect(stops()).toEqual(["1.10", "1.1", "2.0", "3.0"]);
+
+  // A workspace has ends of its own, which needn't be the ones chosen here.
+  await reopen(saved());
+  await ends("When", "Line");
+  const other = saved();
+  await ends("Stop", "Next");
+  await give(() => sidebar().onUpdateFile(new File([other], "trips.ngv.json")));
+  expect(stops()).toEqual(["1.10", "1.1", "2.0", "3.0"]);
+  expect(nodes()).toEqual(["1.1", "1.10", "2.0", "3.0"]);
 });

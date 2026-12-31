@@ -87,6 +87,14 @@ export function keepWritten(from: Row, to: Row): Row {
   return to;
 }
 
+/** Give a row that was given another's cells in these columns their text as well. */
+export function keepWrittenIn(columns: Column[], from: Row, to: Row): Row {
+  for (const { text } of columns) {
+    if (text) (to as Kept)[placeOf(text.key)] = (from as Kept)[placeOf(text.key)] ?? null;
+  }
+  return to;
+}
+
 /**
  * Give a column that was copied from another one a text of its own, so that
  * reading either of them again leaves the other's alone.

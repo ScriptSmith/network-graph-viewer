@@ -31,7 +31,7 @@ async function textFor(
   { colorColumn = null, compareBy }: { colorColumn?: string | null; compareBy?: string } = {},
 ): Promise<string> {
   const { rows } = doc.edges;
-  const base = buildBaseGraph(doc);
+  const base = buildBaseGraph(doc, { showIsolated: true });
   const ignored = () => {};
   const props: ComponentProps<typeof StatsPanel> = {
     doc,
@@ -143,7 +143,7 @@ test("how alike connected nodes are, by the colouring column until another is ch
     },
   };
   const first = await textFor(doc);
-  expect(first).toContain("Assortativity–There is nothing to compare");
+  expect(first).toContain("Assortativity–All the nodes compared have the same Office");
   expect(first).not.toContain("no Office");
 
   const colored = await textFor(doc, "degree", { colorColumn: "Team" });
@@ -192,4 +192,28 @@ test("a column with a name for each node is not one to compare them by", async (
   const both = await textFor(named(["Name", "Team"], people));
   expect(both).toContain("Compare nodes byTeamAssortativity1");
   expect(await textFor(named(["Name"], people))).not.toContain("Like connects to like");
+});
+
+test("why there is no figure for how alike connected nodes are", async () => {
+  const doc = (edges: [string, string][], teams: Record<string, string | null>): GraphDoc => ({
+    ...docOf(edges.map(([From, To]) => ({ From, To }))),
+    nodes: {
+      name: "Nodes",
+      columns: [text("Id"), text("Team")],
+      rows: Object.entries(teams).map(([Id, Team]) => ({ Id, Team })),
+    },
+  });
+  const teams = { a: "red", b: "red", c: "blue", d: "blue", talk: null };
+  const met: [string, string][] = [
+    ["a", "talk"],
+    ["c", "talk"],
+  ];
+  expect(await textFor(doc(met, teams))).toContain(
+    "Assortativity–No edge joins two nodes that both have a value for Team.1 node has no Team",
+  );
+  expect(await textFor(doc([], teams))).toContain("Assortativity–There are no edges to go by.");
+  // Of the two teams only one is at both ends of an edge.
+  expect(await textFor(doc([...met, ["a", "b"]], teams))).toContain(
+    "Assortativity–All the nodes compared have the same Team",
+  );
 });

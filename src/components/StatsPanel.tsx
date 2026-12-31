@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BaseGraph, Graph, GraphDoc, GraphSelection, GraphStyle, Row } from "../types";
+import type { BaseGraph, Column, Graph, GraphDoc, GraphSelection, GraphStyle, Row } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
 import { edgeKey } from "../lib/cells";
 import { componentCount } from "../lib/graph";
@@ -12,6 +12,7 @@ import {
   likeness,
   SAMPLE_LIMIT,
   type CentralityKind,
+  type Likeness,
   type NetworkMetrics,
 } from "../lib/metrics";
 import { useAnswer, useSlow } from "../useAnswer";
@@ -76,6 +77,16 @@ const METRIC_HELP: { term: string; text: string; undirected?: string | null }[] 
     text: "Like degree, but connections to well-connected nodes count for more. High scorers have influence, not just volume.",
   },
 ];
+
+/** What the figure for how alike connected nodes are means, or why there is none. */
+function likenessNote({ value, compared }: Likeness, { name, type }: Column, edges: number) {
+  if (edges === 0) return "There are no edges to go by.";
+  if (compared === 0) return `No edge joins two nodes that both have a value for ${name}.`;
+  if (value === null) return `All the nodes compared have the same ${name}, so there is no figure.`;
+  return type === "number"
+    ? "1 means that connected nodes have the same number, 0 that their numbers have nothing to do with each other, and below 0 that high numbers connect to low ones."
+    : "1 means that every connection stays inside a group, 0 that as many do as by chance, and below 0 that fewer do.";
+}
 
 interface StatsPanelProps {
   doc: GraphDoc;
@@ -605,13 +616,7 @@ export function StatsPanel({
                 <span className="metric-value">{formatMetric(alike.value)}</span>
               </div>
             </div>
-            <p className="note">
-              {alike.value === null
-                ? `There is nothing to compare, since the connected nodes all have the same ${likeColumn.name} or none at all.`
-                : likeColumn.type === "number"
-                  ? "1 means that connected nodes have the same number, 0 that their numbers have nothing to do with each other, and below 0 that high numbers connect to low ones."
-                  : "1 means that every connection stays inside a group, 0 that as many do as by chance, and below 0 that fewer do."}
-            </p>
+            <p className="note">{likenessNote(alike, likeColumn, base.links.length)}</p>
             {alike.leftOut > 0 && (
               <p className="note">
                 {alike.leftOut === 1 ? "1 node has" : `${alike.leftOut} nodes have`} no{" "}

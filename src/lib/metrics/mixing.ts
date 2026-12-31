@@ -96,6 +96,8 @@ export function hasGroups(rows: Row[], column: string): boolean {
 
 export interface Likeness {
   value: number | null;
+  /** Edges between two nodes that both have something in the column. */
+  compared: number;
   /** Nodes with nothing in the column. An edge to one of them is not counted. */
   leftOut: number;
 }
@@ -129,13 +131,16 @@ export function likeness(graph: BaseGraph, column: Column): Likeness {
   }
 
   const mixing = column.type === "number" ? numberMixing() : groupMixing(groups.size);
+  let compared = 0;
   const { offsets, neighbor, forward } = incidenceOf(graph);
   for (let v = 0; v < n; v++) {
     if (isNaN(values[v])) continue;
     for (let p = offsets[v]; p < offsets[v + 1]; p++) {
       const other = values[neighbor[p]];
-      if (forward[p] === 1 && !isNaN(other)) mixing.add(values[v], other);
+      if (forward[p] === 0 || isNaN(other)) continue;
+      mixing.add(values[v], other);
+      compared++;
     }
   }
-  return { value: mixing.result(), leftOut };
+  return { value: mixing.result(), compared, leftOut };
 }

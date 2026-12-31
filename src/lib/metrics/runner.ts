@@ -12,6 +12,7 @@ import {
   type MetricOptions,
   type MetricRunResult,
   type NetworkMetrics,
+  type Progress,
 } from "./index";
 
 export interface MetricRun {
@@ -31,7 +32,20 @@ type Answer = Extract<WorkerResponse, { ok: true }>;
 interface Pending {
   resolve: (message: Answer) => void;
   reject: (error: Error) => void;
+  heard: Heard;
+}
+
+/** What to do about the messages that come ahead of an answer. */
+interface Heard {
   onStarted?: () => void;
+  onProgress?: (progress: Progress) => void;
+}
+
+/** For a run that somebody is waiting on. */
+export interface RunWatch {
+  /** Stops the run, which then rejects with the signal's reason. */
+  signal?: AbortSignal;
+  onProgress?: (progress: Progress) => void;
 }
 
 let nextId = 1;
@@ -63,7 +77,11 @@ function openLine({ restarts }: { restarts: boolean }) {
         const entry = pending.get(message.id);
         if (!entry) return;
         if ("started" in message) {
-          entry.onStarted?.();
+          entry.heard.onStarted?.();
+          return;
+        }
+        if ("progress" in message) {
+          entry.heard.onProgress?.(message.progress);
           return;
         }
         pending.delete(message.id);
@@ -85,11 +103,11 @@ function openLine({ restarts }: { restarts: boolean }) {
     return worker;
   };
 
-  const send = (request: WorkerRequest, onStarted?: () => void): Promise<Answer> => {
+  const send = (request: WorkerRequest, heard: Heard = {}): Promise<Answer> => {
     const active = ensureWorker();
     if (!active) return Promise.reject(new Error("no-worker"));
     return new Promise((resolve, reject) => {
-      pending.set(request.id, { resolve, reject, onStarted });
+      pending.set(request.id, { resolve, reject, heard });
       try {
         active.postMessage(request);
       } catch (e) {
@@ -103,10 +121,44 @@ function openLine({ restarts }: { restarts: boolean }) {
 }
 
 /**
- * Scripts have a worker to themselves. One that never comes back has to be
- * ended from here, and ending it must not take the measures along.
+ * A line whose requests take turns and can be stopped. Stopping one means ending
+ * the worker, which must not cost another its answer, so there is never a second
+ * one in it. One that is stopped while it waits for its turn never starts.
  */
-const measures = openLine({ restarts: false });
+function openTurns(options: { restarts: boolean }) {
+  const line = openLine(options);
+  let last: Promise<unknown> = Promise.resolve();
+
+  return async (request: WorkerRequest, { signal, onProgress }: RunWatch): Promise<Answer> => {
+    signal?.throwIfAborted();
+    const run = last.then(async () => {
+      signal?.throwIfAborted();
+      const stop = () => line.end(signal?.reason);
+      signal?.addEventListener("abort", stop);
+      try {
+        return await line.send(request, { onProgress });
+      } finally {
+        signal?.removeEventListener("abort", stop);
+      }
+    });
+    last = run.catch(() => {});
+    if (signal === undefined) return run;
+    const stopped = new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    return Promise.race([run, stopped]);
+  };
+}
+
+/**
+ * The panels' own figures and rankings have a worker to themselves, so that they
+ * don't wait for a run that the user asked for, which can take minutes. So do
+ * those runs, and the scripts. A script that never comes back has to be ended
+ * from here, and must not take a measure along.
+ * All of them are the same file (see `compute.worker.ts`).
+ */
+const panels = openLine({ restarts: false });
+const runInTurn = openTurns({ restarts: false });
 const scripts = openLine({ restarts: true });
 
 /**
@@ -118,13 +170,15 @@ export async function computeMetrics(
   graph: MetricGraph,
   metrics: string[],
   options: MetricOptions,
+  watch: RunWatch = {},
 ): Promise<MetricRun> {
   const request: WorkerRequest = { kind: "metrics", id: nextId++, graph, metrics, options };
   try {
-    const message = await measures.send(request);
+    const message = await runInTurn(request, watch);
     if (message.kind !== "metrics") throw new Error("Unexpected reply from the compute worker.");
     return { result: message.result, elapsedMs: message.elapsedMs, offMainThread: true };
   } catch {
+    watch.signal?.throwIfAborted();
     const started = performance.now();
     const result = runMetrics(graph, metrics, options);
     return { result, elapsedMs: performance.now() - started, offMainThread: false };
@@ -145,7 +199,7 @@ export async function computeCentrality(
   kind: CentralityKind,
 ): Promise<Centrality> {
   try {
-    const message = await measures.send({
+    const message = await panels.send({
       kind: "centrality",
       id: nextId++,
       graph,
@@ -162,7 +216,7 @@ export async function computeCentrality(
 /** The network figures, on the same terms. */
 export async function computeFigures(graph: MetricGraph): Promise<NetworkMetrics> {
   try {
-    const message = await measures.send({ kind: "figures", id: nextId++, graph });
+    const message = await panels.send({ kind: "figures", id: nextId++, graph });
     if (message.kind !== "figures") throw new Error("Unexpected reply from the compute worker.");
     return message.figures;
   } catch (e) {
@@ -216,11 +270,13 @@ async function runAlone(
   let overdue: ReturnType<typeof setTimeout> | undefined;
   let message: Answer;
   try {
-    message = await scripts.send(request, () => {
-      overdue = setTimeout(
-        () => scripts.end(new Error(ranTooLong(deadlineMs))),
-        deadlineMs + GRACE_MS,
-      );
+    message = await scripts.send(request, {
+      onStarted: () => {
+        overdue = setTimeout(
+          () => scripts.end(new Error(ranTooLong(deadlineMs))),
+          deadlineMs + GRACE_MS,
+        );
+      },
     });
   } catch (e) {
     if (hasNoWorker(e)) {

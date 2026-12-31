@@ -10,17 +10,19 @@ import {
   type MetricRunResult,
   type WeightMeaning,
 } from "../lib/metrics";
-import type { MetricRun } from "../lib/metrics/runner";
+import type { MetricRun, RunWatch } from "../lib/metrics/runner";
 import { edgeStyleColumns } from "../lib/doc";
 import type { EditTarget } from "../lib/edit";
 import { formatMetric, listed } from "../lib/format";
+import { useRun } from "../useRun";
+import { RunStatus } from "./RunStatus";
 import { WeightMergeSelect } from "./WeightMergeSelect";
 
 interface ComputePanelProps {
   doc: GraphDoc;
   nodeCount: number;
   edgeCount: number;
-  onCompute: (metrics: string[], options: MetricOptions) => Promise<MetricRun>;
+  onCompute: (metrics: string[], options: MetricOptions, watch?: RunWatch) => Promise<MetricRun>;
   onClearComputed: () => void;
   /** Opens the data table on the tab holding the columns just written. */
   onShowColumns: (target: EditTarget) => void;
@@ -74,7 +76,8 @@ export function ComputePanel({
 }: ComputePanelProps) {
   const [ticked, setTicked] = useState<string[]>(["degree", "pagerank", "louvain"]);
   const [chosen, setOptions] = useState<MetricOptions>(DEFAULT_METRIC_OPTIONS);
-  const [running, setRunning] = useState(false);
+  const { running, progress, start, stop } = useRun();
+  const [stopped, setStopped] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastRun, setLastRun] = useState<LastRun | null>(null);
 
@@ -115,10 +118,15 @@ export function ComputePanel({
   const wait = expectedWait(selected, nodeCount, edgeCount, options.weightMeans !== undefined);
 
   const run = async () => {
-    setRunning(true);
+    setStopped(false);
     setError(null);
     try {
-      const { result, elapsedMs, offMainThread } = await onCompute(selected, options);
+      const made = await start((watch) => onCompute(selected, options, watch));
+      if (made === null) {
+        setStopped(true);
+        return;
+      }
+      const { result, elapsedMs, offMainThread } = made;
       setLastRun({
         nodeColumns: result.nodeColumns.map((c) => c.name),
         edgeColumns: result.edgeColumns.map((c) => c.name),
@@ -132,8 +140,6 @@ export function ComputePanel({
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not compute those metrics.");
-    } finally {
-      setRunning(false);
     }
   };
 
@@ -287,9 +293,11 @@ export function ComputePanel({
         )}
       </div>
 
+      {running && <RunStatus what="Computing" progress={progress} onStop={stop} />}
+      {stopped && !running && <p className="note">Stopped. The graph is as it was.</p>}
       {error && <p className="warn">{error}</p>}
 
-      {lastRun && !error && (
+      {lastRun && !error && !stopped && (
         <div className="compute-result">
           <p className="note">
             Done in {Math.round(lastRun.elapsedMs)}ms

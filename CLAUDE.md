@@ -99,9 +99,11 @@ From tables to a picture:
 - `lib/stats.ts`, `lib/pivot.ts`, `lib/histogram.ts`, `lib/timeline.ts` - what
   the panels, the range brackets and the time strip show of a column.
 - `components/` - the panels and controls, each in a file of its name.
-- `workers/`, `lib/script/`, `lib/metrics/runner.ts` - the worker file, started
-  once for measures, rankings and figures and once for user scripts, so that the
-  page can end a script that won't stop, and the QuickJS sandbox they run in.
+- `workers/`, `lib/script/`, `lib/metrics/runner.ts`, `useRun.ts` - the worker
+  file, started once for the panels' rankings and figures and once each for the
+  measures a user runs and for user scripts, so that the page can end one of those
+  without the others, how a panel follows and stops a run, and the QuickJS sandbox
+  that scripts run in.
 
 Files in and out:
 

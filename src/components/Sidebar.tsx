@@ -19,7 +19,7 @@ import { edgeStyleColumns, nodeLabels } from "../lib/doc";
 import { counted } from "../lib/format";
 import { WeightMergeSelect } from "./WeightMergeSelect";
 import type { MetricOptions } from "../lib/metrics";
-import type { MetricRun } from "../lib/metrics/runner";
+import type { MetricRun, RunWatch } from "../lib/metrics/runner";
 import { exportAs, TEXT_EXTENSIONS, type ExportFormat, type ExportInput } from "../lib/io";
 import { BipartiteProjection } from "./BipartiteProjection";
 import { ComputePanel } from "./ComputePanel";
@@ -75,7 +75,7 @@ interface SidebarProps {
   onStyleChange: (patch: Partial<GraphStyle>) => void;
   onChainChange: (chain: FilterStep[]) => void;
   onShowIsolatedChange: (show: boolean) => void;
-  onCompute: (metrics: string[], options: MetricOptions) => Promise<MetricRun>;
+  onCompute: (metrics: string[], options: MetricOptions, watch?: RunWatch) => Promise<MetricRun>;
   onClearComputed: () => void;
   onShowColumns: (target: EditTarget) => void;
   onScript: (request: ScriptRunRequest) => Promise<string>;

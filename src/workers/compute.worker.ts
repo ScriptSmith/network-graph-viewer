@@ -8,6 +8,7 @@ import {
   type MetricOptions,
   type MetricRunResult,
   type NetworkMetrics,
+  type Progress,
   type Settling,
 } from "../lib/metrics";
 import { runScript, ScriptError } from "../lib/script/quickjs";
@@ -18,9 +19,9 @@ import { runScript, ScriptError } from "../lib/script/quickjs";
  * harmonic closeness on one, and a slow script are the same problem from the
  * main thread's point of view: work that must not happen on it.
  *
- * The page starts this twice, once for scripts alone (see `runner.ts`). It is
- * one file all the same, because the embed build carries it in the bundle and
- * would carry two whole.
+ * The page starts this several times, so that no kind of work waits for another
+ * (see `runner.ts`). It is one file all the same, because the embed build carries
+ * it in the bundle and would carry each one whole.
  */
 
 export interface MetricsRequest {
@@ -66,12 +67,19 @@ export type WorkerResponse =
   | { id: number; ok: true; kind: "figures"; figures: NetworkMetrics; elapsedMs: number }
   | { id: number; ok: true; kind: "script"; result: unknown; elapsedMs: number }
   | { id: number; ok: false; error: string; detail?: string }
-  | ScriptStarted;
+  | ScriptStarted
+  | RunProgress;
 
 /** Sent ahead of a script's answer: the engine is loaded, and its time counts. */
 export interface ScriptStarted {
   id: number;
   started: true;
+}
+
+/** Sent now and then ahead of the answer to a long run. */
+export interface RunProgress {
+  id: number;
+  progress: Progress;
 }
 
 /**
@@ -87,12 +95,33 @@ const ctx = self as unknown as {
   ) => void;
 };
 
+const BETWEEN_MS = 100;
+
+/** Sends what a run says of itself, but not every step of it. */
+function reporter(id: number): (progress: Progress) => void {
+  let on = "";
+  let sent = 0;
+  return (progress) => {
+    const now = performance.now();
+    if (progress.on === on && now - sent < BETWEEN_MS) return;
+    on = progress.on;
+    sent = now;
+    ctx.postMessage({ id, progress });
+  };
+}
+
 function work(request: Exclude<WorkerRequest, ScriptRequest>) {
   switch (request.kind) {
     case "metrics":
       return {
         kind: request.kind,
-        result: runMetrics(request.graph, request.metrics, request.options, WORKER_BUDGET),
+        result: runMetrics(
+          request.graph,
+          request.metrics,
+          request.options,
+          WORKER_BUDGET,
+          reporter(request.id),
+        ),
       };
     case "centrality":
       return {

@@ -7,7 +7,7 @@ import { listed } from "./format";
 import { buildBaseGraph, endpointId } from "./graph";
 import { distanceMethod, metricMethod, scriptMethod, type Method } from "./methods";
 import { hopsColumn, METRICS, toMetricGraph, type MetricRunResult } from "./metrics";
-import { computeMetrics, runScriptInWorker, type MetricRun } from "./metrics/runner";
+import { computeMetrics, runScriptInWorker, type MetricRun, type RunWatch } from "./metrics/runner";
 import { columnsOf, type SavedRun } from "./runs";
 import { interpretResult, normalizeEdgeKeys, toScriptGraph } from "./script/payload";
 import { writtenTo } from "./setup";
@@ -28,6 +28,7 @@ export async function makeRun(
   graph: BaseGraph,
   doc: GraphDoc,
   filters: string[] | null,
+  watch?: RunWatch,
 ): Promise<MadeRun> {
   const subject = {
     nodes: graph.nodes.length,
@@ -37,7 +38,7 @@ export async function makeRun(
   };
   if ("metrics" in run) {
     const options = { ...run.options, ...presentWeights(doc, run.options) };
-    const made = await computeMetrics(toMetricGraph(graph, options), run.metrics, options);
+    const made = await computeMetrics(toMetricGraph(graph, options), run.metrics, options, watch);
     return { ...made, method: (own) => metricMethod(own, options, made.result.summary, subject) };
   }
   const { column: name } = run;
@@ -145,7 +146,7 @@ export async function makeRunsAgain(
     const graph = buildBaseGraph(next, { showIsolated: true });
     try {
       if (refused?.has(run)) throw new Error("Its script came with the graph and wasn't run.");
-      const { result, method } = await makeRun(run, graph, next, null);
+      const { result, method } = await makeRun(run, graph, next, null, { signal });
       if ("script" in run && !gaveValues(result, graph)) {
         throw new Error("The script gave no values for this graph.");
       }

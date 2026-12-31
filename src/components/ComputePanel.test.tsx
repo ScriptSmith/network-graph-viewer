@@ -16,6 +16,7 @@ import {
   type MetricOptions,
   type MetricRunResult,
 } from "../lib/metrics";
+import type { RunWatch } from "../lib/metrics/runner";
 import type { GraphDoc, Row } from "../types";
 import { ComputePanel } from "./ComputePanel";
 
@@ -23,6 +24,8 @@ let el: HTMLElement;
 let root: Root;
 let asked: MetricOptions[];
 let found: MetricRunResult["summary"];
+/** Set to keep a run from ending by itself. */
+let held: RunWatch | "next" | null = null;
 
 function docOf(rows: Row[], weightColumn: string): GraphDoc {
   const table = {
@@ -45,8 +48,14 @@ function show(doc: GraphDoc): void {
         doc={doc}
         nodeCount={base.nodes.length}
         edgeCount={base.links.length}
-        onCompute={(metrics, options) => {
+        onCompute={(metrics, options, watch) => {
           asked.push(options);
+          if (held !== null) {
+            held = watch ?? null;
+            return new Promise((_, reject) =>
+              watch?.signal?.addEventListener("abort", () => reject(watch.signal?.reason)),
+            );
+          }
           const result = runMetrics(toMetricGraph(base, options), metrics, options);
           const summary = { ...result.summary, ...found };
           return Promise.resolve({
@@ -277,4 +286,28 @@ test("a run says which columns did not settle", async () => {
   expect(el.textContent).toContain(
     "Eigenvector did not settle in the time allowed, so its ranking",
   );
+});
+
+test("a run says how far it is, and leaves things as they were when it is stopped", async () => {
+  mount(docOf([{ From: "a", To: "b", W: 1 }], "W"));
+  const press = (name: string) =>
+    act(async () =>
+      [...el.querySelectorAll("button")].find((b) => b.textContent === name)?.click(),
+    );
+  held = "next";
+  await press("Run");
+  const watch = held as unknown as RunWatch;
+  act(() => watch.onProgress?.({ on: "Closeness (2 of 3)", share: 0.42 }));
+  expect(el.textContent).toContain("Closeness (2 of 3): 42%");
+  act(() => watch.onProgress?.({ on: "Triangles (3 of 3)" }));
+  expect(el.textContent).toContain("Triangles (3 of 3)…");
+
+  await press("Stop");
+  expect(watch.signal?.aborted).toBe(true);
+  expect(el.textContent).toContain("Stopped. The graph is as it was.");
+  expect(el.querySelector(".warn")).toBeNull();
+  held = null;
+  await press("Run");
+  expect(el.textContent).toContain("Done in 1ms");
+  expect(el.textContent).not.toContain("Stopped");
 });

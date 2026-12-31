@@ -498,6 +498,21 @@ test("measures that come back after another file was opened are left out, and it
   expect(tableHeads()).toContain("PageRank");
 });
 
+test("a run that is stopped leaves the graph as it was", async () => {
+  await open(csv());
+  let release = () => {};
+  worker.held = new Promise((done) => (release = done));
+  await press("Run", step("Compute"));
+  await press("Stop", step("Compute"));
+  expect(words(step("Compute"))).toContain("Stopped. The graph is as it was.");
+
+  worker.held = null;
+  await act(async () => release());
+  await wait(20);
+  await showTable("Nodes");
+  expect(tableHeads()).toEqual(["Id"]);
+});
+
 test("a workspace saved from one window opens in another as it was left", async () => {
   const files = downloads();
   await open(csv());

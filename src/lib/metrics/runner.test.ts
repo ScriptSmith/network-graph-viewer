@@ -1,5 +1,6 @@
 /**
- * Which worker does what, and what becomes of one that a script won't give back.
+ * Which worker does what, and what becomes of one that a script won't give back
+ * or that is stopped.
  * The workers here do nothing by themselves: a test answers for them.
  */
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -130,4 +131,62 @@ test("a worker that fails to load is tried again by the next script", async () =
   workers[1].say({ ok: true, kind: "script", result: "ran" });
   await turns();
   expect(second.came).toBe("ran");
+});
+
+const figures = () => runner.computeFigures(graph).then((result) => ({ result }));
+
+test("the figures and the rankings don't wait for a run that was asked for", async () => {
+  outcome(measure());
+  const shown = outcome(figures());
+  outcome(runner.computeCentrality(graph, "harmonic").then((result) => ({ result })));
+  await turns();
+  expect(workers.map((w) => w.asked.map((r) => r.kind))).toEqual([
+    ["figures", "centrality"],
+    ["metrics"],
+  ]);
+  workers[0].dispatchEvent(
+    new MessageEvent("message", {
+      data: { id: workers[0].asked[0].id, ok: true, kind: "figures", figures: "seen" },
+    }),
+  );
+  await turns();
+  expect(shown.came).toBe("seen");
+});
+
+test("a run says how far it is, and ends at once when it is stopped", async () => {
+  const stopping = new AbortController();
+  const seen: unknown[] = [];
+  const watch = { signal: stopping.signal, onProgress: (p: unknown) => seen.push(p) };
+  const run = outcome(runner.computeMetrics(graph, ["closeness"], DEFAULT_METRIC_OPTIONS, watch));
+  // Another that waits for its turn, and is not to be lost with the first.
+  const waiting = outcome(measure());
+  await turns();
+  workers[0].say({ progress: { on: "Closeness", share: 0.5 } });
+  expect(seen).toEqual([{ on: "Closeness", share: 0.5 }]);
+  expect(workers[0].asked).toHaveLength(1);
+
+  stopping.abort(new Error("stopped"));
+  await turns();
+  // Nothing is worked out in the page instead.
+  expect([run.came, workers[0].ended]).toEqual(["stopped", true]);
+  expect(workers[1].asked.map((r) => r.kind)).toEqual(["metrics"]);
+  workers[1].say({ ok: true, kind: "metrics", result: "measured" });
+  await turns();
+  expect(waiting.came).toBe("measured");
+});
+
+test("a run that is stopped while it waits never starts, and ends no other", async () => {
+  const first = outcome(measure());
+  const stopping = new AbortController();
+  const second = outcome(
+    runner.computeMetrics(graph, ["degree"], DEFAULT_METRIC_OPTIONS, { signal: stopping.signal }),
+  );
+  await turns();
+  stopping.abort(new Error("stopped"));
+  await turns();
+  expect([first.came, second.came, workers[0].ended]).toEqual([undefined, "stopped", false]);
+  workers[0].say({ ok: true, kind: "metrics", result: "measured" });
+  await turns();
+  expect(first.came).toBe("measured");
+  expect(workers[0].asked).toHaveLength(1);
 });

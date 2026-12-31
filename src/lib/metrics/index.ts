@@ -9,6 +9,7 @@ import {
   rank,
   type CentralityKind,
   type Settling,
+  type Watch,
 } from "./centrality";
 import { DEFAULT_RESOLUTION, louvain, louvainStability, type Communities } from "./community";
 import { edgeMetrics } from "./edges";
@@ -18,6 +19,7 @@ import { components, coreness, triangles } from "./structure";
 import {
   bfsDistances,
   indexOfId,
+  SAMPLE_LIMIT,
   toMetricGraph,
   undirected,
   weighted,
@@ -350,10 +352,19 @@ export function hopsColumn(graph: MetricGraph, from: string, name: string): Comp
   return { name, type: "number", values };
 }
 
+/** How far a long run has come. */
+export interface Progress {
+  /** What it is on, in words. */
+  on: string;
+  /** How much of that is done, from 0 to 1, where that can be known. */
+  share?: number;
+}
+
 /**
  * Run the selected metrics over an already-projected graph. Pure and
  * synchronous, so it works on the main thread as in the worker, which can give
- * the ones that have to settle a larger `budget` to do it in.
+ * the ones that have to settle a larger `budget` to do it in. `say` is told as
+ * each one begins, and how far those are that search for paths.
  *
  * What the weights are is settled in the graph by `toMetricGraph`, and isn't
  * asked of the options again: their column may be gone from the document.
@@ -363,6 +374,7 @@ export function runMetrics(
   selected: string[],
   options: RunOptions = DEFAULT_METRIC_OPTIONS,
   budget?: number,
+  say: (progress: Progress) => void = () => {},
 ): MetricRunResult {
   const wanted = new Set(
     METRICS.filter((m) => columnsFor(m, graph.undirected).length > 0)
@@ -373,6 +385,17 @@ export function runMetrics(
   const edgeColumns: ComputedColumn[] = [];
   const summary: MetricRunResult["summary"] = {};
   const unsettled: string[] = [];
+
+  let on = "";
+  let begun = 0;
+  const begins = (id: string): boolean => {
+    if (!wanted.has(id)) return false;
+    begun++;
+    const place = wanted.size > 1 ? ` (${begun} of ${wanted.size})` : "";
+    on = `${METRICS.find((m) => m.id === id)?.name}${place}`;
+    say({ on });
+    return true;
+  };
 
   // Undirected structure is shared by most of these, so build it at most once.
   let cached: ReturnType<typeof undirected> | null = null;
@@ -394,7 +417,7 @@ export function runMetrics(
     edgeColumns.push({ name, type, values });
   };
 
-  if (wanted.has("degree")) {
+  if (begins("degree")) {
     const out = new Int32Array(graph.ids.length);
     const inn = new Int32Array(graph.ids.length);
     for (let e = 0; e < graph.source.length; e++) {
@@ -408,12 +431,12 @@ export function runMetrics(
     }
   }
 
-  if (wanted.has("pagerank")) {
+  if (begins("pagerank")) {
     const scores = centrality(graph, "pagerank");
     nodeColumn("PageRank", "number", (i) => scores[i]);
   }
 
-  if (wanted.has("hits")) {
+  if (begins("hits")) {
     const { hubs, authorities, settled } = hits(graph, budget);
     nodeColumn("Hub", "number", (i) => hubs[i]);
     nodeColumn("Authority", "number", (i) => authorities[i]);
@@ -425,17 +448,20 @@ export function runMetrics(
     weightMeans !== undefined && (wanted.has("betweenness") || wanted.has("closeness"))
       ? edgeLengths(graph, weightMeans)
       : null;
-  const byPath = (kind: "betweenness" | "closeness" | "harmonic") =>
-    lengths === null ? centrality(graph, kind) : centralityByLength(lengths, kind);
+  const byPath = (kind: "betweenness" | "closeness" | "harmonic", watch: Watch) =>
+    lengths === null ? centrality(graph, kind, watch) : centralityByLength(lengths, kind, watch);
 
-  if (wanted.has("betweenness")) {
-    const scores = byPath("betweenness");
+  if (begins("betweenness")) {
+    const scores = byPath("betweenness", (share) => say({ on, share }));
     nodeColumn("Betweenness", "number", (i) => scores[i]);
   }
 
-  if (wanted.has("closeness")) {
-    const close = byPath("closeness");
-    const harm = byPath("harmonic");
+  if (begins("closeness")) {
+    // One searches from a sample of the nodes, and the other from all of them.
+    const n = graph.ids.length;
+    const sampled = Math.min(n, SAMPLE_LIMIT) / (Math.min(n, SAMPLE_LIMIT) + n);
+    const close = byPath("closeness", (share) => say({ on, share: share * sampled }));
+    const harm = byPath("harmonic", (share) => say({ on, share: sampled + share * (1 - sampled) }));
     nodeColumn("Closeness", "number", (i) => close[i]);
     nodeColumn("Harmonic closeness", "number", (i) => harm[i]);
   }
@@ -445,7 +471,7 @@ export function runMetrics(
     .map((id) => CENTRALITY_NAMES[id]);
   if (estimated.length > 0) summary.estimated = estimated;
 
-  if (wanted.has("eigenvector")) {
+  if (begins("eigenvector")) {
     const { scores, settled } = eigenvector(shared(), budget);
     nodeColumn("Eigenvector", "number", (i) => scores[i]);
     if (!settled) unsettled.push("Eigenvector");
@@ -462,7 +488,7 @@ export function runMetrics(
     ];
   };
 
-  if (wanted.has("louvain")) {
+  if (begins("louvain")) {
     const result = louvain(graph, options.resolution);
     communityColumn("Modularity class", "Louvain", result);
     if (options.louvainStability === true) {
@@ -471,34 +497,34 @@ export function runMetrics(
     }
   }
 
-  if (wanted.has("leiden")) {
+  if (begins("leiden")) {
     communityColumn("Leiden community", "Leiden", leiden(graph, options.resolution));
   }
 
-  if (wanted.has("coreness")) {
+  if (begins("coreness")) {
     const scores = coreness(shared());
     nodeColumn("Coreness", "number", (i) => scores[i]);
   }
 
-  if (wanted.has("triangles")) {
+  if (begins("triangles")) {
     const scores = triangles(shared());
     nodeColumn("Triangles", "number", (i) => scores[i]);
   }
 
-  if (wanted.has("holes")) {
+  if (begins("holes")) {
     const { constraint, effectiveSize } = structuralHoles(undirected(weighted(graph)));
     const orBlank = (value: number) => (isNaN(value) ? null : value);
     nodeColumn("Constraint", "number", (i) => orBlank(constraint[i]));
     nodeColumn("Effective size", "number", (i) => orBlank(effectiveSize[i]));
   }
 
-  if (wanted.has("components")) {
+  if (begins("components")) {
     const { ids, sizes } = components(shared());
     nodeColumn("Component", "text", (i) => String(ids[i]));
     nodeColumn("Component size", "number", (i) => sizes[ids[i]]);
   }
 
-  if (wanted.has("edges")) {
+  if (begins("edges")) {
     const { embeddedness, simmelian, disparity } = edgeMetrics(graph);
     edgeColumn("Embeddedness", "number", (e) => embeddedness[e]);
     if (!graph.undirected) edgeColumn("Simmelian strength", "number", (e) => simmelian[e]);

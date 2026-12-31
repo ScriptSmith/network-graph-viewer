@@ -130,7 +130,7 @@ import { asTime } from "./lib/parse";
 import { endpointId } from "./lib/graph";
 import { sameStructure } from "./lib/graphIndex";
 import { carryAnswers } from "./lib/metrics/answers";
-import { runScriptInWorker } from "./lib/metrics/runner";
+import { runScriptInWorker, type RunWatch } from "./lib/metrics/runner";
 import { interpretResult, toScriptGraph } from "./lib/script/payload";
 import type { ScriptRunRequest } from "./components/ScriptPanel";
 import { activeWithin, listen, useRootNode } from "./RootContext";
@@ -867,9 +867,9 @@ export default function App({
   /**
    * Other rows for the open graph take a while too: the file is read, and then
    * every measure is worked out again. The window says what it is on, and can be
-   * told to stop. Nothing of the graph changes before the end, so to stop is not
-   * to go on, though the worker still finishes the measure it was given. Asking
-   * for others stops the ones that are on their way.
+   * told to stop, which ends the measure that is being worked out. Nothing of the
+   * graph changes before the end. Asking for others stops the ones that are on
+   * their way.
    */
   const [rowsComing, setRowsComing] = useState<string | null>(null);
   const rowsComingRef = useRef<AbortController | null>(null);
@@ -2505,14 +2505,14 @@ export default function App({
    * instruction is kept as well as the values, for "Update data" to follow.
    */
   const writeRun = useCallback(
-    async (label: string, run: SavedRun) => {
+    async (label: string, run: SavedRun, watch?: RunWatch) => {
       if (!base || !doc) throw new Error("Load data before computing columns.");
       if ("script" in run) agreeToScripts([run.script]);
       const filters = filterWords(doc, effectiveChain, {
         showIsolated,
         nodes: base.nodes.length,
       });
-      const made = await makeRun(run, base, doc, filters);
+      const made = await makeRun(run, base, doc, filters, watch);
       if (rowsReplaced()) throw new Error(ROWS_REPLACED);
       editDoc(
         label,
@@ -2528,8 +2528,8 @@ export default function App({
   );
 
   const handleCompute = useCallback(
-    async (metrics: string[], options: MetricOptions) => {
-      const made = await writeRun("computing metrics", { metrics, options });
+    async (metrics: string[], options: MetricOptions, watch?: RunWatch) => {
+      const made = await writeRun("computing metrics", { metrics, options }, watch);
       setNotice((current) => (current === COLUMNS_FROM_BEFORE ? null : current));
       return made;
     },

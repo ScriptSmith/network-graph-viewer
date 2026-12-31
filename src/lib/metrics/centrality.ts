@@ -51,8 +51,11 @@ function byLength(lengths: EdgeLengths): Distances {
   return (source) => from(source).dist;
 }
 
+/** Told as the searches go what share of them is done. */
+export type Watch = (share: number) => void;
+
 /** Brandes' algorithm, normalized to [0, 1]; sampled on very large graphs. */
-export function betweenness(u: Undirected): Float64Array {
+export function betweenness(u: Undirected, watch?: Watch): Float64Array {
   const { n, neighbors } = u;
   const bc = new Float64Array(n);
   const sources = sampleSources(n);
@@ -63,7 +66,8 @@ export function betweenness(u: Undirected): Float64Array {
   // to `SAMPLE_LIMIT` sources is the same work again in the garbage collector.
   const pred: number[][] = Array.from({ length: n }, () => []);
 
-  for (const s of sources) {
+  for (const [at, s] of sources.entries()) {
+    watch?.(at / sources.length);
     const stack: number[] = [];
     for (let i = 0; i < n; i++) pred[i].length = 0;
     sigma.fill(0);
@@ -111,7 +115,7 @@ function perPair(bc: Float64Array, sources: number): Float64Array {
 }
 
 /** The same, with routes compared by their length rather than their steps. */
-export function betweennessByLength(lengths: EdgeLengths): Float64Array {
+export function betweennessByLength(lengths: EdgeLengths, watch?: Watch): Float64Array {
   const { n, first, to, length } = lengths;
   const bc = new Float64Array(n);
   const sources = sampleSources(n);
@@ -122,7 +126,8 @@ export function betweennessByLength(lengths: EdgeLengths): Float64Array {
   const via = new Int32Array(to.length);
   const viaEnd = new Int32Array(n);
 
-  for (const s of sources) {
+  for (const [at, s] of sources.entries()) {
+    watch?.(at / sources.length);
     const { order, reached, leadsTo } = from(s);
     let end = 0;
     for (let i = 0; i < reached; i++) {
@@ -165,13 +170,14 @@ export function betweennessByLength(lengths: EdgeLengths): Float64Array {
  * makes the unsampled case the textbook formula exactly rather than an estimate
  * that merely converges on it.
  */
-export function closeness(n: number, from: Distances): Float64Array {
+export function closeness(n: number, from: Distances, watch?: Watch): Float64Array {
   const sources = sampleSources(n);
   const sum = new Float64Array(n);
   const reached = new Float64Array(n);
   const denom = new Float64Array(n).fill(sources.length);
 
-  for (const s of sources) {
+  for (const [at, s] of sources.entries()) {
+    watch?.(at / sources.length);
     const dist = from(s);
     denom[s] -= 1;
     for (let w = 0; w < n; w++) {
@@ -202,9 +208,10 @@ export function closeness(n: number, from: Distances): Float64Array {
  * away the near neighbours is approximating away the measure. So this one is
  * O(n(n+m)) on purpose, and belongs in the worker rather than on a render path.
  */
-export function harmonic(n: number, from: Distances): Float64Array {
+export function harmonic(n: number, from: Distances, watch?: Watch): Float64Array {
   const scores = new Float64Array(n);
   for (let v = 0; v < n; v++) {
+    watch?.(v / n);
     const dist = from(v);
     let sum = 0;
     for (let w = 0; w < n; w++) {
@@ -439,17 +446,17 @@ export function isEstimate(kind: CentralityKind, n: number): boolean {
 }
 
 /** Per-node centrality scores over the metric graph. */
-export function centrality(graph: MetricGraph, kind: CentralityKind): Float64Array {
+export function centrality(graph: MetricGraph, kind: CentralityKind, watch?: Watch): Float64Array {
   if (kind === "pagerank") return pagerank(graph);
   if (kind === "degree") return degree(graph);
   const u = undirected(graph);
   switch (kind) {
     case "betweenness":
-      return betweenness(u);
+      return betweenness(u, watch);
     case "closeness":
-      return closeness(u.n, inSteps(u));
+      return closeness(u.n, inSteps(u), watch);
     case "harmonic":
-      return harmonic(u.n, inSteps(u));
+      return harmonic(u.n, inSteps(u), watch);
     case "eigenvector":
       return eigenvector(u).scores;
   }
@@ -459,9 +466,10 @@ export function centrality(graph: MetricGraph, kind: CentralityKind): Float64Arr
 export function centralityByLength(
   lengths: EdgeLengths,
   kind: "betweenness" | "closeness" | "harmonic",
+  watch?: Watch,
 ): Float64Array {
-  if (kind === "betweenness") return betweennessByLength(lengths);
-  return (kind === "closeness" ? closeness : harmonic)(lengths.n, byLength(lengths));
+  if (kind === "betweenness") return betweennessByLength(lengths, watch);
+  return (kind === "closeness" ? closeness : harmonic)(lengths.n, byLength(lengths), watch);
 }
 
 /** The same, with a time limit on the one that has to settle and whether it did. */

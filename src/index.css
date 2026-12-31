@@ -4288,6 +4288,25 @@ input.swatch::-moz-color-swatch {
   color: var(--ink);
 }
 
+.run-status {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.run-status progress {
+  grid-column: 1;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+.run-status .btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
 .metric-help {
   margin-top: 8px;
 }

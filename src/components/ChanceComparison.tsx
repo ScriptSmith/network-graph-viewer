@@ -303,6 +303,8 @@ function Outcome({
         <p className="note">
           The nodes of this graph are in two groups that only connect to each other, and those of
           the random graphs are in the same two.
+          {figures.some(({ id }) => id === "clustering") &&
+            " Clustering says nothing here, since no such graph can have a triangle."}
         </p>
       )}
       {groups === "guessed" && (

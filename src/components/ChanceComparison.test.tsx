@@ -224,6 +224,9 @@ test("the random graphs keep to two groups where the graph says who is in which"
   expect([...(asked[0].options.sides ?? [])]).toEqual([0, 1, 0, 1, 0, 1]);
   await answer(ANSWER);
   expect(said()).toContain("in two groups that only connect to each other");
+  expect(said()).toContain(
+    "Clustering says nothing here, since no such graph can have a triangle.",
+  );
   expect(host.querySelector(".warn")).toBeNull();
 
   // Two parts, and nothing to say how they go together.

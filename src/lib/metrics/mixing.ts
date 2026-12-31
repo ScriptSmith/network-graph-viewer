@@ -1,3 +1,8 @@
+import type { BaseGraph, Column } from "../../types";
+import { cellToId } from "../cells";
+import { asNumber } from "../parse";
+import { endpoint } from "./model";
+
 /**
  * Newman's assortativity: whether edges join nodes that are alike, from 1 when
  * they always do, through 0 when it is chance, down to -1.
@@ -41,4 +46,70 @@ export function numberMixing(): Mixing {
       return isFinite(r) ? (Math.abs(r) < 1e-12 ? 0 : r) : null;
     },
   };
+}
+
+/**
+ * By a group that each node is in, given as an index below `groups`: the share
+ * of edges that stay inside a group, set against the share that would if the
+ * same ends were joined at random.
+ */
+export function groupMixing(groups: number): Mixing {
+  const ends = new Float64Array(groups);
+  let edges = 0;
+  let inside = 0;
+  return {
+    add(one, other) {
+      edges++;
+      ends[one]++;
+      ends[other]++;
+      if (one === other) inside++;
+    },
+    result() {
+      // Both shares times the same whole number, so that a zero is really one.
+      const all = 4 * edges * edges;
+      let byChance = 0;
+      for (const count of ends) byChance += count * count;
+      return byChance === all ? null : (4 * edges * inside - byChance) / (all - byChance);
+    },
+  };
+}
+
+export interface Likeness {
+  value: number | null;
+  /** Nodes with nothing in the column. An edge to one of them is not counted. */
+  leftOut: number;
+}
+
+/**
+ * Whether edges join nodes that are alike in a column of the node table: by
+ * its numbers in a number column, and otherwise by its values as groups.
+ *
+ * networkx makes a group of the nodes that have no value. Here they are left
+ * out, since nothing says that two of them are alike.
+ *
+ * One pass over the nodes and one over the edges, so a panel can ask for it as
+ * it renders.
+ */
+export function likeness(graph: BaseGraph, column: Column): Likeness {
+  const values = new Map<string, number>();
+  const groups = new Map<string, number>();
+  const groupOf = (name: string | null): number | null => {
+    if (name === null) return null;
+    let group = groups.get(name);
+    if (group === undefined) groups.set(name, (group = groups.size));
+    return group;
+  };
+  for (const { id, row } of graph.nodes) {
+    const cell = row[column.name];
+    const value = column.type === "number" ? asNumber(cell) : groupOf(cellToId(cell));
+    if (value !== null) values.set(id, value);
+  }
+
+  const mixing = column.type === "number" ? numberMixing() : groupMixing(groups.size);
+  for (const link of graph.links) {
+    const one = values.get(endpoint(link.source));
+    const other = values.get(endpoint(link.target));
+    if (one !== undefined && other !== undefined) mixing.add(one, other);
+  }
+  return { value: mixing.result(), leftOut: graph.nodes.length - values.size };
 }

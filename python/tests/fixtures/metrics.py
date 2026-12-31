@@ -134,6 +134,23 @@ def figure(measure: Callable[..., float], *args: object) -> float | None:
     return None if math.isnan(value) else float(value)
 
 
+def alike(given: nx.Graph, column: str) -> float | None:
+    """Assortativity by a node's value, among the nodes that have one."""
+    graph = both_ways(given)
+    values = given.nodes(data=column)
+    nx.set_node_attributes(graph, dict(values), column)
+    known = graph.subgraph([v for v, value in values if value is not None])
+    if known.number_of_edges() == 0:
+        return None
+    return figure(
+        nx.attribute_assortativity_coefficient
+        if column == "group"
+        else nx.numeric_assortativity_coefficient,
+        known,
+        column,
+    )
+
+
 def leading(graph: nx.Graph) -> tuple[float, np.ndarray]:
     values, vectors = np.linalg.eigh(nx.to_numpy_array(graph, weight=None))
     return float(values[-1]), np.abs(vectors[:, -1])
@@ -193,6 +210,8 @@ def expected(given: nx.Graph) -> dict:
         "clustering": sum(clustered) / len(clustered),
         "reciprocity": nx.overall_reciprocity(given) if directed else None,
         "assortativity": figure(nx.degree_assortativity_coefficient, both_ways(given)),
+        "alikeByGroup": alike(given, "group"),
+        "alikeBySize": alike(given, "size"),
         "degree": by_node(dict(given.degree), graph),
         "inDegree": by_node(dict(given.in_degree), graph) if directed else None,
         "outDegree": by_node(dict(given.out_degree), graph) if directed else None,
@@ -216,6 +235,12 @@ def build(kind: type[nx.Graph], name: str, n: int, edges: list[Edge]) -> dict:
     graph = kind()
     graph.add_nodes_from(range(n))
     graph.add_weighted_edges_from(edges)
+    # One node in seven has nothing in the columns that nodes are compared by.
+    rng = random.Random(name)
+    for v in graph:
+        known = v % 7 != 5
+        graph.nodes[v]["group"] = rng.choice("xyz") if known else None
+        graph.nodes[v]["size"] = round(rng.uniform(1, 100), 1) if known else None
     # networkx lists edges by source node, and the answers per edge follow that.
     source, target, weight = zip(*graph.edges(data="weight"), strict=True)
     return {
@@ -225,6 +250,8 @@ def build(kind: type[nx.Graph], name: str, n: int, edges: list[Edge]) -> dict:
         "source": source,
         "target": target,
         "weight": weight,
+        "group": [graph.nodes[v]["group"] for v in graph],
+        "size": [graph.nodes[v]["size"] for v in graph],
         "expected": expected(graph),
     }
 

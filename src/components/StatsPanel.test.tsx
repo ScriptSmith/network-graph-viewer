@@ -4,7 +4,7 @@
  * What the information panel says about the network's figures, and about those
  * worked out from a sample.
  */
-import { expect, test, vi } from "vitest";
+import { beforeAll, expect, test, vi } from "vitest";
 import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { buildDoc } from "../lib/doc";
@@ -13,6 +13,8 @@ import { SAMPLE_LIMIT } from "../lib/metrics";
 import { resolvePalette } from "../theme";
 import { DEFAULT_STYLE, type GraphDoc, type Row } from "../types";
 import { StatsPanel } from "./StatsPanel";
+
+beforeAll(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
 
 function docOf(rows: Row[]): GraphDoc {
   const columns = ["From", "To"].map((name) => ({ name, type: "text" as const }));
@@ -23,7 +25,11 @@ const chain = (n: number): GraphDoc =>
   docOf(Array.from({ length: n - 1 }, (_, i) => ({ From: `n${i}`, To: `n${i + 1}` })));
 
 /** What the panel holds for a document, read once the figures and the ranking are in. */
-async function textFor(doc: GraphDoc, rankBy = "degree"): Promise<string> {
+async function textFor(
+  doc: GraphDoc,
+  rankBy = "degree",
+  { colorColumn = null, compareBy }: { colorColumn?: string | null; compareBy?: string } = {},
+): Promise<string> {
   const { rows } = doc.edges;
   const base = buildBaseGraph(doc);
   const ignored = () => {};
@@ -35,7 +41,7 @@ async function textFor(doc: GraphDoc, rankBy = "degree"): Promise<string> {
     style: DEFAULT_STYLE,
     base,
     visible: true,
-    colorColumn: null,
+    colorColumn,
     palette: resolvePalette(DEFAULT_STYLE),
     colors: new Map(),
     edgeColors: new Map(),
@@ -68,12 +74,15 @@ async function textFor(doc: GraphDoc, rankBy = "degree"): Promise<string> {
   const el = document.createElement("div");
   const root = createRoot(el);
   act(() => root.render(<StatsPanel {...props} />));
-  await act(async () => {
-    const select = el.querySelector(`option[value="${rankBy}"]`)
-      ?.parentElement as HTMLSelectElement;
-    select.value = rankBy;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  for (const wanted of compareBy === undefined ? [rankBy] : [rankBy, compareBy]) {
+    await act(async () => {
+      const select = [...el.querySelectorAll("select")].find((s) =>
+        [...s.options].some((option) => option.value === wanted),
+      ) as HTMLSelectElement;
+      select.value = wanted;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(el.textContent).not.toMatch(/Ranking by|Density–/);
@@ -110,4 +119,40 @@ test("a figure that has no answer is a dash, and one that needs a direction goes
   expect(undirected).toContain("Degree assortativity–");
   expect(undirected).not.toContain("Reciprocity");
   expect(undirected).not.toContain("reciprocity");
+});
+
+test("how alike connected nodes are, by the colouring column until another is chosen", async () => {
+  const edges = docOf([
+    { From: "a", To: "b" },
+    { From: "c", To: "d" },
+    { From: "d", To: "e" },
+  ]);
+  const text = (name: string) => ({ name, type: "text" as const });
+  const doc: GraphDoc = {
+    ...edges,
+    nodes: {
+      name: "Nodes",
+      columns: [text("Id"), text("Office"), text("Team"), { name: "Level", type: "number" }],
+      rows: ["a", "b", "c", "d", "e"].map((Id, i) => ({
+        Id,
+        Office: "Leeds",
+        Team: ["red", "red", "blue", "blue", null][i],
+        Level: [1, 3, 3, 1, null][i],
+      })),
+    },
+  };
+  const first = await textFor(doc);
+  expect(first).toContain("Assortativity–There is nothing to compare");
+  expect(first).not.toContain("no Office");
+
+  const colored = await textFor(doc, "degree", { colorColumn: "Team" });
+  expect(colored).toContain("Assortativity1");
+  expect(colored).toContain("stays inside a group");
+  expect(colored).toContain("1 node has no Team and is left out.");
+
+  const chosen = await textFor(doc, "degree", { colorColumn: "Team", compareBy: "Level" });
+  expect(chosen).toContain("Assortativity-1");
+  expect(chosen).toContain("high numbers connect to low ones");
+
+  expect(await textFor(edges)).not.toContain("Like connects to like");
 });

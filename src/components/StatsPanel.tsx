@@ -8,6 +8,7 @@ import { groupable as isGroupable } from "../lib/stats";
 import {
   CENTRALITY_NAMES,
   isEstimate,
+  likeness,
   SAMPLE_LIMIT,
   type CentralityKind,
   type NetworkMetrics,
@@ -243,6 +244,28 @@ export function StatsPanel({
     1e-9,
   );
   const components = useMemo(() => componentCount(base), [base]);
+
+  // A column that says something else of nearly every node, such as a name, has
+  // no groups for an edge to stay inside.
+  const likeColumns = useMemo(() => {
+    const { rows: nodeRows, columns } = doc.nodes;
+    const limit = Math.max(40, nodeRows.length / 2);
+    return columns.filter(
+      (c) =>
+        c.name !== doc.nodeIdColumn &&
+        (c.type === "number" || isGroupable(nodeRows, c.name, limit)),
+    );
+  }, [doc.nodes, doc.nodeIdColumn]);
+  // The column that colours the nodes until another one is chosen.
+  const [likeChoice, setLikeChoice] = useState<string | null>(null);
+  const likeColumn =
+    likeColumns.find((c) => c.name === likeChoice) ??
+    likeColumns.find((c) => c.name === colorColumn) ??
+    likeColumns.at(0);
+  const alike = useMemo(
+    () => (visible && likeColumn !== undefined ? likeness(base, likeColumn) : null),
+    [visible, base, likeColumn],
+  );
 
   /**
    * The figures and the rankings are worked out in the worker, because most of
@@ -563,6 +586,43 @@ export function StatsPanel({
             )}
           </details>
         </section>
+
+        {likeColumn !== undefined && alike !== null && (
+          <section className="insp-section">
+            <h4>Like connects to like</h4>
+            <label className="field">
+              <span className="field-label">Compare nodes by</span>
+              <select
+                className="control"
+                value={likeColumn.name}
+                onChange={(e) => setLikeChoice(e.target.value)}
+              >
+                {likeColumns.map((c) => (
+                  <option key={c.name}>{c.name}</option>
+                ))}
+              </select>
+            </label>
+            <div className="metric-rows">
+              <div className="metric-row">
+                <span className="metric-name">Assortativity</span>
+                <span className="metric-value">{formatMetric(alike.value)}</span>
+              </div>
+            </div>
+            <p className="note">
+              {alike.value === null
+                ? `There is nothing to compare, since the connected nodes all have the same ${likeColumn.name} or none at all.`
+                : likeColumn.type === "number"
+                  ? "1 means that connected nodes have the same number, 0 that their numbers have nothing to do with each other, and below 0 that high numbers connect to low ones."
+                  : "1 means that every connection stays inside a group, 0 that as many do as by chance, and below 0 that fewer do."}
+            </p>
+            {alike.leftOut > 0 && (
+              <p className="note">
+                {alike.leftOut === 1 ? "1 node has" : `${alike.leftOut} nodes have`} no{" "}
+                {likeColumn.name} and {alike.leftOut === 1 ? "is" : "are"} left out.
+              </p>
+            )}
+          </section>
+        )}
 
         {(groupable.length > 0 || !doc.undirected) && (
           <section className="insp-section">

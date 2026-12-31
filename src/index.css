@@ -4168,6 +4168,10 @@ input.swatch::-moz-color-swatch {
   gap: 2px;
 }
 
+.field + .metric-rows {
+  margin-top: 6px;
+}
+
 .metric-row {
   display: flex;
   justify-content: space-between;

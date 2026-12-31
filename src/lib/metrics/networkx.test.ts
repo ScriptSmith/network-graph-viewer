@@ -7,9 +7,13 @@
  */
 import { describe, expect, test } from "vitest";
 import text from "../../../python/tests/fixtures/metrics.json?raw";
-import { louvain, modularity } from "./community";
+import type { BaseGraph } from "../../types";
 import { edgeKey } from "../cells";
+import { buildDoc, withDirection } from "../doc";
+import { buildBaseGraph } from "../graph";
+import { louvain, modularity } from "./community";
 import { METRIC_IDS, runMetrics } from "./index";
+import { likeness } from "./mixing";
 import type { MetricGraph } from "./model";
 import { networkMetrics } from "./structure";
 
@@ -20,10 +24,12 @@ interface Reference {
   source: number[];
   target: number[];
   weight: number[];
+  /** Two columns of the node table, for how alike connected nodes are. */
+  group: (string | null)[];
+  size: (number | null)[];
   /**
-   * Null where there is no answer, as for the reciprocity of edges with no
-   * direction. HITS is null where several answers are as good as each other, and with the
-   * in and out-degrees where the edges have no direction.
+   * Null where there is no answer. HITS has none where several are as good as
+   * each other, and none of what goes by direction has one without it.
    */
   expected: Record<string, number | number[] | null>;
 }
@@ -64,6 +70,25 @@ function graphOf(reference: Reference): MetricGraph {
     weight: Float64Array.from(reference.weight),
     ...(reference.undirected ? { undirected: true as const } : {}),
   };
+}
+
+/** The same graph as the app builds it from its two tables. */
+function baseOf({ source, target, group, size, undirected }: Reference): BaseGraph {
+  const text = (name: string) => ({ name, type: "text" as const });
+  const edges = source.map((s, e) => ({ From: `n${s}`, To: `n${target[e]}` }));
+  const nodes = group.map((g, i) => ({ Id: `n${i}`, group: g, size: size[i] }));
+  const doc = buildDoc(
+    "reference",
+    { name: "Edges", columns: [text("From"), text("To")], rows: edges },
+    {
+      nodes: {
+        name: "Nodes",
+        columns: [text("Id"), text("group"), { name: "size", type: "number" }],
+        rows: nodes,
+      },
+    },
+  );
+  return buildBaseGraph(withDirection(doc, undirected));
 }
 
 /** The two answers side by side, for the first place they part by more than 1e-6. */
@@ -112,6 +137,20 @@ for (const reference of REFERENCES) {
       for (const key of WHOLE_GRAPH) {
         if (expected[key] === null) expect([key, ours[key]]).toEqual([key, null]);
         else expect(ours[key], key).toBeCloseTo(expected[key] as number, 6);
+      }
+    });
+
+    test("whether like connects to like", () => {
+      const base = baseOf(reference);
+      const leftOut = reference.group.filter((g) => g === null).length;
+      for (const [name, type, key] of [
+        ["group", "text", "alikeByGroup"],
+        ["size", "number", "alikeBySize"],
+      ] as const) {
+        const ours = likeness(base, { name, type });
+        expect(ours.leftOut).toBe(leftOut);
+        if (expected[key] === null) expect(ours.value).toBeNull();
+        else expect(ours.value).toBeCloseTo(expected[key] as number, 6);
       }
     });
 

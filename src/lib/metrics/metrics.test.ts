@@ -1,7 +1,11 @@
 import { expect, test } from "vitest";
+import type { CellValue } from "../../types";
+import { buildDoc } from "../doc";
+import { buildBaseGraph } from "../graph";
 import { centrality, hits, pagerank } from "./centrality";
 import { louvain, louvainStability, modularity } from "./community";
 import { disparity, embeddedness, simmelian } from "./edges";
+import { likeness } from "./mixing";
 import { components, coreness, networkMetrics, triangles } from "./structure";
 import {
   SAMPLE_LIMIT,
@@ -225,6 +229,34 @@ test("degree assortativity is null with nothing to compare, and exact at its end
       ]),
     ),
   ).toBe(-1);
+});
+
+test("a blank cell is no value, and no other cell is taken for one", () => {
+  const columns = ["From", "To"].map((name) => ({ name, type: "text" as const }));
+  const rows = [
+    { From: "a", To: "b" },
+    { From: "b", To: "c" },
+    { From: "c", To: "d" },
+  ];
+  const by = (type: "text" | "number", cells: CellValue[]) => {
+    const nodes = {
+      name: "Nodes",
+      columns: [
+        { name: "Id", type: "text" as const },
+        { name: "Kind", type },
+      ],
+      rows: ["a", "b", "c", "d"].map((Id, i) => ({ Id, Kind: cells[i] })),
+    };
+    const doc = buildDoc("small", { name: "Edges", columns, rows }, { nodes });
+    return likeness(buildBaseGraph(doc), { name: "Kind", type });
+  };
+  expect(by("text", ["__proto__", "__proto__ ", "x", "x"])).toEqual({ value: 1 / 3, leftOut: 0 });
+  expect(by("text", ["x", "", null, "x"])).toEqual({ value: null, leftOut: 2 });
+  expect(by("text", ["x", "x", "x", "x"])).toEqual({ value: null, leftOut: 0 });
+  // Zero is a number like any other, and a word in a number column is none.
+  expect(by("number", [0, 0, 5, 5])).toEqual({ value: 1 / 3, leftOut: 0 });
+  expect(by("number", [0, 1, "about 5", 7])).toEqual({ value: -1, leftOut: 1 });
+  expect(by("number", [0.1, 0.1, 0.1, 0.1])).toEqual({ value: null, leftOut: 0 });
 });
 
 test("components are numbered largest first", () => {

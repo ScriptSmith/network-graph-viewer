@@ -276,20 +276,23 @@ test("with counterparts skipped, the chance is of sharing so many of the others"
   expect(chanceOf(all, "ana~ben")).toBeCloseTo(1 - 0.75 ** 2, 2);
 });
 
-test("the notice says what was left out and how many low chances to expect by luck", () => {
+test("the notice says what was left out and how many low chances luck gives on average", () => {
   const report = {
     nodes: 100,
     edges: 900,
     counterparts: { used: 40, total: 40, tied: false },
     pairs: 4950,
-    chances: "given" as const,
+    chances: { low: 38.2 },
   };
   expect(projectionNotice(report)).toBe(
-    'Projected 100 nodes into 900 shared-counterpart links. Each of the 4,950 pairs of nodes is a test, and luck alone brings up to 247 of them, on average, to a "Chance of as many" of 0.05 or less. To leave nearly all of those out, keep the links at 0.00001 or less.',
+    'Projected 100 nodes into 900 shared-counterpart links. Each of the 4,950 pairs of nodes is a test. By the model\'s average, luck alone gives about 38 of them a "Chance of as many" of 0.05 or less, and it is usually fewer. A strict cut-off, which leaves out nearly all that is luck, is 0.00001.',
   );
   const skipped = { ...report, counterparts: { used: 38, total: 40, tied: true } };
   expect(projectionNotice({ ...skipped, chances: "large" })).toMatch(
     /Left out 2 counterparts of 40, those with the most links.*their ids decided.*too large.*no "Chance of as many" column/,
+  );
+  expect(projectionNotice({ ...report, chances: { low: null } })).toMatch(
+    /Luck alone gives some of them a "Chance of as many" of 0\.05 or less\. A strict/,
   );
   expect(projectionNotice({ ...report, chances: "unsettled" })).toMatch(
     /could not be worked out.*no "Chance of as many" column\.$/,

@@ -2,7 +2,7 @@ import type { GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey } from "./cells";
 import { counted as countOf, formatMetric } from "./format";
 import { docIncidence, type DocIncidence } from "./graphIndex";
-import { sharingChances, type NoChances } from "./sdsm";
+import { LOW_CHANCE, sharingChances, type NoChances, type SharingChances } from "./sdsm";
 
 /**
  * One-mode projection of a bipartite edge list: keep one side, and link two
@@ -49,8 +49,12 @@ export interface ProjectionReport {
   counterparts: { used: number; total: number; tied: boolean };
   /** Pairs of nodes that could have shared one, each of them a test by chance. */
   pairs: number;
-  /** Whether the links have their chances in a column, or why they don't. */
-  chances: "given" | NoChances;
+  /**
+   * How many of those pairs get a low chance by luck, by the model's average, or
+   * null when that is too much to work out. When the links have no column of
+   * chances, this is why.
+   */
+  chances: { low: number | null } | NoChances;
 }
 
 /* ---- The sides of a graph whose edges have no direction ---- */
@@ -261,7 +265,7 @@ export function projectBipartite(
 
   const pairs = [...counts.values()];
   const chances = chancesOf(pairs, neighbours, counted, appearance);
-  const given = typeof chances === "string" ? null : chances;
+  const given = typeof chances === "string" ? null : chances.of;
   const edgeRows: Row[] = pairs.map(({ a, b, count }, i) => ({
     Source: a,
     Target: b,
@@ -314,7 +318,7 @@ export function projectBipartite(
         tied: used > 0 && linksAt(used - 1) === linksAt(used),
       },
       pairs: (appearance.size * (appearance.size - 1)) / 2,
-      chances: typeof chances === "string" ? chances : "given",
+      chances: typeof chances === "string" ? chances : { low: chances.low },
     },
   };
 }
@@ -329,7 +333,7 @@ function chancesOf(
   neighbours: ReadonlyMap<string, string[]>,
   counted: ReadonlySet<string>,
   indexOf: ReadonlyMap<string, number>,
-): Float64Array | NoChances {
+): SharingChances | NoChances {
   const degrees = new Int32Array(indexOf.size);
   for (const kept of neighbours.values()) {
     for (const id of kept) degrees[indexOf.get(id) as number]++;
@@ -357,7 +361,6 @@ export function projectionNotice(report: ProjectionReport): string {
     );
     if (tied) said.push("Between those with equally many links, their ids decided.");
   }
-  const byLuck = Math.floor(0.05 * report.pairs);
   if (report.chances === "large") {
     said.push(
       `The graph is too large to work out how likely each count is by luck, so there is no "${SHARED_CHANCE}" column.`,
@@ -366,9 +369,17 @@ export function projectionNotice(report: ProjectionReport): string {
     said.push(
       `How likely each count is by luck could not be worked out for the numbers of links in this graph, so there is no "${SHARED_CHANCE}" column.`,
     );
-  } else if (byLuck > 0) {
+  } else if (LOW_CHANCE * report.pairs >= 1) {
+    const { low } = report.chances;
+    const cutoff = `a "${SHARED_CHANCE}" of ${LOW_CHANCE} or less`;
+    const average =
+      low !== null && (low < 1 ? "fewer than 1" : `about ${Math.round(low).toLocaleString()}`);
     said.push(
-      `Each of the ${report.pairs.toLocaleString()} pairs of nodes is a test, and luck alone brings up to ${byLuck.toLocaleString()} of them, on average, to a "${SHARED_CHANCE}" of 0.05 or less. To leave nearly all of those out, keep the links at ${formatMetric(0.05 / report.pairs)} or less.`,
+      `Each of the ${report.pairs.toLocaleString()} pairs of nodes is a test.`,
+      average
+        ? `By the model's average, luck alone gives ${average} of them ${cutoff}, and it is usually fewer.`
+        : `Luck alone gives some of them ${cutoff}.`,
+      `A strict cut-off, which leaves out nearly all that is luck, is ${formatMetric(LOW_CHANCE / report.pairs)}.`,
     );
   }
   return said.join(" ");

@@ -4,7 +4,7 @@
  */
 import { expect, test } from "vitest";
 import text from "../../python/tests/fixtures/chance.json?raw";
-import { atLeast, linkChances, sharingChances } from "./sdsm";
+import { atLeast, linkChances, sharingChances, type SharingChances } from "./sdsm";
 
 interface Reference {
   name: string;
@@ -16,6 +16,8 @@ interface Reference {
   other: number[];
   shared: number[];
   chance: number[];
+  /** How many of every two rows get a chance of 0.05 or less, on average. */
+  low: number;
 }
 
 const { projected } = JSON.parse(text) as { projected: Reference[] };
@@ -27,14 +29,14 @@ function tally(of: number[]): number[] {
 }
 
 test.each(projected)("bicm agrees on the $name graph", (reference) => {
-  const chances = sharingChances({
+  const { of, low } = sharingChances({
     ...reference,
     degrees: tally(reference.rows),
     counterparts: tally(reference.columns),
     counted: () => true,
-  });
-  expect(chances).toBeInstanceOf(Float64Array);
-  reference.chance.forEach((chance, i) => expect(chances[i]).toBeCloseTo(chance, 6));
+  }) as SharingChances;
+  reference.chance.forEach((chance, i) => expect(of[i]).toBeCloseTo(chance, 6));
+  expect(low).toBeCloseTo(reference.low, 5);
 });
 
 test("links that the degrees leave no choice about are certain, and the rest are fitted", () => {

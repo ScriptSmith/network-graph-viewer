@@ -159,7 +159,10 @@ def nested(rows: int, columns: int, changed: int, seed: int) -> np.ndarray:
 
 
 def projected(name: str, matrix: np.ndarray, pairs: list[tuple[int, int]] | None = None) -> dict:
-    """The chance that two rows share as many columns, one column after another."""
+    """The chance that two rows share as many columns, one column after another.
+
+    Also how many of all pairs of rows get a chance of 0.05 or less, on average.
+    """
     model = BipartiteGraph()
     model.set_biadjacency_matrix(matrix)
     with contextlib.redirect_stdout(io.StringIO()):
@@ -168,15 +171,19 @@ def projected(name: str, matrix: np.ndarray, pairs: list[tuple[int, int]] | None
     np.testing.assert_allclose(link.sum(1), matrix.sum(1), atol=1e-6)
     np.testing.assert_allclose(link.sum(0), matrix.sum(0), atol=1e-6)
     one, other, shared, chance = [], [], [], []
-    for a, b in pairs or itertools.combinations(range(len(matrix)), 2):
-        both = int(matrix[a] @ matrix[b])
+    low = 0.0
+    for a, b in itertools.combinations(range(len(matrix)), 2):
         exactly = np.array([1.0])
         for p in link[a] * link[b]:
             exactly = np.convolve(exactly, [1 - p, p])
-        one.append(a)
-        other.append(b)
-        shared.append(both)
-        chance.append(float(exactly[both:].sum()))
+        or_more = np.cumsum(exactly[::-1])[::-1]
+        low += float(or_more[or_more <= 0.05].max(initial=0))
+        if pairs is None or (a, b) in pairs:
+            both = int(matrix[a] @ matrix[b])
+            one.append(a)
+            other.append(b)
+            shared.append(both)
+            chance.append(float(or_more[both]))
     rows, columns = np.nonzero(matrix)
     return {
         "name": name,
@@ -186,6 +193,7 @@ def projected(name: str, matrix: np.ndarray, pairs: list[tuple[int, int]] | None
         "other": other,
         "shared": shared,
         "chance": chance,
+        "low": low,
     }
 
 

@@ -374,6 +374,9 @@ export function atLeast(groups: Draws[], most: number): Float64Array {
  */
 const MOST_WORK = 1.5e9;
 
+/** What a chance has to be under or at to be called low. */
+export const LOW_CHANCE = 0.05;
+
 export interface SharedCounts {
   /** How many counterparts each node has. */
   degrees: ArrayLike<number>;
@@ -387,6 +390,16 @@ export interface SharedCounts {
   shared: ArrayLike<number>;
 }
 
+export interface SharingChances {
+  /** The chance for each pair. */
+  of: Float64Array;
+  /**
+   * How many of all pairs of nodes get a low chance in the model's own random
+   * graphs, on average. Null when that is too much to work out.
+   */
+  low: number | null;
+}
+
 /** What `atLeast` takes. */
 function workFor(draws: number[], most: number): number {
   let work = 0;
@@ -398,11 +411,10 @@ function workFor(draws: number[], most: number): number {
   return work;
 }
 
-/** The chance for each pair, or why there is none. */
 export function sharingChances(
   counts: SharedCounts,
   budget: Budget = { left: MOST_WORK },
-): Float64Array | NoChances {
+): SharingChances | NoChances {
   const { one, other, shared } = counts;
   const { classes: rows, of: rowOf } = classesOf(counts.degrees);
   const { classes: columns, of: columnOf } = classesOf(counts.counterparts);
@@ -437,8 +449,52 @@ export function sharingChances(
     chances.set(pair, atLeast(drawsFor(a, pair % rows.length), top));
   }
 
-  return Float64Array.from({ length: shared.length }, (_, i) => {
-    const from = chances.get(pairAt(i)) as Float64Array;
-    return Math.min(1, Math.max(LEAST, from[shared[i]]));
-  });
+  const all = counted.reduce((sum, count) => sum + count, 0);
+  /**
+   * So many that the chance of sharing them is low: for most pairs two standard
+   * deviations over the mean, and for all of them what Cantelli's inequality says.
+   */
+  const enoughFor = (a: number, b: number, forAll: boolean): number => {
+    let mean = 0;
+    let variance = 0;
+    for (const { draws, chance } of drawsFor(a, b)) {
+      mean += draws * chance;
+      variance += draws * chance * (1 - chance);
+    }
+    const deviations = forAll ? Math.sqrt(1 / LOW_CHANCE - 1) : 2;
+    return Math.min(all, Math.ceil(mean + deviations * Math.sqrt(variance)) + 1);
+  };
+  const isLow = (chance: number): boolean => chance <= LOW_CHANCE;
+  const lowOnAverage = (): number | null => {
+    const waiting: { a: number; b: number; pairs: number; top: number }[] = [];
+    let low = 0;
+    for (let a = 0; a < rows.length; a++) {
+      for (let b = a; b < rows.length; b++) {
+        const pairs =
+          a === b ? (rows[a].nodes * (rows[a].nodes - 1)) / 2 : rows[a].nodes * rows[b].nodes;
+        const known = chances.get(pairOf(a, b))?.find(isLow);
+        if (known !== undefined) low += pairs * known;
+        else if (pairs > 0) {
+          const top = enoughFor(a, b, false);
+          if (!spend(budget, workFor(counted, top))) return null;
+          waiting.push({ a, b, pairs, top });
+        }
+      }
+    }
+    for (const { a, b, pairs, top } of waiting) {
+      const draws = drawsFor(a, b);
+      const chance =
+        atLeast(draws, top).find(isLow) ?? atLeast(draws, enoughFor(a, b, true)).find(isLow);
+      low += pairs * (chance ?? 0);
+    }
+    return low;
+  };
+
+  return {
+    of: Float64Array.from({ length: shared.length }, (_, i) => {
+      const from = chances.get(pairAt(i)) as Float64Array;
+      return Math.min(1, Math.max(LEAST, from[shared[i]]));
+    }),
+    low: lowOnAverage(),
+  };
 }

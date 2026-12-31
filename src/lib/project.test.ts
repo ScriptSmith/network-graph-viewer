@@ -4,6 +4,7 @@ import { buildDoc, withDirection } from "./doc";
 import { buildBaseGraph } from "./graph";
 import {
   bipartiteSides,
+  kindsNearly,
   projectBipartite,
   projectionNotice,
   SHARED_CHANCE,
@@ -241,6 +242,40 @@ test("a graph with an odd ring in it has no two sides", () => {
   expect(bipartiteSides(undirected([...path, ["c", "a"]]))).toBeNull();
   expect(bipartiteSides(undirected([["a", "a"]]))).toBeNull();
   expect(() => projectBipartite(undirected([...path, ["c", "a"]]), "source")).toThrow("two sides");
+});
+
+test("a column with two values tells of two kinds where nearly every edge goes between them", () => {
+  // Ten guests, each at the same two events.
+  const pairs = [..."abcdefghij"].flatMap((p): [string, string][] => [
+    [p, "tea"],
+    ["ball", p],
+  ]);
+  const people = Object.fromEntries([..."abcdefghij"].map((p) => [p, "person"]));
+  const kinds = { ...people, tea: "event", ball: "event" };
+  const near = (more: [string, string][], of: Record<string, string> = kinds) => {
+    const doc = undirected([...pairs, ...more], of);
+    return kindsNearly(doc, buildBaseGraph(doc));
+  };
+  expect(near([["a", "b"]])).toEqual({ column: "Kind", off: 1, edges: 21 });
+  expect(
+    near([
+      ["a", "b"],
+      ["tea", "ball"],
+    ]),
+  ).toEqual({ column: "Kind", off: 2, edges: 22 });
+  expect(
+    near([
+      ["a", "b"],
+      ["c", "d"],
+      ["e", "f"],
+    ]),
+  ).toBeNull();
+  // A node that it says nothing of fits with no other.
+  expect(near([], { ...kinds, a: "" })).toEqual({ column: "Kind", off: 2, edges: 20 });
+  // A third value, unless it is of a node without an edge.
+  expect(near([["a", "b"]], { ...kinds, a: "dog" })).toBeNull();
+  expect(near([["a", "b"]], { ...kinds, idle: "dog" })?.off).toBe(1);
+  expect(near([["a", "b"]], {})).toBeNull();
 });
 
 /* ---- The chance of sharing as many ---- */

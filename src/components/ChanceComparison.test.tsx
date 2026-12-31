@@ -125,6 +125,43 @@ test("the answer stays while only cells change, and goes with the graph it was a
   expect(said()).not.toContain("Clustering");
 });
 
+test("a few edges inside a kind are said to be why the random graphs mix the two", async () => {
+  // Five guests at three events, and two of the guests know each other.
+  const all = "ax bx cx dx ex ay by cy dy ey az";
+  show(graphOf(`${all} ab`, true, "abcde"));
+  await press("Compare with random graphs");
+  expect(asked[0].options.sides).toBeUndefined();
+  await answer(ANSWER);
+  const warned = () => host.querySelector(".warn")?.textContent;
+  expect(warned()).toMatch(
+    /^By "Kind", the nodes are of two kinds, and 1 of the 12 connections doesn't go from one to the other\./,
+  );
+  expect(warned()).toMatch(/That can put clustering below their range and average path/);
+
+  const help = () => host.querySelector("details")?.textContent;
+  expect(help()).toContain("only where every connection goes from one kind to the other");
+
+  // Here it is the kind of z that is wrong, and nothing but that kind tells which
+  // side of the smaller part is which.
+  const parts = "ax bx cx dx ex ay by cy dy ey fz";
+  show(graphOf(parts, true, "abcdefz"));
+  await press("Compare with random graphs");
+  await answer(ANSWER);
+  expect(warned()).toContain("1 of the 11 connections doesn't go from one to the other");
+  show(graphOf(parts, true, "abcdef"));
+  await press("Compare again");
+  expect(asked.at(-1)?.options.sides).toBeDefined();
+  await answer(ANSWER);
+  expect(warned()).toBeUndefined();
+
+  // With a direction, those keep to the two kinds as well.
+  show(graphOf(`${all} ab`, false, "abcde"));
+  await press("Compare with random graphs");
+  await answer(ANSWER);
+  expect(warned()).toBeUndefined();
+  expect(help()).toContain("connections run both ways between those");
+});
+
 test("a comparison ends when it is stopped, and when the graph changes under it", async () => {
   show();
   await press("Compare with random graphs");

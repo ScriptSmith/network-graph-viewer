@@ -1,6 +1,7 @@
 import type { BaseGraph, GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey } from "./cells";
 import { counted as countOf, formatMetric } from "./format";
+import { endpointId } from "./graph";
 import { docIncidence, type DocIncidence } from "./graphIndex";
 import { LOW_CHANCE, sharingChances, type NoChances, type SharingChances } from "./sdsm";
 
@@ -182,6 +183,44 @@ export function sidesShown(doc: GraphDoc, shown: BaseGraph): Sides | null {
     edges: { ...doc.edges, rows: shown.links.flatMap(({ rows }) => rows) },
     nodes: { ...doc.nodes, rows: shown.nodes.map(({ row }) => row) },
   });
+}
+
+export interface KindsNearly {
+  /** The column that has two values. */
+  column: string;
+  /** How many of the edges on screen don't go from the one to the other. */
+  off: number;
+  edges: number;
+}
+
+/**
+ * The column by which what is on screen would have two sides, but for a tenth of
+ * its edges or fewer. The first of those with the fewest that are off, or null.
+ */
+export function kindsNearly(doc: GraphDoc, { nodes, links }: BaseGraph): KindsNearly | null {
+  let best: KindsNearly | null = null;
+  for (const { name } of doc.nodes.columns) {
+    if (name === doc.nodeIdColumn) continue;
+    const kinds = new Map<string, string>();
+    const values = new Set<string>();
+    for (const { id, row, degree } of nodes) {
+      const value = degree > 0 ? cellKey(row[name]) : "";
+      if (value === "") continue;
+      kinds.set(id, value);
+      if (values.add(value).size > 2) break;
+    }
+    if (values.size !== 2) continue;
+    let off = 0;
+    for (const { source, target } of links) {
+      const kind = kinds.get(endpointId(source));
+      if (kind === undefined || !kinds.has(endpointId(target))) off++;
+      else if (kind === kinds.get(endpointId(target))) off++;
+    }
+    if (off > 0 && 10 * off <= links.length && off < (best?.off ?? Infinity)) {
+      best = { column: name, off, edges: links.length };
+    }
+  }
+  return best;
 }
 
 /* ---- The projection ---- */

@@ -15,7 +15,7 @@ import {
   type ChanceResult,
 } from "../lib/metrics/chance";
 import { computeChance } from "../lib/metrics/runner";
-import { sidesShown } from "../lib/project";
+import { kindsNearly, sidesShown, type KindsNearly } from "../lib/project";
 import { useRun } from "../useRun";
 import { RunStatus } from "./RunStatus";
 
@@ -61,10 +61,11 @@ function mixed(figures: ChanceFigure[]): string {
 
 /**
  * Whether the random graphs keep to the two groups that this one's edges go
- * between. They can't where it is a guess who is in which. Null when there are no
- * two such groups, or the direction of the edges already keeps to them.
+ * between. They can't where it is a guess who is in which, or where a few edges
+ * stay inside a group. Null when there are no two such groups, or the direction of
+ * the edges already keeps to them.
  */
-type Groups = "kept" | "guessed" | null;
+type Groups = "kept" | "guessed" | KindsNearly | null;
 
 interface ChanceComparisonProps {
   doc: GraphDoc;
@@ -117,7 +118,9 @@ export function ChanceComparison({
   const compare = async () => {
     const graph = toMetricGraph(base);
     const found = graph.undirected ? sidesShown(doc, base) : null;
-    const groups: Groups = found === null ? null : found.guessed > 0 ? "guessed" : "kept";
+    let groups: Groups = null;
+    if (found?.guessed === 0) groups = "kept";
+    else if (graph.undirected) groups = kindsNearly(doc, base) ?? (found && "guessed");
     const options = {
       louvain,
       leiden,
@@ -176,7 +179,7 @@ export function ChanceComparison({
           projected={projected}
         />
       )}
-      {groups === "guessed" && (result?.figures.length ?? 0) > 0 && (
+      {groups !== null && groups !== "kept" && (result?.figures.length ?? 0) > 0 && (
         <div className="btn-row">
           <button type="button" className="btn" onClick={() => void compare()}>
             Compare again
@@ -220,8 +223,9 @@ export function ChanceComparison({
             <dd>
               Density and the degrees, which are the same in every one of these graphs, and edge
               weights: every connection counts once.
-              {directed &&
-                " If the nodes are of two kinds and connections run both ways between those, the random graphs don't keep the two apart."}
+              {directed
+                ? " If the nodes are of two kinds and connections run both ways between those, the random graphs don't keep the two apart."
+                : " If the nodes are of two kinds, the random graphs keep the two apart only where every connection goes from one kind to the other. A few that don't can be enough to put clustering below its range and average path length above it."}
             </dd>
           </div>
         </dl>
@@ -307,6 +311,15 @@ function Outcome({
           don&apos;t keep to that, since which kind is which would be a guess here.{mixed(figures)}{" "}
           To settle it, add a column to the Nodes table with one value for each kind, and compare
           again.
+        </p>
+      )}
+      {groups !== null && typeof groups === "object" && (
+        <p className="warn">
+          By &quot;{groups.column}&quot;, the nodes are of two kinds, and{" "}
+          {groups.off.toLocaleString()} of the {groups.edges.toLocaleString()} connections{" "}
+          {groups.off === 1 ? "doesn't" : "don't"} go from one to the other. So the random graphs
+          don&apos;t keep the two apart.{mixed(figures)} To have them kept apart, correct what
+          doesn&apos;t fit or filter it out, and compare again.
         </p>
       )}
       {hasWeights && (

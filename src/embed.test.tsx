@@ -401,13 +401,10 @@ test("a notebook hears where the nodes are when they come to rest, and not befor
     close = widget.render({ model, el });
   });
   const waited = () => act(async () => new Promise((done) => setTimeout(done, 50)));
-  await vi.waitFor(
-    async () => {
-      await waited();
-      expect(state.positions).toBeTruthy();
-    },
-    { timeout: 4_000 },
-  );
+  await vi.waitFor(async () => {
+    await waited();
+    expect(state.positions).toBeTruthy();
+  });
 
   await waited();
   const places: Record<string, unknown> = {};
@@ -449,7 +446,7 @@ test("a view that is opened again shows the graph as it was left, and that is no
     )!;
     ben.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
-  await vi.waitFor(async () => expect((await sent(), state.positions)).toBeTruthy(), 4_000);
+  await vi.waitFor(async () => expect((await sent(), state.positions)).toBeTruthy());
   const left = JSON.parse(JSON.stringify(state));
   expect(left).toMatchObject({ selected_node: "ben", _view: { layout: "circle" } });
 
@@ -540,7 +537,7 @@ test("a view that opens leaves alone what another one reports in the meantime", 
         { x: expect.closeTo(x, 1), y: expect.closeTo(y, 1) },
       ]),
     );
-  await vi.waitFor(async () => expect((await sent(), state.positions)).toEqual(places()), 8_000);
+  await vi.waitFor(async () => expect((await sent(), state.positions)).toEqual(places()));
   // Long enough for the layout of the other one to come to rest as well.
   await sent(1_500);
   expect(saved(state).layout).toBe("grid");
@@ -621,9 +618,8 @@ test("the places of one layout are not kept with another", async () => {
   // So a view opened now arranges the graph again, and says where it came to.
   const second = await cell(model);
   expect(second.layout()).toBe("Grid");
-  await vi.waitFor(
-    async () => expect(Object.keys((await sent(), state.positions as object))).toHaveLength(3),
-    8_000,
+  await vi.waitFor(async () =>
+    expect(Object.keys((await sent(), state.positions as object))).toHaveLength(3),
   );
   expect(state.positions).not.toMatchObject({ ben: { x: 100, y: 0 } });
   await second.close();

@@ -748,6 +748,7 @@ return out;`;
   expect(said()).toContain("Worked out by a script.");
   expect(said()).toContain("The graph had 4 nodes and 4 edges.");
   expect(said()).toContain(code);
+  expect(said()).toContain("3 lines");
   // The reader's own text is only ever text.
   expect(document.querySelector(".dt-col-pop b")).toBeNull();
 
@@ -780,8 +781,10 @@ test("a script that came with a file runs on new rows only when the user lets it
   await runScript(shown);
   await until(() => expect(words(step("Compute"))).toContain('Wrote "Root degree"'));
   await press("Workspace", step("Export"));
-  // What would run need not be what the column says was run.
-  const run = shown.replace("= 1;", '= "it ran";');
+  // What would run need not be what the column says was run, nor all of it look
+  // like code: the engine ends a line where the screen would show none.
+  const ones = shown.replace("= 1;", '= "it ran";');
+  const run = `// Ones.\u2028${ones}`;
   const file = JSON.parse(await files[0].text());
   file.computed[0].script = run;
   await hand(new File([JSON.stringify(file)], "strange.ngv.json"));
@@ -796,7 +799,8 @@ test("a script that came with a file runs on new rows only when the user lets it
   await update(more);
   await until(() => expect(question()).not.toBeNull());
   expect(words(question()!.querySelector("h3"))).toBe("Root degree (node column)");
-  expect(words(question()!.querySelector("pre"))).toBe(run);
+  expect(words(question()!.querySelector("pre"))).toBe(`// Ones.\\u2028\n${ones}`);
+  expect(words(question()!.querySelector(".code-count"))).toBe("4 lines");
   expect(tableRows()).toEqual(was);
   await press("Go on without it");
   await until(() => expect(message()).toContain('Updated the data from "more.csv"'));

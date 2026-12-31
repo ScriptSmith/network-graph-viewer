@@ -18,6 +18,7 @@ import {
   type ReplaceSpec,
   type RowScope,
 } from "../lib/bulk";
+import { ScriptCode } from "./ScriptCode";
 
 /**
  * Everything one column can have done to it in bulk, behind the pencil in its
@@ -107,9 +108,9 @@ export function ColumnMenu({
           </p>
         ))}
         {column.method?.by === "script" && (
-          <pre className="script-code cm-code" tabIndex={0}>
-            {column.method.code}
-          </pre>
+          <div className="cm-code">
+            <ScriptCode code={column.method.code} />
+          </div>
         )}
       </>
     );

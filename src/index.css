@@ -1955,8 +1955,7 @@ body.resizing-y {
 }
 
 .script-question p,
-.script-question h3,
-.script-question pre {
+.script-question h3 {
   margin: 0;
 }
 
@@ -1972,6 +1971,53 @@ body.resizing-y {
   gap: 10px;
   max-height: 40vh;
   overflow-y: auto;
+}
+
+/* Code that somebody else wrote. Every line has its number, so one that wraps
+   can't be taken for two, and all of it runs from left to right whatever
+   letters are in it, or part of it could be read somewhere else. */
+.code-view pre {
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  padding: 9px 10px;
+  tab-size: 2;
+}
+
+.code-count {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.code-line {
+  display: block;
+  position: relative;
+  padding-left: 5ch;
+  direction: ltr;
+  unicode-bidi: bidi-override;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.code-line::before {
+  content: attr(data-line);
+  position: absolute;
+  left: 0;
+  color: var(--ink-3);
+}
+
+.code-line mark,
+.script-question h3 mark {
+  background: var(--raised-2);
+  border-radius: 3px;
+  color: var(--accent);
+  padding: 0 3px;
 }
 
 .toast.error {

@@ -1,5 +1,6 @@
 import { nameNow } from "../lib/doc";
 import type { ScriptRecipe } from "../lib/runs";
+import { ScriptCode, TheirName } from "./ScriptCode";
 
 interface ScriptQuestionProps {
   runs: ScriptRecipe[];
@@ -24,11 +25,10 @@ export function ScriptQuestion({ runs, onAnswer }: ScriptQuestionProps) {
         {runs.map((run, i) => (
           <div key={i}>
             <h3>
-              {nameNow(run.renamed, run.column)} ({run.target === "nodes" ? "node" : "edge"} column)
+              <TheirName name={nameNow(run.renamed, run.column) ?? run.column} /> (
+              {run.target === "nodes" ? "node" : "edge"} column)
             </h3>
-            <pre className="script-code" tabIndex={0}>
-              {run.script}
-            </pre>
+            <ScriptCode code={run.script} />
           </div>
         ))}
       </div>

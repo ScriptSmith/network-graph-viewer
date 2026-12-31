@@ -305,7 +305,9 @@ function makerWords(method: Method, inFile?: GraphDoc): string[] {
   else if (weight === null) words.push("Every edge counted as 1.");
   else {
     const gone = inFile && !hasColumn(inFile.edges, weight.column);
-    const by = gone ? "a column that is no longer in the graph" : `"${weight.column}"`;
+    const by = gone
+      ? "a column that had another name then or is no longer there"
+      : `"${weight.column}"`;
     words.push(`Edges were weighted by ${by}, and ${MERGED[weight.merge]}.`);
   }
   if (leftOut !== undefined) {

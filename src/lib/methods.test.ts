@@ -165,7 +165,9 @@ test("a file that goes to others names nothing that isn't in it", () => {
   expect(hops).toContain("The fewest steps from one node to each node.");
   expect(rank).toContain('Edges were weighted by "Amount", and');
   expect(rank).toContain("1 filter was in force.");
-  expect(hub).toContain("Edges were weighted by a column that is no longer in the graph, and");
+  expect(hub).toContain(
+    "Edges were weighted by a column that had another name then or is no longer there, and",
+  );
   expect(hub).toContain("No filters were in force.");
   expect(methodsInFile(DOC)).toBe("");
 });

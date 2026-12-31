@@ -27,6 +27,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Import GML (`.gml`) and Pajek (`.net`), the formats most published example networks come in: the names in the file become the nodes, its own numbering stays in a column, and coordinates are kept
 - Open plain edge lists as SNAP and KONECT publish them, separated by tabs or spaces and with comment lines at the top
 - A graph whose file says it is undirected opens as undirected, and so does a GEXF that says nothing, which is what the format takes that to mean. A file with both kinds of edge opens as directed, with a column saying which edges are which
+- A node that a graph file only mentions in an edge is added to the graph. A file with several graphs opens on the first, and a notice says how many there were
 - Open a `#data=…` link and the graph it carries is already there; nothing is fetched
 - Open a CSV, Parquet or JSON file by its address. It is downloaded straight into the browser, so the server it is on has to allow other sites to read it. A CSV or Parquet file opens on the card for large files whatever its size, and a JSON file opens the way an uploaded one does
 - Load from a public GitHub gist by URL or id, or share a `?gist=…` link that opens straight into the graph

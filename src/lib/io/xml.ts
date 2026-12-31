@@ -46,6 +46,13 @@ export function childrenNamed(parent: Element, name: string): Element[] {
   return found;
 }
 
+/** The ids an edge's element names for its ends, or null when it leaves one out. */
+export function endsOf(edge: Element): [source: string, target: string] | null {
+  const source = edge.getAttribute("source")?.trim() ?? "";
+  const target = edge.getAttribute("target")?.trim() ?? "";
+  return source === "" || target === "" ? null : [source, target];
+}
+
 /** Declared attribute types map onto the three column types we keep. */
 export function columnTypeFrom(declared: string | null): ColumnType {
   switch ((declared ?? "").toLowerCase()) {
@@ -208,8 +215,17 @@ export function numberOrText(raw: string | null): CellValue {
  * The labels as node ids, or null when they can't be: every node needs one and
  * no two may share one. Ids are trimmed wherever the graph reads them, so two
  * labels a space apart are one id, and are compared here as one.
+ *
+ * An edge can name a node that the file doesn't describe, by an id that among
+ * labels could be mistaken for somebody's name. Then the ids stay.
  */
-export function labelsAsIds(labels: string[]): string[] | null {
+export function labelsAsIds(
+  labels: string[],
+  rawIds: string[],
+  ends: ReturnType<typeof endsOf>[],
+): string[] | null {
+  const described = new Set(rawIds);
+  if (ends.some((pair) => pair?.some((id) => !described.has(id)))) return null;
   const ids = labels.map((label) => label.trim());
   return ids.length > 0 && !ids.includes("") && new Set(ids).size === ids.length ? ids : null;
 }
@@ -253,6 +269,16 @@ export function statedStyle(
     ...(arrows ? {} : { arrows: false }),
     ...(labelColumn === null ? {} : { nodeLabel: `column:${labelColumn}` }),
   };
+}
+
+/**
+ * What to say of a file with several graphs, of which the first is opened. They
+ * are not read as one: networkx, for one, writes graphs that have nothing to do
+ * with each other into a file, and an id can stand for another node in each.
+ */
+export function onlyFirst(graphs: number): string | undefined {
+  if (graphs < 2) return undefined;
+  return `This file holds ${graphs} graphs, and only the first of them was opened.`;
 }
 
 /** A column name that has not been used yet in this list. */

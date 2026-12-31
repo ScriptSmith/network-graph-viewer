@@ -9,6 +9,7 @@ import {
   cellToText,
   coerceColumns,
   columnBehind,
+  onlyFirst,
   setCell,
   statedStyle,
   tableFrom,
@@ -289,6 +290,8 @@ interface DotSource {
   /** Every node named anywhere, in the order the file first names it. */
   nodes: Map<string, RawNode>;
   edges: RawEdge[];
+  /** How many graphs the file has. Graphviz draws each of them, and this is the first. */
+  graphs: number;
 }
 
 /**
@@ -509,7 +512,13 @@ function readDot(text: string): DotSource {
   statements({ node: record(), edge: record(), label: null });
   expect("}");
 
-  return { name, directed, nodes, edges };
+  let graphs = 1;
+  for (let depth = 0; peek().kind !== "eof";) {
+    const token = take();
+    if (punct(token, "{") && depth++ === 0) graphs++;
+    else if (punct(token, "}")) depth--;
+  }
+  return { name, directed, nodes, edges, graphs };
 }
 
 /** A `pos` attribute as a point, dropping the `!` that pins one in place. */
@@ -683,6 +692,7 @@ export function parseDot(text: string, name: string): ImportedGraph {
     doc,
     positions: positions.size > 0 ? positions : undefined,
     style: statedStyle(labelColumn, !headless),
+    notice: onlyFirst(source.graphs),
   };
 }
 

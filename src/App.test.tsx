@@ -132,11 +132,13 @@ test("a gist opens past a token GitHub refuses, and the reader hears about the t
     vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) =>
       new Headers(init?.headers).has("authorization")
         ? Response.json({ message: "Bad credentials" }, { status: 401 })
-        : gistResponse(),
+        : gistResponse({ filename: "two.dot", content: "digraph { ana -> ben } digraph { a }" }),
     );
     const el = await openAt(`/?gist=${GIST}`);
     await vi.waitFor(() => expect(el.querySelector(".toast")).not.toBeNull());
     expect(el.querySelector(".toast")?.textContent).toMatch(/refused the saved token/);
+    // And no less about the file.
+    expect(el.querySelector(".toast")?.textContent).toMatch(/holds 2 graphs/);
     expect(el.querySelector(".toast.error")).toBeNull();
     expect(el.textContent).toContain("ana");
   } finally {

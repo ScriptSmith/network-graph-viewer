@@ -317,6 +317,20 @@ test("a file opens with the same counts wherever the window gives them", async (
   expect(message()).toBe("");
 });
 
+test("a file with several graphs says that it opened one, and so does an update with it", async () => {
+  const graph = (friend: string) =>
+    `<graph><node id="ana"/><edge source="ana" target="${friend}"/></graph>`;
+  const several = (friend: string) =>
+    new File([`<graphml>${graph(friend)}${graph("zoe")}</graphml>`], "friends.graphml");
+  await hand(several("ben"));
+  await until(() => expect(drawn().sort()).toEqual(["ana", "ben"]));
+  expect(message()).toBe("This file holds 2 graphs, and only the first of them was opened.");
+
+  await hand(several("cat"), "Update the data from a file");
+  await until(() => expect(drawn().sort()).toEqual(["ana", "cat"]));
+  expect(message()).toContain("only the first of them was opened");
+});
+
 test("a column renamed in the table keeps its filter and its colours, and undo gives it back", async () => {
   await open(csv());
   await choose("Color edges by", "Kind");

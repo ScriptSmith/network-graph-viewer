@@ -1,6 +1,6 @@
 import { type Column, DEFAULT_STYLE, type GraphDoc, type Row, styleColumn } from "../../types";
 import { cellToId } from "../cells";
-import { DEFAULT_NODE_ID_COLUMN } from "../doc";
+import { DEFAULT_NODE_ID_COLUMN, reconcileNodes } from "../doc";
 import {
   cellToText,
   childrenNamed,
@@ -9,8 +9,10 @@ import {
   CREATOR,
   declaredTypeFor,
   DIRECTION_COLUMN,
+  endsOf,
   impliedColumns,
   labelsAsIds,
+  onlyFirst,
   ORIGINAL_ID_COLUMN,
   parseXml,
   serialize,
@@ -135,7 +137,9 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
           [...nodeKeys.values()].find((k) => k.title.trim().toLowerCase() === wanted),
         ).find((k) => k !== undefined);
   const labels = labelKey ? nodeRows.map((row) => textIn(row, labelKey.column.name)) : [];
-  const promoted = ours ? null : labelsAsIds(labels);
+  const edgeElements = [...graph.querySelectorAll("edge")];
+  const ends = edgeElements.map(endsOf);
+  const promoted = ours ? null : labelsAsIds(labels, rawIds, ends);
   const ids = promoted ?? rawIds;
   const nameOf = new Map(rawIds.map((rawId, i) => [rawId, ids[i]]));
 
@@ -150,7 +154,6 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
 
   // Each edge can say for itself what the graph has said for all of them.
   const byDefault = graph.getAttribute("edgedefault") !== "undirected";
-  const edgeElements = [...graph.querySelectorAll("edge")];
   const oneWay = edgeElements.map((e) => {
     const said = e.getAttribute("directed")?.trim();
     return said === undefined ? byDefault : said !== "false" && said !== "0";
@@ -161,9 +164,9 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   const edgeRows: Row[] = [];
   const edgeExtras = impliedColumns(edgeTaken);
   edgeElements.forEach((element, i) => {
-    const source = nameOf.get((element.getAttribute("source") ?? "").trim());
-    const target = nameOf.get((element.getAttribute("target") ?? "").trim());
-    if (source === undefined || target === undefined) return;
+    const pair = ends[i];
+    if (pair === null) return;
+    const [source, target] = pair.map((id) => nameOf.get(id) ?? id);
     const row: Row = { Source: source, Target: target };
     readData(element, edgeKeys, row, ours);
     if (mixed) edgeExtras.put(row, DIRECTION_COLUMN, oneWay[i] ? "directed" : "undirected");
@@ -202,7 +205,11 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   };
   // Labels that can't be ids are still what the nodes are called.
   const called = promoted === null && labels.some((label) => label !== "") ? labelKey : undefined;
-  return { doc, style: statedStyle(called?.column.name ?? null) };
+  return {
+    doc: reconcileNodes(doc),
+    style: statedStyle(called?.column.name ?? null),
+    notice: onlyFirst(childrenNamed(root, "graph").length),
+  };
 }
 
 export function writeGraphml(doc: GraphDoc, style = DEFAULT_STYLE): string {

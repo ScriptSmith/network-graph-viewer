@@ -4,7 +4,7 @@ import { extentOf } from "../numbers";
 import { typeColumns } from "../parse";
 import { documentFrom, type NumberedEdge, type NumberedNode } from "./numbered";
 import type { ImportedGraph, Position } from "./types";
-import { DIRECTION_COLUMN } from "./xml";
+import { DIRECTION_COLUMN, onlyFirst } from "./xml";
 
 /**
  * Pajek's .net files: a line per vertex, then a line per tie, each section
@@ -31,6 +31,9 @@ const VERTEX_LIMIT = 1_000_000;
 
 /** How much of a side each vertex gets once the coordinates are scaled up. */
 const SPACING = 90;
+
+/** Parts of a project that have a value for each vertex, and so say again how many there are. */
+const PER_VERTEX = ["partition", "vector", "permutation"];
 
 interface Word {
   text: string;
@@ -96,6 +99,10 @@ export function parsePajek(text: string, name: string): ImportedGraph {
   /** The kind of tie a section holds, by number, and the names given to any of them. */
   let relation: string | null = null;
   const relationNames = new Map<string, string>();
+  /** A project file goes on to other networks; the first is the one opened. */
+  let networks = 0;
+  let isOver = false;
+  let heading = "";
 
   const add = (source: string, target: string, attrs: Row, kind = relation): void => {
     if (kind !== null) attrs[RELATION_COLUMN] = relationNames.get(kind) ?? kind;
@@ -136,6 +143,7 @@ export function parsePajek(text: string, name: string): ImportedGraph {
   for (const line of text.split(/\r\n|\r|\n/)) {
     const trimmed = line.trim();
     if (trimmed === "" || trimmed.startsWith("%")) continue;
+    if (isOver && !trimmed.startsWith("*")) continue;
     const words = wordsOf(trimmed);
 
     if (!trimmed.startsWith("*")) {
@@ -147,13 +155,15 @@ export function parsePajek(text: string, name: string): ImportedGraph {
       continue;
     }
 
-    const heading = words[0].text.slice(1).toLowerCase();
+    const before = heading;
+    heading = words[0].text.slice(1).toLowerCase();
+    if (heading === "vertices" && !PER_VERTEX.includes(before)) networks++;
+    isOver ||= heading === "vertices" && nodes.length > 0;
+    if (isOver) continue;
     if (heading === "matrix") {
       throw new Error("That Pajek file gives its ties as a matrix, which cannot be read yet.");
     }
     if (heading === "vertices") {
-      // A project file goes on to other networks; the first is the one opened.
-      if (nodes.length > 0) break;
       const count = Number(words[1]?.text);
       if (!Number.isInteger(count) || count < 0 || count > VERTEX_LIMIT) {
         throw new Error("That Pajek file does not say how many vertices it has.");
@@ -188,5 +198,8 @@ export function parsePajek(text: string, name: string): ImportedGraph {
       edge.attrs[DIRECTION_COLUMN] = oneWay[i] ? "directed" : "undirected";
     });
   }
-  return documentFrom({ directed, nodes, edges }, name, typeColumns);
+  return {
+    ...documentFrom({ directed, nodes, edges }, name, typeColumns),
+    notice: onlyFirst(networks),
+  };
 }

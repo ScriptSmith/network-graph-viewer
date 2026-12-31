@@ -15,4 +15,6 @@ export interface ImportedGraph {
    * something the columns cannot: which of them its nodes are called by, for one.
    */
   style?: Partial<GraphStyle>;
+  /** What the user should know of the file that the document doesn't show. */
+  notice?: string;
 }

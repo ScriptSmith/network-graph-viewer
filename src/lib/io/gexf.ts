@@ -1,7 +1,7 @@
 import type { CellValue, Column, GraphDoc, Graph, GraphStyle, Row } from "../../types";
 import { styleColumn } from "../../types";
 import { cellToId } from "../cells";
-import { DEFAULT_NODE_ID_COLUMN, hasColumn } from "../doc";
+import { DEFAULT_NODE_ID_COLUMN, hasColumn, reconcileNodes } from "../doc";
 import { DEFAULT_COLORS, NEUTRAL, type Palette } from "../../theme";
 import { markColor } from "../graph";
 import { asTime } from "../parse";
@@ -14,9 +14,11 @@ import {
   CREATOR,
   declaredTypeFor,
   DIRECTION_COLUMN,
+  endsOf,
   impliedColumns,
   labelsAsIds,
   numberOrText,
+  onlyFirst,
   ORIGINAL_ID_COLUMN,
   parseXml,
   serialize,
@@ -190,7 +192,10 @@ export function parseGexf(text: string, name: string): ImportedGraph {
   const labelled = labels.some((label, i) => label !== "" && label !== rawIds[i]);
   const nodeAttributes = [...nodeDefs.values()].map((d) => d.column);
   const behind = labelled ? columnBehind(labels, rawIds, staged, nodeAttributes) : null;
-  const promoted = labelled && !(ours && behind !== null) ? labelsAsIds(labels) : null;
+  const edgeElements = [...graph.querySelectorAll("edges > edge")];
+  const ends = edgeElements.map(endsOf);
+  const promoted =
+    labelled && !(ours && behind !== null) ? labelsAsIds(labels, rawIds, ends) : null;
   let labelColumn = promoted === null ? behind : null;
   const unexplained = labelled && promoted === null && behind === null;
   const ids = promoted ?? rawIds;
@@ -224,7 +229,6 @@ export function parseGexf(text: string, name: string): ImportedGraph {
   // Each edge can say for itself what the graph has said for all of them.
   // One that says nothing is undirected, by the format's own account of itself.
   const defaultType = graph.getAttribute("defaultedgetype") ?? "undirected";
-  const edgeElements = [...graph.querySelectorAll("edges > edge")];
   const edgeTypes = edgeElements.map((e) => e.getAttribute("type") ?? defaultType);
   const directed =
     edgeTypes.length === 0
@@ -247,12 +251,10 @@ export function parseGexf(text: string, name: string): ImportedGraph {
   const edgeRows: Row[] = [];
   const edgeExtras = impliedColumns(edgeTaken);
   edgeElements.forEach((element, i) => {
-    const source = nameOf.get((element.getAttribute("source") ?? "").trim());
-    const target = nameOf.get((element.getAttribute("target") ?? "").trim());
-    if (source === undefined || target === undefined) return;
+    const pair = ends[i];
+    if (pair === null) return;
     const row = stagedEdges[i];
-    row.Source = source;
-    row.Target = target;
+    [row.Source, row.Target] = pair.map((id) => nameOf.get(id) ?? id);
     if (!ours && !repeated) edgeExtras.put(row, "Weight", weights[i]);
     edgeExtras.put(row, "Label", element.getAttribute("label"));
     edgeExtras.put(row, "Kind", element.getAttribute("kind"));
@@ -291,9 +293,10 @@ export function parseGexf(text: string, name: string): ImportedGraph {
     ...(directed ? {} : { undirected: true }),
   };
   return {
-    doc,
+    doc: reconcileNodes(doc),
     positions: positions.size > 0 ? positions : undefined,
     style: statedStyle(labelColumn),
+    notice: onlyFirst(childrenNamed(xml.documentElement, "graph").length),
   };
 }
 

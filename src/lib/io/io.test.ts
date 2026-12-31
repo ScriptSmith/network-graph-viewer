@@ -22,7 +22,14 @@ import { parseDot, writeDot } from "./dot";
 import { parseGexf, writeGexf } from "./gexf";
 import { parseGraphml, writeGraphml } from "./graphml";
 import { parseWorkspace, validSource, writeWorkspace } from "./ngv";
-import { detectFormat, extractGistFileHint, extractGistId, matchesFileHint, toCsv } from "./index";
+import {
+  detectFormat,
+  extractGistFileHint,
+  extractGistId,
+  matchesFileHint,
+  parseText,
+  toCsv,
+} from "./index";
 import { compoundKey } from "../cells";
 import { EMPTY_OVERLAY } from "../overlay";
 
@@ -542,6 +549,83 @@ test("formats are detected from the name or, failing that, the content", () => {
   expect(detectFormat("mystery", "a,b\n1,2")).toBe("delimited");
   // A header that opens with the word is still a spreadsheet, not a drawing.
   expect(detectFormat("mystery", "graph,nodes\n1,2")).toBe("delimited");
+});
+
+/** The same graph in each format: Ann and Bob, and an edge from Bob to a node 9 nobody described. */
+const DANGLING: [string, string][] = [
+  [
+    "a.gexf",
+    `<gexf xmlns="http://gexf.net/1.3"><graph defaultedgetype="directed">
+      <nodes><node id="1" label="Ann"/><node id="2" label="Bob"/></nodes>
+      <edges><edge source="1" target="2"/><edge source="2" target="9"/></edges></graph></gexf>`,
+  ],
+  [
+    "a.graphml",
+    `<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+      <key id="d" for="node" attr.name="label" attr.type="string"/>
+      <graph edgedefault="directed"><node id="1"><data key="d">Ann</data></node>
+      <node id="2"><data key="d">Bob</data></node>
+      <edge source="1" target="2"/><edge source="2" target="9"/></graph></graphml>`,
+  ],
+  [
+    "a.gml",
+    `graph [ directed 1 node [ id 1 label "Ann" ] node [ id 2 label "Bob" ]
+      edge [ source 1 target 2 ] edge [ source 2 target 9 ] ]`,
+  ],
+  ["a.net", `*Vertices 2\n1 "Ann"\n2 "Bob"\n*Arcs\n1 2\n2 9\n`],
+  ["a.dot", `digraph { 1 [label=Ann]; 2 [label=Bob]; 1 -> 2; 2 -> 9 }`],
+];
+
+test.each(DANGLING)(
+  "%s: an edge to a node the file never described is kept",
+  async (name, text) => {
+    const { doc, style, notice } = await parseText(text, name);
+    // The numbers stay the ids, since among names a 9 could be taken for one.
+    expect(summarize(doc)).toEqual({ nodes: ["1", "2", "9"], links: ["1->2", "2->9"] });
+    const label = style?.nodeLabel?.replace("column:", "") ?? "";
+    expect(doc.nodes.rows.map((row) => row[label])).toEqual(["Ann", "Bob", null]);
+    expect(notice).toBeUndefined();
+  },
+);
+
+test.each([
+  [
+    "a.gexf",
+    (graph: string) => `<gexf>${graph}</gexf>`,
+    "<graph><nodes><node id='a'/></nodes></graph>",
+  ],
+  ["a.graphml", (graph: string) => `<graphml>${graph}</graphml>`, "<graph><node id='a'/></graph>"],
+  ["a.gml", (graph: string) => graph, `graph [ node [ id 0 label "a" ] ]\n`],
+  [
+    "a.net",
+    (graph: string) => graph,
+    `*Network n\n*Vertices 1\n1 "a"\n*Partition p\n*Vertices 1\n1\n`,
+  ],
+  ["a.dot", (graph: string) => graph, "digraph { a }\n"],
+])("%s: a file with several graphs says that only the first is open", async (name, file, graph) => {
+  const open = async (count: number) => parseText(file(graph.repeat(count)), name);
+  expect((await open(1)).notice).toBeUndefined();
+  const { doc, notice } = await open(3);
+  expect(doc.nodes.rows).toHaveLength(1);
+  expect(notice).toBe("This file holds 3 graphs, and only the first of them was opened.");
+});
+
+test("a graph inside a node is part of the graph around it", async () => {
+  const { doc, notice } = await parseText(
+    `<graphml><graph edgedefault="directed"><node id="a"><graph><node id="b"/></graph></node>
+      <edge source="a" target="b"/></graph></graphml>`,
+    "a.graphml",
+  );
+  expect(summarize(doc)).toEqual({ nodes: ["a", "b"], links: ["a->b"] });
+  expect(notice).toBeUndefined();
+});
+
+test("an edge with an end left out altogether is not one", async () => {
+  const { doc } = await parseText(
+    `<graphml><graph><node id="a"/><edge source="a"/></graph></graphml>`,
+    "a.graphml",
+  );
+  expect(summarize(doc)).toEqual({ nodes: ["a"], links: [] });
 });
 
 test("gist ids are recovered from every URL shape GitHub hands out", () => {

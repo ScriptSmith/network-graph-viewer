@@ -873,7 +873,7 @@ export default function App({
       }
       setSelection(null);
       setError(null);
-      setNotice(null);
+      setNotice(imported.notice ?? null);
       setAllowRemoteImages(false);
       revealGraph();
     },
@@ -1193,11 +1193,13 @@ export default function App({
         // Parse the way a fresh load would, but keep everything around it.
         let incomingDataset: Dataset | null = null;
         let incoming: GraphDoc;
+        let fileNotice: string | undefined;
         const lowered = file.name.toLowerCase();
         if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
           const imported = await parseText(await readText(file), file.name);
           incomingDataset = imported.dataset ?? null;
           incoming = imported.doc;
+          fileNotice = imported.notice;
         } else {
           incomingDataset = await parseFile(file);
           incoming = doc;
@@ -1358,6 +1360,7 @@ export default function App({
             `The file opens as ${file}, and the graph stays ${here} as it was. "Edges have a direction" changes that.`,
           );
         }
+        if (fileNotice !== undefined) parts.push(fileNotice);
         if (guessedEdgeSheet !== null) {
           parts.push(
             `No sheet named "${doc.edges.name}" in this file; read "${guessedEdgeSheet}" as the edges.`,
@@ -1842,9 +1845,9 @@ export default function App({
         if (imported.dataset) adoptDataset(imported.dataset);
         else adoptImported(imported);
         if (gist.tokenRefused) {
-          setNotice(
-            "GitHub refused the saved token, so this gist was opened without it. Saving to a gist will need a new one.",
-          );
+          const refused =
+            "GitHub refused the saved token, so this gist was opened without it. Saving to a gist will need a new one.";
+          setNotice((said) => (said === null ? refused : `${said} ${refused}`));
         }
         // Whatever was pasted, the address bar ends up holding the plain id, and
         // the file if one was named, so the page's own URL is the link worth

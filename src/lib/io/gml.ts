@@ -3,6 +3,7 @@ import { cellToId } from "../cells";
 import { inferColumnRole } from "../parse";
 import { documentFrom, type NumberedEdge, type NumberedNode } from "./numbered";
 import type { ImportedGraph, Position } from "./types";
+import { onlyFirst } from "./xml";
 
 /**
  * GML, the format most of the published example networks come in: nested lists
@@ -172,8 +173,11 @@ function declaredColumns(rows: Row[], names: string[]): Column[] {
 
 export function parseGml(text: string, name: string): ImportedGraph {
   const file = readGml(text);
-  const graph = file.find(([key]) => key.toLowerCase() === "graph")?.[1];
-  if (graph === undefined || !isList(graph)) throw new Error("That GML file has no graph in it.");
+  const listsIn = (list: GmlList, key: string): GmlList[] =>
+    list.flatMap(([k, value]) => (k.toLowerCase() === key && isList(value) ? [value] : []));
+  const graphs = listsIn(file, "graph");
+  const graph = graphs[0];
+  if (graph === undefined) throw new Error("That GML file has no graph in it.");
 
   // Programs disagree about which way GML's y axis points. Gephi and NetworkX
   // draw it upwards, so it is flipped to ours, but yEd writes the screen's own
@@ -190,11 +194,8 @@ export function parseGml(text: string, name: string): ImportedGraph {
     return typeof x === "number" && typeof y === "number" ? { x, y: up ? 0 - y : y } : null;
   };
 
-  const lists = (key: string): GmlList[] =>
-    graph.flatMap(([k, value]) => (k.toLowerCase() === key && isList(value) ? [value] : []));
-
   // igraph calls the label a name. A file with both means them both.
-  const rawNodes = lists("node");
+  const rawNodes = listsIn(graph, "node");
   const labelKey = rawNodes.some((node) => scalar(node, "label") !== null) ? "label" : "name";
 
   const nodes: NumberedNode[] = [];
@@ -208,7 +209,7 @@ export function parseGml(text: string, name: string): ImportedGraph {
   }
 
   const edges: NumberedEdge[] = [];
-  for (const edge of lists("edge")) {
+  for (const edge of listsIn(graph, "edge")) {
     const source = idOf(edge, "source");
     const target = idOf(edge, "target");
     if (source === null || target === null) continue;
@@ -217,5 +218,8 @@ export function parseGml(text: string, name: string): ImportedGraph {
 
   // Undirected unless it says otherwise, which is the format's own default.
   const directed = scalar(graph, "directed") === 1;
-  return documentFrom({ directed, nodes, edges }, name, declaredColumns);
+  return {
+    ...documentFrom({ directed, nodes, edges }, name, declaredColumns),
+    notice: onlyFirst(graphs.length),
+  };
 }

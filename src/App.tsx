@@ -71,8 +71,8 @@ import {
   hasColumn,
   nodeDetailColumnsFor,
   presentWeights,
-  reconcileNodes,
   withDirection,
+  withMapping,
   withHoverPicks,
 } from "./lib/doc";
 import {
@@ -2167,7 +2167,7 @@ export default function App({
             s.edgeTypeStyles && structural(s.edgeTypeStyles.column) ? undefined : s.edgeTypeStyles,
         };
       };
-      editDoc("the column mapping", (current) => reconcileNodes({ ...current, mapping }), {
+      editDoc("the column mapping", (current) => withMapping(current, mapping), {
         setup: (s) => ({ ...s, style: styleFor(s.style) }),
       });
     },

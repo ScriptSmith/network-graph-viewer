@@ -136,6 +136,10 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   whether two ids are one node. SheetJS splits delimited text with `raw: true`
   and must never convert a cell. Whether quotes hold cells together is decided
   in `quotes.ts` alone. Small files, pastes and DuckDB's CSVs go by both.
+- Change which columns are the ends with `withMapping`, which reads them again
+  as ids from the file's text. What a number loses of that text stays on its row
+  under a symbol (`written.ts`). A spread copies it, and a row built key by key
+  needs `keepWritten`.
 - Read dates with `asTime`, not `Date.parse`, which takes almost any word
   followed by a number for a date.
 - `undirected` is `true` or absent, and absent means directed. Set it through

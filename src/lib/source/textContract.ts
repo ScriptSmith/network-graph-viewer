@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { GraphDoc, Row } from "../../types";
 import { cellToId } from "../cells";
 import { asNumber, guessMapping, parseFile } from "../parse";
 import { nativeSource } from "./native";
@@ -65,6 +66,10 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
   ["dates", "source,target,on\na,b,2024-02-29\nb,c,29 Feb 2024 10:00\nc,a,\n"],
   ["tabs", "source\ttarget\tname\na\tb\tSmith, John\nb\tc\tLee; Ann\n"],
   ["bars", "source|target\na|b\nb|c\n"],
+  [
+    "ids in a column that isn't guessed for an end",
+    "when,line,stop,next\n1,x,1.10,1\n2,x,1.1,2\n3,y,2.0,3\n4,y,3.50,\n",
+  ],
   ["bars between names with a comma", "from|to\nSmith, John|Doe, Jane\nDoe, Jane|Roe, Ann\n"],
   [
     "semicolons between names with a comma, and no header",
@@ -144,7 +149,9 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
     const source = await make(file);
     try {
       const { tables } = await source.schema();
-      expect(tables[0].columns).toEqual(table.columns);
+      expect(tables[0].columns.map(({ text: _text, ...rest }) => rest)).toEqual(
+        table.columns.map(({ text: _text, ...rest }) => rest),
+      );
       expect(tables[0].rowCount).toBe(table.rows.length);
 
       const { source: from, target: to } = guessMapping(table);
@@ -159,6 +166,9 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
         ...more,
       });
       const asked = (more: Partial<EdgeSelection> = {}) => ({ ...over(more), table: table.name });
+      // Without the text kept beside them, which goes by whether any cell among them needs it.
+      const cells = (rows: Row[]) => rows.map((row) => Object.fromEntries(Object.entries(row)));
+      const typesOf = ({ edges }: GraphDoc) => edges.columns.map(({ name, type }) => [name, type]);
       const ids = (rows: { [column: string]: unknown }[]) => rows.map((r) => r.Id).sort();
 
       const top = await source.materialize(over());
@@ -177,7 +187,10 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
         const predicates = [{ column, op: { kind: "range" as const, min: null, max: most } }];
         const kept = await source.materialize(over({ predicates }));
         const expected = await reference.materialize(asked({ predicates }));
-        expect([column, kept.doc.edges.rows]).toEqual([column, expected.doc.edges.rows]);
+        expect([column, cells(kept.doc.edges.rows)]).toEqual([
+          column,
+          cells(expected.doc.edges.rows),
+        ]);
       }
 
       // The last row is where a file differs from what its opening promised.
@@ -190,9 +203,35 @@ export function runTextContract(name: string, make: (file: File) => Promise<Data
         const more = { seeds: [seed], depth: 2, walkedOnly: true, where };
         const near = await source.materialize(over(more));
         const expected = await reference.materialize(asked(more));
-        expect([column, near.doc.edges.rows]).toEqual([column, expected.doc.edges.rows]);
+        expect([column, cells(near.doc.edges.rows)]).toEqual([
+          column,
+          cells(expected.doc.edges.rows),
+        ]);
         expect(ids(near.doc.nodes.rows)).toEqual(ids(expected.doc.nodes.rows));
       }
+
+      // Other columns for the ends are read again as ids, and those as what they hold.
+      for (const { name: column } of table.columns) {
+        if (column === from || column === to) continue;
+        const ends = { source: column, target: from };
+        const seed = cellToId(top.doc.edges.rows[0][column]);
+        // A walk brings its rows in no order of the file's.
+        const sorted = (rows: Row[]) =>
+          cells(rows)
+            .map((row) => JSON.stringify(row))
+            .sort();
+        for (const more of [ends, { ...ends, seeds: seed === null ? [] : [seed] }]) {
+          const picked = await source.materialize(over(more));
+          const expected = await reference.materialize(asked(more));
+          expect([column, sorted(picked.doc.edges.rows)]).toEqual([
+            column,
+            sorted(expected.doc.edges.rows),
+          ]);
+          expect(ids(picked.doc.nodes.rows)).toEqual(ids(expected.doc.nodes.rows));
+          expect(typesOf(picked.doc)).toEqual(typesOf(expected.doc));
+        }
+      }
+      expect((await source.materialize(over())).doc.edges).toEqual(top.doc.edges);
     } finally {
       source.dispose();
     }

@@ -31,6 +31,7 @@ import {
 } from "../overlay";
 import { WORKING_SET_LIMIT } from "../source/limits";
 import { plainUrl } from "../source/remote";
+import { takeWritten, withWritten } from "../written";
 import type { ColumnPredicate, EdgeSelection, SourceRef } from "../source/types";
 import type { ImportedGraph, Position } from "./types";
 
@@ -151,7 +152,7 @@ export function writtenPositions(
 
 export function writtenTables(input: WorkspaceInput): WorkspaceTables {
   return {
-    doc: input.doc,
+    doc: { ...input.doc, edges: withWritten(input.doc.edges) },
     ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
     ...(input.edits && !overlayIsEmpty(input.edits)
       ? { edits: overlayToJson(input.edits, input.doc) }
@@ -558,8 +559,8 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
     ...tables,
     name: workspace.doc.name || name,
     nodesDeclared: workspace.doc.nodesDeclared === true,
-    edges: cleanRoles(workspace.doc.edges),
-    nodes: cleanRoles(workspace.doc.nodes),
+    edges: takeWritten(cleanRoles(workspace.doc.edges)),
+    nodes: takeWritten(cleanRoles(workspace.doc.nodes)),
     mapping: {
       source: mapping.source,
       target: mapping.target,

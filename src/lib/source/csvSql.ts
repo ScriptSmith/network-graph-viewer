@@ -347,18 +347,18 @@ export interface WrittenColumn {
   written: string;
 }
 
-/** The view's columns, with one more beside each column of numbers. */
+/** The view's columns, with one more beside each whose cells it reads as something else. */
 export function writtenColumns(columns: TextColumn[], readings: ColumnReading[]): WrittenColumn[] {
   const names = columns.map(({ name }) => name);
   const beside = distinctNames([...names, ...names.map((_, i) => `written ${i}`)]);
-  return columns.map(({ name, id }, i) => ({
-    name,
-    written: id || readings[i].type !== "number" ? name : beside[names.length + i],
-  }));
+  return columns.map(({ name, id, dropFloat }, i) => {
+    const isAsWritten = !dropFloat && (id || readings[i].type === "text");
+    return { name, written: isAsWritten ? name : beside[names.length + i] };
+  });
 }
 
 /**
- * Rows of the view with their numbers as the file has them, for infer.ts to
+ * Rows of the view with their cells as the file has them, for infer.ts to
  * read. Asked for as numbers, the engine makes them of every row in the file
  * before it looks at which rows are wanted.
  */

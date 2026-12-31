@@ -2,12 +2,20 @@ import type { AsyncDuckDB, AsyncDuckDBConnection } from "@duckdb/duckdb-wasm";
 import ehWasm from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
 import ehWorker from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
 import parquetReader from "./extension/parquet.duckdb_extension.wasm?url";
-import type { CellValue, Column, Row, Table } from "../../types";
+import type { CellValue, Column, ColumnText, Row, Table } from "../../types";
 import { cellToId, compoundKey } from "../cells";
 import { buildDoc, DEFAULT_NODE_ID_COLUMN } from "../doc";
 import { isIdName, settleColumn, type ColumnReading } from "../infer";
 import { toCell } from "../parquet";
-import { guessMapping, inferColumnRole, layoutAsText, textLayout, type TextLayout } from "../parse";
+import {
+  asWhole,
+  guessMapping,
+  inferColumnRole,
+  layoutAsText,
+  readAs,
+  textLayout,
+  type TextLayout,
+} from "../parse";
 import { layoutWithoutQuotes } from "../quotes";
 import { columnType } from "./cellSql";
 import * as Csv from "./csvSql";
@@ -80,11 +88,15 @@ const MAX_DECLARED = 100_000;
 
 /** What came out of opening delimited text. */
 interface OpenedText {
-  columns: (Csv.WrittenColumn & { reading: ColumnReading })[];
+  columns: (Csv.WrittenColumn & { reading: ColumnReading; text: ColumnText })[];
   rowCount: number;
   /** Whether it has cells that a quote left open could have made. */
   wide: boolean;
+  /** Make the view again, with these for the ends in place of the ones guessed. */
+  readFor: (ends: Ends) => Promise<OpenedText>;
 }
+
+type Ends = Pick<Endpoints, "source" | "target">;
 
 interface Engine {
   db: AsyncDuckDB;
@@ -282,21 +294,25 @@ export function duckdbSource(
     name: string,
     layout: TextLayout,
     quoted = true,
+    chosen?: { ends: Ends; seen: Csv.TextTable },
   ): Promise<OpenedText> => {
     const { delimiter } = layout;
     const names = Csv.distinctNames(layout.names);
-    const { source, target: to } = guessMapping({
-      name: "",
-      columns: names.map((column) => ({ name: column, type: "text" })),
-      rows: [],
-    });
-    const columns: Csv.TextColumn[] = names.map((column) => ({
+    const { source, target: to } =
+      chosen?.ends ??
+      guessMapping({
+        name: "",
+        columns: names.map((column) => ({ name: column, type: "text" })),
+        rows: [],
+      });
+    const columns: Csv.TextColumn[] = names.map((column, i) => ({
       name: column,
       id: isIdName(column) || column === source || column === to,
-      untidy: false,
+      untidy: chosen?.seen.columns[i].untidy ?? false,
       dropFloat: false,
     }));
-    const table = { fileName: name, layout, columns, quoted, hasBlankRows: false };
+    const hasBlankRows = chosen?.seen.hasBlankRows ?? false;
+    const table = { fileName: name, layout, columns, quoted, hasBlankRows };
     let rowCount = 0;
     let wide = false;
     const count = async () => {
@@ -310,8 +326,9 @@ export function duckdbSource(
     };
 
     let kinds = await count();
-    for (const [i, column] of columns.entries()) column.untidy = Csv.isUntidy(kinds[i]);
-    if (columns.some((column) => column.untidy)) kinds = await count();
+    const untidy = columns.filter((_, i) => Csv.isUntidy(kinds[i]));
+    for (const column of untidy) column.untidy = true;
+    if (untidy.length > 0) kinds = await count();
 
     // pandas writes the ids at one end as 2.0: see `matchFloatEnds` in parse.ts.
     const ends = [source, to].map((end) => names.indexOf(end));
@@ -326,9 +343,16 @@ export function duckdbSource(
     await run(target, Csv.createTextView(view, table, readings, tallies));
     const written = Csv.writtenColumns(columns, readings);
     return {
-      columns: written.map((column, i) => ({ ...column, reading: readings[i] })),
+      columns: written.map((column, i) => ({
+        ...column,
+        reading: columns[i].dropFloat
+          ? { ...readings[i], read: (value) => readings[i].read(asWhole(value)) }
+          : readings[i],
+        text: { key: column.name, id: columns[i].id, delimiter },
+      })),
       rowCount,
       wide,
+      readFor: (ends) => typeText(target, name, layout, quoted, { ends, seen: table }),
     };
   };
 
@@ -443,13 +467,29 @@ export function duckdbSource(
   };
 
   /** Whole rows of the file, with the cells the app would have read in them. */
-  const rowsBy = async (query: Query): Promise<Row[]> => {
-    if (delimited === null) return ask(query);
+  const rowsBy = async (query: Query): Promise<Row[]> => (await tableBy(query, [])).rows;
+
+  /** The same as a table of these columns, which say what `readForEnds` has to know. */
+  const tableBy = async (query: Query, columns: Column[]): Promise<Table> => {
+    if (delimited === null) return { name: view, columns, rows: await ask(query) };
     const rows = await ask(Csv.asWritten(query, delimited.columns));
-    for (const { name, reading } of delimited.columns) {
-      if (reading.type !== "text") for (const row of rows) row[name] = reading.read(row[name]);
+    const read = delimited.columns.map(({ name, reading, text }, i): Column => {
+      return { ...columns[i], name, ...readAs(rows, name, reading, text) };
+    });
+    return { name: view, columns: read, rows };
+  };
+
+  /**
+   * See that the ends are read as ids, and other columns as what they hold.
+   * Working that out takes another pass over the file, so it waits until
+   * something is asked about ends that aren't the ones last asked about.
+   */
+  const readFor = async ({ source, target }: Ends): Promise<void> => {
+    await open();
+    const isId = (name: string) => isIdName(name) || name === source || name === target;
+    if (delimited?.columns.some(({ name, text }) => text.id !== isId(name))) {
+      delimited = await delimited.readFor({ source, target });
     }
-    return rows;
   };
 
   const answers: Omit<DataSource, "searchMode" | "dispose"> = {
@@ -464,6 +504,7 @@ export function duckdbSource(
     },
 
     async nodeCount(ends): Promise<NodeCount> {
+      await readFor(ends);
       const value = numberOf(await scalar(Sql.approxNodeCount(ends), "n"));
       // Always an estimate: counting exactly is a full distinct pass over both
       // endpoint columns, which is the work this exists to avoid.
@@ -472,6 +513,7 @@ export function duckdbSource(
 
     async searchNodes(ends, query, limit): Promise<NodeHit[]> {
       if (query.trim() === "") return [];
+      await readFor(ends);
       const name = await directoryFor(ends);
       const rows = await ask(
         name === null
@@ -483,6 +525,7 @@ export function duckdbSource(
 
     async lookupIds(ends, ids): Promise<string[]> {
       if (ids.length === 0) return [];
+      await readFor(ends);
       const rows = await ask(Sql.knownIds(ends, ids));
       const known = new Set(rows.map((row) => String(row.id ?? "")));
       const seen = new Set<string>();
@@ -498,6 +541,7 @@ export function duckdbSource(
     },
 
     async neighborhood(selection): Promise<NeighborhoodCounts> {
+      await readFor(selection);
       const bounded = { ...selection, edgeLimit: selection.edgeLimit || budget };
       if (bounded.seeds.length === 0) {
         // Counted under the same constraint the load applies, or the card
@@ -527,19 +571,20 @@ export function duckdbSource(
     },
 
     async materialize(selection): Promise<MaterializeResult> {
+      await readFor(selection);
       const bounded = { ...selection, edgeLimit: selection.edgeLimit || budget };
       const described = await this.schema();
       const columns = described.tables[0]?.columns ?? [];
 
-      let edgeRows: Row[];
+      let edges: Table;
       let nodeIds: string[];
       let total: number | null;
 
       if (bounded.seeds.length === 0) {
         total = numberOf(await scalar(Sql.countFromTop(bounded), "n"));
-        edgeRows = await rowsBy(Sql.selectFromTop(bounded, bounded.edgeLimit));
+        edges = await tableBy(Sql.selectFromTop(bounded, bounded.edgeLimit), columns);
         const seen = new Set<string>();
-        for (const row of edgeRows) {
+        for (const row of edges.rows) {
           for (const end of [bounded.source, bounded.target]) {
             const id = cellToId(row[end]);
             if (id !== null) seen.add(id);
@@ -550,14 +595,13 @@ export function duckdbSource(
         await walk(bounded);
         total = numberOf(await scalar(Sql.countRowsSelected(bounded), "n"));
         if (total > bounded.edgeLimit) total = null;
-        edgeRows = await rowsBy(Sql.selectRows(bounded, bounded.edgeLimit));
+        edges = await tableBy(Sql.selectRows(bounded, bounded.edgeLimit), columns);
         const reached = await ask(
           Sql.selectReachedIds(bounded.seeds.length + bounded.edgeLimit + 1),
         );
         nodeIds = reached.map((row) => String(row.id ?? ""));
       }
 
-      const edges: Table = { name: view, columns, rows: edgeRows };
       const nodes: Table = {
         name: "Nodes",
         columns: [{ name: DEFAULT_NODE_ID_COLUMN, type: "text" }],
@@ -570,7 +614,9 @@ export function duckdbSource(
       return {
         doc,
         truncated:
-          total === null || total > edgeRows.length ? { read: edgeRows.length, total } : undefined,
+          total === null || total > edges.rows.length
+            ? { read: edges.rows.length, total }
+            : undefined,
       };
     },
   };

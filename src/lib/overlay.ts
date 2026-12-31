@@ -1,15 +1,26 @@
-import type { CellValue, ColumnRole, ColumnType, GraphDoc, Mapping, Row, Table } from "../types";
+import type {
+  CellValue,
+  Column,
+  ColumnRole,
+  ColumnType,
+  GraphDoc,
+  Mapping,
+  Row,
+  Table,
+} from "../types";
 import { isColumnRole } from "../types";
 import { cellToId, compoundKey, splitKey } from "./cells";
 import { hasColumn, reconcileNodes } from "./doc";
 import { fillHoles, foldedInto, tableOf, type EditTarget } from "./edit";
+import { readForEnds } from "./parse";
 import { PROJECTION_TABLE, SHARED_COUNT } from "./project";
+import { keepWritten } from "./written";
 import {
   addColumn,
-  coerceCell,
   deleteColumn,
   renameColumn,
   retypeColumn,
+  retypedCell,
   setColumnRole,
 } from "./bulk";
 
@@ -295,8 +306,8 @@ interface ColumnDiff {
   ops: ColumnOp[];
   /** before-name to after-name, for the row diff to compare through. */
   renamed: Map<string, string>;
-  /** Columns whose type changed, with the type their cells were read into. */
-  retyped: Map<string, ColumnType>;
+  /** Columns whose type changed, as they were, with the type their cells were read into. */
+  retyped: Map<string, { was: Column; type: ColumnType }>;
 }
 
 /**
@@ -304,9 +315,8 @@ interface ColumnDiff {
  * way the new type reads it. A cell holding anything else was edited.
  */
 function carried(diff: ColumnDiff, column: string, was: Row): CellValue {
-  const value = cell(was, column);
-  const type = diff.retyped.get(column);
-  return type === undefined ? value : coerceCell(value, type);
+  const retyped = diff.retyped.get(column);
+  return retyped === undefined ? cell(was, column) : retypedCell(was, retyped.was, retyped.type);
 }
 
 /**
@@ -319,7 +329,7 @@ function carried(diff: ColumnDiff, column: string, was: Row): CellValue {
 function diffColumns(table: EditTarget, before: Table, after: Table): ColumnDiff {
   const ops: ColumnOp[] = [];
   const renamed = new Map<string, string>();
-  const retyped = new Map<string, ColumnType>();
+  const retyped: ColumnDiff["retyped"] = new Map();
   const bCols = new Map(before.columns.filter((c) => !c.computed).map((c) => [c.name, c]));
   const aCols = new Map(after.columns.filter((c) => !c.computed).map((c) => [c.name, c]));
 
@@ -345,7 +355,7 @@ function diffColumns(table: EditTarget, before: Table, after: Table): ColumnDiff
     const was = bCols.get(name);
     if (was !== undefined && was.type !== c.type) {
       ops.push({ op: "retype", table, name, type: c.type });
-      retyped.set(name, c.type);
+      retyped.set(name, { was, type: c.type });
     }
     if (was !== undefined && was.role !== c.role) {
       ops.push({ op: "role", table, name, role: c.role ?? null });
@@ -453,6 +463,20 @@ function inOrder(renames: ReadonlyMap<string, string>): IdRename[] {
 }
 
 /**
+ * Whether an edit chose other columns for the ends, which reads some of them
+ * again. The rows are the same ones and nothing in them was edited. A rename
+ * also changes what the ends are called, but not to a name that was there.
+ */
+function readsEndsAgain(before: GraphDoc, after: GraphDoc): boolean {
+  const { source, target } = after.mapping;
+  return (
+    (source !== before.mapping.source || target !== before.mapping.target) &&
+    hasColumn(before.edges, source) &&
+    hasColumn(before.edges, target)
+  );
+}
+
+/**
  * Fold one edit into the running overlay, by comparing the documents on either
  * side of it. A row this session added and then deletes simply leaves again,
  * since the file never heard of it, and a deleted row takes its edited cells
@@ -461,7 +485,10 @@ function inOrder(renames: ReadonlyMap<string, string>): IdRename[] {
 export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: GraphDoc): EditsOverlay {
   if (overlay.projected) return overlay;
   const nodeCols = diffColumns("nodes", before.nodes, after.nodes);
-  const edgeCols = diffColumns("edges", before.edges, after.edges);
+  const rereads = readsEndsAgain(before, after);
+  const edgeCols = rereads
+    ? { ops: [], renamed: new Map(), retyped: new Map() }
+    : diffColumns("edges", before.edges, after.edges);
   const ends = overlay.ends ?? fileEnds(overlay.columnOps, before.mapping);
   const keys = overlay.rowKeys ?? countRowKeys(before, { ...overlay, ends });
 
@@ -516,7 +543,8 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
     if (renames.size > 0) idRenames = [...idRenames, ...inOrder(renames)];
 
     // Nodes that turn up with a new mapping are named by the file's own rows.
-    const fromMapping = before.edges.rows === after.edges.rows && before.mapping !== after.mapping;
+    const fromMapping =
+      rereads || (before.edges.rows === after.edges.rows && before.mapping !== after.mapping);
     const known = fromMapping ? new Set(keys.nodes) : null;
     const renamedNow = new Set<string | null>(renames.values());
     /** Ids the renames bring a node to, which can have several of the file's rows. */
@@ -605,7 +633,7 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
   }
 
   let edgeKeys = keys.edges;
-  if (before.edges.rows !== after.edges.rows) {
+  if (before.edges.rows !== after.edges.rows && !rereads) {
     const match = matchRows(before.edges.rows, after.edges.rows);
     const columns = comparable(after.edges, edgeCols);
     const isEnd = (name: string) => name === after.mapping.source || name === after.mapping.target;
@@ -845,7 +873,7 @@ function restrict(
     const here = namedHere.get(name) ?? name;
     out[name] = Object.hasOwn(row, here) ? (row[here] ?? null) : null;
   }
-  return out;
+  return keepWritten(row, out);
 }
 
 /**
@@ -880,7 +908,9 @@ export function mergeWithOverlay(
       ? overlay.ends
       : opened.mapping;
   const countedNodes = countNodeKeys(opened.nodes.rows, opened.nodeIdColumn);
-  let fileEdges = countEdgeKeys(opened.edges.rows, ends.source, ends.target);
+  // The keys were made while these were the ends, which they need not be now.
+  const { rows: asKeyed } = readForEnds(opened.edges, ends);
+  let fileEdges = countEdgeKeys(asKeyed, ends.source, ends.target);
   if (current.undirected) fileEdges = eitherWay(fileEdges, held.edges, overlay.tombstones);
 
   // Deletions come first, while the rows still go by those names. An edge

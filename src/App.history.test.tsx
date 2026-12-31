@@ -935,3 +935,34 @@ test("a path follows no arrows in a graph that has none", async () => {
   expect(stats().pathResult).toBeNull();
   expect(await trace()).toEqual([["ana", "chess", "ben"]]);
 });
+
+test("ids are read from the file again when other columns are chosen for the ends", async () => {
+  const header = "When,Line,Stop,Next";
+  const trips = ["1,red,1.10,1.1", "2,red,1.1,2.0", "3,blue,2.0,1.10"];
+  await give(() => sidebar().onFile(csv(trips, header)));
+  const nodes = () =>
+    sidebar()
+      .graph?.nodes.map((node) => node.id)
+      .sort();
+  const stops = () => rows()?.map((row) => row.Stop);
+  expect(stops()).toEqual([1.1, 1.1, 2]);
+
+  const ends = (source: string, target: string) =>
+    go(() => sidebar().onMappingChange({ source, target }));
+  await ends("Stop", "Next");
+  expect(nodes()).toEqual(["1.1", "1.10", "2.0"]);
+  await undo();
+  expect(stops()).toEqual([1.1, 1.1, 2]);
+  await redo();
+  expect(stops()).toEqual(["1.10", "1.1", "2.0"]);
+
+  // The change is not one to the cells, so new rows come in as they are.
+  await give(() => sidebar().onUpdateFile(csv([...trips, "4,blue,3.0,1.10"], header)));
+  expect(nodes()).toEqual(["1.1", "1.10", "2.0", "3.0"]);
+  await ends("When", "Line");
+  expect(stops()).toEqual([1.1, 1.1, 2, 3]);
+
+  await reopen(saved());
+  await ends("Stop", "Next");
+  expect(stops()).toEqual(["1.10", "1.1", "2.0", "3.0"]);
+});

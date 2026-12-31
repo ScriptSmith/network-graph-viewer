@@ -13,7 +13,7 @@ import type {
 import { styleColumn } from "../types";
 import type { ComputedRecipe, EdgeWeights, MetricRunResult } from "./metrics";
 import { cellToId, edgeKeys } from "./cells";
-import { guessMapping } from "./parse";
+import { guessMapping, readForEnds } from "./parse";
 import { parseColor } from "../theme";
 
 export const DEFAULT_NODE_ID_COLUMN = "Id";
@@ -109,10 +109,11 @@ export function guessNodeIdColumn(table: Table): string {
  */
 export function buildDoc(
   name: string,
-  edges: Table,
+  table: Table,
   options: { nodes?: Table; mapping?: Mapping; nodeAttrs?: string[] } = {},
 ): GraphDoc {
-  const guessed = options.mapping ?? guessMapping(edges);
+  const guessed = options.mapping ?? guessMapping(table);
+  const edges = readForEnds(table, guessed);
   const mapping =
     options.nodeAttrs === undefined ? guessed : { ...guessed, nodeAttrs: options.nodeAttrs };
   if (options.nodes) {
@@ -160,6 +161,11 @@ export function reconcileNodes(doc: GraphDoc): GraphDoc {
   }
   if (added.length === 0) return doc;
   return { ...doc, nodes: { ...doc.nodes, rows: [...doc.nodes.rows, ...added] } };
+}
+
+/** The document with other columns for the ends of its edges, or for its details. */
+export function withMapping(doc: GraphDoc, mapping: Mapping): GraphDoc {
+  return reconcileNodes({ ...doc, mapping, edges: readForEnds(doc.edges, mapping) });
 }
 
 /** The document with its edges taken as undirected, or as directed again. */

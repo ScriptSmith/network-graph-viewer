@@ -3,6 +3,7 @@ import { cellKey, cellToId, parseCell } from "./cells";
 import { hasColumn, reconcileNodes, uniqueColumnName } from "./doc";
 import { coalesceById, tableOf, withTable, type EditTarget } from "./edit";
 import { asNumber } from "./parse";
+import { keepWritten, writtenText } from "./written";
 
 /**
  * Bulk edits: one act over many cells, many rows or a whole column. Same shape
@@ -248,7 +249,7 @@ export function renameColumn(
     rows: table.rows.map((row) => {
       const next: Row = {};
       for (const [key, value] of Object.entries(row)) next[key === from ? name : key] = value;
-      return next;
+      return keepWritten(row, next);
     }),
   };
 
@@ -333,7 +334,7 @@ export function reorderColumns(doc: GraphDoc, target: EditTarget, order: string[
       for (const [key, value] of Object.entries(row)) {
         if (!Object.hasOwn(next, key)) next[key] = value;
       }
-      return next;
+      return keepWritten(row, next);
     }),
   });
 }
@@ -365,7 +366,12 @@ export function duplicateColumn(doc: GraphDoc, target: EditTarget, name: string)
   const source = table.columns.find((c) => c.name === name);
   if (!source) return doc;
 
-  const copy: Column = { name: uniqueColumnName(table, `${name} copy`), type: source.type };
+  const { type, text } = source;
+  const copy: Column = {
+    name: uniqueColumnName(table, `${name} copy`),
+    type,
+    ...(text && { text }),
+  };
   const at = table.columns.indexOf(source) + 1;
   return withTable(doc, target, {
     ...table,
@@ -414,6 +420,10 @@ export function coerceCell(value: CellValue, type: ColumnType): CellValue {
   return typeof value === "string" ? value : String(value);
 }
 
+/** The same for a cell of a column, which as text is what the file had in it. */
+export const retypedCell = (row: Row, column: Column, type: ColumnType): CellValue =>
+  coerceCell(type === "text" ? writtenText(row, column) : (row[column.name] ?? null), type);
+
 /** Cells that a retype would empty, because they cannot be read as that type. */
 export function retypeLosses(table: Table, name: string, type: ColumnType): number {
   let losses = 0;
@@ -439,10 +449,12 @@ export function retypeColumn(
   const column = table.columns.find((c) => c.name === name);
   if (!column || column.type === type) return doc;
 
+  // From here on it is of the type it was given, whether or not it is an end.
+  const { text: _text, ...settled } = column;
   const retyped = withTable(doc, target, {
     ...table,
-    columns: table.columns.map((c) => (c.name === name ? { ...c, type } : c)),
-    rows: table.rows.map((row) => ({ ...row, [name]: coerceCell(row[name] ?? null, type) })),
+    columns: table.columns.map((c) => (c === column ? { ...settled, type } : c)),
+    rows: table.rows.map((row) => ({ ...row, [name]: retypedCell(row, column, type) })),
   });
   // Emptying the id column would orphan the edges that still name those nodes,
   // and a retyped end can name one that has no row ("02" as a number is 2). The

@@ -599,7 +599,7 @@ describe("files whose extension says nothing", () => {
       "<html><body><table><tr><td>source</td><td>target</td><td>n</td></tr>" +
       "<tr><td>00042</td><td>Zoë</td><td>0.50</td></tr></table></body></html>";
     const dataset = await parseFile(new File([html], "report.xls"));
-    expect(dataset.tables[0].rows).toEqual([{ source: "00042", target: "Zoë", n: 0.5 }]);
+    expect(dataset.tables[0].rows).toMatchObject([{ source: "00042", target: "Zoë", n: 0.5 }]);
   });
 
   test.each(["xlsx", "biff8", "ods"] as const)("a real %s workbook still opens", async (type) => {

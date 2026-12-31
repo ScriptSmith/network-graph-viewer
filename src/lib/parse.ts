@@ -3,6 +3,7 @@ import type {
   CellValue,
   Column,
   ColumnRole,
+  ColumnText,
   Dataset,
   GraphStyle,
   Mapping,
@@ -12,9 +13,10 @@ import type {
 import { DEFAULT_STYLE } from "../types";
 import { parseColor } from "../theme";
 import { imageSource, isRemoteSource } from "./images";
-import { isIdName, readColumn } from "./infer";
+import { isIdName, readColumn, type ColumnReading } from "./infer";
 import { PARQUET_EXTENSIONS, parseParquet } from "./parquet";
 import { layoutWithoutQuotes, quoteScanner } from "./quotes";
+import { asWritten, readCells } from "./written";
 
 export const SHEET_EXTENSIONS = [".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls", ".ods"];
 
@@ -581,14 +583,19 @@ export async function parsePastedText(text: string, name = "Pasted data"): Promi
 const WHOLE = /^-?(0|[1-9]\d*)$/;
 const WHOLE_FLOAT = /^-?(0|[1-9]\d*)\.0$/;
 
+/** An id that pandas wrote as a float, as it would be without that. */
+export const asWhole = (value: CellValue): CellValue =>
+  typeof value === "string" ? value.trim().replace(/\.0$/, "") : value;
+
 /**
  * pandas writes a column of whole numbers as floats once a cell in it is blank,
  * so an edge list can say 2 at one end and 2.0 at the other and mean one node.
  * When every id at one end is written the first way and every id at the other
- * the second, that is what happened, and the ".0" is dropped. A column that
- * mixes the two, as version numbers do, is left as it is.
+ * the second, that is what happened, and the ".0" is to be dropped from the
+ * column this returns. A column that mixes the two, as version numbers do, is
+ * left as it is.
  */
-function matchFloatEnds(rows: Row[], ends: [string, string]): void {
+function floatEnd(rows: Row[], ends: [string, string]): string | undefined {
   const allAre = (column: string, form: RegExp): boolean => {
     let filled = 0;
     for (const row of rows) {
@@ -599,13 +606,9 @@ function matchFloatEnds(rows: Row[], ends: [string, string]): void {
     }
     return filled > 0;
   };
-  for (const [whole, float] of [ends, [ends[1], ends[0]]]) {
-    if (!allAre(float, WHOLE_FLOAT) || !allAre(whole, WHOLE)) continue;
-    for (const row of rows) {
-      const value = row[float];
-      if (typeof value === "string") row[float] = value.trim().replace(/\.0$/, "");
-    }
-  }
+  return [ends, ends.toReversed()].find(
+    ([whole, float]) => allAre(float, WHOLE_FLOAT) && allAre(whole, WHOLE),
+  )?.[1];
 }
 
 /**
@@ -617,7 +620,6 @@ function matchFloatEnds(rows: Row[], ends: [string, string]): void {
 function typedTable(name: string, rows: Row[], names: string[], delimiter?: string): Table {
   const untyped = names.map((n) => ({ name: n, type: "text" as const }));
   const { source, target } = guessMapping({ name, columns: untyped, rows: [] });
-  if (delimiter !== undefined) matchFloatEnds(rows, [source, target]);
   // Nothing in a sheet of nodes is named like an edge's end, so the guess falls
   // back to its first two columns: the id, and an attribute that is not one.
   const listsNodes =
@@ -625,11 +627,11 @@ function typedTable(name: string, rows: Row[], names: string[], delimiter?: stri
     isIdName(source) &&
     !SOURCE_HINTS.test(source) &&
     !SOURCE_SOFT.test(source);
-
-  const isId = (column: string): boolean =>
-    isIdName(column) || (!listsNodes && (column === source || column === target));
-  return { name, columns: typeColumns(rows, names, { isId, delimiter }), rows };
+  const ends = listsNodes ? undefined : { source, target };
+  return { name, columns: typeColumns(rows, names, { ends, delimiter }), rows };
 }
+
+type Ends = Pick<Mapping, "source" | "target">;
 
 /**
  * Type columns of text from their values, reading the cells to match in place.
@@ -638,14 +640,71 @@ function typedTable(name: string, rows: Row[], names: string[], delimiter?: stri
 export function typeColumns(
   rows: Row[],
   names: string[],
-  { isId = isIdName, delimiter }: { isId?: (column: string) => boolean; delimiter?: string } = {},
+  { ends, delimiter }: { ends?: Ends; delimiter?: string } = {},
 ): Column[] {
+  const float = ends && delimiter && floatEnd(rows, [ends.source, ends.target]);
   return names.map((name) => {
-    const values = rows.map((row) => row[name]);
-    const { type, read } = readColumn(values, { id: isId(name), delimiter });
-    if (type !== "text") for (const row of rows) row[name] = read(row[name]);
-    return withRole(rows, name, type);
+    const id = isIdName(name) || name === ends?.source || name === ends?.target;
+    const read = typeColumn(rows, name, { key: name, id, delimiter }, name === float);
+    return { ...withRole(rows, name, read.type), ...read };
   });
+}
+
+/** Decide what a column of text holds, and read it. */
+function typeColumn(rows: Row[], name: string, text: ColumnText, isFloat: boolean): ReadColumn {
+  const values = rows.map((row) => row[name]);
+  const { type, read } = readColumn(isFloat ? values.map(asWhole) : values, text);
+  return readAs(rows, name, { type, read: isFloat ? (value) => read(asWhole(value)) : read }, text);
+}
+
+type ReadColumn = Pick<Column, "type" | "text">;
+
+/**
+ * Put what a column's text is read as in its cells. The answer says how to read
+ * it again, if it comes out any different for being an end or not being one.
+ */
+export function readAs(
+  rows: Row[],
+  name: string,
+  { type, read }: ColumnReading,
+  text: ColumnText,
+): ReadColumn {
+  const values = rows.map((row) => row[name]);
+  const isLossy = readCells(rows, name, text.key, read);
+  const isAmount = () =>
+    type === "text" &&
+    !isIdName(text.key) &&
+    readColumn(values, { delimiter: text.delimiter }).type !== "text";
+  // One word among the numbers of a column of ids makes text of them all.
+  const holdsWords = () =>
+    type === "bool" || (type === "number" && rows.some((row) => typeof row[name] === "string"));
+  return isLossy || (text.id ? isAmount() : holdsWords()) ? { type, text } : { type };
+}
+
+/**
+ * A table with its columns read as they should be for these to be the ends of
+ * its edges. One that becomes an end is read as ids from the file's own text,
+ * and one that no longer is, as whatever is in it. Cells that were edited keep
+ * what they were given.
+ */
+export function readForEnds(table: Table, { source, target }: Ends): Table {
+  const isEnd = ({ name }: Column) => name === source || name === target;
+  const isId = (column: Column, { key }: ColumnText) => isIdName(key) || isEnd(column);
+  const turned = table.columns.filter((c) => c.text && c.text.id !== isId(c, c.text));
+  if (turned.length === 0) return table;
+
+  // An end that stays one is read along with the other, for `floatEnd`.
+  const again = table.columns.filter((c) => c.text && (turned.includes(c) || isEnd(c)));
+  const rows = table.rows.map((row) => asWritten(row, again));
+  const isDelimited = again.some((c) => c.text?.delimiter !== undefined);
+  const float = isDelimited ? floatEnd(rows, [source, target]) : undefined;
+  const columns = table.columns.map((column): Column => {
+    if (column.text === undefined || !again.includes(column)) return column;
+    const text = { ...column.text, id: isId(column, column.text) };
+    const { type } = typeColumn(rows, column.name, text, column.name === float);
+    return { ...column, type, text };
+  });
+  return { ...table, columns, rows };
 }
 
 function withRole(rows: Row[], name: string, type: Column["type"]): Column {

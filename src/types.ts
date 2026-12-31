@@ -28,6 +28,21 @@ export interface Column {
   /** Set on columns written by the metrics compute step. */
   computed?: boolean;
   role?: ColumnRole;
+  /**
+   * Set on a column of text that ids and amounts are read out of differently, so
+   * that it can be read again when it becomes an end of the edges or stops being
+   * one: see `readForEnds` in parse.ts. Gone once the user has given it a type.
+   */
+  text?: ColumnText;
+}
+
+export interface ColumnText {
+  /** What the file calls the column. */
+  key: string;
+  /** Whether it is read as ids now. */
+  id: boolean;
+  /** What separates the file's cells, as in `ColumnContext`. */
+  delimiter?: string;
 }
 
 /**

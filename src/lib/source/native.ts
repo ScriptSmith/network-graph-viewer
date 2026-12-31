@@ -287,7 +287,7 @@ export function nativeSource(dataset: Dataset): DataSource {
 
     async materialize(selection): Promise<MaterializeResult> {
       const kept = selected(selection);
-      const table = tableOf(selection.table);
+      const table = docFor(selection)?.edges;
       if (kept === null || table === undefined) {
         throw new Error(`No table named ${selection.table} in ${dataset.fileName}.`);
       }

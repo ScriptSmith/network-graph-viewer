@@ -17,7 +17,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 
 - Upload Excel (`.xlsx`, `.xls`, `.ods`), CSV or Parquet files; they are read in the browser and never leave it. A spreadsheet's dates arrive as the days it shows, ready for the timeline
 - Parquet is read column-typed straight from its own schema, so a zero-padded id column stays text instead of being guessed into a number, and only the byte ranges the file actually needs are read
-- Ids in a CSV stay exactly as they were written: zero-padded, twenty digits long or shaped like a date, two different ids are always two nodes. Other columns are typed from every value in them, and semicolon files with decimal commas read as numbers
+- Ids in a CSV stay exactly as they were written: zero-padded, twenty digits long or shaped like a date, two different ids are always two nodes. That holds for whichever columns you pick as the ends of the edges, then or later. Other columns are typed from every value in them, and semicolon files with decimal commas read as numbers
 - A CSV or Parquet file of more than 200,000 rows is too large to draw whole. It opens on a card instead, where you pick the nodes to start from and how many hops to go, and only the rows around them load. A CSV is typed by the same rules at any size
 - Paste cells straight from Excel or Google Sheets
 - Import JSON and line-delimited JSON (`.json`, `.jsonl`, `.ndjson`): an array of records reads as an edge table, and node-link, the shape d3 and NetworkX write, arrives as nodes and edges at once with the attributes already on the nodes. JSON states its own types, so a zero-padded id stays text here too, and an integer too long for a number keeps all its digits

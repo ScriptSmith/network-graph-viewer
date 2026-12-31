@@ -477,7 +477,7 @@ test("a projection replaces the graph and its filters, and undo puts them back",
   expect(drawn().sort()).toEqual(["ben", "bread", "milk"]);
 });
 
-test("measures that come back after another file was opened are left out, and it says so", async () => {
+test("a run ends when another file is opened, and it says so", async () => {
   await open(csv());
   let release = () => {};
   worker.held = new Promise((done) => (release = done));
@@ -485,8 +485,11 @@ test("measures that come back after another file was opened are left out, and it
   expect(button("Computing…").disabled).toBe(true);
 
   await open(csv(["gus,hal,1,work"], "others.csv"));
+  await until(() => expect(words(step("Compute"))).toContain("The graph changed while this was"));
+  // The new graph has nothing to wait for.
+  expect(button("Run", step("Compute")).disabled).toBe(false);
   await act(async () => release());
-  await until(() => expect(words(step("Compute"))).toContain("The data changed while this was"));
+  await wait(20);
   await showTable("Nodes");
   expect(tableHeads()).toEqual(["Id"]);
   expect(tableRows()).toEqual(["gus", "hal"]);
@@ -494,7 +497,7 @@ test("measures that come back after another file was opened are left out, and it
   worker.held = null;
   await press("Run", step("Compute"));
   await until(() => expect(words(step("Compute"))).toContain("Done in"));
-  expect(words(step("Compute"))).not.toContain("The data changed");
+  expect(words(step("Compute"))).not.toContain("The graph changed");
   expect(tableHeads()).toContain("PageRank");
 });
 

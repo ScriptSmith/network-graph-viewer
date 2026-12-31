@@ -19,6 +19,8 @@ import { RunStatus } from "./RunStatus";
 import { WeightMergeSelect } from "./WeightMergeSelect";
 
 interface ComputePanelProps {
+  /** Stands for the rows of the document, whatever is edited in them. */
+  tables: symbol;
   doc: GraphDoc;
   nodeCount: number;
   edgeCount: number;
@@ -67,6 +69,7 @@ interface LastRun {
 }
 
 export function ComputePanel({
+  tables,
   doc,
   nodeCount,
   edgeCount,
@@ -76,7 +79,7 @@ export function ComputePanel({
 }: ComputePanelProps) {
   const [ticked, setTicked] = useState<string[]>(["degree", "pagerank", "louvain"]);
   const [chosen, setOptions] = useState<MetricOptions>(DEFAULT_METRIC_OPTIONS);
-  const { running, progress, start, stop } = useRun();
+  const { running, progress, start, stop } = useRun(tables);
   const [stopped, setStopped] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastRun, setLastRun] = useState<LastRun | null>(null);

@@ -24,6 +24,8 @@ let el: HTMLElement;
 let root: Root;
 let asked: MetricOptions[];
 let found: MetricRunResult["summary"];
+/** Stands for the rows that `show` puts in the panel. */
+let tables = Symbol();
 /** Set to keep a run from ending by itself. */
 let held: RunWatch | "next" | null = null;
 
@@ -45,6 +47,7 @@ function show(doc: GraphDoc): void {
   act(() => {
     root.render(
       <ComputePanel
+        tables={tables}
         doc={doc}
         nodeCount={base.nodes.length}
         edgeCount={base.links.length}
@@ -242,6 +245,7 @@ test("a slow run says how long the wait is, whether that is seconds or minutes",
     act(() =>
       root.render(
         <ComputePanel
+          tables={tables}
           doc={doc}
           nodeCount={nodeCount}
           edgeCount={edgeCount}
@@ -310,4 +314,23 @@ test("a run says how far it is, and leaves things as they were when it is stoppe
   await press("Run");
   expect(el.textContent).toContain("Done in 1ms");
   expect(el.textContent).not.toContain("Stopped");
+});
+
+test("a run ends when other rows take the place of the ones it is about", async () => {
+  const edges = docOf([{ From: "a", To: "b", W: 1 }], "W");
+  mount(edges);
+  const run = () =>
+    [...el.querySelectorAll("button")].find((b) => /^(Run|Computing)/.test(b.textContent))!;
+  held = "next";
+  await act(async () => run().click());
+  const watch = held as unknown as RunWatch;
+  // An edit leaves it alone.
+  await act(async () => show({ ...edges }));
+  expect([watch.signal?.aborted, run().disabled]).toEqual([false, true]);
+
+  tables = Symbol();
+  await act(async () => show(docOf([{ From: "c", To: "d", W: 1 }], "W")));
+  expect([watch.signal?.aborted, run().disabled]).toEqual([true, false]);
+  expect(el.querySelector(".warn")?.textContent).toContain("The graph changed while this was");
+  held = null;
 });

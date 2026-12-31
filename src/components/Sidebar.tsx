@@ -35,6 +35,7 @@ import { EdgeStyleSection, NodeStyleSection } from "./StyleSection";
 import { SAMPLES, type SampleNetwork } from "../samples";
 
 interface SidebarProps {
+  tables: symbol;
   dataset: Dataset | null;
   edgeTableIndex: number;
   nodeTableIndex: number | null;
@@ -123,6 +124,7 @@ const STEPS = ["data", "columns", "filter", "style", "layout", "compute", "expor
 // The update path has its own input so picking a file cannot be mistaken for
 // replacing one: same accept list, different meaning on arrival.
 export function Sidebar({
+  tables,
   dataset,
   edgeTableIndex,
   nodeTableIndex,
@@ -706,6 +708,7 @@ export function Sidebar({
         <div className="step-body">
           {doc && graph ? (
             <ComputePanel
+              tables={tables}
               doc={doc}
               nodeCount={graph.nodes.length}
               edgeCount={graph.links.length}

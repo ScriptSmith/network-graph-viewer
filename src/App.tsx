@@ -151,6 +151,7 @@ import { usePreference } from "./usePreference";
 import { useCornerDrag } from "./useCornerDrag";
 import { isNarrow } from "./narrow";
 import { useDocHistory } from "./useDocHistory";
+import { GRAPH_CHANGED } from "./useRun";
 import { useSlow } from "./useAnswer";
 import { useShownStyle } from "./useShownStyle";
 import {
@@ -220,10 +221,6 @@ function sourceKey(source: UrlSource): string {
  */
 const CANVAS_SUGGESTION = 2_000;
 const WEBGL_SUGGESTION = 20_000;
-
-/** What a panel says of a result that came too late to be of use. */
-const ROWS_REPLACED =
-  "The data changed while this was running, so the result was left out. Run it again.";
 
 /** Said when the tables were edited while other rows were on their way to them. */
 const CHANGED_UNDER_ROWS = "The tables changed while more rows were being read. Load them again.";
@@ -2524,7 +2521,7 @@ export default function App({
         nodes: base.nodes.length,
       });
       const made = await makeRun(run, base, doc, filters, watch);
-      if (rowsReplaced()) throw new Error(ROWS_REPLACED);
+      if (rowsReplaced()) throw new Error(GRAPH_CHANGED);
       editDoc(
         label,
         (current) => applyComputedColumns(current, made.result, undefined, made.method),
@@ -2605,7 +2602,7 @@ export default function App({
       if (!base || !doc) throw new Error("Load data before running a script.");
       if (mode === "layout") {
         const { result, elapsedMs } = await runScriptInWorker(code, toScriptGraph(base, doc));
-        if (rowsReplaced()) throw new Error(ROWS_REPLACED);
+        if (rowsReplaced()) throw new Error(GRAPH_CHANGED);
         const outcome = interpretResult(mode, result);
         const positions = new Map(Object.entries(outcome.positions ?? {}));
         setScriptedTargets(positions);
@@ -3278,6 +3275,7 @@ export default function App({
       onDrop={handleDrop}
     >
       <Sidebar
+        tables={tables}
         dataset={dataset}
         edgeTableIndex={edgeTableIndex}
         nodeTableIndex={nodeTableIndex}

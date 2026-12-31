@@ -179,6 +179,14 @@ test("a link that cannot be opened is reported to the host, each time it is sent
   await vi.waitFor(() => expect(host.errors()).toHaveLength(3));
 });
 
+test("the sidebar of a kiosk has no way to pick a file, for a keyboard either", async () => {
+  const host = hostPage();
+  const el = await openAt("/?kiosk=app");
+  await host.post({ type: "load", workspace: fixture });
+  expect(el.querySelector(".sidebar .step")).not.toBeNull();
+  expect(el.querySelectorAll("input[type=file]")).toHaveLength(0);
+});
+
 test("a graph the kiosk's own address cannot open is reported too", async () => {
   const host = hostPage();
   await openAt("/?kiosk=display#data=broken");

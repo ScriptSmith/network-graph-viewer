@@ -223,32 +223,31 @@ export function Sidebar({
         </header>
       )}
 
-      <input
-        ref={fileInputRef}
-        className="visually-hidden"
-        type="file"
-        accept={ACCEPT}
-        onChange={(e) => handleFiles(e.target.files)}
-        aria-label="Upload a spreadsheet"
-      />
-      <input
-        ref={updateInputRef}
-        className="visually-hidden"
-        type="file"
-        accept={ACCEPT}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onUpdateFile(file);
-          if (updateInputRef.current) updateInputRef.current.value = "";
-        }}
-        aria-label="Update the data from a file"
-      />
-
       {!embedded && (
         <section className="step">
           <h2 className="step-head">
             <span className="step-no">{stepNo("data")}</span> Data
           </h2>
+          <input
+            ref={fileInputRef}
+            className="visually-hidden"
+            type="file"
+            accept={ACCEPT}
+            onChange={(e) => handleFiles(e.target.files)}
+            aria-label="Upload a spreadsheet"
+          />
+          <input
+            ref={updateInputRef}
+            className="visually-hidden"
+            type="file"
+            accept={ACCEPT}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onUpdateFile(file);
+              if (updateInputRef.current) updateInputRef.current.value = "";
+            }}
+            aria-label="Update the data from a file"
+          />
           <div className="step-body">
             {sourcePanel}
             {sourcePanel && doc ? (

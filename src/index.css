@@ -1991,7 +1991,7 @@ body.resizing-y {
 
 /* A toast that asks for something rather than only reporting it, so this one
    reads as a control instead of as the dismiss cross beside it. */
-.toast-action {
+.toast .toast-action {
   flex: none;
   background: var(--raised-2);
   border: 1px solid var(--hairline-strong);
@@ -2005,7 +2005,7 @@ body.resizing-y {
   white-space: nowrap;
 }
 
-.toast-action:hover {
+.toast .toast-action:hover {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;

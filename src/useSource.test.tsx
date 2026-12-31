@@ -523,3 +523,74 @@ test("a file the app reads whole is told by the path of its link alone", () => {
   }
   expect(isWholeUrl("not a link.json")).toBe(false);
 });
+
+/** A source whose rows never come, until it is stopped or let go of. */
+function stalledSource() {
+  const fake = fakeSource();
+  let stalls = true;
+  let fail = () => {};
+  const giveUp = () => {
+    stalls = false;
+    fail();
+  };
+  const source: DataSource = {
+    ...fake.source,
+    materialize: (selection) =>
+      stalls
+        ? new Promise((_, reject) => (fail = () => reject(new Error("This source was closed."))))
+        : fake.source.materialize(selection),
+    stop: giveUp,
+    dispose: () => {
+      giveUp();
+      fake.source.dispose();
+    },
+  };
+  return { source, stall: () => (stalls = true), disposed: fake.disposed };
+}
+
+test("a load can be stopped, which leaves the card as it was", async () => {
+  const fake = stalledSource();
+  const { api, root } = mount(async () => fake.source);
+  await act(async () => void (await api().open(hugeCsv(), wanted)));
+  const chosen = { ...api().pending!.selection, seeds: ["a"], depth: 2 };
+  act(() => api().setPendingSelection(chosen));
+
+  let loaded: Promise<MaterializeResult | null> = Promise.resolve(null);
+  await act(async () => void (loaded = api().load()));
+  expect(api().pendingBusy).toBe(true);
+  await act(async () => api().stop());
+  expect(await loaded).toBeNull();
+  expect(api()).toMatchObject({ pendingBusy: false, pendingError: null, live: null });
+  expect(api().pending?.selection).toBe(chosen);
+  expect(fake.disposed()).toBe(false);
+
+  // It loads when it is asked again, and going back for more can be stopped too.
+  await act(async () => void (loaded = api().load()));
+  expect(await loaded).not.toBeNull();
+  fake.stall();
+  await act(async () => void (loaded = api().reload({ ...chosen, depth: 3 })));
+  expect(api().liveBusy).toBe(true);
+  await act(async () => api().stop());
+  expect(await loaded).toBeNull();
+  expect(api()).toMatchObject({ liveBusy: false, liveError: null });
+  expect(api().live?.selection).toBe(chosen);
+  act(() => root.unmount());
+});
+
+test("a load that another file has replaced says nothing on the new card", async () => {
+  const [first, second] = [stalledSource(), fakeSource()];
+  const engines = [first.source, second.source];
+  const { api, root } = mount(async () => engines.shift()!);
+  await act(async () => void (await api().open(hugeCsv("first.csv"), wanted)));
+  await act(async () => void api().load());
+  await act(async () => void (await api().open(hugeCsv("second.csv"), wanted)));
+  expect(first.disposed()).toBe(true);
+  expect(api().pending?.name).toBe("second.csv");
+  expect(api()).toMatchObject({ pendingBusy: false, pendingError: null });
+
+  // Nor does one that was going back for more when a document took its place.
+  await act(async () => void (await api().load()));
+  act(() => api().release());
+  expect(api()).toMatchObject({ live: null, liveBusy: false, liveError: null });
+  act(() => root.unmount());
+});

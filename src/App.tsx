@@ -328,6 +328,7 @@ export default function App({
   const src = useSource();
   const {
     release: releaseSource,
+    stop: stopSource,
     cancel: cancelSource,
     liveRef: liveSourceRef,
     open: openSourceFile,
@@ -1151,6 +1152,7 @@ export default function App({
         onSelectionChange={setPendingSelection}
         onLoad={() => void handleLoadSource()}
         loading={src.pendingBusy}
+        onStop={stopSource}
         onCancel={cancelSource}
         error={src.pendingError}
       />
@@ -1169,6 +1171,7 @@ export default function App({
           if (live !== null) void rematerialize(live.selection);
         }}
         loading={src.liveBusy}
+        onStop={stopSource}
         error={src.liveError}
       />
     ) : src.detached !== null ? (
@@ -3341,6 +3344,7 @@ export default function App({
                       onSelectionChange={setPendingSelection}
                       onLoad={() => void handleLoadSource()}
                       loading={src.pendingBusy}
+                      onStop={stopSource}
                       onCancel={cancelSource}
                       error={src.pendingError}
                     />

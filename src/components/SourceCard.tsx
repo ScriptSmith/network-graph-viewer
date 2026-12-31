@@ -29,6 +29,8 @@ interface SourceCardProps {
   /** Carve the working set out and hand it to the app. */
   onLoad: () => void;
   loading: boolean;
+  /** Give up the load in flight, and go back to choosing. */
+  onStop: () => void;
   /** Absent on a live source: there is nothing to back out of. */
   onCancel?: () => void;
   error: string | null;
@@ -62,6 +64,7 @@ export function SourceCard({
   onSelectionChange,
   onLoad,
   loading,
+  onStop,
   onCancel,
   error,
 }: SourceCardProps) {
@@ -482,8 +485,8 @@ export function SourceCard({
         <button type="button" className="btn btn-primary" onClick={onLoad} disabled={loading}>
           {loading ? "Loading…" : mode === "open" ? "Load" : "Reload"}
         </button>
-        {onCancel !== undefined && (
-          <button type="button" className="btn btn-quiet" onClick={onCancel} disabled={loading}>
+        {(loading || onCancel !== undefined) && (
+          <button type="button" className="btn btn-quiet" onClick={loading ? onStop : onCancel}>
             Cancel
           </button>
         )}

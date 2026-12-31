@@ -46,6 +46,7 @@ async function mounted(source: DataSource, undirected = false) {
         onSelectionChange={setChosen}
         onLoad={() => {}}
         loading={false}
+        onStop={() => {}}
         error={null}
       />
     );
@@ -212,4 +213,42 @@ test("which way to walk is only asked where edges have a direction", async () =>
     expect(el.textContent?.includes("Follow arrows out")).toBe(!undirected);
     unmount();
   }
+});
+
+test("a load can be cancelled, on either card, and the card only when nothing loads", async () => {
+  const source = nativeSource(FIXTURE_DATASET);
+  const schema = await source.schema();
+  const [onCancel, onStop] = [vi.fn(), vi.fn()];
+  const cancel = (mode: "open" | "live", loading: boolean) => {
+    const el = document.createElement("div");
+    const root = createRoot(el);
+    onTestFinished(() => act(() => root.unmount()));
+    act(() =>
+      root.render(
+        <SourceCard
+          mode={mode}
+          name="edges.csv"
+          source={source}
+          schema={schema}
+          selection={selection()}
+          onSelectionChange={() => {}}
+          onLoad={() => {}}
+          loading={loading}
+          onStop={onStop}
+          onCancel={mode === "open" ? onCancel : undefined}
+          error={null}
+        />,
+      ),
+    );
+    const button = [...el.querySelectorAll("button")].find((b) => b.textContent === "Cancel");
+    act(() => button?.click());
+    return button !== undefined;
+  };
+  expect(cancel("open", true)).toBe(true);
+  expect(cancel("live", true)).toBe(true);
+  expect(onStop).toHaveBeenCalledTimes(2);
+  expect(onCancel).not.toHaveBeenCalled();
+  expect(cancel("open", false)).toBe(true);
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(cancel("live", false)).toBe(false);
 });

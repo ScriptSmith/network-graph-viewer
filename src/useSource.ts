@@ -120,6 +120,8 @@ export interface SourceApi {
    * the part before its query was saved.
    */
   reattachUrl: (url: string) => Promise<void>;
+  /** Give up the load or the reload in flight, and keep its card as it was. */
+  stop: () => void;
   /** Back out of the pending source. */
   cancel: () => void;
   /**
@@ -192,6 +194,19 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
   const turns = useRef(0);
   const opened = useRef(0);
 
+  /** The load and the reload in flight, for one that is given up to find out. */
+  const loadingRef = useRef<symbol | null>(null);
+  const reloadingRef = useRef<symbol | null>(null);
+
+  const endLoad = useCallback(() => {
+    loadingRef.current = null;
+    setPendingBusy(false);
+  }, []);
+  const endReload = useCallback(() => {
+    reloadingRef.current = null;
+    setLiveBusy(false);
+  }, []);
+
   const putOpening = useCallback((next: Opening | null) => {
     openingRef.current = next;
     setOpening(next !== null);
@@ -199,11 +214,22 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
 
   const dropPending = useCallback(() => {
     generation.current++;
+    endLoad();
     pendingRef.current?.source.dispose();
     putPending(null);
-    setPendingBusy(false);
     setPendingError(null);
-  }, [putPending]);
+  }, [endLoad, putPending]);
+
+  const stop = useCallback(() => {
+    if (loadingRef.current !== null) {
+      endLoad();
+      pendingRef.current?.source.stop?.();
+    }
+    if (reloadingRef.current !== null) {
+      endReload();
+      liveRef.current?.source.stop?.();
+    }
+  }, [endLoad, endReload]);
 
   const cancel = useCallback(() => {
     dropPending();
@@ -213,12 +239,12 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
   const release = useCallback(() => {
     dropPending();
     if (openingRef.current?.wanted() === false) putOpening(null);
+    endReload();
     liveRef.current?.source.dispose();
     putLive(null);
-    setLiveBusy(false);
     setLiveError(null);
     putDetached(null);
-  }, [dropPending, putOpening, putLive, putDetached]);
+  }, [dropPending, endReload, putOpening, putLive, putDetached]);
 
   /** Start an engine over a file or URL and read its schema, unless the URL's file is small. */
   const openSource = useCallback(
@@ -333,14 +359,13 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
   const load = useCallback(async (): Promise<MaterializeResult | null> => {
     const current = pendingRef.current;
     if (current === null) return null;
+    const mine = (loadingRef.current = Symbol());
     setPendingBusy(true);
     setPendingError(null);
     try {
       const result = await current.source.materialize(current.selection);
-      if (pendingRef.current?.source !== current.source) {
-        // Cancelled or replaced while materializing; the engine is gone.
-        return null;
-      }
+      // Stopped, cancelled or replaced while materializing.
+      if (loadingRef.current !== mine) return null;
       if (result.doc.edges.rows.length === 0) {
         setPendingError("That selection is empty. Try another node, or a greater depth.");
         return null;
@@ -361,22 +386,24 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
       putPending(null);
       return result;
     } catch (e) {
+      if (loadingRef.current !== mine) return null;
       setPendingError(e instanceof Error ? e.message : "The engine could not read that.");
       return null;
     } finally {
-      setPendingBusy(false);
+      if (loadingRef.current === mine) endLoad();
     }
-  }, [putLive, putDetached, putPending]);
+  }, [endLoad, putLive, putDetached, putPending]);
 
   const reload = useCallback(
     async (selection: EdgeSelection): Promise<MaterializeResult | null> => {
       const current = liveRef.current;
       if (current === null) return null;
+      const mine = (reloadingRef.current = Symbol());
       setLiveBusy(true);
       setLiveError(null);
       try {
         const result = await current.source.materialize(selection);
-        if (liveRef.current?.source !== current.source) return null;
+        if (reloadingRef.current !== mine) return null;
         if (result.doc.edges.rows.length === 0) {
           setLiveError("That selection is empty; the view is unchanged.");
           return null;
@@ -384,13 +411,14 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
         putLive({ ...current, selection });
         return result;
       } catch (e) {
+        if (reloadingRef.current !== mine) return null;
         setLiveError(e instanceof Error ? e.message : "The engine could not read that.");
         return null;
       } finally {
-        setLiveBusy(false);
+        if (reloadingRef.current === mine) endReload();
       }
     },
-    [putLive],
+    [endReload, putLive],
   );
 
   const restore = useCallback(
@@ -479,6 +507,7 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
     restore,
     reattach,
     reattachUrl,
+    stop,
     cancel,
     release,
   };

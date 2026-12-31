@@ -302,6 +302,9 @@ button {
 }
 
 .sidebar {
+  /* Holds on to its hidden labels, which are placed absolutely and would
+     otherwise be laid out below the window and make the page scroll. */
+  position: relative;
   grid-column: 1;
   background: var(--panel);
   overflow-y: auto;

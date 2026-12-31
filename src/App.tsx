@@ -302,11 +302,18 @@ function filterChange({ table, column, was, now }: ChangedFilter, doc: GraphDoc 
   return `The filter on ${column} now keeps ${kept}, because the column is read as ${read}.`;
 }
 
-/** Said once the edges have other ends, of what was drawn by a column that is one now. */
-const drawnOff = (style: GraphStyle, was: Mapping, now: Mapping): string[] =>
-  [...styleOffEnds(style, was, now).dropped].map(
-    ([column, what]) => `${column} is an end of the edges now, and no longer sets ${listed(what)}.`,
-  );
+/** Said once the edges have other ends, of each column that is one now and drew something. */
+const drawnOff = (style: GraphStyle, was: Mapping, now: Mapping): Map<string, string> => {
+  const said = new Map<string, string>();
+  for (const [column, what] of styleOffEnds(style, was, now).dropped) {
+    said.set(column, `${column} is an end of the edges now, and no longer sets ${listed(what)}.`);
+  }
+  return said;
+};
+
+/** A notice without one of the things it says, or null once that was all. */
+const unsaid = (notice: string | null, said: string): string | null =>
+  notice?.replace(said, "").trim() || null;
 
 const namesOf = (kinds: CentralityKind[]) => listed(kinds.map((kind) => CENTRALITY_NAMES[kind]));
 
@@ -568,6 +575,25 @@ export default function App({
   // Something worth saying that is not a failure: so far, that a file held
   // more rows than were read.
   const [notice, setNotice] = useState<string | null>(null);
+  /** What the notice last said of columns that became ends, for as long as it is so. */
+  const drawnOffRef = useRef<ReadonlyMap<string, string>>(new Map());
+  const sayDrawnOff = useCallback((...ends: Parameters<typeof drawnOff>): string[] => {
+    const said = drawnOff(...ends);
+    if (said.size > 0) drawnOffRef.current = said;
+    return [...said.values()];
+  }, []);
+  useEffect(() => {
+    if (doc === null || drawnOffRef.current.size === 0) return;
+    const { source, target } = doc.mapping;
+    const again = styleOffEnds(style, null, doc.mapping).dropped;
+    const so = new Map<string, string>();
+    for (const [column, said] of drawnOffRef.current) {
+      const isSo = (column === source || column === target) && !again.has(column);
+      if (isSo) so.set(column, said);
+      else setNotice((current) => unsaid(current, said));
+    }
+    drawnOffRef.current = so;
+  }, [doc, style]);
   /** The changes to the filters that were dismissed, once they had been read. */
   const [readChanges, setReadChanges] = useState(NONE_CHANGED);
   const newChanges = changedFilters === readChanges ? NONE_CHANGED : changedFilters;
@@ -946,7 +972,7 @@ export default function App({
     const { codes, said } = scriptsCameRef.current;
     // From here on it isn't so that they haven't been run.
     if (said === null || !scripts.some((script) => codes.has(script))) return;
-    setNotice((current) => current?.replace(said, "").trim() || null);
+    setNotice((current) => unsaid(current, said));
   }, []);
   const [scriptsAsked, setScriptsAsked] = useState<{
     runs: ScriptRecipe[];
@@ -1340,7 +1366,7 @@ export default function App({
           ...editsUnknown(overlay),
           ...typedOver(doc, final),
           ...ofWholeGraph(final, chain),
-          ...drawnOff(style, doc.mapping, final.mapping),
+          ...sayDrawnOff(style, doc.mapping, final.mapping),
           ...again.lost,
         ];
         if (notices.length > 0) setNotice(notices.join(" "));
@@ -1362,6 +1388,7 @@ export default function App({
       overlay,
       refuseProjected,
       reloadSource,
+      sayDrawnOff,
       setLiveSelection,
       stopSource,
       style,
@@ -1624,7 +1651,7 @@ export default function App({
           ...editsUnknown(overlay),
           ...typedOver(doc, final),
           ...ofWholeGraph(final, nextChain),
-          ...drawnOff(nextStyle, doc.mapping, final.mapping),
+          ...sayDrawnOff(nextStyle, doc.mapping, final.mapping),
           ...again.lost,
         );
         if (droppedSteps > 0 || changedChannels > 0) {
@@ -1678,6 +1705,7 @@ export default function App({
       editDoc,
       forgetUrlSource,
       refuseProjected,
+      sayDrawnOff,
     ],
   );
 
@@ -2440,10 +2468,10 @@ export default function App({
       editDoc("the column mapping", (current) => withMapping(current, mapping), {
         setup: (s) => ({ ...s, style: styleOffEnds(s.style, doc.mapping, mapping).style }),
       });
-      const said = drawnOff(style, doc.mapping, mapping);
+      const said = sayDrawnOff(style, doc.mapping, mapping);
       if (said.length > 0) setNotice(said.join(" "));
     },
-    [doc, style, editDoc],
+    [doc, style, editDoc, sayDrawnOff],
   );
 
   const handleStyleChange = useCallback(

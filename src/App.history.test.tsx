@@ -1760,6 +1760,17 @@ describe("a column that becomes an end, or no longer is one", () => {
     ]);
   });
 
+  test("counts the rows that an inverted filter keeps", async () => {
+    await ends("Stop", "Next");
+    await filter({ ...only("Stop", { kind: "values", selected: ["1.50"] }), invert: true });
+    expect(kept()).toBe(2);
+    await ends("Day", "Line");
+    expect(kept()).toBe(1);
+    expect(notices()).toEqual([
+      "The filter on Stop now keeps 1 row where it kept 2, because the column is read as numbers.",
+    ]);
+  });
+
   test("filters and weighs the same after an update, and when a measure is run again", async () => {
     const paid = ["1,red,$20,a,b", "1,blue,$1.50,b,c", "2,red,7,c,a", "2,green,$1.50,a,c"];
     const again = () => give(() => sidebar().onUpdateFile(csv(paid, header)));
@@ -1806,6 +1817,11 @@ describe("a column that becomes an end, or no longer is one", () => {
       "Amount is an end of the edges now, and no longer sets the edge width.",
     );
     expect(notices().join()).not.toContain("columns not in this file");
+    // What else was said of the update stays.
+    const said = notices();
+    await undo();
+    expect(notices()).toHaveLength(said.length);
+    expect(notices().join()).not.toContain("Amount");
   });
 
   test("nor when more rows of a source are", async () => {
@@ -1827,11 +1843,19 @@ describe("a column that becomes an end, or no longer is one", () => {
     expect(notices()).toEqual([
       "Amount is an end of the edges now, and no longer sets the node color and the edge width.",
     ]);
+
+    // For as long as it is so.
     await undo();
     expect(sidebar().style).toMatchObject({ edgeWidth: "column:Amount" });
-
-    await go(() => host.querySelector<HTMLElement>("[aria-label='Dismiss notice']")?.click());
-    await ends("Day", "Stop");
+    expect(notices()).toEqual([]);
+    await ends("Amount", "Day");
+    await ends("Amount", "Stop");
+    expect(notices()).toHaveLength(1);
+    await go(() => sidebar().onStyleChange({ edgeWidth: "column:Amount" }));
+    expect(notices()).toEqual([]);
+    await ends("Amount", "Next");
+    expect(notices()).toHaveLength(1);
+    await ends("Day", "Next");
     expect(notices()).toEqual([]);
   });
 });

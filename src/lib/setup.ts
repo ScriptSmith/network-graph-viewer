@@ -360,13 +360,18 @@ export function filtersChanged(
   return changed.length === 0 ? NONE_CHANGED : changed;
 }
 
-/** The test that a step puts to the rows of one table by one of its columns, if it does. */
+/**
+ * The rows of one table that a step keeps by one of its columns, if it does.
+ * Those that a neighbourhood walks are the same where the step is inverted.
+ */
 function columnTest(
   step: FilterStep,
   doc: GraphDoc,
 ): { table: EditTarget; column: string; test: (row: Row) => boolean } | null {
   if (step.kind === "column" || step.kind === "timewindow") {
-    return { table: step.table, column: step.column, test: compileStep(step, doc) };
+    const test = compileStep(step, doc);
+    const keeps = step.invert === true ? (row: Row) => !test(row) : test;
+    return { table: step.table, column: step.column, test: keeps };
   }
   if (step.kind !== "ego" || step.where === undefined) return null;
   const { column } = step.where;
@@ -386,15 +391,16 @@ const CHANNELS = {
 
 /**
  * Once the edges have other ends, the style without what goes by one of them,
- * whose values are the nodes themselves, and what that was by its column.
+ * whose values are the nodes themselves, and what that was by its column. With
+ * no ends from before, whatever goes by an end now.
  */
 export function styleOffEnds(
   style: GraphStyle,
-  was: Mapping,
+  was: Mapping | null,
   { source, target }: Mapping,
 ): { style: GraphStyle; dropped: Map<string, string[]> } {
   const dropped = new Map<string, string[]>();
-  if (source === was.source && target === was.target) return { style, dropped };
+  if (source === was?.source && target === was.target) return { style, dropped };
   const next = { ...style };
   const isEnd = (column: string | null | undefined, what: string): boolean => {
     if (typeof column !== "string" || (column !== source && column !== target)) return false;

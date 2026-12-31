@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { GraphDoc } from "../types";
 import { nodeLabels } from "../lib/doc";
-import { bipartiteSides, type ProjectionSide } from "../lib/project";
+import { bipartiteSides, SHARED_CHANCE, type ProjectionSide } from "../lib/project";
 
 /**
  * For two-mode edge lists (dishes-ingredients, people-events): fold one side
@@ -43,6 +43,12 @@ export function BipartiteProjection({
             : "For an edge list whose two columns are different kinds of thing."}{" "}
           Keeps one side, links two of its nodes wherever they share a counterpart, and weights the
           link by the shared count. Replaces both tables; undo brings the original back.
+        </p>
+        <p className="note">
+          Nodes with many links share some counterparts by luck alone. So each link also gets a{" "}
+          <em>{SHARED_CHANCE}</em>: how likely two nodes with as many links as these are to share at
+          least that many, if who links to whom were random (the stochastic degree sequence model).
+          Filter by it to leave the weak links out.
         </p>
         {doc.undirected && sides === null ? (
           <p className="note">The nodes of this graph do not fall into two such kinds.</p>

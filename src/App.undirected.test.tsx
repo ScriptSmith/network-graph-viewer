@@ -255,7 +255,7 @@ test("the sides of an undirected graph are named by nodes that are on them", asy
   expect(buttons).toEqual(["Keep ana, cat", "Keep ben"]);
   await click(button("Keep ana, cat"));
   await vi.waitFor(() => expect(doc.nodes.rows.map((r) => r.Id)).toEqual(["ana", "cat"]));
-  expect(doc.edges.rows).toEqual([{ Source: "ana", Target: "cat", "Shared count": 1 }]);
+  expect(doc.edges.rows).toMatchObject([{ Source: "ana", Target: "cat", "Shared count": 1 }]);
 
   await act(async () => root?.unmount());
   await open(false);

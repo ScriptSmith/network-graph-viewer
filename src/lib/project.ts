@@ -1,15 +1,18 @@
 import type { GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey } from "./cells";
-import { counted as countOf } from "./format";
+import { counted as countOf, formatMetric } from "./format";
 import { docIncidence, type DocIncidence } from "./graphIndex";
+import { sharingChances } from "./sdsm";
 
 /**
  * One-mode projection of a bipartite edge list: keep one side, and link two
  * of its nodes wherever they share a counterpart on the other side, weighted
  * by how many counterparts they share. Sharing goes both ways, so the result is
- * undirected whatever it was made from. A pure `GraphDoc -> GraphDoc`
- * transform, so it lands in the undo history as one step and undo restores
- * the bipartite original.
+ * undirected whatever it was made from. Nodes with many links share a few by
+ * luck alone, so a link also gets the chance of that: see `sdsm.ts`.
+ *
+ * A pure `GraphDoc -> GraphDoc` transform, so it lands in the undo history as
+ * one step and undo restores the bipartite original.
  *
  * In a directed graph the two sides are the two columns. Without a direction a
  * node can be written on either end, so there they are found from the edges.
@@ -31,6 +34,8 @@ export const PROJECTION_PAIR_LIMIT = 250_000;
 /** What the projected edge table and its count column are called. */
 export const PROJECTION_TABLE = "Projection";
 export const SHARED_COUNT = "Shared count";
+/** The chance that two nodes with as many links would share so many or more. */
+export const SHARED_CHANCE = "Chance of as many";
 
 export interface ProjectionReport {
   /** Kept-side nodes that made it into the projected document. */
@@ -42,6 +47,10 @@ export interface ProjectionReport {
    * that was skipped has no more links than one that was not.
    */
   counterparts: { used: number; total: number; tied: boolean };
+  /** Pairs of nodes that could have shared one, each of them a test by chance. */
+  pairs: number;
+  /** False when the chances were too much to work out, and have no column. */
+  chances: boolean;
 }
 
 /* ---- The sides of a graph whose edges have no direction ---- */
@@ -250,17 +259,22 @@ export function projectBipartite(
     }
   }
 
-  const edgeRows: Row[] = [...counts.values()].map(({ a, b, count }) => ({
+  const pairs = [...counts.values()];
+  const chances = chancesOf(pairs, neighbours, counted, appearance);
+  const edgeRows: Row[] = pairs.map(({ a, b, count }, i) => ({
     Source: a,
     Target: b,
     [SHARED_COUNT]: count,
+    // Three digits are more than a chance is ever read by.
+    ...(chances !== null ? { [SHARED_CHANCE]: Number(chances[i].toPrecision(3)) } : {}),
   }));
+  const attrs = chances !== null ? [SHARED_COUNT, SHARED_CHANCE] : [SHARED_COUNT];
   const edges: Table = {
     name: PROJECTION_TABLE,
     columns: [
       { name: "Source", type: "text" },
       { name: "Target", type: "text" },
-      { name: SHARED_COUNT, type: "number" },
+      ...attrs.map((name) => ({ name, type: "number" as const })),
     ],
     rows: edgeRows,
   };
@@ -283,7 +297,7 @@ export function projectBipartite(
     edges,
     nodes,
     nodeIdColumn: doc.nodeIdColumn,
-    mapping: { source: "Source", target: "Target", attrs: [SHARED_COUNT] },
+    mapping: { source: "Source", target: "Target", attrs },
     nodesDeclared: true,
     undirected: true,
   };
@@ -298,11 +312,39 @@ export function projectBipartite(
         total: neighbours.size,
         tied: used > 0 && linksAt(used - 1) === linksAt(used),
       },
+      pairs: (appearance.size * (appearance.size - 1)) / 2,
+      chances: chances !== null,
     },
   };
 }
 
-/** What a projection came to, and what is missing from it. */
+/**
+ * How likely each pair is to share so many by luck. Where counterparts were
+ * skipped, this is about those that were counted, as the number beside it is.
+ * How many links a node has is still taken from all of them.
+ */
+function chancesOf(
+  pairs: { a: string; b: string; count: number }[],
+  neighbours: ReadonlyMap<string, string[]>,
+  counted: ReadonlySet<string>,
+  indexOf: ReadonlyMap<string, number>,
+): Float64Array | null {
+  const degrees = new Int32Array(indexOf.size);
+  for (const kept of neighbours.values()) {
+    for (const id of kept) degrees[indexOf.get(id) as number]++;
+  }
+  const ids = [...neighbours.keys()];
+  return sharingChances({
+    degrees,
+    counterparts: Array.from(neighbours.values(), (kept) => kept.length),
+    counted: (at) => counted.has(ids[at]),
+    one: pairs.map(({ a }) => indexOf.get(a) as number),
+    other: pairs.map(({ b }) => indexOf.get(b) as number),
+    shared: pairs.map(({ count }) => count),
+  });
+}
+
+/** What a projection came to, and what to make of its numbers. */
 export function projectionNotice(report: ProjectionReport): string {
   const { used, total, tied } = report.counterparts;
   const said = [
@@ -310,9 +352,19 @@ export function projectionNotice(report: ProjectionReport): string {
   ];
   if (used < total) {
     said.push(
-      `Left out ${countOf(total - used, "counterpart")} of ${total.toLocaleString()}, those with the most links, whose pairs would go past the limit of ${PROJECTION_PAIR_LIMIT.toLocaleString()}. The shared counts are of the others alone.`,
+      `Left out ${countOf(total - used, "counterpart")} of ${total.toLocaleString()}, those with the most links, whose pairs would go past the limit of ${PROJECTION_PAIR_LIMIT.toLocaleString()}. The numbers on the links are about the others alone.`,
     );
     if (tied) said.push("Between those with equally many links, their ids decided.");
+  }
+  const byLuck = Math.floor(0.05 * report.pairs);
+  if (!report.chances) {
+    said.push(
+      `The graph is too large to work out how likely each count is by luck, so there is no "${SHARED_CHANCE}" column.`,
+    );
+  } else if (byLuck > 0) {
+    said.push(
+      `Each of the ${report.pairs.toLocaleString()} pairs of nodes is a test, and luck alone brings up to ${byLuck.toLocaleString()} of them, on average, to a "${SHARED_CHANCE}" of 0.05 or less. To leave nearly all of those out, keep the links at ${formatMetric(0.05 / report.pairs)} or less.`,
+    );
   }
   return said.join(" ");
 }

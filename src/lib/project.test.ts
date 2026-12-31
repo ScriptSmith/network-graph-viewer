@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row, Table } from "../types";
 import { buildDoc, withDirection } from "./doc";
-import { bipartiteSides, projectBipartite, projectionNotice } from "./project";
+import { bipartiteSides, projectBipartite, projectionNotice, SHARED_CHANCE } from "./project";
 
 /** Dishes naming their ingredients, with attributes on the dish nodes. */
 function kitchenDoc(): GraphDoc {
@@ -66,7 +66,7 @@ test("projection onto sources links dishes by shared ingredients, weighted exact
   expect(doc.mapping).toEqual({
     source: "Source",
     target: "Target",
-    attrs: ["Shared count"],
+    attrs: ["Shared count", SHARED_CHANCE],
   });
   expect(doc.nodesDeclared).toBe(true);
 });
@@ -109,7 +109,9 @@ function guests(list: string): GraphDoc {
 
 /** The links, each written the same way round, and what each of them says. */
 const said = (doc: GraphDoc) =>
-  doc.edges.rows.map((r) => [[r.Source, r.Target].sort().join("~"), r["Shared count"]]).sort();
+  doc.edges.rows
+    .map((r) => [[r.Source, r.Target].sort().join("~"), r["Shared count"], r[SHARED_CHANCE]])
+    .sort();
 
 test("the counterparts with the fewest links are counted first, in whatever order they come", () => {
   // The ball makes 6 pairs, the other four 1 each, and the limit is 6.
@@ -234,13 +236,72 @@ test("a graph with an odd ring in it has no two sides", () => {
   expect(() => projectBipartite(undirected([...path, ["c", "a"]]), "source")).toThrow("two sides");
 });
 
-test("the notice says which counterparts were left out", () => {
-  const counterparts = { used: 40, total: 40, tied: false };
-  expect(projectionNotice({ nodes: 100, edges: 900, counterparts })).toBe(
-    "Projected 100 nodes into 900 shared-counterpart links.",
+/* ---- The chance of sharing as many ---- */
+
+const chanceOf = (doc: GraphDoc, pair: string) =>
+  said(doc).find(([name]) => name === pair)?.[2] as number;
+
+test("a link gets the chance that luck would make it as strong", () => {
+  // Everyone goes to 2 events of 4 and every event has 2 guests, so each of them
+  // is at each event with a chance of 1/2, and two of them with one of 1/4.
+  const { doc } = projectBipartite(
+    guests("ana-1 ana-2 ben-1 ben-2 cat-3 cat-4 dan-3 dan-4"),
+    "source",
   );
-  const skipped = { ...counterparts, used: 38, tied: true };
-  expect(projectionNotice({ nodes: 100, edges: 1, counterparts: skipped })).toBe(
-    "Projected 100 nodes into 1 shared-counterpart link. Left out 2 counterparts of 40, those with the most links, whose pairs would go past the limit of 250,000. The shared counts are of the others alone. Between those with equally many links, their ids decided.",
+  const bothTwice = 1 - 0.75 ** 4 - 4 * 0.25 * 0.75 ** 3;
+  expect(chanceOf(doc, "ana~ben")).toBeCloseTo(bothTwice, 3);
+  expect(doc.edges.columns.at(-1)).toEqual({ name: "Chance of as many", type: "number" });
+});
+
+test("repeated rows and weights have no part in the chance", () => {
+  const list = "ana-1 ana-2 ben-1 ben-2 ben-3 cat-3 cat-4 dan-4";
+  const once = projectBipartite(guests(list), "source").doc;
+  expect(said(projectBipartite(guests(`${list} ${list}`), "source").doc)).toEqual(said(once));
+});
+
+test("where no other graph has as many links on each node, sharing is certain", () => {
+  const { doc } = projectBipartite(kitchenDoc(), "source");
+  expect(doc.edges.rows.map((r) => r[SHARED_CHANCE])).toEqual([1, 1, 1]);
+});
+
+test("with counterparts skipped, the chance is of sharing so many of the others", () => {
+  // Everyone is at the ball and at one of the two smaller events, where each of
+  // them is with a chance of 1/2. The ball is left out of both numbers.
+  const list = "ana-ball ben-ball cat-ball dan-ball ana-tea ben-tea cat-walk dan-walk";
+  const all = projectBipartite(guests(list), "source").doc;
+  expect(said(all)[0].slice(0, 2)).toEqual(["ana~ben", 2]);
+  const { doc } = projectBipartite(guests(list), "source", 2);
+  expect(said(doc)[0].slice(0, 2)).toEqual(["ana~ben", 1]);
+  expect(chanceOf(doc, "ana~ben")).toBeCloseTo(1 - 0.75 ** 2, 2);
+  expect(chanceOf(all, "ana~ben")).toBeCloseTo(1 - 0.75 ** 2, 2);
+});
+
+test("the notice says what was left out and how many low chances to expect by luck", () => {
+  const report = {
+    nodes: 100,
+    edges: 900,
+    counterparts: { used: 40, total: 40, tied: false },
+    pairs: 4950,
+    chances: true,
+  };
+  expect(projectionNotice(report)).toBe(
+    'Projected 100 nodes into 900 shared-counterpart links. Each of the 4,950 pairs of nodes is a test, and luck alone brings up to 247 of them, on average, to a "Chance of as many" of 0.05 or less. To leave nearly all of those out, keep the links at 0.00001 or less.',
   );
+  const skipped = { ...report, counterparts: { used: 38, total: 40, tied: true }, chances: false };
+  expect(projectionNotice(skipped)).toMatch(
+    /Left out 2 counterparts of 40, those with the most links.*their ids decided.*no "Chance of as many" column/,
+  );
+});
+
+test("a graph that is too large for the chances is projected without them", () => {
+  // Three people at 60,000 events each: the sums are long, though the pairs are few.
+  const rows = Array.from({ length: 180_000 }, (_, i) => ({
+    Person: "abc"[i % 3],
+    Event: `e${Math.floor(i / 3) + (i % 3 === 2 && i % 2 === 0 ? 60_000 : 0)}`,
+  }));
+  const base = guests("a-b");
+  const { doc, report } = projectBipartite({ ...base, edges: { ...base.edges, rows } }, "source");
+  expect(report).toMatchObject({ edges: 3, chances: false });
+  expect(doc.edges.columns.map((c) => c.name)).toEqual(["Source", "Target", "Shared count"]);
+  expect(doc.mapping.attrs).toEqual(["Shared count"]);
 });

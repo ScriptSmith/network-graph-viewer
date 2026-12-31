@@ -73,7 +73,8 @@ The document and edits to it:
 - `lib/runs.ts`, `lib/replay.ts`, `lib/methods.ts` - the runs that wrote the
   computed columns (measures, scripts, distances from a node), making them again
   on new rows, and what each column says of how it was made.
-- `lib/project.ts` - projecting a bipartite graph onto one of its sides.
+- `lib/project.ts`, `lib/sdsm.ts` - projecting a bipartite graph onto one of its
+  sides, and the chance that two nodes would share as many counterparts by luck.
 
 From tables to a picture:
 
@@ -202,7 +203,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   table, the script engine and drawing. The exception is the "Force (GPU)"
   layout, which is cosmos.gl's, differs from run to run, and has nothing
   depending on it. `networkx.test.ts` holds the measures to NetworkX's answers,
-  which `python/tests/fixtures/metrics.py` writes.
+  which `python/tests/fixtures/metrics.py` writes, and `chance.py` beside it
+  writes those for what comes by chance.
 - An edge with no usable weight is NaN in `MetricGraph.weight`. Weighted
   measures work on `weighted(graph)`, which leaves those out.
 - Several rows on one edge add up in a new measure and are averaged in edge

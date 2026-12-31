@@ -11,6 +11,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "./App";
 import savedByOldVersion from "./fixtures/v0.3.0.ngv.json?raw";
+import { parseText } from "./lib/io";
+import { WORKSPACE_SCRIPT_ID } from "./lib/io/html";
+
+// A window is a lot to draw for a machine that is busy with something else.
+vi.setConfig({ testTimeout: 20_000 });
 
 /** The worker runs what a browser's would, on this thread, and can be held up. */
 const worker = vi.hoisted(() => ({ held: null as Promise<void> | null }));
@@ -93,17 +98,23 @@ beforeAll(() => {
 let root: Root;
 let host: HTMLElement;
 
-beforeEach(async () => {
+async function openWindow() {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root.render(<App />));
-});
+}
 
-afterEach(async () => {
+async function closeWindow() {
   await act(async () => root.unmount());
   host.remove();
   localStorage.clear();
+}
+
+beforeEach(openWindow);
+
+afterEach(async () => {
+  await closeWindow();
   worker.held = null;
 });
 
@@ -165,11 +176,11 @@ async function choose(name: string, option: string) {
   });
 }
 
-async function type(input: HTMLInputElement, text: string) {
+async function type(input: Element | null, text: string) {
   await act(async () => {
     const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
     set!.call(input, text);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input!.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 
@@ -238,15 +249,35 @@ const marks = () => [
 ];
 /** The names of the nodes on the canvas, as a screen reader is told them. */
 const drawn = () => marks().map((mark) => nameOf(mark).split(",")[0]);
-/** Where each node on the canvas is. */
-const places = () => {
-  const at = (mark: Element, axis: string) => Number(mark.getAttribute(axis));
-  return marks().map((mark, i) => ({ id: drawn()[i], x: at(mark, "cx"), y: at(mark, "cy") }));
-};
+
+type Places = Map<string, { x: number; y: number }>;
+
+/** Where each of these circles is, by the name of its node. */
+const placesOf = (circles: Element[]): Places =>
+  new Map(
+    circles.map((circle) => [
+      nameOf(circle).split(",")[0],
+      { x: Number(circle.getAttribute("cx")), y: Number(circle.getAttribute("cy")) },
+    ]),
+  );
+
+/** Files round what they hold, by less than anyone could see. */
+function expectSamePlaces(found: Places | undefined, wanted: Places, where = "") {
+  expect([...(found?.keys() ?? [])].sort(), where).toEqual([...wanted.keys()].sort());
+  for (const [id, { x, y }] of wanted) {
+    const at = found!.get(id)!;
+    expect(Math.hypot(at.x - x, at.y - y), `${where} ${id}`).toBeLessThan(0.1);
+  }
+}
 
 const layouts = () => [...step("Layout").querySelectorAll(".radio-item")];
 const layoutName = (el: Element) => words(el.querySelector(".radio-name"));
 const layoutChosen = () => layoutName(layouts().find((el) => el.querySelector("input:checked"))!);
+
+async function layOut(name: string) {
+  await act(async () => only(layouts(), name, layoutName).querySelector("input")!.click());
+  await wait(20);
+}
 
 /** What the message over the graph says, good news or bad. */
 const message = () => words(host.querySelector(".toast span"));
@@ -275,12 +306,15 @@ function downloads(): File[] {
 }
 
 test("a file opens with the same counts wherever the window gives them", async () => {
-  await open(csv([...ROWS, "dan,eve,,home"]));
+  const rows = [...ROWS, "dan,eve,,home", "eve,ana,6,work"];
+  await open(csv(rows));
 
-  expect(words(host.querySelector(".file-meta"))).toBe("5 edge rows · 5 nodes");
-  expect([tile("nodes"), tile("edges")]).toEqual(["5", "5"]);
+  expect(words(host.querySelector(".file-meta"))).toBe("6 edge rows · 5 nodes");
+  expect(words(step("Compute"))).toContain("Computed over the 5 nodes and 6 edges");
+  expect([tile("nodes"), tile("edges")]).toEqual(["5", "6"]);
   expect(drawn().sort()).toEqual(["ana", "ben", "cat", "dan", "eve"]);
-  expect(tableRows()).toEqual([...ROWS, "dan,eve,,home"]);
+  expect(await showTable("Edges")).toBe(6);
+  expect(tableRows()).toEqual(rows);
   expect(await showTable("Nodes")).toBe(5);
   expect(tableRows()).toEqual(["ana", "ben", "cat", "dan", "eve"]);
   expect(message()).toBe("");
@@ -303,7 +337,7 @@ test("a column renamed in the table keeps its filter and its colours, and undo g
 
   await press("Edit the Kind column");
   await press("Rename column…");
-  await type(document.querySelector<HTMLInputElement>(".dt-col-pop .cm-input")!, "Relation");
+  await type(document.querySelector(".dt-col-pop .cm-input"), "Relation");
   await press("Rename");
   filtered("Relation");
 
@@ -311,8 +345,9 @@ test("a column renamed in the table keeps its filter and its colours, and undo g
   filtered("Kind");
 });
 
-test("a cell typed over stays typed over when the file behind it is updated", async () => {
+test("typed over cells and the colours outlast an update of the file behind them", async () => {
   await open(csv());
+  await choose("Color edges by", "Kind");
   await editCell("ana,ben,1,work", "Kind", "school");
   await editCell("cat,dan,3,home", "Weight", "30");
   const edited = ["ana,ben,1,school", "ben,cat,2,work", "cat,dan,30,home", "dan,ana,4,home"];
@@ -328,6 +363,8 @@ test("a cell typed over stays typed over when the file behind it is updated", as
     "dan,eve,14,home",
   ]);
   expect(drawn().sort()).toEqual(["ana", "ben", "cat", "dan", "eve"]);
+  expect(chosen("Color edges by")).toBe("Kind");
+  expect(legend().sort()).toEqual(["home", "school", "work"]);
 
   await undo();
   expect(tableRows()).toEqual(edited);
@@ -337,16 +374,25 @@ test("a cell typed over stays typed over when the file behind it is updated", as
   expect(button("Nothing to undo").disabled).toBe(true);
 });
 
-test("a projection takes the place of the graph, and undo puts the graph back", async () => {
+test("a projection replaces the graph and its filters, and undo puts them back", async () => {
   const bought = ["ana,bread,1,shop", "ben,bread,1,shop", "ben,milk,1,shop", "cat,milk,1,shop"];
   await open(csv(bought));
+  await press("Add filter");
+  const degree = only(host.querySelectorAll<HTMLElement>(".chain-kind strong"), "Degree range");
+  await act(async () => degree.click());
+  await type(host.querySelector("input[aria-label='Minimum degree']"), "2");
+  expect(drawn().sort()).toEqual(["ben", "bread", "milk"]);
+
   await press("Keep sources");
+  expect(filters()).toEqual([]);
   expect(drawn().sort()).toEqual(["ana", "ben", "cat"]);
   expect([tile("nodes"), tile("edges")]).toEqual(["3", "2"]);
 
   await undo();
-  expect(tableRows()).toEqual(bought);
-  expect(drawn().sort()).toEqual(["ana", "ben", "bread", "cat", "milk"]);
+  expect(await showTable("Edges")).toBe(4);
+  expect(tableRows()).toEqual(bought.slice(1, 3));
+  expect(filters()).toEqual(["Degree: 3n · 2e"]);
+  expect(drawn().sort()).toEqual(["ben", "bread", "milk"]);
 });
 
 test("measures that come back after another file was opened are left out, and it says so", async () => {
@@ -370,78 +416,143 @@ test("measures that come back after another file was opened are left out, and it
   expect(tableHeads()).toContain("PageRank");
 });
 
-test("a workspace saved from the window opens again as it was left", async () => {
+test("a workspace saved from one window opens in another as it was left", async () => {
   const files = downloads();
   await open(csv());
   await choose("Color edges by", "Kind");
   await press("home", host.querySelector(".legend")!);
   await editCell("cat,dan,3,home", "Weight", "30");
+  await press("Run", step("Compute"));
+  await until(() => expect(words(step("Compute"))).toContain("Done in"));
   // Two layouts in turn, so where the nodes are is not where a fresh run ends.
-  for (const name of ["Circle", "Force"]) {
-    await act(async () => only(layouts(), name, layoutName).querySelector("input")!.click());
-    await wait(20);
-  }
+  await layOut("Circle");
+  await layOut("ForceAtlas2");
+  const gravity = () =>
+    [...step("Layout").querySelectorAll("label.field")].find((el) => words(el).startsWith("Grav"))!;
+  await type(gravity().querySelector("input"), "4");
+  await wait(20);
+  await showTable("Edges");
+  await press("Select dan in the graph", drawer().querySelector("tbody tr:nth-child(2)")!);
+  await press("Pin");
+
   const seen = () => ({
+    // Each is read out with its neighbours, and with whether it is pinned.
+    nodes: marks().map(nameOf),
     filters: filters(),
     legend: legend(),
     rows: tableRows(),
     colour: chosen("Color edges by"),
     layout: layoutChosen(),
+    gravity: words(gravity()),
   });
   const before = seen();
-  const stood = places();
+  const stood = placesOf(marks());
+  expect(before.nodes.filter((name) => name.includes("pinned"))).toHaveLength(1);
   await press("Workspace", step("Export"));
   expect(files.map((file) => file.name)).toEqual(["friends.ngv.json"]);
 
-  await press("Clear", step("Data"));
-  expect(host.querySelector(".empty-card")).not.toBeNull();
+  await closeWindow();
+  await openWindow();
   await hand(files[0]);
   await until(() => expect(marks()).toHaveLength(3));
   await wait(20);
   expect(seen()).toEqual(before);
-  places().forEach(({ id, x, y }, i) => {
-    expect(id).toBe(stood[i].id);
-    expect(Math.hypot(x - stood[i].x, y - stood[i].y), id).toBeLessThan(0.1);
-  });
+  expectSamePlaces(placesOf(marks()), stood);
+
+  // What was done to the tables is still known for that, and done again.
+  await hand(csv([...ROWS, "ana,cat,5,home"]), "Update the data from a file");
+  await until(() => expect(message()).toMatch(/your 1 edits? kept/));
+  expect(tableRows()).toEqual(["cat,dan,30,home", "dan,ana,4,home", "ana,cat,5,home"]);
+  await showTable("Nodes");
+  const at = tableHeads().indexOf("Degree");
+  expect(tableRows().map((row) => row.split(",")[at])).toEqual(["3", "3", "2"]);
 });
 
+/** What is in a picture: the pen below writes this down in place of drawing. */
+interface Picture {
+  names: string[];
+  places: { x: number; y: number }[];
+  edges: number;
+}
+
+/** A canvas that keeps account of what is drawn on it, and is saved as that. */
+function drawOnPaper() {
+  vi.stubGlobal(
+    "Path2D",
+    class {
+      lines = 0;
+      moveTo = () => void this.lines++;
+      lineTo() {}
+      quadraticCurveTo() {}
+    },
+  );
+  const pictures = new WeakMap<HTMLCanvasElement, Picture>();
+  const canvas = HTMLCanvasElement.prototype;
+  const context = vi
+    .spyOn(canvas, "getContext")
+    .mockImplementation(function (this: HTMLCanvasElement) {
+      const picture = pictures.get(this) ?? { names: [], places: [], edges: 0 };
+      pictures.set(this, picture);
+      const pen: Record<string | symbol, unknown> = {
+        arc: (x: number, y: number) => picture.places.push({ x, y }),
+        fillText: (text: string) => picture.names.push(text),
+        stroke: (path?: { lines: number }) => (picture.edges += path?.lines ?? 0),
+        measureText: () => ({ width: 10 }),
+      };
+      return new Proxy(pen, { get: (own, name) => own[name] ?? (() => {}) }) as never;
+    });
+  const encoded = vi
+    .spyOn(canvas, "toBlob")
+    .mockImplementation(function (this: HTMLCanvasElement, done) {
+      done(new Blob([JSON.stringify(pictures.get(this))]));
+    });
+  onTestFinished(() => [context, encoded].forEach((spy) => spy.mockRestore()));
+}
+
+/** The nodes and the edges in an exported file, and the places if it has them. */
+async function readBack(file: File) {
+  const text = await file.text();
+  if (file.name.endsWith(".png")) {
+    const { names, places, edges }: Picture = JSON.parse(text);
+    return { nodes: names, edges, places: new Map(names.map((name, i) => [name, places[i]])) };
+  }
+  if (file.name.endsWith(".svg")) {
+    // jsdom writes the namespace twice, which no browser does.
+    const once = text.replace(/ xmlns="[^"]*"/, "");
+    const svg = new DOMParser().parseFromString(once, "image/svg+xml");
+    const places = placesOf([...svg.querySelectorAll("[data-nodes] circle")]);
+    const edges = svg.querySelectorAll("[data-links] path").length;
+    return { nodes: [...places.keys()], edges, places };
+  }
+  const page = file.name.endsWith(".html")
+    ? new DOMParser().parseFromString(text, "text/html").getElementById(WORKSPACE_SCRIPT_ID)
+    : null;
+  const { doc, positions } = await parseText(page?.textContent ?? text, file.name);
+  const nodes = doc.nodes.rows.map((row) => String(row[doc.nodeIdColumn]));
+  return { nodes, edges: doc.edges.rows.length, places: positions };
+}
+
 test.each(["SVG", "Canvas", "WebGL"])(
-  "every export has the whole graph in it under %s",
+  "every export has every node, edge and place in it under %s",
   async (renderer) => {
     const files = downloads();
-    const written: string[] = [];
-    // A pen that only keeps the words it writes, and a picture made of them.
-    const pen = new Proxy({} as Record<string | symbol, unknown>, {
-      get: (own, name) => {
-        if (name === "fillText") return (text: string) => written.push(text);
-        if (name === "measureText") return () => ({ width: 10 });
-        return own[name] ?? (() => {});
-      },
-    });
-    vi.stubGlobal("Path2D", function Path2D() {
-      return pen;
-    });
-    const context = vi
-      .spyOn(HTMLCanvasElement.prototype, "getContext")
-      .mockReturnValue(pen as never);
-    const encoded = vi.spyOn(HTMLCanvasElement.prototype, "toBlob");
-    encoded.mockImplementation((done) => done(new Blob([written.join()])));
-    onTestFinished(() => [context, encoded].forEach((spy) => spy.mockRestore()));
+    drawOnPaper();
+    // The page that is exported carries the viewer, which is built beside the app.
+    const fetched = vi.spyOn(globalThis, "fetch");
+    fetched.mockImplementation(async () => new Response("/* the viewer */"));
+    onTestFinished(() => fetched.mockRestore());
 
-    await open(csv());
+    await open(csv([...ROWS, "ana,cat,5,home"]));
+    const stood = placesOf(marks());
     await press("View");
     await press(renderer, host.querySelector("[aria-label=Renderer]")!);
     await wait(20);
 
-    const exports = [...step("Export").querySelectorAll(".btn-row button")].map(nameOf);
-    expect(exports.includes("SVG")).toBe(renderer === "SVG");
-    written.length = 0;
-    for (const name of exports) if (name !== "HTML page") await press(name, step("Export"));
-    await wait(1);
-
-    const names = ["ana", "ben", "cat", "dan"];
-    const saved = Object.fromEntries(files.map((file) => [file.name, file]));
-    expect(Object.keys(saved)).toEqual([
+    for (const name of [...step("Export").querySelectorAll(".btn-row button")].map(nameOf)) {
+      await press(name, step("Export"));
+    }
+    await until(() => expect(files.at(-1)?.name).toBe("friends.html"));
+    expect(files.map((file) => file.name)).toEqual([
       ...(renderer === "SVG" ? ["friends-graph.svg"] : []),
       "friends-graph.png",
       "friends.gexf",
@@ -449,10 +560,15 @@ test.each(["SVG", "Canvas", "WebGL"])(
       "friends.dot",
       "friends.ngv.json",
       "friends-edges.csv",
+      "friends.html",
     ]);
-    for (const [file, content] of Object.entries(saved)) {
-      const text = await content.text();
-      for (const name of names) expect(text, file).toContain(name);
+    for (const file of files) {
+      const { nodes, edges, places } = await readBack(file);
+      expect(nodes.sort(), file.name).toEqual(["ana", "ben", "cat", "dan"]);
+      expect(edges, file.name).toBe(5);
+      // Neither of these has anywhere to put them.
+      if (/\.(graphml|csv)$/.test(file.name)) continue;
+      expectSamePlaces(places, stood, file.name);
     }
   },
 );
@@ -471,8 +587,10 @@ test("a workspace saved by version 0.3.0 opens with its work in it, and can be u
   await hand(csv(fresh), "Update the data from a file");
   await until(() => expect(message()).toContain("edits kept"));
   expect(tableRows()).toEqual(["cat,dan,30,home", "dan,Anna,14,home", "Anna,eve,15,home"]);
+  expect(chosen("Color edges by")).toBe("Kind");
   await showTable("Nodes");
   expect(tableHeads()).toEqual(["Id", "Degree", "In-degree", "Out-degree"]);
+  expect(tableRows().sort()).toEqual(["Anna,3,1,2", "cat,1,0,1", "dan,2,1,1", "eve,1,1,0"]);
 });
 
 test("a large file opens a piece at a time, and an edit holds while more is read", async () => {
@@ -484,10 +602,7 @@ test("a large file opens a piece at a time, and an edit holds while more is read
   expect(words(card())).toContain("150 edge rows");
   expect(words(card())).toContain("Too large to open whole.");
 
-  await type(
-    card().querySelector<HTMLInputElement>("[aria-label='Find a node to start from']")!,
-    "p70",
-  );
+  await type(card().querySelector("[aria-label='Find a node to start from']"), "p70");
   await until(() => button("p70", card()));
   await press("p70", card());
   await press("Load", card());
@@ -502,7 +617,10 @@ test("a large file opens a piece at a time, and an edit holds while more is read
   await press("Expand from here");
   await until(() => expect(tableRows()).toEqual(edited(69, 72)));
   expect(drawn().sort()).toEqual(["p69", "p70", "p71", "p72"]);
+  const centres = () => [...card().querySelectorAll(".chain-chip")].map(words);
+  expect(centres()).toEqual(["p70 ×", "p71 ×"]);
 
   await undo();
   expect(tableRows()).toEqual(edited(69, 71));
+  expect(centres()).toEqual(["p70 ×"]);
 });

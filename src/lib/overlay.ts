@@ -99,7 +99,12 @@ export interface EditsOverlay {
    * sharing an id has its count on the end.
    */
   tombstones: ReadonlySet<string>;
-  /** The key of every row the user created, which no file row can have. */
+  /**
+   * The key of every row the user created, which no file row can have. A node
+   * that an update kept after the file had lost it is one as well, or what it
+   * gave to a node it is merged into would be looked for in the file. Its key
+   * has the id the file knew it by, which a deletion of it still has to go by.
+   */
   addedRows: ReadonlySet<string>;
   /** Node renames and merges, in the order they were made. */
   idRenames: readonly IdRename[];
@@ -189,10 +194,10 @@ function countEdgeKeys(rows: readonly Row[], source: string, target: string): st
   });
 }
 
-/** A key for a row the file never had. No count reads "+0". */
-function newRowKey(table: EditTarget, taken: ReadonlySet<string>): string {
+/** A key for a row the file never had, or has no more. No count reads "+0". */
+function newRowKey(table: EditTarget, taken: ReadonlySet<string>, id = ""): string {
   for (let n = taken.size; ; n++) {
-    const key = compoundKey(table, "", `+${n}`);
+    const key = compoundKey(table, id, `+${n}`);
     if (!taken.has(key)) return key;
   }
 }
@@ -540,9 +545,11 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
   /** Rows that are no more, whose edited cells go with them. */
   const left = new Set<string>();
 
+  const neverInFile = (key: string) => addedRows.has(key) && fileId(key) === "";
   const remove = (key: string, tombstone: string) => {
     left.add(key);
-    if (!addedRows.delete(key)) tombstones.push(tombstone);
+    if (!neverInFile(key)) tombstones.push(tombstone);
+    addedRows.delete(key);
   };
   const add = (table: EditTarget): string => {
     const key = newRowKey(table, addedRows);
@@ -670,7 +677,7 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
       for (const i of gone) {
         const key = keys.nodes[i];
         const id = cellToId(before.nodes.rows[i][before.nodeIdColumn]);
-        if (id !== null && !present.has(id) && !addedRows.has(key)) deleted.add(id);
+        if (id !== null && !present.has(id) && !neverInFile(key)) deleted.add(id);
         const whole = fileId(key) !== "" && !alive.has(fileId(key));
         remove(key, whole ? nodeKey(fileId(key)) : rowTombstone(key));
       }
@@ -1141,7 +1148,18 @@ export function mergeWithOverlay(
     if (metNodes.has(i) || !edited(held.nodes[i])) return;
     report.keptExtras++;
     nodeRows.push(restrict(row, nodeColumns, idHere));
-    nodeKeys.push(held.nodes[i]);
+    const was = held.nodes[i];
+    if (addedRows.has(was)) {
+      nodeKeys.push(was);
+      return;
+    }
+    const key = newRowKey("nodes", addedRows, fileId(was));
+    addedRows.add(key);
+    nodeKeys.push(key);
+    for (const column of dirty.get(was) ?? []) {
+      dirtyCells.delete(compoundKey(was, column));
+      dirtyCells.add(compoundKey(key, column));
+    }
   });
 
   // Edges: the same policy, by key alone.

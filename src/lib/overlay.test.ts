@@ -577,6 +577,47 @@ test("edited cells win, unedited cells track the new file", () => {
   expect(report.updated).toBeGreaterThan(0);
 });
 
+test("a node the file has lost keeps all it has, whatever is done with it", () => {
+  const people = (...rows: [string, string | null, string | null][]) =>
+    docOf(
+      [["ana", "ben"]],
+      rows.map(([Id, Team, City]) => ({ Id, Team, City })),
+      ["Id", "Team", "City"].map((name) => ({ name, type: "text" })),
+    );
+  const ana: [string, null, null] = ["ana", null, null];
+  const ben: [string, null, string] = ["ben", null, "Bonn"];
+  const without = people(ana, ben);
+  const again = people(ana, ben, ["fay", "blue", "Oslo"]);
+  const rows = (doc: GraphDoc) => doc.nodes.rows.map((row) => Object.values(row));
+  const edited = work(people(ana, ben, ["fay", "red", "Oslo"])).then((doc) =>
+    setCell(doc, "nodes", 2, "City", "Lima"),
+  );
+  const { doc, overlay } = edited.update(without);
+  expect(rows(doc)).toEqual([ana, ben, ["fay", "red", "Lima"]]);
+
+  for (const held of [overlay, reopen(overlay, doc)]) {
+    const kept = work(doc, held);
+    // Her team is in no file any more, and ben has it from her.
+    for (const into of ["ben", "fay"]) {
+      const merged = kept.then((d) => mergeNodes(d, ["ben", "fay"], into));
+      expect(rows(merged.doc)).toEqual([ana, [into, "red", "Bonn"]]);
+      const once = merged.update(without);
+      expect(rows(once.doc)).toEqual(rows(merged.doc));
+      expect(rows(mergeWithOverlay(once.doc, once.overlay, without).doc)).toEqual(rows(merged.doc));
+    }
+    // The file can have her again, and what wasn't edited goes by it.
+    expect(rows(kept.update(again).doc)).toEqual([ana, ben, ["fay", "blue", "Lima"]]);
+    const renamed = kept.then((d) => renameNode(d, "fay", "Fay"));
+    expect(rows(renamed.update(without).doc)).toEqual([ana, ben, ["Fay", "red", "Lima"]]);
+    expect(rows(renamed.update(again).doc)).toEqual([ana, ben, ["Fay", "blue", "Lima"]]);
+    // Unless she was deleted.
+    const deleted = kept.then((d) => deleteRows(d, "nodes", [2]));
+    expect(rows(deleted.update(again).doc)).toEqual([ana, ben]);
+    const gone = renamed.then((d) => deleteRows(d, "nodes", [2]));
+    expect(rows(gone.update(again).doc)).toEqual([ana, ben]);
+  }
+});
+
 test("deletions hold, and a deleted node keeps its incoming edges out", () => {
   const current = baseDoc();
   const deleted = deleteRows(current, "nodes", [2]);

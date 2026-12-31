@@ -20,6 +20,10 @@ export default defineConfig({
     },
   },
   test: {
+    // Some draw a whole window, or 20,000 marks, which takes a busy machine more
+    // than vitest's 5 s. One that is cut short goes on in the background, and
+    // the tests after it fail as well.
+    testTimeout: 20_000,
     // Vitest stubs stylesheets out by default. The embed takes its own as
     // text and puts it in a shadow root, so for that one file the real
     // contents are the thing under test. So is what the page's fonts name.

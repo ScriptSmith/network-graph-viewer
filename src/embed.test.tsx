@@ -292,7 +292,7 @@ test("a notebook hears how the graph is shown, and of the tables only when they 
     expect([...handlers.keys()]).not.toContain(`change:${key}`);
   }
   await act(async () => close());
-}, 20_000);
+});
 
 test("a notebook is told which of its graphs a report is about", async () => {
   const state: Record<string, unknown> = { workspace: fixture, _opened: 3 };

@@ -125,7 +125,7 @@ test("the page around a kiosk is told of a crash, and can send another graph", a
   expect(crashed()).toBe(false);
   expect(errors()).toHaveLength(3);
   expect(types().slice(3)).toEqual(["error", "loaded", "error", "loaded"]);
-}, 20_000);
+});
 
 test("a graph in the kiosk's own address that crashes is not opened again", async () => {
   const { payload } = await link("boom,ben");

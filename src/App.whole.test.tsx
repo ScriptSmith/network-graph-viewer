@@ -14,9 +14,6 @@ import savedByOldVersion from "./fixtures/v0.3.0.ngv.json?raw";
 import { parseText } from "./lib/io";
 import { WORKSPACE_SCRIPT_ID } from "./lib/io/html";
 
-// A window is a lot to draw for a machine that is busy with something else.
-vi.setConfig({ testTimeout: 20_000 });
-
 /** The worker runs what a browser's would, on this thread, and can be held up. */
 const worker = vi.hoisted(() => ({ held: null as Promise<void> | null }));
 

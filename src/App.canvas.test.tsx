@@ -27,11 +27,6 @@ import { DEFAULT_COLORS, NEUTRAL } from "./theme";
 import type { GraphDoc, GraphNode, GraphStyle } from "./types";
 import type { WorkerRequest } from "./workers/compute.worker";
 
-// Some of these draw 20,000 marks several times over, which takes a busy machine
-// a while. One that is cut short goes on in the background, and the tests after
-// it fail as well.
-vi.setConfig({ testTimeout: 20_000 });
-
 const panels = vi.hoisted(() => ({ sidebar: null as unknown, table: null as unknown }));
 
 vi.mock("./components/Sidebar", () => ({

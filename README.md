@@ -29,7 +29,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - A graph whose file says it is undirected opens as undirected, and so does a GEXF that says nothing, which is what the format takes that to mean. A file with both kinds of edge opens as directed, with a column saying which edges are which
 - A node that a graph file only mentions in an edge is added to the graph. A file with several graphs opens on the first, and a notice says how many there were
 - Open a `#data=…` link and the graph it carries is already there; nothing is fetched
-- Open any file that can be uploaded by its link instead, if its server lets other sites read it. It opens the way an uploaded one does. A CSV is downloaded whole. A Parquet file of more than 200,000 rows is read in parts as they are needed, if its server can send parts, and no part is fetched twice while the file stays open. Loading rows brings all their columns along, so that can still take most of the file
+- Any file you can upload can also be opened from a link, if its server lets other sites read it. It opens the way an uploaded one does. A CSV is downloaded whole. A Parquet file of more than 200,000 rows is read in parts as they are needed, if its server can send parts, and no part is fetched twice while the file stays open. Loading rows brings all their columns along, so that can still take most of the file
 - Load from a public GitHub gist by URL or id, or share a `?gist=…` link that opens straight into the graph
 - A workbook with several sheets can use one as the edges and another as node attributes
 

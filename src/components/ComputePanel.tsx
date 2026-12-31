@@ -15,6 +15,7 @@ import { edgeStyleColumns } from "../lib/doc";
 import type { EditTarget } from "../lib/edit";
 import { formatMetric, listed } from "../lib/format";
 import { useRun } from "../useRun";
+import { Message } from "./Message";
 import { RunStatus } from "./RunStatus";
 import { WeightMergeSelect } from "./WeightMergeSelect";
 
@@ -304,7 +305,11 @@ export function ComputePanel({
 
       {running && <RunStatus what="Computing" progress={progress} onStop={stop} />}
       {stopped && !running && <p className="note">Stopped. The graph is as it was.</p>}
-      {error && <p className="warn">{error}</p>}
+      {error && (
+        <p className="warn">
+          <Message text={error} />
+        </p>
+      )}
 
       {lastRun && !error && !stopped && (
         <div className="compute-result">

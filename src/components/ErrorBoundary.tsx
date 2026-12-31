@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Message } from "./Message";
 
 /**
  * The last thing between a thrown render and a blank page.
@@ -75,7 +76,9 @@ export class ErrorBoundary extends Component<Props, State> {
       <div className="crash" role="alert">
         <div className="crash-card">
           <h2 className="crash-title">Something in that graph could not be drawn</h2>
-          <p className="crash-detail">{error.message}</p>
+          <p className="crash-detail">
+            <Message text={error.message} />
+          </p>
           {this.props.messageOnly ? null : attempts < 2 ? (
             <>
               <button type="button" className="btn btn-primary" onClick={this.reset}>

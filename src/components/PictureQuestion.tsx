@@ -1,5 +1,6 @@
 import type { GraphDoc } from "../types";
 import { useSeen } from "../useSeen";
+import { Message } from "./Message";
 
 interface PictureQuestionProps {
   /** The graph that it is asked about. */
@@ -21,7 +22,7 @@ export function PictureQuestion({ doc, pictures, scripted, onYes }: PictureQuest
         This graph points at {pictures} {one ? "picture" : "pictures"} on the web. Loading{" "}
         {one ? "it" : "them"} tells {one ? "that site" : "those sites"} you opened this graph. The
         addresses, and which of them are asked for, can also give away what is in it.
-        {scripted !== "" && ` A script wrote the addresses in ${scripted}.`}
+        {scripted !== "" && <Message text={` A script wrote the addresses in ${scripted}.`} />}
       </span>
       <button type="button" className="toast-action" onClick={(e) => seen(e) && onYes(doc)}>
         Load images

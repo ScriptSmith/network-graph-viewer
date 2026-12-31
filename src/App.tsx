@@ -172,6 +172,7 @@ import {
 } from "./components/GraphCanvas";
 import { Timeline, type TimeWindow } from "./components/Timeline";
 import { NodeSearch } from "./components/NodeSearch";
+import { Message } from "./components/Message";
 import { PictureQuestion } from "./components/PictureQuestion";
 import { ScriptQuestion } from "./components/ScriptQuestion";
 import { Sidebar } from "./components/Sidebar";
@@ -3857,7 +3858,7 @@ export default function App({
               {slowRows && (
                 <div className="toast" role="status">
                   <span>
-                    {rowsComing?.what}
+                    <Message text={rowsComing?.what ?? ""} />
                     {/* Not to be read out each time that it changes. */}
                     {rowsComing?.howFar && <span aria-hidden> {rowsComing.howFar}</span>}
                   </span>
@@ -3887,7 +3888,9 @@ export default function App({
               )}
               {error && (
                 <div className="toast error" role="alert">
-                  <span>{error}</span>
+                  <span>
+                    <Message text={error} />
+                  </span>
                   <button type="button" onClick={() => setError(null)} aria-label="Dismiss error">
                     ×
                   </button>
@@ -3895,7 +3898,9 @@ export default function App({
               )}
               {newChanges.map((changed, i) => (
                 <div key={i} className="toast" role="status">
-                  <span>{filterChange(changed, doc)}</span>
+                  <span>
+                    <Message text={filterChange(changed, doc)} />
+                  </span>
                   <button
                     type="button"
                     onClick={() => setReadChanges(changedFilters)}
@@ -3907,7 +3912,9 @@ export default function App({
               ))}
               {notice && (
                 <div className="toast" role="status">
-                  <span>{notice}</span>
+                  <span>
+                    <Message text={notice} />
+                  </span>
                   <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss notice">
                     ×
                   </button>
@@ -3919,7 +3926,7 @@ export default function App({
           {/* Announcements from the path and distance tools, which answer
               without moving focus anywhere a screen reader would follow. */}
           <div className="visually-hidden" role="status" aria-live="polite">
-            {liveMessage}
+            <Message text={liveMessage} />
           </div>
         </main>
 

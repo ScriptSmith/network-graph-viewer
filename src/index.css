@@ -2013,7 +2013,11 @@ body.resizing-y {
 }
 
 .code-line mark,
-.script-question h3 mark {
+.script-question h3 mark,
+.toast mark,
+.crash-detail mark,
+.note mark,
+.warn mark {
   background: var(--raised-2);
   border-radius: 3px;
   color: var(--accent);

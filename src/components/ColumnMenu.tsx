@@ -18,6 +18,7 @@ import {
   type ReplaceSpec,
   type RowScope,
 } from "../lib/bulk";
+import { Message } from "./Message";
 import { ScriptCode } from "./ScriptCode";
 
 /**
@@ -104,7 +105,7 @@ export function ColumnMenu({
         <FormHead title="How it was made" onBack={back} />
         {methodSentences(column).map((sentence, i) => (
           <p key={i} className="note">
-            {sentence}
+            <Message text={sentence} />
           </p>
         ))}
         {column.method?.by === "script" && (

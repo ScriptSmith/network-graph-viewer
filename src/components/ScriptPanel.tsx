@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ScriptMode } from "../lib/script/payload";
+import { Message } from "./Message";
 
 const STORAGE_KEY = "ngv.scripts";
 
@@ -160,8 +161,16 @@ export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
         </p>
       )}
 
-      {error && <p className="warn script-error">{error}</p>}
-      {message && !error && <p className="note">{message}</p>}
+      {error && (
+        <p className="warn script-error">
+          <Message text={error} />
+        </p>
+      )}
+      {message && !error && (
+        <p className="note">
+          <Message text={message} />
+        </p>
+      )}
 
       <details className="script-saved">
         <summary>Saved scripts ({Object.keys(saved).length})</summary>

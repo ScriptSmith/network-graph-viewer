@@ -35,6 +35,10 @@ test("what can't be seen, or turns the text round, is shown as an escape", () =>
   expect(read("a\u202eb\u2066c\u200bd\ufeffe\u00a0f\u0000g\u00adh\u3164i\u{e0041}j")).toEqual([
     "1 a<\\u202e>b<\\u2066>c<\\u200b>d<\\ufeff>e<\\xa0>f<\\x00>g<\\xad>h<\\u3164>i<\\u{e0041}>j",
   ]);
+  // Also where it would be at home in a name.
+  expect(read("\u2764\ufe0f\u3000\u{1f469}\u200d\u{1f4bb}\u0645\u200c\u0645")).toEqual([
+    "1 \u2764<\\ufe0f><\\u3000>\u{1f469}<\\u200d>\u{1f4bb}\u0645<\\u200c>\u0645",
+  ]);
   // Marks that would pile up over the lines around them.
   expect(read(`e${"\u0301".repeat(5)}`)).toEqual([`1 e${"\u0301".repeat(3)}<\\u0301><\\u0301>`]);
   // Letters are left alone, and so is an escape that the code itself has.

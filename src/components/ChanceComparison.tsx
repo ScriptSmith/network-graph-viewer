@@ -17,6 +17,7 @@ import {
 import { computeChance } from "../lib/metrics/runner";
 import { kindsNearly, sidesShown, type KindsNearly } from "../lib/project";
 import { useRun } from "../useRun";
+import { TheirName } from "./Message";
 import { RunStatus } from "./RunStatus";
 
 const NAMES: Record<ChanceFigureId, string> = {
@@ -315,11 +316,13 @@ function Outcome({
       )}
       {groups !== null && typeof groups === "object" && (
         <p className="warn">
-          By &quot;{groups.column}&quot;, the nodes are of two kinds, and{" "}
-          {groups.off.toLocaleString()} of the {groups.edges.toLocaleString()} connections{" "}
-          {groups.off === 1 ? "doesn't" : "don't"} go from one to the other. So the random graphs
-          don&apos;t keep the two apart.{mixed(figures)} To have them kept apart, correct what
-          doesn&apos;t fit or filter it out, and compare again.
+          By &quot;
+          <TheirName name={groups.column} />
+          &quot;, the nodes are of two kinds, and {groups.off.toLocaleString()} of the{" "}
+          {groups.edges.toLocaleString()} connections {groups.off === 1 ? "doesn't" : "don't"} go
+          from one to the other. So the random graphs don&apos;t keep the two apart.{mixed(figures)}{" "}
+          To have them kept apart, correct what doesn&apos;t fit or filter it out, and compare
+          again.
         </p>
       )}
       {hasWeights && (

@@ -1761,6 +1761,14 @@ describe("a column that becomes an end, or no longer is one", () => {
     expect(notices()).toEqual([]);
   });
 
+  test("shows what can't be seen in the name of the column when it says so", async () => {
+    await give(() => sidebar().onFile(csv(trips, header.replace("Stop", "St\u202eop"))));
+    await ends("St\u202eop", "Next");
+    await filter(only("St\u202eop", { kind: "values", excluded: ["1.50"] }));
+    await ends("Day", "Line");
+    expect(notices().join()).toContain('The filter on "St\\u202eop" now keeps 1 row');
+  });
+
   test("says when a filter on its values can only keep others", async () => {
     await ends("Stop", "Next");
     // As ids 1.50 and 1.5 are two stops, and as numbers they are one amount.

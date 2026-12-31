@@ -37,7 +37,7 @@ beforeEach(() => {
 afterEach(() => act(() => root.unmount()));
 
 /** The document and what is on screen of it, which here is everything. */
-function graphOf(rows: string, undirected = false, kinds?: string) {
+function graphOf(rows: string, undirected = false, kinds?: string, kind = "Kind") {
   const columns = ["From", "To", "Note"].map((name) => ({ name, type: "text" as const }));
   const cells = rows.split(" ").map((row) => ({ From: row[0], To: row[1], Note: row.slice(2) }));
   const built = buildDoc("test", { name: "Edges", columns, rows: cells });
@@ -45,10 +45,10 @@ function graphOf(rows: string, undirected = false, kinds?: string) {
   if (kinds !== undefined) {
     doc.nodes = {
       ...doc.nodes,
-      columns: [...doc.nodes.columns, { name: "Kind", type: "text" }],
+      columns: [...doc.nodes.columns, { name: kind, type: "text" }],
       rows: doc.nodes.rows.map((row) => ({
         ...row,
-        Kind: kinds.includes(String(row[doc.nodeIdColumn])) ? "guest" : "event",
+        [kind]: kinds.includes(String(row[doc.nodeIdColumn])) ? "guest" : "event",
       })),
     };
   }
@@ -162,6 +162,15 @@ test("a few edges inside a kind are said to be why the random graphs mix the two
   await answer(ANSWER);
   expect(warned()).toBeUndefined();
   expect(help()).toContain("connections run both ways between those");
+});
+
+test("what can't be seen in the name of the kinds' column is shown", async () => {
+  show(graphOf("ax bx cx dx ex ay by cy dy ey az ab", true, "abcde", "Ki\u202end"));
+  await press("Compare with random graphs");
+  await answer(ANSWER);
+  expect(host.querySelector(".warn")?.textContent).toMatch(
+    /^By "Ki\\u202end", the nodes are of two kinds/,
+  );
 });
 
 test("a comparison ends when it is stopped, and when the graph changes under it", async () => {

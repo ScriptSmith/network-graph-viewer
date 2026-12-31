@@ -1,7 +1,8 @@
 import { nameNow } from "../lib/doc";
 import type { ScriptRecipe } from "../lib/runs";
 import { useSeen } from "../useSeen";
-import { ScriptCode, TheirName } from "./ScriptCode";
+import { TheirName } from "./Message";
+import { ScriptCode } from "./ScriptCode";
 
 interface ScriptQuestionProps {
   runs: ScriptRecipe[];

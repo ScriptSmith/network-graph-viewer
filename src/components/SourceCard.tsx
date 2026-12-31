@@ -5,6 +5,7 @@ import type { SavedSource } from "../lib/io";
 import { compoundKey } from "../lib/cells";
 import { formatNumber } from "../lib/format";
 import { splitSeedList, whereWalks } from "../lib/filter";
+import { Message } from "./Message";
 import { UrlLoad } from "./UrlLoad";
 
 interface SourceCardProps {
@@ -296,7 +297,7 @@ export function SourceCard({
       </p>
       {schema.notes?.map((note) => (
         <p key={note} className="warn">
-          {note}
+          <Message text={note} />
         </p>
       ))}
 
@@ -478,8 +479,16 @@ export function SourceCard({
         )}
       </div>
 
-      {auxError !== null && <p className="warn">{auxError}</p>}
-      {error !== null && <p className="warn">{error}</p>}
+      {auxError !== null && (
+        <p className="warn">
+          <Message text={auxError} />
+        </p>
+      )}
+      {error !== null && (
+        <p className="warn">
+          <Message text={error} />
+        </p>
+      )}
 
       <div className="source-actions">
         <button type="button" className="btn btn-primary" onClick={onLoad} disabled={loading}>
@@ -547,7 +556,11 @@ export function DetachedSourceCard({
           it had one.
         </p>
       )}
-      {error !== null && <p className="warn">{error}</p>}
+      {error !== null && (
+        <p className="warn">
+          <Message text={error} />
+        </p>
+      )}
       {ref.kind === "file" ? (
         <div className="source-actions">
           <input

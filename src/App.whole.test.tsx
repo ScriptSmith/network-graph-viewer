@@ -942,6 +942,34 @@ test("a script that came with a file runs on new rows only when the user lets it
   expect(tableRows()).toEqual(ran.slice(0, 4));
 });
 
+test("what can't be seen in a column's name is shown in the messages that name it", async () => {
+  const files = downloads();
+  await open(csv());
+  await runScript("return Object.fromEntries(graph.nodes.map(({ id }) => [id, 1]));");
+  await until(() => expect(words(step("Compute"))).toContain('Wrote "Root degree"'));
+  await press("Workspace", step("Export"));
+  const strange = "Safe\n\u202eeno\u200b";
+  const read = '"Safe\\n\\u202eeno\\u200b"';
+  const text = (await files[0].text()).replaceAll(
+    "Root degree",
+    JSON.stringify(strange).slice(1, -1),
+  );
+  const expectReadable = (said: string) => {
+    expect(messages()).toContain(said);
+    expect(messages()).not.toMatch(/[\u202e\u200b]|Safe\n/);
+    // What reads from right to left doesn't take the words after it along.
+    expect([...host.querySelectorAll(".toast bdi")].map(words)).toContain(read);
+  };
+  await hand(new File([text], "strange.ngv.json"));
+  await until(() => expectReadable(`This graph came with a script that writes ${read}.`));
+
+  await update(csv(ROWS, "more.csv"));
+  await until(() => button("Go on without it"));
+  await answer("Go on without it");
+  await until(() => expectReadable(`${read} could not be worked out on the new rows and is gone.`));
+  expect(messages()).toContain("Undo brings it back.");
+});
+
 /** Every address that a picture on the page is loaded from. */
 const fetched = () => [
   ...new Set(

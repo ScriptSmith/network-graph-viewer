@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { GraphDoc, Row, Table } from "../types";
-import { buildDoc } from "./doc";
-import { projectBipartite } from "./project";
+import { buildDoc, withDirection } from "./doc";
+import { bipartiteSides, projectBipartite } from "./project";
 
 /** Dishes naming their ingredients, with attributes on the dish nodes. */
 function kitchenDoc(): GraphDoc {
@@ -113,4 +113,76 @@ test("a busy counterpart at the top of the data does not empty the projection", 
   const { doc: projected, report } = projectBipartite(doc, "source");
   expect(linkSet(projected)).toEqual({ "d0~d1": 1 });
   expect(report).toMatchObject({ nodes: 800, edges: 1, counterparts: { used: 1, total: 2 } });
+});
+
+/* ---- Without a direction ---- */
+
+/** An undirected graph from pairs of names, with a column on some of the nodes. */
+function undirected(pairs: [string, string][], kinds?: Record<string, string>): GraphDoc {
+  const text = (name: string) => ({ name, type: "text" as const });
+  const edges: Table = {
+    name: "Edges",
+    columns: [text("a"), text("b")],
+    rows: pairs.map(([a, b]) => ({ a, b })),
+  };
+  const nodes = kinds && {
+    name: "Nodes",
+    columns: [text("Id"), text("Kind")],
+    rows: Object.entries(kinds).map(([Id, Kind]) => ({ Id, Kind })),
+  };
+  return withDirection(buildDoc("test", edges, { nodes }), true);
+}
+
+const sideOf = (doc: GraphDoc, side: "source" | "target") =>
+  [...(bipartiteSides(doc) ?? [])].flatMap(([id, on]) => (on === side ? [id] : []));
+
+test("an undirected graph is projected the same whichever way round its rows are", () => {
+  const kitchen = kitchenDoc();
+  const rows = kitchen.edges.rows.map((row, i) =>
+    i % 3 > 0 ? row : { Dish: row.Ingredient, Ingredient: row.Dish },
+  );
+  const turned = { ...kitchen, edges: { ...kitchen.edges, rows }, undirected: true as const };
+  for (const keep of ["source", "target"] as const) {
+    const was = projectBipartite(kitchen, keep);
+    const now = projectBipartite(turned, keep);
+    expect(now.report).toEqual(was.report);
+    expect(now.doc.nodes.rows).toEqual(was.doc.nodes.rows);
+    const said = (doc: GraphDoc) =>
+      doc.edges.rows.map((r) => [[r.Source, r.Target].sort(), r["Shared count"]]).sort();
+    expect(said(now.doc)).toEqual(said(was.doc));
+  }
+});
+
+test("a column that tells the two kinds apart puts every part of the graph the same way", () => {
+  const pairs: [string, string][] = [
+    ["ana", "chess"],
+    ["ben", "chess"],
+    ["golf", "cat"],
+  ];
+  const kinds = { ana: "person", ben: "person", cat: "person", chess: "club", golf: "club" };
+  const all = { ...kinds, idle: "nobody" };
+  expect(sideOf(undirected(pairs, all), "source")).toEqual(["ana", "ben", "cat"]);
+  expect(sideOf(undirected(pairs, all), "target")).toEqual(["chess", "golf"]);
+
+  // One that says so of only some, or is about something else, settles nothing,
+  // and each part goes by the way most of its rows are written.
+  for (const chess of ["", "person", "team"]) {
+    const doc = undirected([...pairs, ["golf", "dan"], ["eve", "golf"]], { ...kinds, chess });
+    expect(sideOf(doc, "source")).toEqual(["ana", "ben", "golf"]);
+  }
+  expect(sideOf(undirected(pairs), "source")).toEqual(["ana", "ben", "golf"]);
+});
+
+test("a graph with an odd ring in it has no two sides", () => {
+  const path: [string, string][] = [
+    ["a", "b"],
+    ["b", "c"],
+    ["c", "d"],
+  ];
+  expect(sideOf(undirected(path), "source")).toEqual(["a", "c"]);
+  // A row from a node to itself is no edge here, and a pair can come twice.
+  expect(sideOf(undirected([...path, ["b", "b"], ["b", "a"]]), "source")).toEqual(["a", "c"]);
+  expect(bipartiteSides(undirected([...path, ["c", "a"]]))).toBeNull();
+  expect(bipartiteSides(undirected([["a", "a"]]))).toBeNull();
+  expect(() => projectBipartite(undirected([...path, ["c", "a"]]), "source")).toThrow("two sides");
 });

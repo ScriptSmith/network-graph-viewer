@@ -18,6 +18,7 @@ import { edgeStyleColumns, nodeLabels } from "../lib/doc";
 import type { MetricOptions } from "../lib/metrics";
 import type { MetricRun } from "../lib/metrics/runner";
 import { exportAs, TEXT_EXTENSIONS, type ExportFormat, type ExportInput } from "../lib/io";
+import { BipartiteProjection } from "./BipartiteProjection";
 import { ComputePanel } from "./ComputePanel";
 import { ScriptPanel, type ScriptRunRequest } from "./ScriptPanel";
 import { GistLoad } from "./GistLoad";
@@ -441,28 +442,11 @@ export function Sidebar({
                   endpoint or self-loop).
                 </p>
               )}
-              {/* For two-mode edge lists (dishes-ingredients, people-events):
-                  fold one side away and link the survivors by what they
-                  shared. Tucked behind a disclosure because on a one-mode
-                  graph it is a way to make a mess. */}
-              <details className="load-other">
-                <summary>Bipartite projection</summary>
-                <div className="load-other-body">
-                  <p className="note">
-                    For an edge list whose two columns are different kinds of thing. Keeps one side,
-                    links two of its nodes wherever they share a counterpart, and weights the link
-                    by the shared count. Replaces both tables; undo brings the original back.
-                  </p>
-                  <div className="btn-row">
-                    <button type="button" className="btn" onClick={() => onProject("source")}>
-                      Keep sources
-                    </button>
-                    <button type="button" className="btn" onClick={() => onProject("target")}>
-                      Keep targets
-                    </button>
-                  </div>
-                </div>
-              </details>
+              <BipartiteProjection
+                doc={doc}
+                labelColumn={styleColumn(style.nodeLabel)}
+                onProject={onProject}
+              />
             </>
           ) : (
             <p className="note">Load data first.</p>

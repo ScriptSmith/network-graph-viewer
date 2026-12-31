@@ -1,5 +1,6 @@
 import type { GraphDoc, Row, Table } from "../types";
-import { cellToId, edgeKey } from "./cells";
+import { cellKey, cellToId, edgeKey } from "./cells";
+import { docIncidence, type DocIncidence } from "./graphIndex";
 
 /**
  * One-mode projection of a bipartite edge list: keep one side, and link two
@@ -8,8 +9,12 @@ import { cellToId, edgeKey } from "./cells";
  * undirected whatever it was made from. A pure `GraphDoc -> GraphDoc`
  * transform, so it lands in the undo history as one step and undo restores
  * the bipartite original.
+ *
+ * In a directed graph the two sides are the two columns. Without a direction a
+ * node can be written on either end, so there they are found from the edges.
  */
 
+/** In an undirected graph, the side whose nodes are written there most. */
 export type ProjectionSide = "source" | "target";
 
 /**
@@ -33,17 +38,130 @@ export interface ProjectionReport {
   counterparts: { used: number; total: number };
 }
 
-/** Distinct kept-side neighbours per counterpart node, in first-seen order. */
-function counterpartNeighbours(doc: GraphDoc, keep: ProjectionSide): Map<string, string[]> {
-  const { source, target } = doc.mapping;
-  const keptColumn = keep === "source" ? source : target;
-  const otherColumn = keep === "source" ? target : source;
+/* ---- The sides of a graph whose edges have no direction ---- */
 
+/**
+ * The side of every node, 0 or 1, by a column that tells them apart: one with
+ * two values, and the other one across every edge. Null when no column does.
+ */
+function sidesByColumn(doc: GraphDoc, graph: DocIncidence): Int8Array | null {
+  const { ids, index, offsets, neighbor } = graph;
+  const says = (column: string): Int8Array | null => {
+    const sides = new Int8Array(ids.length).fill(-1);
+    const values: string[] = [];
+    for (const row of doc.nodes.rows) {
+      const node = index.get(cellToId(row[doc.nodeIdColumn]) ?? "");
+      const value = cellKey(row[column]);
+      // What it says of a node with no edges has no bearing on the sides.
+      if (node === undefined || offsets[node] === offsets[node + 1] || value === "") continue;
+      if (!values.includes(value) && values.push(value) > 2) return null;
+      sides[node] = values.indexOf(value);
+    }
+    for (let node = 0; node < ids.length; node++) {
+      for (let at = offsets[node]; at < offsets[node + 1]; at++) {
+        const other = neighbor[at];
+        if (other !== node && (sides[node] === -1 || sides[node] === sides[other])) return null;
+      }
+    }
+    asWritten(graph, sides, Int32Array.from(ids.keys()));
+    return sides;
+  };
+  for (const { name } of doc.nodes.columns) {
+    const sides = name === doc.nodeIdColumn ? null : says(name);
+    if (sides !== null) return sides;
+  }
+  return null;
+}
+
+/**
+ * The same by the edges alone, going from node to node and changing sides each
+ * time. Null when that comes back to a node from its own side. Each part of the
+ * graph can be told only from the way its rows are written.
+ */
+function sidesByEdges(graph: DocIncidence): Int8Array | null {
+  const { ids, offsets, neighbor } = graph;
+  const sides = new Int8Array(ids.length).fill(-1);
+  const met = new Int32Array(ids.length);
+  let end = 0;
+  for (let start = 0; start < ids.length; start++) {
+    if (sides[start] !== -1) continue;
+    const first = end;
+    sides[start] = 0;
+    met[end++] = start;
+    for (let next = first; next < end; next++) {
+      const node = met[next];
+      for (let at = offsets[node]; at < offsets[node + 1]; at++) {
+        const other = neighbor[at];
+        if (other === node) continue;
+        if (sides[other] === sides[node]) return null;
+        if (sides[other] !== -1) continue;
+        sides[other] = 1 - sides[node];
+        met[end++] = other;
+      }
+    }
+    if (end === first + 1) sides[start] = -1;
+    else asWritten(graph, sides, met.subarray(first, end));
+  }
+  return sides;
+}
+
+/** Turn the sides of these nodes round if most of their rows go from 1 to 0. */
+function asWritten(graph: DocIncidence, sides: Int8Array, nodes: Int32Array): void {
+  let lean = 0;
+  for (const node of nodes) {
+    if (sides[node] !== 0) continue;
+    for (let at = graph.offsets[node]; at < graph.offsets[node + 1]; at++) {
+      if (graph.neighbor[at] !== node) lean += graph.forward[at] === 1 ? 1 : -1;
+    }
+  }
+  if (lean >= 0) return;
+  for (const node of nodes) if (sides[node] !== -1) sides[node] = 1 - sides[node];
+}
+
+/**
+ * Which of two sides each node of an undirected graph is on, where every edge
+ * goes from one side to the other. Null when it has no such sides. A node with
+ * no edges is on neither.
+ */
+export function bipartiteSides(doc: GraphDoc): ReadonlyMap<string, ProjectionSide> | null {
+  const graph = docIncidence(doc);
+  const sides = sidesByColumn(doc, graph) ?? sidesByEdges(graph);
+  const named = new Map<string, ProjectionSide>();
+  sides?.forEach((side, node) => {
+    if (side !== -1) named.set(graph.ids[node], side === 0 ? "source" : "target");
+  });
+  return named.size > 0 ? named : null;
+}
+
+/* ---- The projection ---- */
+
+/** The two ends of a row, the one on the kept side first. */
+type Ends = (row: Row) => [kept: string | null, other: string | null];
+
+function endsOf(doc: GraphDoc, keep: ProjectionSide): Ends {
+  const { source, target } = doc.mapping;
+  const read = (row: Row) => [cellToId(row[source]), cellToId(row[target])] as const;
+  if (!doc.undirected) {
+    return (row) => {
+      const [from, to] = read(row);
+      return keep === "source" ? [from, to] : [to, from];
+    };
+  }
+  const sides = bipartiteSides(doc);
+  if (sides === null) throw new Error("This graph has no two sides to keep one of.");
+  return (row) => {
+    const [from, to] = read(row);
+    if (from === null || to === null || from === to) return [null, null];
+    return sides.get(from) === keep ? [from, to] : [to, from];
+  };
+}
+
+/** Distinct kept-side neighbours per counterpart node, in first-seen order. */
+function counterpartNeighbours(doc: GraphDoc, ends: Ends): Map<string, string[]> {
   const neighbours = new Map<string, string[]>();
   const seen = new Map<string, Set<string>>();
   for (const row of doc.edges.rows) {
-    const kept = cellToId(row[keptColumn]);
-    const other = cellToId(row[otherColumn]);
+    const [kept, other] = ends(row);
     if (kept === null || other === null) continue;
     let members = seen.get(other);
     if (!members) {
@@ -64,7 +182,8 @@ export function projectBipartite(
   keep: ProjectionSide,
   pairLimit = PROJECTION_PAIR_LIMIT,
 ): { doc: GraphDoc; report: ProjectionReport } {
-  const neighbours = counterpartNeighbours(doc, keep);
+  const ends = endsOf(doc, keep);
+  const neighbours = counterpartNeighbours(doc, ends);
 
   // Pairs are keyed by the kept ids' global first-appearance order, so the
   // same pair met under two counterparts lands on one link whichever way
@@ -116,11 +235,10 @@ export function projectBipartite(
 
   // The kept side's node rows survive with their attributes; the other side's
   // rows have nothing to attach to any more and go.
-  const keptColumn = keep === "source" ? doc.mapping.source : doc.mapping.target;
   const keptIds = new Set<string>();
   for (const row of doc.edges.rows) {
-    const id = cellToId(row[keptColumn]);
-    if (id !== null) keptIds.add(id);
+    const [kept] = ends(row);
+    if (kept !== null) keptIds.add(kept);
   }
   const nodeRows = doc.nodes.rows.filter((row) => {
     const id = cellToId(row[doc.nodeIdColumn]);

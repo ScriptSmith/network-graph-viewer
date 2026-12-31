@@ -12,7 +12,7 @@ import { buildDoc } from "./lib/doc";
 import type { FilterStep } from "./lib/filter";
 import { parseWorkspace } from "./lib/io";
 import { writeWorkspace } from "./lib/io/ngv";
-import { DEFAULT_STYLE, type GraphDoc } from "./types";
+import { DEFAULT_STYLE, type GraphDoc, type Row } from "./types";
 
 beforeAll(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -61,8 +61,15 @@ const CHAIN = [
   { kind: "backbone", alpha: 1, weightColumn: "Weight" },
 ].map(step);
 
+const ROWS: Row[] = [
+  { Person: "ana", Friend: "ben", Weight: 1 },
+  { Person: "ben", Friend: "ana", Weight: 2 },
+  { Person: "cat", Friend: "ben", Weight: 3 },
+  { Person: "ben", Friend: "cat", Weight: 4 },
+];
+
 /** The whole app over a small graph, with all three panels open. */
-async function open(undirected: boolean, columns = ["Person", "Friend", "Weight"]) {
+async function open(undirected: boolean, columns = ["Person", "Friend", "Weight"], rows = ROWS) {
   const table = {
     name: "Edges",
     columns: [
@@ -70,12 +77,7 @@ async function open(undirected: boolean, columns = ["Person", "Friend", "Weight"
       { name: "Friend", type: "text" as const },
       { name: "Weight", type: "number" as const },
     ].filter(({ name }) => columns.includes(name)),
-    rows: [
-      { Person: "ana", Friend: "ben", Weight: 1 },
-      { Person: "ben", Friend: "ana", Weight: 2 },
-      { Person: "cat", Friend: "ben", Weight: 3 },
-      { Person: "ben", Friend: "cat", Weight: 4 },
-    ],
+    rows,
   };
   doc = { ...buildDoc("friends", table), ...(undirected ? { undirected: true as const } : {}) };
   const text = writeWorkspace({
@@ -229,6 +231,42 @@ test("the breakdown of an undirected graph goes by neither end of an edge", asyn
   await act(async () => root?.unmount());
   await open(true, ["Person", "Friend"]);
   expect(section()).toBeUndefined();
+});
+
+/** The projection's part of the sidebar, unfolded. */
+async function projection() {
+  const panel = [...host.querySelectorAll("details")].find((d) =>
+    d.textContent?.startsWith("Bipartite"),
+  ) as HTMLDetailsElement;
+  await act(async () => {
+    panel.open = true;
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  return {
+    text: panel.textContent,
+    buttons: [...panel.querySelectorAll("button")].map((b) => b.textContent),
+  };
+}
+
+test("the sides of an undirected graph are named by nodes that are on them", async () => {
+  await open(true);
+  const { text, buttons } = await projection();
+  expect(text).not.toContain("columns");
+  expect(buttons).toEqual(["Keep ana, cat", "Keep ben"]);
+  await click(button("Keep ana, cat"));
+  await vi.waitFor(() => expect(doc.nodes.rows.map((r) => r.Id)).toEqual(["ana", "cat"]));
+  expect(doc.edges.rows).toEqual([{ Source: "ana", Target: "cat", "Shared count": 1 }]);
+
+  await act(async () => root?.unmount());
+  await open(false);
+  expect((await projection()).buttons).toEqual(["Keep sources", "Keep targets"]);
+});
+
+test("a graph without two sides is not offered a projection", async () => {
+  await open(true, undefined, [...ROWS, { Person: "cat", Friend: "ana", Weight: 5 }]);
+  const { text, buttons } = await projection();
+  expect(text).toContain("do not fall into two such kinds");
+  expect(buttons).toEqual([]);
 });
 
 test("the edge of a row is selected whichever way round the row has it", async () => {

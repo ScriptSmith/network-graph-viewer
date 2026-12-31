@@ -2174,7 +2174,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       // way it does when a column is deleted, with the whole chain besides.
       // The shared count is what a projection is for, so it drives the edge
       // width from the start.
-      editDoc(`the projection onto ${keep}s`, () => next, {
+      editDoc(doc.undirected ? "the projection" : `the projection onto ${keep}s`, () => next, {
         overlay: PROJECTED_OVERLAY,
         setup: (s) => ({
           ...s,

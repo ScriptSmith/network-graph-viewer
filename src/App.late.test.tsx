@@ -498,6 +498,28 @@ test("an update says what it is working out, and can be stopped", async () => {
   expect(error()).toBeNull();
 });
 
+test("an update that lands while a large file waits for a selection leaves its card", async () => {
+  await open(csv(FIRST));
+  await measured();
+  await go(() => sidebar().onUpdateFile(csv(SECOND, "second.csv")));
+  await settle();
+  await go(() => sidebar().onOpenUrl("https://example.org/far.csv"));
+  await vi.waitFor(async () => {
+    await settle();
+    expect(sidebar().sourcePanel).not.toBeNull();
+  });
+  await answer();
+  expect(stage()).toBe(ON_SECOND);
+  expect(card()).toMatchObject({ mode: "open", name: "https://example.org/far.csv" });
+
+  // It opens in place of the graph, as it would have.
+  await go(() => card().onSelectionChange({ ...card().selection, seeds: ["ana"] }));
+  await go(() => card().onLoad());
+  await settle();
+  expect(sidebar().doc?.edges.rows).toHaveLength(1);
+  expect(card().mode).toBe("live");
+});
+
 /** Open the large file behind a link, and the one edge at ana out of it. */
 async function openPart() {
   await go(() => sidebar().onOpenUrl("https://example.org/far.csv"));

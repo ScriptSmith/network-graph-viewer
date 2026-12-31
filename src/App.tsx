@@ -1513,11 +1513,10 @@ export default function App({
         }
 
         forgetUrlSource();
-        // The new file is now what the tables hold; whatever source was
-        // behind the old working set no longer describes them.
-        releaseSource();
         // The update swaps the data under the edits, which are exactly what
-        // must survive it.
+        // must survive it. The new file is what the tables hold from here, and
+        // no source: the one behind the old rows is let go of with `source`,
+        // and a file waiting on its card is left there.
         const tables = [final.edges, final.nodes];
         editDoc("updating the data", () => final, {
           overlay: merged.overlay,
@@ -1602,7 +1601,6 @@ export default function App({
       editDoc,
       forgetUrlSource,
       refuseProjected,
-      releaseSource,
     ],
   );
 

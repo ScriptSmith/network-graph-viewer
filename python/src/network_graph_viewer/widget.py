@@ -311,8 +311,9 @@ def show(
     ``theme`` is ``"auto"``, ``"light"`` or ``"dark"``. ``renderer`` picks the
     painter: ``"svg"`` (sharpest, exports SVG), ``"canvas"`` (faster on
     thousands of rows) or ``"webgl"`` (fastest on very large graphs). With the
-    last of these ``layout="gpu"`` runs on the graphics card. The other two draw
-    it as ``"force"``.
+    last of these ``layout="gpu"`` runs on the graphics card, and comes to rest
+    after 1,200 frames, which is 20 seconds at 60 a second. The other two draw it
+    as ``"force"``.
     """
     return GraphWidget(
         build_workspace(edges, **kwargs),

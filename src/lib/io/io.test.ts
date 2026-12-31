@@ -610,6 +610,62 @@ test.each([
   expect(notice).toBe("This file holds 3 graphs, and only the first of them was opened.");
 });
 
+/** Two nodes with a colour and a picture, and an edge between them with a colour. */
+const COLOURED: [string, string][] = [
+  [
+    "a.gexf",
+    `<gexf><graph><attributes class="node"><attribute id="0" title="fill" type="string"/>
+        <attribute id="1" title="photo" type="string"/><attribute id="2" title="size" type="double"/></attributes>
+      <attributes class="edge"><attribute id="0" title="line" type="string"/></attributes>
+      <nodes><node id="a"><attvalues><attvalue for="0" value="#ff0000"/><attvalue for="1" value="https://x.org/a.png"/><attvalue for="2" value="4"/></attvalues></node>
+      <node id="b"><attvalues><attvalue for="0" value="teal"/><attvalue for="1" value="https://x.org/b.png"/><attvalue for="2" value="5"/></attvalues></node></nodes>
+      <edges><edge source="a" target="b"><attvalues><attvalue for="0" value="red"/></attvalues></edge>
+      <edge source="b" target="a"><attvalues><attvalue for="0" value="blue"/></attvalues></edge></edges></graph></gexf>`,
+  ],
+  [
+    "a.graphml",
+    `<graphml><key id="f" for="node" attr.name="fill"/><key id="p" for="node" attr.name="photo"/>
+      <key id="s" for="node" attr.name="size" attr.type="int"/><key id="l" for="edge" attr.name="line"/>
+      <graph><node id="a"><data key="f">#ff0000</data><data key="p">https://x.org/a.png</data><data key="s">4</data></node>
+      <node id="b"><data key="f">teal</data><data key="p">https://x.org/b.png</data><data key="s">5</data></node>
+      <edge source="a" target="b"><data key="l">red</data></edge>
+      <edge source="b" target="a"><data key="l">blue</data></edge></graph></graphml>`,
+  ],
+  [
+    "a.gml",
+    `graph [ node [ id 1 fill "#ff0000" photo "https://x.org/a.png" size 4 ]
+      node [ id 2 fill "teal" photo "https://x.org/b.png" size 5 ]
+      edge [ source 1 target 2 line "red" ] edge [ source 2 target 1 line "blue" ] ]`,
+  ],
+  [
+    "a.net",
+    `*Vertices 2\n1 a fill "#ff0000" photo "https://x.org/a.png" size 4
+      2 b fill teal photo "https://x.org/b.png" size 5\n*Arcs\n1 2 1 line red\n2 1 1 line blue\n`,
+  ],
+  [
+    "a.dot",
+    `digraph { a [fill="#ff0000", photo="https://x.org/a.png", size=4]
+      b [fill=teal, photo="https://x.org/b.png", size=5] a -> b [line=red] b -> a [line=blue] }`,
+  ],
+];
+
+test.each(COLOURED)(
+  "%s: colours and pictures are recognised for what they are",
+  async (name, text) => {
+    const { doc } = await parseText(text, name);
+    const named = (columns: Column[], names: string[]) =>
+      columns.filter((c) => names.includes(c.name));
+    expect(named(doc.nodes.columns, ["fill", "photo", "size"])).toEqual([
+      { name: "fill", type: "text", role: "color" },
+      { name: "photo", type: "text", role: "image" },
+      { name: "size", type: "number" },
+    ]);
+    expect(named(doc.edges.columns, ["line"])).toEqual([
+      { name: "line", type: "text", role: "color" },
+    ]);
+  },
+);
+
 test("a graph inside a node is part of the graph around it", async () => {
   const { doc, notice } = await parseText(
     `<graphml><graph edgedefault="directed"><node id="a"><graph><node id="b"/></graph></node>

@@ -11,6 +11,7 @@ import {
   DIRECTION_COLUMN,
   endsOf,
   impliedColumns,
+  inferRoles,
   labelsAsIds,
   onlyFirst,
   ORIGINAL_ID_COLUMN,
@@ -189,6 +190,8 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   ];
   coerceColumns(nodeRows, nodeColumns);
   coerceColumns(edgeRows, edgeColumns);
+  inferRoles(nodeRows, nodeColumns.slice(1));
+  inferRoles(edgeRows, edgeColumns.slice(2));
 
   const doc: GraphDoc = {
     name,

@@ -16,6 +16,7 @@ import {
   DIRECTION_COLUMN,
   endsOf,
   impliedColumns,
+  inferRoles,
   labelsAsIds,
   numberOrText,
   onlyFirst,
@@ -278,6 +279,8 @@ export function parseGexf(text: string, name: string): ImportedGraph {
   ];
   coerceColumns(staged, nodeColumns);
   coerceColumns(edgeRows, edgeColumns);
+  inferRoles(staged, nodeColumns.slice(1));
+  inferRoles(edgeRows, edgeColumns.slice(2));
 
   const doc: GraphDoc = {
     name,

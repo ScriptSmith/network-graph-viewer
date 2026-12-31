@@ -1,5 +1,6 @@
 import type { CellValue, Column, ColumnType, GraphStyle, Row, Table } from "../../types";
 import { parseCell } from "../cells";
+import { inferColumnRole } from "../parse";
 
 /**
  * Shared plumbing for the two XML graph formats. Both are read with the
@@ -126,6 +127,17 @@ export function coerceColumns(rows: Row[], columns: Column[]): void {
       const value = row[name];
       if (typeof value === "string") row[name] = coerce(value, column.type);
     }
+  }
+}
+
+/**
+ * Set what the columns' values are for. A file that declares its types says
+ * nothing of that, so it is worked out from the cells once they have been typed.
+ */
+export function inferRoles(rows: Row[], columns: Column[]): void {
+  for (const column of columns) {
+    const role = inferColumnRole(rows, column.name, column.type);
+    if (role !== undefined) column.role = role;
   }
 }
 

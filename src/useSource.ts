@@ -31,7 +31,8 @@ import { ACCEPTED_EXTENSIONS, guessMapping } from "./lib/parse";
  * brought back, its recipe known but its engine gone), and every document
  * arrival calls `release`, which lets all of it go. The only arrival that must
  * not release is the one that promotes the pending source itself, which is
- * `load`'s own act.
+ * `load`'s own act. An update is no arrival, since the graph stays open: it
+ * calls `restore` with null, and a source still pending is left on its card.
  */
 
 /** A source opened and waiting for the reader to say what to take from it. */

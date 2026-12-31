@@ -136,7 +136,9 @@ test("a few edges inside a kind are said to be why the random graphs mix the two
   expect(warned()).toMatch(
     /^By "Kind", the nodes are of two kinds, and 1 of the 12 connections doesn't go from one to the other\./,
   );
-  expect(warned()).toMatch(/That can put clustering below their range and average path/);
+  expect(warned()).toMatch(
+    /That can put clustering and modularity below their range and average path/,
+  );
 
   const help = () => host.querySelector("details")?.textContent;
   expect(help()).toContain("only where every connection goes from one kind to the other");
@@ -234,7 +236,9 @@ test("the random graphs keep to two groups where the graph says who is in which"
   await press("Compare with random graphs");
   expect(asked[1].options.sides).toBeUndefined();
   await answer(ANSWER);
-  expect(said()).toMatch(/would be a guess here\. That can put clustering below their range and /);
+  expect(said()).toMatch(
+    /would be a guess here\. That can put clustering and modularity below their range/,
+  );
   expect(said()).toContain("and average path length above it. To settle it");
 
   show(graphOf("ax bx cy", true, "abc"));
@@ -249,9 +253,9 @@ test("the random graphs keep to two groups where the graph says who is in which"
     figures: ANSWER.figures.filter(({ id }) => !left.includes(id)),
   });
   for (const [left, that] of [
-    [["avgPathLength"], "That can put clustering below their range. To settle it"],
-    [["clustering"], "That can put average path length above their range. To settle it"],
-    [["clustering", "avgPathLength"], "would be a guess here. To settle it"],
+    [["avgPathLength"], "That can put clustering and modularity below their range. To settle it"],
+    [["clustering"], "That can put modularity below their range and average path length above it."],
+    [["clustering", "avgPathLength"], "That can put modularity below their range. To settle it"],
   ] as const) {
     show(graphOf("ax bx", true));
     show(graphOf("ax bx cy", true));

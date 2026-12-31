@@ -52,11 +52,9 @@ function verdict(figure: ChanceFigure, graphs: number): string {
 /** What it does to these figures that the random graphs let two kinds of node mix. */
 function mixed(figures: ChanceFigure[]): string {
   const has = (id: ChanceFigureId) => figures.some((figure) => figure.id === id);
-  const [low, high] = [has("clustering"), has("avgPathLength")];
-  if (!low && !high) return "";
-  const lower = low ? "clustering below their range" : "";
-  const higher = high ? `average path length above ${low ? "it" : "their range"}` : "";
-  return ` That can put ${lower}${low && high ? " and " : ""}${higher}.`;
+  const low = has("clustering") ? "clustering and modularity" : "modularity";
+  const high = has("avgPathLength") ? " and average path length above it" : "";
+  return ` That can put ${low} below their range${high}.`;
 }
 
 /**
@@ -225,7 +223,7 @@ export function ChanceComparison({
               weights: every connection counts once.
               {directed
                 ? " If the nodes are of two kinds and connections run both ways between those, the random graphs don't keep the two apart."
-                : " If the nodes are of two kinds, the random graphs keep the two apart only where every connection goes from one kind to the other. A few that don't can be enough to put clustering below its range and average path length above it."}
+                : " If the nodes are of two kinds, the random graphs keep the two apart only where every connection goes from one kind to the other. A few that don't can be enough to put clustering and modularity below their range and average path length above it."}
             </dd>
           </div>
         </dl>

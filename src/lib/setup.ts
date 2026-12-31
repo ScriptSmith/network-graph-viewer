@@ -1,6 +1,7 @@
-import type { Dataset, GraphDoc, GraphStyle } from "../types";
+import type { Dataset, GraphDoc, GraphStyle, Table } from "../types";
 import { DEFAULT_STYLE } from "../types";
 import { columnNames, computedColumnName, findColumn, hasColumn, retargetStyle } from "./doc";
+import { deleteColumn } from "./bulk";
 import { cellToId } from "./cells";
 import { tableOf, type EditTarget } from "./edit";
 import { retargetChain, type FilterStep } from "./filter";
@@ -56,6 +57,13 @@ export interface ColumnRename {
 
 /* ---- Following the columns ---- */
 
+/** Whether a run writes the column its metric calls `own` to the one named `name`. */
+function writesTo(run: ComputedRecipe, own: string, table: Table, name: string): boolean {
+  const wanted = run.renamed?.[own] === undefined ? own : run.renamed[own];
+  const others = { ...table, columns: table.columns.filter((c) => c.name !== name) };
+  return wanted !== null && computedColumnName(others, wanted) === name;
+}
+
 /**
  * The runs once a column that one of them wrote has another name, or is gone.
  * One with no columns left has nothing to run for. A column that needs a
@@ -72,13 +80,11 @@ function retargetRuns(
 ): ComputedRecipe[] {
   const held = tableOf(before, table);
   if (findColumn(held, from)?.computed !== true) return runs;
-  const others = { ...held, columns: held.columns.filter((c) => c.name !== from) };
   return runs.flatMap((run) => {
     const { renamed: had = {}, ...plain } = run;
     const renamed = { ...had };
     for (const own of columnsWritten(run, table)) {
-      const name = had[own] === undefined ? own : had[own];
-      if (name === null || computedColumnName(others, name) !== from) continue;
+      if (!writesTo(run, own, held, from)) continue;
       if (to === null && after.undirected && needsDirection(own)) continue;
       if (to === own) delete renamed[own];
       else renamed[own] = to;
@@ -87,6 +93,27 @@ function retargetRuns(
     if (written.every((own) => renamed[own] === null)) return [];
     return [Object.keys(renamed).length > 0 ? { ...plain, renamed } : plain];
   });
+}
+
+/**
+ * The document without the columns that the runs can only write while edges
+ * have a direction. They would say what is no longer so, and running the
+ * measures again would leave them as they are.
+ */
+export function withoutDirected(doc: GraphDoc, runs: ComputedRecipe[]): GraphDoc {
+  let next = doc;
+  for (const target of ["nodes", "edges"] as const) {
+    const table = tableOf(doc, target);
+    for (const { name, computed } of table.columns) {
+      const written = runs.some((run) =>
+        columnsWritten(run, target).some(
+          (own) => needsDirection(own) && writesTo(run, own, table, name),
+        ),
+      );
+      if (computed && written) next = deleteColumn(next, target, name);
+    }
+  }
+  return next;
 }
 
 /** Point everything that names a column at its new name, or off it. */

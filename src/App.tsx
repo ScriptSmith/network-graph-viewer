@@ -80,7 +80,7 @@ import {
   type EditsOverlay,
   type MergeReport,
 } from "./lib/overlay";
-import { EMPTY_SETUP, followColumns, type Setup } from "./lib/setup";
+import { EMPTY_SETUP, followColumns, withoutDirected, type Setup } from "./lib/setup";
 import { deleteColumn, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
 import { isRemoteSource } from "./lib/images";
@@ -205,6 +205,10 @@ const WEBGL_SUGGESTION = 20_000;
 /** What a panel says of a result that came too late to be of use. */
 const ROWS_REPLACED =
   "The data changed while this was running, so the result was left out. Run it again.";
+
+/** Said once the edges are given a direction or lose it, until measures are run. */
+const COLUMNS_FROM_BEFORE =
+  "The computed columns are from before this change. Run the measures again to update them.";
 
 const namesOf = (kinds: CentralityKind[]) => listed(kinds.map((kind) => CENTRALITY_NAMES[kind]));
 
@@ -2095,17 +2099,20 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
 
   const handleDirectedChange = useCallback(
     (directed: boolean) => {
+      if (!doc) return;
+      const turned = (d: GraphDoc) =>
+        directed
+          ? withDirection(d, undefined)
+          : withDirection(withoutDirected(d, computedRuns), true);
       editDoc(
         directed ? "giving the edges a direction" : "taking the direction off the edges",
-        (d) => withDirection(d, directed ? undefined : true),
+        turned,
       );
-      if (computedRuns.length > 0) {
-        setNotice(
-          "The computed columns are from before this change. Run the measures again to update them.",
-        );
-      }
+      const { nodes, edges } = turned(doc);
+      const left = [...nodes.columns, ...edges.columns].some((c) => c.computed);
+      if (computedRuns.length > 0 && left) setNotice(COLUMNS_FROM_BEFORE);
     },
-    [editDoc, computedRuns],
+    [doc, editDoc, computedRuns],
   );
 
   const handleMappingChange = useCallback(
@@ -2246,6 +2253,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
           computedRuns: [...s.computedRuns.filter((r) => JSON.stringify(r) !== key), entry],
         }),
       });
+      setNotice((current) => (current === COLUMNS_FROM_BEFORE ? null : current));
       return run;
     },
     [base, editDoc, rowsReplaced],

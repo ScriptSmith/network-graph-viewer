@@ -4,7 +4,14 @@ import { addColumn, deleteColumn, renameColumn, replaceInColumn } from "./bulk";
 import { applyComputedColumns, buildDoc, columnNames, withDirection } from "./doc";
 import type { FilterStep } from "./filter";
 import { DEFAULT_METRIC_OPTIONS, type ComputedRecipe } from "./metrics";
-import { carrySetup, EMPTY_SETUP, followColumns, followNodes, type Setup } from "./setup";
+import {
+  carrySetup,
+  EMPTY_SETUP,
+  followColumns,
+  followNodes,
+  withoutDirected,
+  type Setup,
+} from "./setup";
 
 const doc = (): GraphDoc => {
   const text = (name: string) => ({ name, type: "text" as const });
@@ -124,6 +131,26 @@ test("a run keeps the columns that an undirected graph is without", () => {
   // The rest of a run's columns are only gone when somebody deletes them.
   const fewer = followColumns(next, switched, deleteColumn(switched, "nodes", "Degree"));
   expect(fewer.computedRuns[0].renamed).toEqual({ Degree: null, "In-degree": "Popularity" });
+});
+
+test("only what a measure wrote is taken for want of a direction", () => {
+  const column = (name: string) => ({ name, type: "number" as const, values: { A: 1 } });
+  // The file has a "Hub" of its own, so the measure's went beside it.
+  const computed = applyComputedColumns(addColumn(doc(), "nodes", "Hub"), {
+    nodeColumns: ["Degree", "In-degree", "Out-degree", "Hub", "Authority"].map(column),
+    edgeColumns: [column("Simmelian strength")],
+    summary: {},
+  });
+  const renamed = { Authority: null, "Out-degree": "Asks" };
+  const before = renameColumn(computed, "nodes", "Out-degree", "Asks");
+  const left = withoutDirected(before, [
+    { ...run("degree"), renamed },
+    { ...run("hits"), renamed },
+    run("edges"),
+  ]);
+  expect(columnNames(left.nodes)).toEqual(["Id", "Team", "Lat", "Hub", "Degree", "Authority"]);
+  expect(columnNames(left.edges)).toEqual(["Source", "Target", "Weight"]);
+  expect(withoutDirected(before, [run("pagerank")])).toBe(before);
 });
 
 test("nothing moves while every column is where it was", () => {

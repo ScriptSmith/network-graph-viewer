@@ -18,6 +18,7 @@ import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
 import { computeMetrics } from "./lib/metrics/runner";
 import { SAMPLES, type SampleNetwork } from "./samples";
+import { DEFAULT_STYLE } from "./types";
 
 const panels = vi.hoisted(() => ({
   sidebar: null as unknown,
@@ -684,13 +685,49 @@ test("a large file is walked both ways once its edges have no direction", async 
   expect(undirected()).toBe(true);
 });
 
-test("columns computed before the direction changed are said to be old", async () => {
+test("columns computed before the direction changed are said to be old until they are not", async () => {
   await open();
   await directed(false);
   expect(told()).toBeNull();
-  await go(() => sidebar().onCompute(["pagerank"], DEFAULT_METRIC_OPTIONS));
+  const compute = () => go(() => sidebar().onCompute(["pagerank"], DEFAULT_METRIC_OPTIONS));
+  await compute();
   await directed(true);
   expect(told()).toContain("computed columns are from before");
+  await compute();
+  expect(told()).toBeNull();
+});
+
+test("columns that need a direction go with it, and come back when that is undone", async () => {
+  await open();
+  const compute = (metric: string) =>
+    go(() => sidebar().onCompute([metric], DEFAULT_METRIC_OPTIONS));
+  await compute("degree");
+  await compute("hits");
+  await go(() => table().onRenameColumn("nodes", "In-degree", "Popularity"));
+  await go(() => sidebar().onStyleChange({ ...sidebar().style, nodeSize: "column:Popularity" }));
+  const columns = () => sidebar().doc?.nodes.columns.map((c) => c.name);
+  const all = ["Id", "Degree", "Popularity", "Out-degree", "Hub", "Authority"];
+  expect(columns()).toEqual(all);
+
+  await directed(false);
+  expect(columns()).toEqual(["Id", "Degree"]);
+  expect(sidebar().style.nodeSize).toBe(DEFAULT_STYLE.nodeSize);
+  await undo();
+  expect([undirected(), columns()]).toEqual([false, all]);
+  expect(sidebar().style.nodeSize).toBe("column:Popularity");
+
+  // Given a direction again, the next update has them, by the names they had.
+  await redo();
+  await directed(true);
+  await update();
+  expect(columns()).toEqual(all);
+});
+
+test("nothing is said of old columns when the switch leaves none", async () => {
+  await open();
+  await go(() => sidebar().onCompute(["hits"], DEFAULT_METRIC_OPTIONS));
+  await directed(false);
+  expect(told()).toBeNull();
 });
 
 test("the sample whose ties run both ways opens undirected", async () => {

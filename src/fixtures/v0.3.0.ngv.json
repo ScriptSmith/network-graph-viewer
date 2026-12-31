@@ -1,0 +1,162 @@
+{
+  "format": "network-graph-viewer",
+  "version": 1,
+  "doc": {
+    "name": "friends.csv",
+    "edges": {
+      "name": "Pasted",
+      "columns": [
+        {
+          "name": "Person",
+          "type": "text"
+        },
+        {
+          "name": "Friend",
+          "type": "text"
+        },
+        {
+          "name": "Weight",
+          "type": "number"
+        },
+        {
+          "name": "Kind",
+          "type": "text"
+        }
+      ],
+      "rows": [
+        {
+          "Person": "Anna",
+          "Friend": "ben",
+          "Weight": 1,
+          "Kind": "work"
+        },
+        {
+          "Person": "ben",
+          "Friend": "cat",
+          "Weight": 2,
+          "Kind": "work"
+        },
+        {
+          "Person": "cat",
+          "Friend": "dan",
+          "Weight": 30,
+          "Kind": "home"
+        },
+        {
+          "Person": "dan",
+          "Friend": "Anna",
+          "Weight": 4,
+          "Kind": "home"
+        }
+      ]
+    },
+    "nodes": {
+      "name": "Nodes",
+      "columns": [
+        {
+          "name": "Id",
+          "type": "text"
+        },
+        {
+          "name": "Degree",
+          "type": "number",
+          "computed": true
+        },
+        {
+          "name": "In-degree",
+          "type": "number",
+          "computed": true
+        },
+        {
+          "name": "Out-degree",
+          "type": "number",
+          "computed": true
+        }
+      ],
+      "rows": [
+        {
+          "Id": "Anna",
+          "Degree": 2,
+          "In-degree": 1,
+          "Out-degree": 1
+        },
+        {
+          "Id": "ben",
+          "Degree": 2,
+          "In-degree": 1,
+          "Out-degree": 1
+        },
+        {
+          "Id": "cat",
+          "Degree": 2,
+          "In-degree": 1,
+          "Out-degree": 1
+        },
+        {
+          "Id": "dan",
+          "Degree": 2,
+          "In-degree": 1,
+          "Out-degree": 1
+        }
+      ]
+    },
+    "nodeIdColumn": "Id",
+    "mapping": {
+      "source": "Person",
+      "target": "Friend",
+      "attrs": ["Weight", "Kind"]
+    },
+    "nodesDeclared": true
+  },
+  "style": {
+    "nodeColor": "none",
+    "nodeSize": "metric:degree",
+    "nodeImage": "none",
+    "nodeLabel": "none",
+    "edgeWidth": "uniform",
+    "edgeColor": "column:Kind",
+    "arrows": true,
+    "spacing": 1,
+    "palette": "default",
+    "ramp": "blue"
+  },
+  "chain": [
+    {
+      "id": "step-1",
+      "enabled": true,
+      "kind": "column",
+      "table": "edges",
+      "column": "Kind",
+      "op": {
+        "kind": "values",
+        "selected": ["home"]
+      }
+    }
+  ],
+  "layout": "circle",
+  "layoutParams": {},
+  "showIsolated": false,
+  "preventOverlap": false,
+  "positions": {},
+  "computed": [
+    {
+      "metrics": ["degree"],
+      "options": {
+        "weightColumn": null,
+        "resolution": 1
+      }
+    }
+  ],
+  "edits": {
+    "dirtyCells": ["edges\u001fcat\u001fdan\u001f0\u001fWeight"],
+    "tombstones": [],
+    "addedRows": [],
+    "idRenames": [
+      {
+        "from": "ana",
+        "to": "Anna"
+      }
+    ],
+    "columnOps": []
+  }
+}

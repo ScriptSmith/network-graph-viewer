@@ -130,14 +130,17 @@ function openTurns(options: { restarts: boolean }) {
   const line = openLine(options);
   let last: Promise<unknown> = Promise.resolve();
 
-  return async (request: WorkerRequest, { signal, onProgress }: RunWatch): Promise<Answer> => {
+  return async (
+    request: WorkerRequest,
+    { signal, ...heard }: RunWatch & Heard,
+  ): Promise<Answer> => {
     signal?.throwIfAborted();
     const run = last.then(async () => {
       signal?.throwIfAborted();
       const stop = () => line.end(signal?.reason);
       signal?.addEventListener("abort", stop);
       try {
-        return await line.send(request, { onProgress });
+        return await line.send(request, heard);
       } finally {
         signal?.removeEventListener("abort", stop);
       }
@@ -161,7 +164,7 @@ function openTurns(options: { restarts: boolean }) {
 const panels = openLine({ restarts: false });
 const runInTurn = openTurns({ restarts: false });
 const compareInTurn = openTurns({ restarts: true });
-const scripts = openLine({ restarts: true });
+const scriptInTurn = openTurns({ restarts: true });
 
 /**
  * Compute metrics off the main thread when the browser allows it. Louvain and
@@ -251,33 +254,19 @@ const hasNoWorker = (e: unknown): boolean => e instanceof Error && e.message ===
 export interface RunScriptOptions {
   deadlineMs?: number;
   memoryBytes?: number;
+  /** Stops the script, which then rejects with the signal's reason. */
+  signal?: AbortSignal;
 }
-
-/** The last script asked for, which the next one waits out. */
-let lastScript: Promise<unknown> = Promise.resolve();
 
 /**
  * Run a user script. Unlike metrics this has no main-thread fallback: the
  * whole point of the deadline and the memory cap is that the script cannot
  * take the page with it, and running it here would give both up.
- *
- * Scripts go to their worker one at a time, so that ending it for one of them
- * never costs another its answer.
  */
-export function runScriptInWorker(
+export async function runScriptInWorker(
   code: string,
   payload: unknown,
   options: RunScriptOptions = {},
-): Promise<ScriptRun> {
-  const run = lastScript.then(() => runAlone(code, payload, options));
-  lastScript = run.catch(() => {});
-  return run;
-}
-
-async function runAlone(
-  code: string,
-  payload: unknown,
-  options: RunScriptOptions,
 ): Promise<ScriptRun> {
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
   const request: WorkerRequest = {
@@ -288,13 +277,18 @@ async function runAlone(
     deadlineMs,
     memoryBytes: options.memoryBytes ?? DEFAULT_MEMORY_BYTES,
   };
+  const ending = new AbortController();
+  const stop = () => ending.abort(options.signal?.reason);
+  if (options.signal?.aborted) stop();
+  options.signal?.addEventListener("abort", stop);
   let overdue: ReturnType<typeof setTimeout> | undefined;
   let message: Answer;
   try {
-    message = await scripts.send(request, {
+    message = await scriptInTurn(request, {
+      signal: ending.signal,
       onStarted: () => {
         overdue = setTimeout(
-          () => scripts.end(new Error(ranTooLong(deadlineMs))),
+          () => ending.abort(new Error(ranTooLong(deadlineMs))),
           deadlineMs + GRACE_MS,
         );
       },
@@ -307,6 +301,7 @@ async function runAlone(
     }
     throw e;
   } finally {
+    options.signal?.removeEventListener("abort", stop);
     clearTimeout(overdue);
   }
   if (message.kind !== "script") throw new Error("Unexpected reply from the compute worker.");

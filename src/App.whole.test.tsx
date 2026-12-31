@@ -15,7 +15,7 @@ import { parseText } from "./lib/io";
 import { WORKSPACE_SCRIPT_ID } from "./lib/io/html";
 
 /** The worker runs what a browser's would, on this thread, and can be held up. */
-const worker = vi.hoisted(() => ({ held: null as Promise<void> | null }));
+const worker = vi.hoisted(() => ({ held: null as Promise<void> | null, ended: 0 }));
 
 vi.mock("#worker", async () => {
   const page = new EventTarget();
@@ -31,7 +31,9 @@ vi.mock("#worker", async () => {
     await worker.held;
     inside.dispatchEvent(new MessageEvent("message", { data }));
   };
-  return { spawnComputeWorker: () => Object.assign(page, { postMessage, terminate() {} }) };
+  return {
+    spawnComputeWorker: () => Object.assign(page, { postMessage, terminate: () => worker.ended++ }),
+  };
 });
 
 /** A file of a few hundred rows is a large one here, and is read in memory. */
@@ -506,7 +508,9 @@ test("a run that is stopped leaves the graph as it was", async () => {
   let release = () => {};
   worker.held = new Promise((done) => (release = done));
   await press("Run", step("Compute"));
+  const { ended } = worker;
   await press("Stop", step("Compute"));
+  expect(worker.ended).toBe(ended + 1);
   expect(words(step("Compute"))).toContain("Stopped. The graph is as it was.");
 
   worker.held = null;

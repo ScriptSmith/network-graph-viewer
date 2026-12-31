@@ -56,6 +56,9 @@ vi.mock("./components/GraphCanvas", () => ({
 /** What the worker and the source engine have been asked and not answered yet. */
 const held = vi.hoisted(() => ({
   answers: [] as (() => void)[],
+  /** What each worker that was ended had been asked for last. */
+  ended: [] as string[],
+  progress: (_: { on: string; share?: number }) => {},
   script: {} as unknown,
   rows: null as Promise<void> | null,
   engine: null as Promise<void> | null,
@@ -66,14 +69,17 @@ vi.mock("#worker", async () => {
   return {
     spawnComputeWorker: () => {
       let hear: (event: { data: unknown }) => void = () => {};
+      let last = "";
       return {
         addEventListener: (type: string, handler: typeof hear) => {
           if (type === "message") hear = handler;
         },
-        terminate() {},
+        terminate: () => held.ended.push(last),
         postMessage(request: WorkerRequest) {
           const { id, kind } = request;
+          last = kind;
           if (kind !== "metrics" && kind !== "script") return;
+          held.progress = (progress) => hear({ data: { id, progress } });
           const result =
             kind === "script"
               ? held.script
@@ -553,7 +559,7 @@ test("an update that is ready after another graph was opened says nothing and do
 
 /** Everything the window says but its faults. */
 const notice = () =>
-  [...host.querySelectorAll(".toast:not(.error) span")].map((s) => s.textContent).join(" ");
+  [...host.querySelectorAll(".toast:not(.error) > span")].map((s) => s.textContent).join(" ");
 const stop = () => go(() => only("Stop").click());
 const only = (name: string) => {
   const found = [...host.querySelectorAll("button")].filter((b) => b.textContent === name);
@@ -578,7 +584,13 @@ test("an update says what it is working out, and can be stopped", async () => {
   await go(() => sidebar().onUpdateFile(csv(SECOND, "second.csv")));
   await linger();
   expect(notice()).toBe('Updating the data from "second.csv". Working out Degree…');
+  await go(() => held.progress({ on: "Degree", share: 0.429 }));
+  expect(notice()).toBe('Updating the data from "second.csv". Working out Degree… Degree: 42%');
+  // Said out loud once, and not at every step.
+  expect(host.querySelector(".toast [aria-hidden]")?.textContent).toBe(" Degree: 42%");
+  held.ended = [];
   await stop();
+  expect(held.ended).toEqual(["metrics"]);
   expect(notice()).toBe("");
   await answer();
   expect(sidebar().doc).toBe(before);
@@ -631,6 +643,24 @@ async function openPart() {
   expect(sidebar().doc?.edges.rows).toHaveLength(1);
 }
 
+test("to stop an update ends a script that is run again for it", async () => {
+  await open(csv(FIRST));
+  held.script = { ana: 4 };
+  void told(() => sidebar().onScript({ code: "", mode: "node", column: "Mine" }));
+  await settle();
+  await answer();
+  const before = sidebar().doc;
+  await go(() => sidebar().onUpdateFile(csv(SECOND, "second.csv")));
+  await linger();
+  expect(notice()).toBe('Updating the data from "second.csv". Working out "Mine"…');
+  held.ended = [];
+  await stop();
+  expect(held.ended).toEqual(["script"]);
+  await answer();
+  expect(sidebar().doc).toBe(before);
+  expect([notice(), error()]).toEqual(["", null]);
+});
+
 test("loading more rows says what it is working out, and can be stopped", async () => {
   await open(csv(FIRST));
   await openPart();
@@ -639,7 +669,9 @@ test("loading more rows says what it is working out, and can be stopped", async 
   await go(() => stats().onExpandFrom("ben"));
   await linger();
   expect(notice()).toBe("Loading more rows. Working out Degree…");
+  held.ended = [];
   await stop();
+  expect(held.ended).toEqual(["metrics"]);
   // The card says what the rows here are again, without waiting for the worker.
   expect(card().selection.seeds).toEqual(["ana"]);
   await answer();

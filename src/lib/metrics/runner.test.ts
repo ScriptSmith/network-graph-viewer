@@ -120,6 +120,24 @@ test("a script that was waiting for the one that is ended still runs", async () 
   expect(waiting.came).toBe("ran");
 });
 
+test("a script that is stopped ends its worker, and one that waits for it never starts", async () => {
+  const [one, two] = [new AbortController(), new AbortController()];
+  const running = outcome(runner.runScriptInWorker("running", {}, { signal: one.signal }));
+  const waiting = outcome(runner.runScriptInWorker("waiting", {}, { signal: two.signal }));
+  const last = outcome(runner.runScriptInWorker("last", {}));
+  await turns();
+  two.abort(new Error("stopped"));
+  await turns();
+  expect([running.came, waiting.came, workers[0].ended]).toEqual([undefined, "stopped", false]);
+  one.abort(new Error("stopped"));
+  await turns();
+  expect([running.came, workers[0].ended]).toEqual(["stopped", true]);
+  expect(workers[1].asked).toMatchObject([{ code: "last" }]);
+  workers[1].say({ ok: true, kind: "script", result: "ran" });
+  await turns();
+  expect(last.came).toBe("ran");
+});
+
 test("a worker that fails to load is tried again by the next script", async () => {
   const first = outcome(runner.runScriptInWorker("one", {}));
   await turns();

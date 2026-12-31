@@ -3,7 +3,7 @@ import { deleteColumn, retypeColumn, setColumnRole } from "./bulk";
 import { compoundKey, edgeKeys } from "./cells";
 import { applyComputedColumns, nameNow, presentWeights } from "./doc";
 import { tableOf } from "./edit";
-import { listed } from "./format";
+import { listed, progressWords } from "./format";
 import { buildBaseGraph, endpointId } from "./graph";
 import { distanceMethod, metricMethod, scriptMethod, type Method } from "./methods";
 import {
@@ -12,6 +12,7 @@ import {
   sameMetricGraph,
   toMetricGraph,
   type MetricRunResult,
+  type Progress,
 } from "./metrics";
 import { computeMetrics, runScriptInWorker, type MetricRun, type RunWatch } from "./metrics/runner";
 import { columnsOf, type SavedRun } from "./runs";
@@ -55,7 +56,9 @@ export async function makeRun(
   const { column: name } = run;
   if ("script" in run) {
     const { script, target } = run;
-    const { result, elapsedMs } = await runScriptInWorker(script, toScriptGraph(graph, doc));
+    const { result, elapsedMs } = await runScriptInWorker(script, toScriptGraph(graph, doc), {
+      signal: watch?.signal,
+    });
     const given = interpretResult(target === "edges" ? "edge" : "node", result).values ?? {};
     const values = target === "edges" ? normalizeEdgeKeys(given) : given;
     const written = [{ name, type: "number" as const, values }];
@@ -143,8 +146,8 @@ function asDeclared(doc: GraphDoc, was: GraphDoc, run: SavedRun): GraphDoc {
  * the very columns being worked out. The columns keep what was declared of them
  * in the document from before, `was`. A script or a distance that no longer
  * works costs its own column and no more, and `lost` says which and why. So does
- * one the reader would not have run. Each run is said as it begins, and none
- * begins once the signal has been given.
+ * one the reader would not have run. Each run is said as it begins and as it goes
+ * on. The signal ends the one that is under way, and no other begins.
  */
 export async function makeRunsAgain(
   was: GraphDoc,
@@ -157,7 +160,7 @@ export async function makeRunsAgain(
   }: {
     refused?: ReadonlySet<SavedRun>;
     signal?: AbortSignal;
-    say?: (what: string) => void;
+    say?: (what: string, howFar?: string) => void;
   } = {},
 ): Promise<{ doc: GraphDoc; lost: string[] }> {
   let next = doc;
@@ -165,11 +168,13 @@ export async function makeRunsAgain(
   for (const [i, run] of runs.entries()) {
     signal?.throwIfAborted();
     const place = runs.length > 1 ? ` (${i + 1} of ${runs.length})` : "";
-    say?.(`Working out ${wordsFor(run)}${place}…`);
+    const what = `Working out ${wordsFor(run)}${place}…`;
+    say?.(what);
+    const onProgress = (progress: Progress) => say?.(what, progressWords(progress));
     const graph = buildBaseGraph(next, { showIsolated: true });
     try {
       if (refused?.has(run)) throw new Error("Its script came with the graph and wasn't run.");
-      const { result, method } = await makeRun(run, graph, next, null, { signal });
+      const { result, method } = await makeRun(run, graph, next, null, { signal, onProgress });
       if ("script" in run && !gaveValues(result, graph)) {
         throw new Error("The script gave no values for this graph.");
       }

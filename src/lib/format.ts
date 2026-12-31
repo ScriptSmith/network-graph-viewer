@@ -1,4 +1,5 @@
 import type { CellValue, Column } from "../types";
+import type { Progress } from "./metrics";
 
 export function formatNumber(v: number): string {
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
@@ -29,6 +30,10 @@ export const connections = (n: number): string => (n === 1 ? "1 connection" : `$
 /** How many of a thing there are, with its name in the singular where it is one. */
 export const counted = (n: number, one: string): string =>
   `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+
+/** How far a long run is: "Closeness: 40%", or "Closeness…" where that isn't known. */
+export const progressWords = ({ on, share }: Progress): string =>
+  share === undefined ? `${on}…` : `${on}: ${Math.floor(100 * share)}%`;
 
 /** Names as they read in a sentence: "a, b and c". */
 export const listed = (names: string[]): string => new Intl.ListFormat("en-GB").format(names);

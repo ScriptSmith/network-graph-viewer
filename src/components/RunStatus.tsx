@@ -1,3 +1,4 @@
+import { progressWords } from "../lib/format";
 import type { Progress } from "../lib/metrics";
 
 /** How far a long run is, and the way to stop it. */
@@ -14,10 +15,7 @@ export function RunStatus({
   const share = progress?.share;
   return (
     <div className="run-status">
-      <span className="note">
-        {progress?.on ?? what}
-        {share === undefined ? "…" : `: ${Math.floor(100 * share)}%`}
-      </span>
+      <span className="note">{progressWords(progress ?? { on: what })}</span>
       <progress aria-label={what} value={share} />
       <button type="button" className="btn btn-quiet" onClick={onStop}>
         Stop

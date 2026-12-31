@@ -869,7 +869,7 @@ export default function App({
    * graph changes before the end. Asking for others stops the ones that are on
    * their way.
    */
-  const [rowsComing, setRowsComing] = useState<string | null>(null);
+  const [rowsComing, setRowsComing] = useState<{ what: string; howFar?: string } | null>(null);
   const rowsComingRef = useRef<AbortController | null>(null);
   const stopRows = useCallback(() => {
     rowsComingRef.current?.abort();
@@ -881,12 +881,12 @@ export default function App({
       stopRows();
       const controller = new AbortController();
       rowsComingRef.current = controller;
-      setRowsComing(what);
+      setRowsComing({ what });
       const { signal } = controller;
       return {
         signal,
-        say: (doing: string) => {
-          if (!signal.aborted) setRowsComing(`${what} ${doing}`);
+        say: (doing: string, howFar?: string) => {
+          if (!signal.aborted) setRowsComing({ what: `${what} ${doing}`, howFar });
         },
         done: () => {
           if (rowsComingRef.current !== controller) return;
@@ -3783,7 +3783,11 @@ export default function App({
               )}
               {slowRows && (
                 <div className="toast" role="status">
-                  <span>{rowsComing}</span>
+                  <span>
+                    {rowsComing?.what}
+                    {/* Not to be read out each time that it changes. */}
+                    {rowsComing?.howFar && <span aria-hidden> {rowsComing.howFar}</span>}
+                  </span>
                   <button type="button" className="toast-action" onClick={stopRows}>
                     Stop
                   </button>

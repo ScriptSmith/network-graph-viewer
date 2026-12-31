@@ -8,6 +8,7 @@ w.selected_node        # whatever is selected on the canvas
 w.edges                # the edge table, edits included
 """
 
+from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
 from importlib.metadata import version as _version
 
 from .widget import APP_URL, BUNDLE, GraphWidget, show
@@ -24,4 +25,8 @@ __all__ = [
     "to_table",
 ]
 
-__version__ = _version("network-graph-viewer")
+try:
+    __version__ = _version("network-graph-viewer")
+except _PackageNotFoundError:
+    # Imported from its source, with nothing installed to ask.
+    __version__ = "0+unknown"

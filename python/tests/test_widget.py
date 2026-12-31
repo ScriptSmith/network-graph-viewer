@@ -1,4 +1,5 @@
 import datetime
+import importlib.metadata
 import json
 import pathlib
 import re
@@ -35,6 +36,16 @@ def test_the_version_is_the_one_the_package_is_released_as():
     pyproject = pathlib.Path(__file__).parents[1] / "pyproject.toml"
     released = re.search(r'^version = "(.+)"$', pyproject.read_text(), re.MULTILINE)
     assert ngv.__version__ == released.group(1)
+
+
+def test_the_package_can_be_imported_from_its_source_without_being_installed(monkeypatch):
+    def missing(name):
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(importlib.metadata, "version", missing)
+        assert importlib.reload(ngv).__version__ == "0+unknown"
+    importlib.reload(ngv)
 
 
 def test_nothing_is_selected_and_no_document_has_come_back_yet():

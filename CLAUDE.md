@@ -312,9 +312,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - Nothing can be brought into a kiosk from inside it, at any step: no paste,
   drop or file picker. A new way in has to check `kiosk`. A kiosk picks the
   renderer by the graph's size, without asking, unless its address names one.
-- A kiosk writes nothing to localStorage and reads nothing from it, apart from a
-  gist token that the reader asks to keep. Anything new that is remembered has
-  to check `kiosk` too.
+- A kiosk writes nothing to the browser's storage and reads nothing from it, a
+  gist token included. Anything new that is remembered has to check `kiosk` too.
 - The protocol is written down in `hostBridge.ts` and in `README.md`. Change
   both.
 - What the browser reports to the notebook is never sent out again, or the two

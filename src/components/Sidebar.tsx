@@ -103,7 +103,7 @@ interface SidebarProps {
   appUrl?: string;
   /** Inside a host, which drops the product title and the file-loading step. */
   embedded?: boolean;
-  /** Whether saved filter steps and scripts are for later visits as well. */
+  /** Whether saved filter steps, scripts and a gist token are for later visits as well. */
   remember: boolean;
   exportInput: () => ExportInput | null;
   /** Waits for the rankings the picture goes by; false if there is no going on. */
@@ -808,6 +808,7 @@ export function Sidebar({
             description={doc ? `${doc.name} — Network Graph Viewer` : "Network Graph Viewer"}
             loadedGistId={gistId}
             onSaved={onGistSaved}
+            remember={remember}
             appUrl={appUrl}
           />
         </div>

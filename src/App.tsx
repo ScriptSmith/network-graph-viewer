@@ -47,6 +47,7 @@ import {
   matchesFileHint,
   parseText,
   parseWorkspace,
+  readToken,
   readUrlSource,
   TEXT_EXTENSIONS,
   withoutUrlSource,
@@ -1830,7 +1831,7 @@ export default function App({
       setError(null);
       const request = makeRequest();
       try {
-        const gist = await fetchGist(id);
+        const gist = await fetchGist(id, remember ? readToken() : null);
         const hint = extractGistFileHint(reference);
         const file = await chooseGistFile(gist, hint);
         const imported = await parseText(file.text, file.name);
@@ -1853,7 +1854,7 @@ export default function App({
         reportUnopened(message, request.overtaken());
       }
     },
-    [makeRequest, adoptDataset, adoptImported, rewriteUrl, reportUnopened],
+    [remember, makeRequest, adoptDataset, adoptImported, rewriteUrl, reportUnopened],
   );
 
   /**

@@ -30,6 +30,8 @@ interface SharePanelProps {
    * address is somebody else's and a link built from it would go nowhere.
    */
   appUrl?: string;
+  /** False in a kiosk, which has no use for a token that the page kept, nor keeps one. */
+  remember: boolean;
 }
 
 /**
@@ -44,12 +46,13 @@ export function SharePanel({
   loadedGistId,
   onSaved,
   appUrl,
+  remember: mayKeep,
 }: SharePanelProps) {
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [building, setBuilding] = useState(false);
-  const [token, setToken] = useState(() => readToken() ?? "");
+  const [token, setToken] = useState(() => (mayKeep && readToken()) || "");
   const [remember, setRemember] = useState(isTokenRemembered);
   const [gistId, setGistId] = useState(loadedGistId ?? "");
   const [isPublic, setIsPublic] = useState(false);
@@ -108,7 +111,7 @@ export function SharePanel({
     try {
       const files = await buildFiles();
       if (!files) return;
-      writeToken(token.trim(), remember);
+      if (mayKeep) writeToken(token.trim(), remember);
       const gist = await saveGist({
         id: gistId.trim() || undefined,
         description,
@@ -191,7 +194,10 @@ export function SharePanel({
         <summary>Save to a gist</summary>
         <p className="note">
           Writing needs a personal access token with the <code>gist</code> scope. It is sent to
-          api.github.com and nothing else, and is kept only for this tab unless you tick remember.
+          api.github.com and nothing else, and is{" "}
+          {mayKeep
+            ? "kept only for this tab unless you tick remember."
+            : "gone once this page is closed or reloaded."}
         </p>
         <label className="field">
           <span className="field-label">Token</span>
@@ -204,17 +210,19 @@ export function SharePanel({
             autoComplete="off"
           />
         </label>
-        <label className="check-item">
-          <input
-            type="checkbox"
-            checked={remember}
-            onChange={(e) => {
-              setRemember(e.target.checked);
-              if (!e.target.checked) clearToken();
-            }}
-          />
-          <span className="check-name">Remember on this device</span>
-        </label>
+        {mayKeep && (
+          <label className="check-item">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => {
+                setRemember(e.target.checked);
+                if (!e.target.checked) clearToken();
+              }}
+            />
+            <span className="check-name">Remember on this device</span>
+          </label>
+        )}
         <label className="field">
           <span className="field-label">Gist id (blank creates a new one)</span>
           <input

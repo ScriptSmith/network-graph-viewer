@@ -412,6 +412,55 @@ test("a kiosk keeps nothing of its visitors, and shows nothing the page kept", a
   }
 });
 
+test("a kiosk has no use for the gist token that the page kept, and keeps none", async () => {
+  const key = "ngv.gist.token";
+  const asked: (string | null)[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    asked.push(new Headers(init?.headers).get("authorization"));
+    return gistResponse();
+  });
+  const label = (el: HTMLElement, name: string) =>
+    [...el.querySelectorAll(".gist-save label")]
+      .find((l) => l.textContent === name)
+      ?.querySelector("input");
+  localStorage.setItem(key, "of the page");
+  sessionStorage.setItem(key, "of the tab");
+  try {
+    let el = await openAt(`/?kiosk=app&gist=${GIST}`);
+    await vi.waitFor(() => expect(el.textContent).toContain("ana"));
+    expect(asked).toEqual([null]);
+    const token = label(el, "Token")!;
+    expect(token.value).toBe("");
+    expect(label(el, "Remember on this device")).toBeUndefined();
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        token,
+        "mine",
+      );
+      token.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...el.querySelectorAll("button")].find((b) => b.textContent === "Update gist");
+    await act(async () => save!.click());
+    await vi.waitFor(() => expect(asked).toEqual([null, "Bearer mine"]));
+    expect([localStorage.getItem(key), sessionStorage.getItem(key)]).toEqual([
+      "of the page",
+      "of the tab",
+    ]);
+
+    // The page itself goes on using it.
+    await act(async () => mounted?.unmount());
+    asked.length = 0;
+    el = await openAt(`/?gist=${GIST}`);
+    await vi.waitFor(() => expect(asked).toEqual(["Bearer of the tab"]));
+    expect(label(el, "Token")!.value).toBe("of the tab");
+    expect(label(el, "Remember on this device")!.checked).toBe(true);
+  } finally {
+    localStorage.clear();
+    sessionStorage.clear();
+  }
+});
+
 test("a graph past the first megabyte of a gist is still the file that opens", async () => {
   const graphml =
     '<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><graph edgedefault="directed">' +

@@ -42,6 +42,7 @@ export { networkMetrics, type NetworkMetrics } from "./structure";
 export {
   isWeightMeaning,
   isWeightMerge,
+  sameMetricGraph,
   SAMPLE_LIMIT,
   shortestRoutes,
   toMetricGraph,

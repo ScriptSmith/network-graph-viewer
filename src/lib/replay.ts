@@ -6,10 +6,21 @@ import { tableOf } from "./edit";
 import { listed } from "./format";
 import { buildBaseGraph, endpointId } from "./graph";
 import { distanceMethod, metricMethod, scriptMethod, type Method } from "./methods";
-import { hopsColumn, METRICS, toMetricGraph, type MetricRunResult } from "./metrics";
+import {
+  hopsColumn,
+  METRICS,
+  sameMetricGraph,
+  toMetricGraph,
+  type MetricRunResult,
+} from "./metrics";
 import { computeMetrics, runScriptInWorker, type MetricRun, type RunWatch } from "./metrics/runner";
 import { columnsOf, type SavedRun } from "./runs";
-import { interpretResult, normalizeEdgeKeys, toScriptGraph } from "./script/payload";
+import {
+  interpretResult,
+  normalizeEdgeKeys,
+  sameScriptGraph,
+  toScriptGraph,
+} from "./script/payload";
 import { writtenTo } from "./setup";
 
 /** Making the runs that `runs.ts` describes, the first time and again. */
@@ -64,6 +75,18 @@ export async function makeRun(
     offMainThread: false,
     method: () => distanceMethod(from, subject),
   };
+}
+
+/** Whether a run made on this graph would be given the same on the one there is now. */
+export function givenTheSame(
+  run: SavedRun,
+  graph: BaseGraph,
+  doc: GraphDoc,
+  now: BaseGraph,
+): boolean {
+  if ("script" in run) return sameScriptGraph(graph, now, doc);
+  const options = "metrics" in run ? { ...run.options, ...presentWeights(doc, run.options) } : null;
+  return sameMetricGraph(toMetricGraph(graph, options), toMetricGraph(now, options));
 }
 
 const columns = (

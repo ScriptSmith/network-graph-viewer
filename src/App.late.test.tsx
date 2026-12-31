@@ -14,6 +14,7 @@ import type { Sidebar } from "./components/Sidebar";
 import type { DetachedSourceCard, SourceCard } from "./components/SourceCard";
 import type { StatsPanel } from "./components/StatsPanel";
 import type { TableDrawer } from "./components/TableDrawer";
+import { addColumn } from "./lib/bulk";
 import { encodePayload } from "./lib/io";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
@@ -403,6 +404,103 @@ test("metrics still land in the graph they are for after an edit to it", async (
   expect(run.is).toBeNull();
   expect(nodeColumns()).toContain("Degree");
   expect(sidebar().doc?.edges.rows[0].Weight).toBe(7);
+});
+
+/** What a run comes to when all this is done before it is back. */
+async function during(edits: () => unknown, weightColumn: string | null = null) {
+  const options = { ...DEFAULT_METRIC_OPTIONS, weightColumn };
+  const run = told(() => sidebar().onCompute(["pagerank"], options));
+  await settle();
+  await go(edits);
+  await answer();
+  const landed = nodeColumns()?.includes("PageRank") ?? false;
+  expect(run.is === null).toBe(landed);
+  if (!landed) expect(run.is).toContain("The graph changed while this was running");
+  return landed ? "landed" : "left out";
+}
+
+test("a run is left out when what it measured is not what the graph has any more", async () => {
+  const oneGone = async () => {
+    await open(csv(FIRST));
+    await go(() => table().onDeleteRow("edges", 0));
+  };
+  await oneGone();
+  expect(await during(() => table().onUndo())).toBe("left out");
+  await oneGone();
+  expect(await during(() => table().onDeleteRow("nodes", 0))).toBe("left out");
+  await oneGone();
+  expect(await during(() => table().onEditCell("edges", 0, "To", "dan"))).toBe("left out");
+  await oneGone();
+  expect(await during(() => sidebar().onDirectedChange(false))).toBe("left out");
+  await oneGone();
+  expect(await during(() => table().onEditCell("edges", 0, "Weight", 9), "Weight")).toBe(
+    "left out",
+  );
+});
+
+test("a run is kept through edits that it has nothing to do with", async () => {
+  const cells = () => table().onEditCell("edges", 0, "Weight", 9);
+  await open(csv(FIRST));
+  expect(await during(cells)).toBe("landed");
+
+  // Two edits that together change nothing.
+  await open(csv(FIRST));
+  await go(() => table().onDeleteRow("edges", 0));
+  const back = async () => {
+    await go(() => table().onUndo());
+    await go(() => table().onRedo());
+  };
+  expect(await during(back, "Weight")).toBe("landed");
+
+  // Of the rows that a filter leaves out, and of the filter itself.
+  const heavy = async () => {
+    await open(csv(FIRST));
+    await go(() =>
+      sidebar().onChainChange([
+        {
+          id: "heavy",
+          enabled: true,
+          kind: "column",
+          table: "edges",
+          column: "Weight",
+          op: { kind: "range", min: 2, max: null },
+        },
+      ]),
+    );
+  };
+  await heavy();
+  expect(await during(() => table().onDeleteRow("edges", 0))).toBe("landed");
+  await heavy();
+  expect(await during(() => table().onRenameColumn("edges", "Weight", "Load"))).toBe("landed");
+  await heavy();
+  expect(await during(() => sidebar().onChainChange([]))).toBe("landed");
+  await heavy();
+  expect(await during(cells)).toBe("left out");
+});
+
+test("a script's result is left out when a cell or an edge that it was given has changed", async () => {
+  held.script = { ana: 4 };
+  const mine = async (edits: () => unknown) => {
+    await open(csv(FIRST));
+    const run = told(() => sidebar().onScript({ code: "", mode: "node", column: "Mine" }));
+    await settle();
+    await go(edits);
+    await answer();
+    expect(run.is === null).toBe(nodeColumns()?.includes("Mine"));
+    return run.is;
+  };
+  expect(await mine(() => {})).toBeNull();
+  expect(await mine(() => table().onDeleteRow("edges", 0))).toContain("The graph changed");
+  // It may have read any of them.
+  expect(await mine(() => table().onEditCell("edges", 0, "Weight", 9))).toContain(
+    "The graph changed",
+  );
+  // This one came after it.
+  expect(
+    await mine(() =>
+      table().onBulkEdit("a new column", (doc) => addColumn(doc, "nodes", "Later", "text")),
+    ),
+  ).toBeNull();
 });
 
 test("metrics are dropped once other rows are under the same graph, and not after an undo", async () => {

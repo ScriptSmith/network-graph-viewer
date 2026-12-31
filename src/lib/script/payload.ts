@@ -1,7 +1,7 @@
-import type { BaseGraph, CellValue, GraphDoc } from "../../types";
+import type { BaseGraph, CellValue, Column, GraphDoc, Row } from "../../types";
 import { cellToId, edgeKey } from "../cells";
 import { endpointId } from "../graph";
-import { incidenceOf, nodeIndex } from "../graphIndex";
+import { incidenceOf, nodeIndex, sameStructure } from "../graphIndex";
 import { emptyValues } from "../metrics";
 
 /**
@@ -55,6 +55,21 @@ export function toScriptGraph(graph: BaseGraph, doc: GraphDoc): ScriptGraph {
   });
 
   return { nodes, edges, neighbors, directed: graph.undirected !== true };
+}
+
+/**
+ * Whether a script would be given the same graph now. It can have read any cell
+ * there was in `doc`, but none of a column that came later.
+ */
+export function sameScriptGraph(given: BaseGraph, now: BaseGraph, doc: GraphDoc): boolean {
+  if (given === now) return true;
+  const same = (columns: Column[], a: Row | undefined, b: Row | undefined) =>
+    a === b || columns.every(({ name }) => (a?.[name] ?? null) === (b?.[name] ?? null));
+  return (
+    sameStructure(given, now) &&
+    given.nodes.every(({ row }, i) => same(doc.nodes.columns, row, now.nodes[i].row)) &&
+    given.links.every(({ rows }, i) => same(doc.edges.columns, rows[0], now.links[i].rows[0]))
+  );
 }
 
 export type ScriptMode = "node" | "edge" | "layout";

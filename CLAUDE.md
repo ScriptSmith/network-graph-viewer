@@ -185,8 +185,10 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - Never change a row or a rows array in place. Caches are keyed on the array,
   and undo holds the old one.
 - Anything that opens a graph after a wait takes a number from `makeRequest` and
-  checks `comesThrough()`. Work on the open graph checks `rowsReplaced()` or
-  `arrivalsRef` after every wait. Otherwise a slow file replaces a later one.
+  checks `comesThrough()`. Work on the open graph checks `arrivalsRef` after
+  every wait, or `stillHolds()`, which also sees an edit to what the work was
+  given. Otherwise a slow file replaces a later one, or an answer lands on a graph
+  that it isn't about.
 
 ### Speed
 

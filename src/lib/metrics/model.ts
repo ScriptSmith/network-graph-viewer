@@ -120,6 +120,25 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
   };
 }
 
+/** Whether a measure comes to the same on both, as it is given the same. */
+export function sameMetricGraph(a: MetricGraph, b: MetricGraph): boolean {
+  const same = (some: ArrayLike<unknown> = [], others: ArrayLike<unknown> = []) => {
+    if (some.length !== others.length) return false;
+    // An edge without a weight has none on either side, and NaN is not NaN.
+    for (let i = 0; i < some.length; i++) if (!Object.is(some[i], others[i])) return false;
+    return true;
+  };
+  return (
+    a.undirected === b.undirected &&
+    a.weightMeans === b.weightMeans &&
+    same(a.ids, b.ids) &&
+    same(a.source, b.source) &&
+    same(a.target, b.target) &&
+    same(a.weight, b.weight) &&
+    same(a.distance, b.distance)
+  );
+}
+
 /** The one number a column gives for several rows, or null when none holds one. */
 export function mergedNumber(rows: Row[], column: string, merge: WeightMerge): number | null {
   let sum = 0;

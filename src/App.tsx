@@ -97,7 +97,7 @@ import {
 } from "./lib/overlay";
 import { EMPTY_SETUP, followColumns, withoutDirected, writtenTo, type Setup } from "./lib/setup";
 import { filterWords } from "./lib/methods";
-import { makeRun, makeRunsAgain } from "./lib/replay";
+import { givenTheSame, makeRun, makeRunsAgain } from "./lib/replay";
 import { withRun, type SavedRun, type ScriptRecipe } from "./lib/runs";
 import { deleteColumn, inOrderOf, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
@@ -132,7 +132,7 @@ import { endpointId } from "./lib/graph";
 import { sameStructure } from "./lib/graphIndex";
 import { carryAnswers } from "./lib/metrics/answers";
 import { runScriptInWorker, type RunWatch } from "./lib/metrics/runner";
-import { interpretResult, toScriptGraph } from "./lib/script/payload";
+import { interpretResult, sameScriptGraph, toScriptGraph } from "./lib/script/payload";
 import type { ScriptRunRequest } from "./components/ScriptPanel";
 import { activeWithin, listen, useRootNode } from "./RootContext";
 import { GRAPH_THEMES, type ThemeMode } from "./theme";
@@ -2508,6 +2508,24 @@ export default function App({
   }, [computedRuns]);
 
   /**
+   * Whether work begun on the graph on screen holds for the document as it is by
+   * now, going by `same` for the two graphs. Another filter is no change to the
+   * document, and an edit can move the names in one, so both the filters of now
+   * and those of then are tried.
+   */
+  const stillHolds = useCallback(
+    (same: (now: BaseGraph) => boolean): boolean => {
+      const now = docRef.current;
+      if (rowsReplaced() || now === null) return false;
+      if (now === doc) return true;
+      const shown = lastBaseRef.current;
+      if (shown !== null && same(shown)) return true;
+      return same(applyChain(now, effectiveChain, { showIsolated }).graph);
+    },
+    [doc, effectiveChain, rowsReplaced, showIsolated],
+  );
+
+  /**
    * Make a run over the graph as currently filtered, matching what the user
    * can see, and put what it writes in the document as computed columns. The
    * instruction is kept as well as the values, for "Update data" to follow.
@@ -2521,7 +2539,7 @@ export default function App({
         nodes: base.nodes.length,
       });
       const made = await makeRun(run, base, doc, filters, watch);
-      if (rowsReplaced()) throw new Error(GRAPH_CHANGED);
+      if (!stillHolds((now) => givenTheSame(run, base, doc, now))) throw new Error(GRAPH_CHANGED);
       editDoc(
         label,
         (current) => applyComputedColumns(current, made.result, undefined, made.method),
@@ -2532,7 +2550,7 @@ export default function App({
       );
       return made;
     },
-    [agreeToScripts, base, doc, effectiveChain, showIsolated, editDoc, rowsReplaced],
+    [agreeToScripts, base, doc, effectiveChain, showIsolated, editDoc, stillHolds],
   );
 
   const handleCompute = useCallback(
@@ -2602,7 +2620,7 @@ export default function App({
       if (!base || !doc) throw new Error("Load data before running a script.");
       if (mode === "layout") {
         const { result, elapsedMs } = await runScriptInWorker(code, toScriptGraph(base, doc));
-        if (rowsReplaced()) throw new Error(GRAPH_CHANGED);
+        if (!stillHolds((now) => sameScriptGraph(base, now, doc))) throw new Error(GRAPH_CHANGED);
         const outcome = interpretResult(mode, result);
         const positions = new Map(Object.entries(outcome.positions ?? {}));
         setScriptedTargets(positions);
@@ -2622,7 +2640,7 @@ export default function App({
       setTableTab(target);
       return `Wrote "${name}" over ${counted(Object.keys(values).length, "row")} in ${Math.round(elapsedMs)}ms.`;
     },
-    [base, doc, writeRun, rowsReplaced],
+    [base, doc, writeRun, stillHolds],
   );
 
   const handleClearComputed = useCallback(() => {

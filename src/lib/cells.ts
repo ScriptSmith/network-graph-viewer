@@ -46,9 +46,18 @@ export function parseCell(type: ColumnType, raw: string): CellValue {
  */
 const SEP = String.fromCharCode(31);
 
-/** Stable key for a directed edge between two node ids. */
+/** Stable key for an edge from one node id to another. */
 export function edgeKey(source: string, target: string): string {
   return `${source}${SEP}${target}`;
+}
+
+/**
+ * Every key an edge can be filed under. An undirected one goes by whichever way
+ * round the first of its rows was written, so it has to be looked for by both.
+ */
+export function edgeKeys(source: string, target: string, undirected?: boolean): string[] {
+  const own = edgeKey(source, target);
+  return undirected === true ? [own, edgeKey(target, source)] : [own];
 }
 
 /** A compound key over any parts, joined the same collision-proof way. */

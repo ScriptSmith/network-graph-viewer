@@ -91,11 +91,12 @@ export function nodeIndex(base: BaseGraph): Interner {
 
 /**
  * Whether two graphs have the same nodes joined by the same links, in the same
- * order, whatever their cells say. What is worked out from the structure alone
- * holds for both.
+ * order, and agree on whether those have a direction, whatever their cells say.
+ * What is worked out from the structure alone holds for both.
  */
 export function sameStructure(a: BaseGraph, b: BaseGraph): boolean {
   if (a === b) return true;
+  if (a.undirected !== b.undirected) return false;
   if (a.nodes.length !== b.nodes.length || a.links.length !== b.links.length) return false;
   return (
     a.nodes.every((n, i) => n.id === b.nodes[i].id) &&

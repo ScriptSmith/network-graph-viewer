@@ -15,11 +15,15 @@ import { networkMetrics } from "./structure";
 
 interface Reference {
   name: string;
+  undirected: boolean;
   nodes: number;
   source: number[];
   target: number[];
   weight: number[];
-  /** HITS is null where several answers are as good as each other. */
+  /**
+   * HITS is null where several answers are as good as each other, and with the
+   * in and out-degrees where the edges have no direction.
+   */
   expected: Record<string, number | number[] | null>;
 }
 
@@ -50,6 +54,7 @@ function graphOf(reference: Reference): MetricGraph {
     source: Int32Array.from(reference.source),
     target: Int32Array.from(reference.target),
     weight: Float64Array.from(reference.weight),
+    ...(reference.undirected ? { undirected: true as const } : {}),
   };
 }
 
@@ -82,6 +87,15 @@ for (const reference of REFERENCES) {
           (s, e) => values?.[edgeKey(graph.ids[s], graph.ids[reference.target[e]])] as number,
         );
         expect(firstGap(ours, expected[key] as number[])).toBeNull();
+      });
+    }
+
+    if (reference.undirected) {
+      test("nothing is written that only a direction gives a meaning", () => {
+        const names = [...nodeColumns, ...edgeColumns].map((c) => c.name);
+        for (const name of ["In-degree", "Out-degree", "Hub", "Authority", "Simmelian strength"]) {
+          expect(names).not.toContain(name);
+        }
       });
     }
 

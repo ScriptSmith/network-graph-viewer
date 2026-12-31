@@ -13,6 +13,7 @@ export interface ScriptGraph {
   edges: (Record<string, CellValue> & { source: string; target: string })[];
   /** Undirected neighbour ids, which is what most scripts actually want. */
   neighbors: Record<string, string[]>;
+  /** False when which end of an edge is its source says nothing. */
   directed: boolean;
 }
 
@@ -53,7 +54,7 @@ export function toScriptGraph(graph: BaseGraph, doc: GraphDoc): ScriptGraph {
     return { ...attrs, id: node.id, degree: node.degree };
   });
 
-  return { nodes, edges, neighbors, directed: true };
+  return { nodes, edges, neighbors, directed: graph.undirected !== true };
 }
 
 export type ScriptMode = "node" | "edge" | "layout";

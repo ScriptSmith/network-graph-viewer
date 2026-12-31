@@ -90,6 +90,12 @@ export interface GraphDoc {
    * been edited. Drives whether isolated nodes show by default.
    */
   nodesDeclared: boolean;
+  /**
+   * Set when the edges have no direction, so which end is the source is only
+   * the order a row was written in. Absent means directed, which is what every
+   * document was before this could be said.
+   */
+  undirected?: true;
 }
 
 /**
@@ -232,6 +238,7 @@ export interface GraphNode extends SimulationNodeDatum {
   color: string | null;
   /** Ready-to-render image source when an image column is mapped. */
   image: string | null;
+  /** Both of these are the degree itself in an undirected graph. */
   inDegree: number;
   outDegree: number;
   degree: number;
@@ -266,6 +273,8 @@ export interface BaseGraph {
   rows: Row[];
   /** Rows dropped for missing endpoints or self-loops. */
   skippedRows: number;
+  /** The document's own setting, for whatever holds the graph and not the document. */
+  undirected?: true;
 }
 
 export interface Graph extends BaseGraph {

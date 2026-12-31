@@ -83,7 +83,7 @@ ISLANDS = [
     (9, 10, 1.0),
 ]
 
-GRAPHS: list[tuple[str, int, list[Edge]]] = [
+DIRECTED: list[tuple[str, int, list[Edge]]] = [
     ("star", 8, star()),
     ("path", 60, path(60)),
     ("weighted tree", 24, tree(24, seed=1)),
@@ -93,6 +93,17 @@ GRAPHS: list[tuple[str, int, list[Edge]]] = [
     ("weighted sparse", 30, scattered(30, 0.07, seed=3)),
     ("weighted dense", 18, scattered(18, 0.35, seed=4)),
     ("zero weights", 16, WITH_ZEROS),
+]
+# The same measures where an edge has no direction. The triangle's edges are all
+# written the same way round and the star's all towards the centre, which is how
+# a measure that still reads the order of the ends gives itself away.
+UNDIRECTED: list[tuple[str, int, list[Edge]]] = [
+    ("undirected triangle", 3, clique(range(3))),
+    ("undirected star", 8, star()),
+    ("undirected weighted tree", 24, tree(24, seed=1)),
+    ("undirected islands", 12, ISLANDS),
+    ("undirected weighted sparse", 30, scattered(30, 0.07, seed=3)),
+    ("undirected weighted dense", 18, scattered(18, 0.35, seed=4)),
 ]
 
 
@@ -140,8 +151,10 @@ def by_node(scores: dict[int, float], graph: nx.Graph) -> list[float]:
     return [scores[v] for v in graph]
 
 
-def expected(directed: nx.DiGraph) -> dict:
-    graph = undirected(directed)
+def expected(given: nx.Graph) -> dict:
+    """The measures of a graph, by its direction where it has one."""
+    directed = given.is_directed()
+    graph = undirected(given) if directed else given
     n = len(graph)
     distances = [
         d
@@ -152,19 +165,19 @@ def expected(directed: nx.DiGraph) -> dict:
     local = nx.clustering(graph)
     clustered = [local[v] for v in graph if graph.degree(v) > 1]
     part_of = {v: part for part in nx.connected_components(graph) for v in part}
-    ranked = hits(directed)
+    ranked = hits(given) if directed else None
     groups = nx.community.greedy_modularity_communities(graph, weight="weight")
     grouping = {v: i for i, group in enumerate(groups) for v in group}
 
     return {
-        "density": nx.density(directed),
+        "density": nx.density(given),
         "diameter": max(distances),
         "avgPathLength": sum(distances) / len(distances),
         "clustering": sum(clustered) / len(clustered),
-        "degree": by_node(dict(directed.degree), graph),
-        "inDegree": by_node(dict(directed.in_degree), graph),
-        "outDegree": by_node(dict(directed.out_degree), graph),
-        "pagerank": by_node(nx.pagerank(directed, tol=1e-15, max_iter=10_000), graph),
+        "degree": by_node(dict(given.degree), graph),
+        "inDegree": by_node(dict(given.in_degree), graph) if directed else None,
+        "outDegree": by_node(dict(given.out_degree), graph) if directed else None,
+        "pagerank": by_node(nx.pagerank(given, tol=1e-15, max_iter=10_000), graph),
         "hub": ranked and ranked[0],
         "authority": ranked and ranked[1],
         "betweenness": by_node(nx.betweenness_centrality(graph), graph),
@@ -174,25 +187,26 @@ def expected(directed: nx.DiGraph) -> dict:
         "coreness": by_node(nx.core_number(graph), graph),
         "triangles": by_node(nx.triangles(graph), graph),
         "componentSize": [len(part_of[v]) for v in graph],
-        "embeddedness": [len(nx.common_neighbors(graph, a, b)) for a, b in directed.edges],
+        "embeddedness": [len(nx.common_neighbors(graph, a, b)) for a, b in given.edges],
         "grouping": by_node(grouping, graph),
         "modularity": nx.community.modularity(graph, groups),
     }
 
 
-def build(name: str, n: int, edges: list[Edge]) -> dict:
-    directed = nx.DiGraph()
-    directed.add_nodes_from(range(n))
-    directed.add_weighted_edges_from(edges)
+def build(kind: type[nx.Graph], name: str, n: int, edges: list[Edge]) -> dict:
+    graph = kind()
+    graph.add_nodes_from(range(n))
+    graph.add_weighted_edges_from(edges)
     # networkx lists edges by source node, and the answers per edge follow that.
-    source, target, weight = zip(*directed.edges(data="weight"), strict=True)
+    source, target, weight = zip(*graph.edges(data="weight"), strict=True)
     return {
         "name": name,
+        "undirected": not graph.is_directed(),
         "nodes": n,
         "source": source,
         "target": target,
         "weight": weight,
-        "expected": expected(directed),
+        "expected": expected(graph),
     }
 
 
@@ -216,4 +230,6 @@ def render(value: object, indent: int = 0) -> str:
 
 
 if __name__ == "__main__":
-    OUT.write_text(render([build(*graph) for graph in GRAPHS]) + "\n")
+    graphs = [build(nx.DiGraph, *graph) for graph in DIRECTED]
+    graphs += [build(nx.Graph, *graph) for graph in UNDIRECTED]
+    OUT.write_text(render(graphs) + "\n")

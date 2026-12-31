@@ -44,7 +44,8 @@ export interface BuildOptions {
  * Build the structural graph: nodes come from the document's node table,
  * links from its edge rows. Rows with an empty endpoint or a self-loop are
  * skipped; duplicate source->target pairs merge into one link that keeps
- * every original row.
+ * every original row, and so does a pair and its reverse when the document is
+ * undirected. That link runs the way its first row does.
  *
  * Nothing here depends on appearance settings, so the result can be cached
  * against the document and restyled freely.
@@ -103,7 +104,8 @@ export function buildBaseGraph(doc: GraphDoc, options: BuildOptions = {}): BaseG
     rows.push(row);
 
     const key = edgeKey(sourceId, targetId);
-    const existing = links.get(key);
+    const existing =
+      links.get(key) ?? (doc.undirected ? links.get(edgeKey(targetId, sourceId)) : undefined);
     if (existing) {
       existing.rows.push(row);
       continue;
@@ -130,10 +132,17 @@ export function buildBaseGraph(doc: GraphDoc, options: BuildOptions = {}): BaseG
   let nodeList = [...nodes.values()];
   for (const node of nodeList) {
     node.degree = node.inDegree + node.outDegree;
+    if (doc.undirected) node.inDegree = node.outDegree = node.degree;
   }
   if (!showIsolated) nodeList = nodeList.filter((n) => n.degree > 0);
 
-  return { nodes: nodeList, links: [...links.values()], rows, skippedRows };
+  return {
+    nodes: nodeList,
+    links: [...links.values()],
+    rows,
+    skippedRows,
+    ...(doc.undirected ? { undirected: true } : {}),
+  };
 }
 
 /** Pixel bounds for sizes taken straight from a column, either end inclusive. */
@@ -172,7 +181,8 @@ const clamp = (v: number, { min, max }: { min: number; max: number }) =>
  *
  * Column tokens resolve against the node table first and fall back to the
  * edge rows: a categorical value is taken from the first incident row naming
- * the node as a target, a numeric one is summed over every incident row.
+ * the node as a target, or at either end when the graph is undirected, and a
+ * numeric one is summed over every incident row.
  *
  * A "cell:" token means the column is not a value to encode but the answer
  * itself, a color to paint or a size in pixels, so it skips the palettes and
@@ -367,6 +377,7 @@ export function applyStyle(
     links,
     rows: base.rows,
     skippedRows: base.skippedRows,
+    ...(base.undirected ? { undirected: true } : {}),
     groups,
     edgeGroups,
     ranking: rankRange,
@@ -381,7 +392,10 @@ function isNumericAttr(doc: GraphDoc, column: string): boolean {
   return findColumn(doc.edges, column)?.type === "number";
 }
 
-/** Categorical value per node: node table, else the first incident target row. */
+/**
+ * Categorical value per node: node table, else the first incident row naming it
+ * as the target, or at either end when neither is one.
+ */
 function categoricalAttr(base: BaseGraph, doc: GraphDoc, column: string): Map<string, string> {
   const values = new Map<string, string>();
   if (hasColumn(doc.nodes, column)) {
@@ -391,10 +405,15 @@ function categoricalAttr(base: BaseGraph, doc: GraphDoc, column: string): Map<st
     }
     return values;
   }
+  const { source, target } = doc.mapping;
+  const ends = base.undirected ? [source, target] : [target];
   for (const row of base.rows) {
-    const target = cellToId(row[doc.mapping.target]);
     const v = cellToId(row[column]);
-    if (target !== null && v !== null && !values.has(target)) values.set(target, v);
+    if (v === null) continue;
+    for (const end of ends) {
+      const id = cellToId(row[end]);
+      if (id !== null && !values.has(id)) values.set(id, v);
+    }
   }
   return values;
 }

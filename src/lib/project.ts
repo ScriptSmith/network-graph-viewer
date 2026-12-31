@@ -4,7 +4,8 @@ import { cellToId, edgeKey } from "./cells";
 /**
  * One-mode projection of a bipartite edge list: keep one side, and link two
  * of its nodes wherever they share a counterpart on the other side, weighted
- * by how many counterparts they share. A pure `GraphDoc -> GraphDoc`
+ * by how many counterparts they share. Sharing goes both ways, so the result is
+ * undirected whatever it was made from. A pure `GraphDoc -> GraphDoc`
  * transform, so it lands in the undo history as one step and undo restores
  * the bipartite original.
  */
@@ -134,6 +135,7 @@ export function projectBipartite(
     nodeIdColumn: doc.nodeIdColumn,
     mapping: { source: "Source", target: "Target", attrs: [SHARED_COUNT] },
     nodesDeclared: true,
+    undirected: true,
   };
 
   return {

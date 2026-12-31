@@ -67,6 +67,7 @@ import {
   nodeDetailColumnsFor,
   presentWeights,
   reconcileNodes,
+  withDirection,
   withHoverPicks,
 } from "./lib/doc";
 import {
@@ -1014,9 +1015,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * The working set is replaced rather than added to, because a neighbourhood
    * is defined by its recipe and a bigger one is a different recipe, not a
    * pile of two. It lands through the same door "Update data" uses: one
-   * history step, with the edits overlay laid back on top and the
-   * compute recipe re-run, so widening the view costs the reader nothing they
-   * had already done to it.
+   * history step, with the edits overlay laid back on top, the edges as
+   * directed as they were and the compute recipe re-run, so widening the view
+   * costs the reader nothing they had already done to it.
    */
   const rematerialize = useCallback(
     async (selection: EdgeSelection) => {
@@ -1041,7 +1042,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         const merged = overlayIsEmpty(overlay)
           ? { doc: result.doc, overlay: EMPTY_OVERLAY }
           : mergeWithOverlay(doc, overlay, result.doc);
-        let final = merged.doc;
+        let final = withDirection(merged.doc, doc.undirected);
         for (const run of computedRuns) {
           const graphNow = buildBaseGraph(final, { showIsolated: true });
           const computed = await computeMetrics(
@@ -1220,9 +1221,12 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
             : mergeWithOverlay(doc, overlay, incoming);
         const { report } = merged;
 
+        // Whether edges have a direction is part of the setup, like the style:
+        // the reader may have set it, and a CSV has no way to say.
+        let final = withDirection(merged.doc, doc.undirected);
+
         // The compute recipe re-runs against the new data, over the whole
         // graph: the chain may name the very columns being recomputed.
-        let final = merged.doc;
         for (const run of computedRuns) {
           const graphNow = buildBaseGraph(final, { showIsolated: true });
           const computed = await computeMetrics(
@@ -2065,14 +2069,17 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       if (!dataset) return;
       const edges = dataset.tables[edgeIndex];
       const nodes = nodeIndex === null ? undefined : dataset.tables[nodeIndex];
-      const nextDoc = buildDoc(dataset.fileName, edges, { nodes });
+      const built = buildDoc(dataset.fileName, edges, { nodes });
+      // The same edges beside another node sheet are as directed as they were.
+      const sameEdges = edgeIndex === edgeTableIndex && !overlay.projected;
+      const nextDoc = sameEdges ? withDirection(built, doc?.undirected) : built;
       adoptDoc(nextDoc, guessStyle(edges, nextDoc.mapping, nextDoc.nodes), {
         dataset,
         edgeTableIndex: edgeIndex,
         nodeTableIndex: nodeIndex,
       });
     },
-    [dataset, adoptDoc],
+    [dataset, edgeTableIndex, overlay.projected, doc?.undirected, adoptDoc],
   );
 
   const handleMappingChange = useCallback(

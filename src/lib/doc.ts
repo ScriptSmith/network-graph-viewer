@@ -12,7 +12,7 @@ import type {
 } from "../types";
 import { styleColumn } from "../types";
 import type { ComputedRecipe, EdgeWeights, MetricRunResult } from "./metrics";
-import { cellToId, edgeKey } from "./cells";
+import { cellToId, edgeKeys } from "./cells";
 import { guessMapping } from "./parse";
 import { parseColor } from "../theme";
 
@@ -160,6 +160,13 @@ export function reconcileNodes(doc: GraphDoc): GraphDoc {
   }
   if (added.length === 0) return doc;
   return { ...doc, nodes: { ...doc.nodes, rows: [...doc.nodes.rows, ...added] } };
+}
+
+/** The document with its edges taken as undirected, or as directed again. */
+export function withDirection(doc: GraphDoc, undirected: boolean | undefined): GraphDoc {
+  if ((doc.undirected ?? false) === (undirected ?? false)) return doc;
+  const { undirected: _was, ...rest } = doc;
+  return undirected ? { ...rest, undirected: true } : rest;
 }
 
 /**
@@ -494,8 +501,9 @@ export function applyComputedColumns(
       const source = cellToId(row[doc.mapping.source]);
       const target = cellToId(row[doc.mapping.target]);
       if (source === null || target === null) return null;
-      const key = edgeKey(source, target);
-      return Object.hasOwn(column.values, key) ? column.values[key] : null;
+      const keys = edgeKeys(source, target, doc.undirected);
+      const key = keys.find((k) => Object.hasOwn(column.values, k));
+      return key === undefined ? null : column.values[key];
     });
   }
 

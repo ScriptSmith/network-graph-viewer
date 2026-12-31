@@ -78,6 +78,11 @@ export interface MetricDefinition {
   columns: string[];
   /** Which of those go by the chosen edge weight. The rest count an edge as 1. */
   weighted?: string[];
+  /**
+   * Which of those need edges with a direction. Without one they say nothing,
+   * or the same as another column, and are not written.
+   */
+  directed?: string[];
   cost: MetricCost;
   blurb: string;
 }
@@ -93,8 +98,9 @@ export const METRICS: MetricDefinition[] = [
     name: "Degree",
     target: "nodes",
     columns: ["Degree", "In-degree", "Out-degree"],
+    directed: ["In-degree", "Out-degree"],
     cost: "cheap",
-    blurb: "Connection counts, total and by direction.",
+    blurb: "Connection counts, total and by direction where edges have one.",
   },
   {
     id: "pagerank",
@@ -103,7 +109,7 @@ export const METRICS: MetricDefinition[] = [
     columns: ["PageRank"],
     weighted: ["PageRank"],
     cost: "moderate",
-    blurb: "Influence that flows along the arrows; scores sum to 1.",
+    blurb: "Influence passed on along the edges; scores sum to 1.",
   },
   {
     id: "hits",
@@ -111,6 +117,7 @@ export const METRICS: MetricDefinition[] = [
     target: "nodes",
     columns: ["Hub", "Authority"],
     weighted: ["Hub", "Authority"],
+    directed: ["Hub", "Authority"],
     cost: "moderate",
     blurb: "Hubs point at good authorities; authorities are pointed at by good hubs.",
   },
@@ -177,12 +184,19 @@ export const METRICS: MetricDefinition[] = [
     target: "edges",
     columns: ["Embeddedness", "Simmelian strength", "Disparity alpha"],
     weighted: ["Disparity alpha"],
+    directed: ["Simmelian strength"],
     cost: "moderate",
     blurb: "Shared neighbours, reciprocated triads, and disparity-filter significance.",
   },
 ];
 
 export const METRIC_IDS = METRICS.map((m) => m.id);
+
+/** What a metric has to say about a graph, which can be nothing at all. */
+export function columnsFor(metric: MetricDefinition, undirected?: boolean): string[] {
+  const without = undirected === true ? (metric.directed ?? []) : [];
+  return metric.columns.filter((name) => !without.includes(name));
+}
 
 /** Written beside the modularity class when a run asks for the estimate. */
 const STABILITY_COLUMN = "Modularity stability";
@@ -291,7 +305,11 @@ export function runMetrics(
   options: MetricOptions = DEFAULT_METRIC_OPTIONS,
   budget?: number,
 ): MetricRunResult {
-  const wanted = new Set(selected);
+  const wanted = new Set(
+    METRICS.filter((m) => columnsFor(m, graph.undirected).length > 0)
+      .map((m) => m.id)
+      .filter((id) => selected.includes(id)),
+  );
   const nodeColumns: ComputedColumn[] = [];
   const edgeColumns: ComputedColumn[] = [];
   const summary: MetricRunResult["summary"] = {};
@@ -325,8 +343,10 @@ export function runMetrics(
       inn[graph.target[e]]++;
     }
     nodeColumn("Degree", "number", (i) => inn[i] + out[i]);
-    nodeColumn("In-degree", "number", (i) => inn[i]);
-    nodeColumn("Out-degree", "number", (i) => out[i]);
+    if (!graph.undirected) {
+      nodeColumn("In-degree", "number", (i) => inn[i]);
+      nodeColumn("Out-degree", "number", (i) => out[i]);
+    }
   }
 
   if (wanted.has("pagerank")) {
@@ -397,7 +417,7 @@ export function runMetrics(
   if (wanted.has("edges")) {
     const { embeddedness, simmelian, disparity } = edgeMetrics(graph);
     edgeColumn("Embeddedness", "number", (e) => embeddedness[e]);
-    edgeColumn("Simmelian strength", "number", (e) => simmelian[e]);
+    if (!graph.undirected) edgeColumn("Simmelian strength", "number", (e) => simmelian[e]);
     edgeColumn("Disparity alpha", "number", (e) => (isNaN(disparity[e]) ? null : disparity[e]));
   }
 

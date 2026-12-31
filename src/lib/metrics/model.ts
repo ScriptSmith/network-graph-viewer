@@ -16,6 +16,8 @@ export interface MetricGraph {
    * on `weighted(graph)`, which has none of those.
    */
   weight: Float64Array;
+  /** Set when an edge's source and target are only its two ends. */
+  undirected?: true;
 }
 
 /** What the rows behind one edge come to when there are several. */
@@ -76,6 +78,7 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
     source: source.slice(0, kept),
     target: target.slice(0, kept),
     weight: weight.slice(0, kept),
+    ...(graph.undirected ? { undirected: true } : {}),
   };
 }
 
@@ -112,7 +115,7 @@ export function weighted(graph: MetricGraph): MetricGraph {
     kept.length === graph.weight.length
       ? graph
       : {
-          ids: graph.ids,
+          ...graph,
           source: Int32Array.from(kept, (e) => graph.source[e]),
           target: Int32Array.from(kept, (e) => graph.target[e]),
           weight: Float64Array.from(kept, (e) => graph.weight[e]),
@@ -198,7 +201,10 @@ function buildUndirected(graph: MetricGraph): Undirected {
   return { n, neighbors, weights, sets, strength };
 }
 
-/** Directed view, used by the measures where edge direction is the point. */
+/**
+ * Directed view, used by the measures where edge direction is the point. An
+ * undirected edge can be taken either way, so it is in here once for each.
+ */
 export interface Directed {
   n: number;
   out: number[][];
@@ -221,14 +227,17 @@ function buildDirected(graph: MetricGraph): Directed {
   const outWeight: number[][] = Array.from({ length: n }, () => []);
   const outStrength = new Float64Array(n);
 
+  const add = (s: number, t: number, w: number) => {
+    out[s].push(t);
+    outWeight[s].push(w);
+    outStrength[s] += w;
+  };
   for (let e = 0; e < graph.source.length; e++) {
     const s = graph.source[e];
     const t = graph.target[e];
     if (s === t) continue;
-    const w = graph.weight[e];
-    out[s].push(t);
-    outWeight[s].push(w);
-    outStrength[s] += w;
+    add(s, t, graph.weight[e]);
+    if (graph.undirected) add(t, s, graph.weight[e]);
   }
 
   return { n, out, outWeight, outStrength };
@@ -261,7 +270,8 @@ export interface RouteInfo {
 /**
  * The shortest routes by hops between two named nodes, or null when the two
  * cannot reach each other. Undirected by default, matching the rest of the
- * path measures; `directed` walks only along the arrows. Counting every
+ * path measures; `directed` walks only along the arrows, of which an undirected
+ * graph has none. Counting every
  * route is the sigma accumulation betweenness uses; listing them is a walk
  * back through the shortest-path DAG, cut off at `limit` because the count
  * can be astronomical while a person only ever wants a handful. Parallel
@@ -281,7 +291,7 @@ export function shortestRoutes(
   if (source === target) return { routes: [[from]], count: 1 };
 
   let neighbors: number[][];
-  if (options.directed === true) {
+  if (options.directed === true && !graph.undirected) {
     const n = graph.ids.length;
     const out: number[][] = Array.from({ length: n }, () => []);
     for (let e = 0; e < graph.source.length; e++) {

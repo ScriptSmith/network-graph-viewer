@@ -1,5 +1,5 @@
 import type { BaseGraph, ColumnFilter, GraphDoc, Row, Table } from "../types";
-import { cellKey, cellToId, edgeKey } from "./cells";
+import { cellKey, cellToId, edgeKey, edgeKeys } from "./cells";
 import { edgeStyleColumns, presentWeights } from "./doc";
 import { buildBaseGraph, endpointId } from "./graph";
 import { incidenceOf, nodeIndex } from "./graphIndex";
@@ -687,6 +687,8 @@ function applyStep(
     }
 
     case "mutual": {
+      // An undirected edge is its own reverse.
+      if (graph.undirected) return { rows, keepNodes };
       const present = new Set(
         graph.links.map((l) => edgeKey(endpointId(l.source), endpointId(l.target))),
       );
@@ -728,7 +730,8 @@ function applyStep(
         rows: rows.filter((row) => {
           const source = cellToId(row[doc.mapping.source]);
           const target = cellToId(row[doc.mapping.target]);
-          return source !== null && target !== null && keep.has(edgeKey(source, target));
+          if (source === null || target === null) return false;
+          return edgeKeys(source, target, graph.undirected).some((key) => keep.has(key));
         }),
         keepNodes,
       };
@@ -765,6 +768,7 @@ interface Reach {
 function reachable(graph: BaseGraph, step: Extract<FilterSpec, { kind: "ego" }>): Reach {
   const { index, ids } = nodeIndex(graph);
   const { offsets, neighbor, link, forward } = incidenceOf(graph);
+  const direction = graph.undirected ? "any" : step.direction;
 
   // The constraint compiles to one test before the walk: a link merges every
   // row with the same endpoints, and any one of them matching opens the edge.
@@ -797,8 +801,8 @@ function reachable(graph: BaseGraph, step: Extract<FilterSpec, { kind: "ego" }>)
       for (let p = offsets[v]; p < offsets[v + 1]; p++) {
         // One undirected structure answers all three directions: an entry is
         // walkable outward when its owner is the link's source.
-        if (step.direction === "out" && forward[p] === 0) continue;
-        if (step.direction === "in" && forward[p] === 1) continue;
+        if (direction === "out" && forward[p] === 0) continue;
+        if (direction === "in" && forward[p] === 1) continue;
         const other = neighbor[p];
         if (depth[other] !== -1 && depth[other] !== hop + 1) continue;
         if (!walkable(link[p])) continue;

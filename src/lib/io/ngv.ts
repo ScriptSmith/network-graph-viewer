@@ -18,6 +18,7 @@ import {
   type ComputedRecipe,
 } from "../metrics";
 import { cellToId } from "../cells";
+import { withDirection } from "../doc";
 import { extentOf } from "../numbers";
 import { asNumber, asTime, statesZone } from "../parse";
 import {
@@ -529,8 +530,9 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
   const nodeAttrs = Array.isArray(mapping.nodeAttrs)
     ? mapping.nodeAttrs.filter((a): a is string => typeof a === "string")
     : undefined;
-  const doc: GraphDoc = {
-    ...workspace.doc,
+  const { undirected, ...tables } = workspace.doc;
+  const directed: GraphDoc = {
+    ...tables,
     name: workspace.doc.name || name,
     nodesDeclared: workspace.doc.nodesDeclared === true,
     edges: cleanRoles(workspace.doc.edges),
@@ -542,6 +544,7 @@ export function parseWorkspace(text: string, name: string): ImportedWorkspace {
       ...(nodeAttrs === undefined ? {} : { nodeAttrs }),
     },
   };
+  const doc = withDirection(directed, undirected === true);
   // Steps and layouts the app does not recognise are dropped rather than
   // refused: the graph is still the graph, and a chain is a view of it.
   const steps = Array.isArray(workspace.chain) ? workspace.chain.filter(isFilterStep) : [];

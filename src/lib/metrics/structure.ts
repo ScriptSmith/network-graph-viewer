@@ -7,7 +7,7 @@ import {
 } from "./model";
 
 export interface NetworkMetrics {
-  /** Directed density: edges / possible ordered pairs. */
+  /** Edges / possible ones: ordered pairs, or half as many when undirected. */
   density: number | null;
   /** Longest shortest path between any two connected nodes. */
   diameter: number | null;
@@ -34,7 +34,8 @@ export function networkMetrics(graph: MetricGraph): NetworkMetrics {
       approximate: false,
     };
   }
-  const density = n > 1 ? graph.source.length / (n * (n - 1)) : null;
+  const possible = (n * (n - 1)) / (graph.undirected ? 2 : 1);
+  const density = n > 1 ? graph.source.length / possible : null;
   const u = undirected(graph);
   const { neighbors } = u;
 

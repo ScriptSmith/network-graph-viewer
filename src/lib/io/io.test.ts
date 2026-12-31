@@ -477,6 +477,14 @@ describe("a damaged workspace is refused at the door", () => {
   test("a good document still opens", () => {
     expect(() => parseWorkspace(wrap(good), "x")).not.toThrow();
   });
+
+  test("it is directed unless it says in so many words that it is not", () => {
+    const opened = (undirected: unknown) => parseWorkspace(wrap({ ...good, undirected }), "x").doc;
+    expect(opened(true).undirected).toBe(true);
+    for (const junk of [undefined, false, null, "true", 1, {}]) {
+      expect(opened(junk)).not.toHaveProperty("undirected");
+    }
+  });
 });
 
 /**

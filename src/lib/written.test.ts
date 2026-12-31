@@ -94,6 +94,35 @@ test("what is done to the columns and rows in between makes no difference", asyn
   expect(cells(between(doc, "here copy", "next"), "here copy")).toEqual(["1.10", "2.0"]);
 });
 
+test("a copy of a column has a text of its own", async () => {
+  const doc = duplicateColumn(await opened(), "edges", "stop");
+  // Reading one of them again must not take the text from the other.
+  const picked = between(between(doc, "stop", "next"), "stop copy", "next");
+  expect(cells(picked, "stop copy")).toEqual(["1.10", "1.1", "2.0"]);
+  expect(cells(picked, "stop")).toEqual([1.1, 1.1, 2]);
+  const own = setCell(doc, "edges", 0, "stop copy", 9);
+  expect(cells(between(own, "stop copy", "stop"), "stop copy")).toEqual(["9", "1.1", "2.0"]);
+  expect(cells(between(own, "stop copy", "stop"), "stop")).toEqual(["1.10", "1.1", "2.0"]);
+
+  // Twice, and under a name that another column came with.
+  let twice = await opened("when,line,stop,stop copy\n1,x,1.10,2.20\n2,y,1.1,2.2\n");
+  twice = renameColumn(twice, "edges", "stop copy", "next");
+  twice = duplicateColumn(duplicateColumn(twice, "edges", "stop"), "edges", "stop copy");
+  const names = ["stop", "stop copy", "stop copy copy", "next"];
+  for (const name of names) twice = between(twice, name, "line");
+  for (const name of names) {
+    const [first] = cells(between(twice, name, "line"), name);
+    expect(first).toBe(name === "next" ? "2.20" : "1.10");
+  }
+});
+
+test("a copy of a column of ids is one too, whatever the ends are", async () => {
+  const text = "from,to,stop_id\na,b,$5\nb,c,$6\n";
+  const doc = duplicateColumn(await opened(text), "edges", "stop_id");
+  const turned = between(doc, "from", "stop_id");
+  expect(cells(turned, "stop_id copy")).toEqual(["$5", "$6"]);
+});
+
 test("a type the user gave a column stays, and as text it is the file's own", async () => {
   const text = retypeColumn(await opened(), "edges", "stop", "text");
   expect(cells(text, "stop")).toEqual(["1.10", "1.1", "2.0"]);

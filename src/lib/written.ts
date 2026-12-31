@@ -84,6 +84,29 @@ export function keepWritten(from: Row, to: Row): Row {
   return to;
 }
 
+/**
+ * Give a column that was copied from another one a text of its own, so that
+ * reading either of them again leaves the other's alone.
+ */
+export function copyWritten(table: Table, from: Column, to: string): Table {
+  const { text } = from;
+  if (text === undefined) return table;
+  const taken = new Set(table.columns.map((column) => column.text?.key));
+  // The end of a name can say that it holds ids, so what is added goes before it.
+  let key = `copy of ${text.key}`;
+  while (taken.has(key)) key = `copy of ${key}`;
+  return {
+    ...table,
+    columns: table.columns.map((column) =>
+      column.name === to ? { ...column, text: { ...text, key } } : column,
+    ),
+    rows: table.rows.map((row) => ({
+      ...row,
+      [placeOf(key)]: (row as Kept)[placeOf(text.key)] ?? null,
+    })),
+  };
+}
+
 /** A column as a workspace has it, with the texts that JSON leaves out of the rows. */
 interface SavedColumn extends Column {
   /** By the row they are in. */

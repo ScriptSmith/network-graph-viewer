@@ -3,7 +3,7 @@ import { cellKey, cellToId, parseCell } from "./cells";
 import { hasColumn, reconcileNodes, uniqueColumnName } from "./doc";
 import { coalesceById, tableOf, withTable, type EditTarget } from "./edit";
 import { asNumber } from "./parse";
-import { keepWritten, writtenText } from "./written";
+import { copyWritten, keepWritten, writtenText } from "./written";
 
 /**
  * Bulk edits: one act over many cells, many rows or a whole column. Same shape
@@ -366,18 +366,14 @@ export function duplicateColumn(doc: GraphDoc, target: EditTarget, name: string)
   const source = table.columns.find((c) => c.name === name);
   if (!source) return doc;
 
-  const { type, text } = source;
-  const copy: Column = {
-    name: uniqueColumnName(table, `${name} copy`),
-    type,
-    ...(text && { text }),
-  };
+  const copy: Column = { name: uniqueColumnName(table, `${name} copy`), type: source.type };
   const at = table.columns.indexOf(source) + 1;
-  return withTable(doc, target, {
+  const copied = {
     ...table,
     columns: [...table.columns.slice(0, at), copy, ...table.columns.slice(at)],
     rows: table.rows.map((row) => ({ ...row, [copy.name]: row[name] ?? null })),
-  });
+  };
+  return withTable(doc, target, copyWritten(copied, source, copy.name));
 }
 
 /**

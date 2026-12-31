@@ -11,8 +11,9 @@ import { asNumber } from "./parse";
  * touched.
  *
  * Renaming or deleting a column changes more than the document: style tokens,
- * filter steps and the drawer's own grouping all name columns by string. Those
- * live outside the document, so the caller repairs them; what is in here is
+ * filter steps, saved compute runs and layout settings all name columns by
+ * string. Those live outside the document, and `followColumns` in setup.ts
+ * brings them along within the same step of the history; what is in here is
  * only ever the document's half of the change.
  */
 

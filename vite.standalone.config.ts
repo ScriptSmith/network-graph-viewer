@@ -33,8 +33,8 @@ export default defineConfig({
   },
   build: {
     outDir: src("./public"),
-    // The page build copies `public/` wholesale; nothing else lives there,
-    // but emptying somebody's asset directory is not this build's call.
+    // The page build copies `public/` wholesale, license texts and all, so
+    // emptying it would leave the site without them.
     emptyOutDir: false,
     minify: true,
     chunkSizeWarningLimit: 4000,

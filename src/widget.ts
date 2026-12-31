@@ -2,7 +2,7 @@
  * The Jupyter widget.
  *
  * anywidget loads this module and calls `render` once per view. Everything
- * about mounting is `embed.ts`'s problem; this is only the wiring between the
+ * about mounting is `embed.tsx`'s problem; this is only the wiring between the
  * app's callbacks and the traitlets on the Python side, and the one rule that
  * wiring has to keep: what comes back from the browser must never be echoed
  * out again, or the two ends will talk past each other forever.

@@ -8,18 +8,20 @@ const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
  * The notebook widget: the whole app as one ES module.
  *
  * anywidget loads a single file out of the Python package, so nothing here may
- * fetch a second one. That costs three swaps against the page build. The
+ * fetch a second one. That costs four swaps against the page build. The
  * compute worker is inlined as a blob rather than fetched as a chunk; QuickJS
  * comes from the variant carrying its WebAssembly inside the JavaScript rather
- * than beside it; and every lazy import is folded in, because a dynamic import
+ * than beside it; every lazy import is folded in, because a dynamic import
  * of a sibling chunk has no URL to resolve against once the module is served
- * from a Python package. The stylesheet is already handled: `embed.tsx` takes
- * it as text with `?inline` and puts it in the shadow root.
+ * from a Python package; and the query engine, which would be folded in with
+ * the rest, is left out (see duckdb.absent.ts). The stylesheet is already
+ * handled: `embed.tsx` takes it as text with `?inline` and puts it in the
+ * shadow root.
  */
 export default defineConfig({
   plugins: [react()],
-  // `public/` holds the page build's extra assets (the standalone bundle);
-  // without this the lib build would copy them in beside widget.js.
+  // `public/` holds the page build's extra assets (the standalone bundle and the
+  // license texts); without this the lib build would copy them in beside widget.js.
   publicDir: false,
   // A library build leaves this alone, where an app build would have replaced
   // it. React reads it at module scope to pick its development or production

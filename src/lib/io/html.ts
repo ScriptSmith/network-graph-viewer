@@ -22,7 +22,7 @@ function escapeHtml(text: string): string {
  * JSON made safe to sit inside a script tag. The workspace is user data, and
  * a cell reading `</script>` would otherwise close the tag and hand the rest
  * of the file to the parser as markup. In JSON a `<` only ever occurs inside
- * a string, where `<` reads back as the same character, so the escape
+ * a string, where `\u003c` reads back as the same character, so the escape
  * changes nothing about what is parsed out.
  */
 const inlineJson = (json: string): string => json.replace(/</g, "\\u003c");

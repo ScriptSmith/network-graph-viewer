@@ -18,9 +18,9 @@ import { writtenPositions } from "./ngv";
 import type { ImportedGraph, Position } from "./types";
 
 /**
- * Graphviz's DOT. The one graph format here that is not XML and not a table,
- * so it carries its own lexer and a recursive-descent parser for the grammar
- * at graphviz.org/doc/info/lang.html.
+ * Graphviz's DOT. It is neither XML nor a table, so it carries its own lexer
+ * and a recursive-descent parser for the grammar at
+ * graphviz.org/doc/info/lang.html.
  *
  * DOT says less about data than GEXF and GraphML do: attributes are declared
  * nowhere and every value arrives as a string, so column types are inferred

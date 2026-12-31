@@ -9,8 +9,7 @@
  * the `data-nodes` attribute comes and goes with that focus so the app's
  * single-key shortcuts give way exactly while someone is walking the graph.
  *
- * `paintScene` is exported on purpose: the PNG export paints the same scene
- * into an offscreen canvas at export scale, whichever renderer is live.
+ * The painting is `paintScene` in paint.ts, which the PNG export shares.
  */
 import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import { select } from "d3-selection";

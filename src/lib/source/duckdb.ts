@@ -34,7 +34,7 @@ import type { Query, SqlParam } from "./sql";
  *
  * Reached only through a dynamic `import()` from the page app's open flow, so
  * a session that never opens a large file never fetches the eight megabytes of
- * wasm, and the widget and standalone bundles never carry it at all.
+ * wasm, and the widget, standalone and kiosk builds never carry it at all.
  *
  * Two decisions shape everything here. Opening a parquet file costs metadata
  * and nothing else: no scans, no aggregates, no directory, because a card that

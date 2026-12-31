@@ -7,8 +7,8 @@ const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 /**
  * The page build for a host that embeds it as a kiosk (`?kiosk=…`): relative
  * paths so it can sit under any folder, and no query engine, which a kiosk
- * cannot import data for anyway. That leaves out about 8 MB of WebAssembly the
- * page build ships for opening large files.
+ * cannot import data for anyway. That leaves out about 34 MB of WebAssembly (8 MB
+ * compressed) that the page build ships for opening large files.
  */
 export default defineConfig({
   base: "./",

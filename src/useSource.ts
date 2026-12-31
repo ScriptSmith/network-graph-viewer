@@ -65,8 +65,8 @@ export type EngineFactory = (input: File | { url: string }) => Promise<DataSourc
 
 const defaultEngine: EngineFactory = async (input) => {
   // `#duckdb` is aliased per vite config: the page build gets the engine, the
-  // widget and standalone builds get a stub that throws, because a library
-  // build would fold the wasm into a bundle that must stay small.
+  // widget, standalone and kiosk builds a stub that throws. The first two would
+  // fold the wasm into a bundle that must stay small, and a kiosk opens no files.
   const { duckdbSource } = await import("#duckdb");
   return duckdbSource(input);
 };

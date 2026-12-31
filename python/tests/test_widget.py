@@ -396,6 +396,16 @@ def test_a_report_on_its_way_from_the_graph_before_is_not_taken_for_this_one():
     assert (widget.selected_node, widget.theme) == ("x", "dark")
 
 
+def test_what_the_browser_reports_is_not_sent_back_to_it():
+    widget = ngv.show(EDGES, source="from", target="to")
+    sent = []
+    widget._send = lambda message, buffers=None: sent.append(message)
+    doc = json.loads(widget.workspace)["doc"]
+    a_report(widget, doc=doc, positions={"ana": {"x": 5, "y": 5}}, _work={}, _view={"style": {}})
+    assert widget.doc == doc
+    assert [key for message in sent for key in message["state"]] == ["_reported"]
+
+
 def test_the_browser_hears_that_the_graph_is_another_before_it_hears_which():
     widget = ngv.show(EDGES, source="from", target="to")
     sent = []

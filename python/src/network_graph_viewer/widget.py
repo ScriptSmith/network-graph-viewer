@@ -50,6 +50,11 @@ THEMES = ["auto", "light", "dark"]
 RENDERERS = ["svg", "canvas", "webgl"]
 
 
+#: What the browser sends and has no use for. ipywidgets answers every update
+#: with a copy of it otherwise, for other pages open on the same notebook.
+REPORT = {"sync": True, "echo_update": False}
+
+
 class GraphWidget(anywidget.AnyWidget):
     """An interactive network graph, rendered in the notebook output.
 
@@ -81,18 +86,18 @@ class GraphWidget(anywidget.AnyWidget):
     #: The working document as it stands in the browser, edits included.
     #: None until the browser has reported one, which it does shortly after
     #: the widget first draws.
-    doc = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
+    doc = traitlets.Dict(default_value=None, allow_none=True).tag(**REPORT)
     #: Where each node sits in the browser, by id, as ``{"x": ..., "y": ...}``.
     #: Reported each time the layout comes to rest or the tables are edited, so
     #: it is None until then.
-    positions = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
+    positions = traitlets.Dict(default_value=None, allow_none=True).tag(**REPORT)
 
     #: The rest of the workspace as it stands in the browser. The tables come with
     #: how they were made: the measures run on them, the edits and the source.
     #: The view is the style, the filters, the layout with its settings and pins,
     #: and whatever else says how they are shown.
-    _work = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
-    _view = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
+    _work = traitlets.Dict(default_value=None, allow_none=True).tag(**REPORT)
+    _view = traitlets.Dict(default_value=None, allow_none=True).tag(**REPORT)
 
     #: Which workspace this is, counted, and which one the browser's reports are
     #: about. A report can be on its way when another workspace is set.

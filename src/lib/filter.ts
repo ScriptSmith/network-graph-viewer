@@ -867,8 +867,8 @@ export function narrows(rows: Row[], column: string, filter: ColumnFilter): bool
  *
  * The compile step is the point. A values condition holds a list as long as
  * whatever the reader picked, and searching it per row makes a filter cost
- * rows x values while this runs inside a render on every keystroke of a cell
- * edit. Built once per step, the same work is a hash lookup.
+ * rows x values, while the whole chain runs inside a render on every keystroke
+ * in a step's number box. Built once per step, the same work is a hash lookup.
  */
 export function compileCondition(filter: ColumnFilter): (row: Row, column: string) => boolean {
   if (filter.kind === "values") {

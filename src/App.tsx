@@ -1911,7 +1911,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * Report back to an embedding host. The selection goes out the moment it
    * changes, which costs nothing; the document waits for a pause first,
    * because it carries every row and a host on the far end of a message
-   * channel should not be sent one of those per keystroke.
+   * channel should not be sent one of those for every edit.
    */
   const onSelect = embed?.onSelect;
   useEffect(() => {

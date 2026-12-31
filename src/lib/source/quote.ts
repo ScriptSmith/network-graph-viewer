@@ -10,7 +10,8 @@ export function ident(name: string): string {
  * brings to the statement that creates the view: its name, the fields inside
  * its columns, and what separates its cells. That one is DDL, which the engine
  * will not prepare, so `CREATE VIEW ... read_parquet(?)` is refused outright.
- * Everything that can bind, binds.
+ * The separator also goes into the SELECT in `countKinds`, which looks for it
+ * inside the cells. Every other value is bound.
  */
 export function literal(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;

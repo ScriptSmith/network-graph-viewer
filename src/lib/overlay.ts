@@ -496,7 +496,7 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
     holdsIds: (column: string) => boolean,
   ) => {
     // The transforms copy only the rows they touch, and this is what keeps
-    // the comparison cheap per keystroke.
+    // the comparison cheap for each edit.
     if (was === now) return;
     for (const column of columns) {
       const value = cell(now, column.name);

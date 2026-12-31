@@ -395,6 +395,19 @@ test("a file says whether its edges have a direction, and an edge can say otherw
   expect(undirected("undirected", "directed")).toEqual([undefined, undefined]);
 });
 
+test("GraphML can say yes and no in figures", () => {
+  const read = (...edges: string[]) =>
+    parseGraphml(
+      `<graphml><graph edgedefault="directed"><node id="a"/><node id="b"/>${edges
+        .map((said) => `<edge source="a" target="b" directed="${said}"/>`)
+        .join("")}</graph></graphml>`,
+      "x",
+    ).doc;
+  expect(read("0", "false").undirected).toBe(true);
+  expect(read("1", "true").undirected).toBeUndefined();
+  expect(read("1", "0").edges.rows.map((r) => r.Direction)).toEqual(["directed", "undirected"]);
+});
+
 test("a GEXF that says nothing of its edges has undirected ones, as the format has it", () => {
   const read = (edge: string) =>
     parseGexf(

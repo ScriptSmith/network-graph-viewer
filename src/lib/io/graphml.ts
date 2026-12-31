@@ -151,9 +151,10 @@ export function parseGraphml(text: string, name: string): ImportedGraph {
   // Each edge can say for itself what the graph has said for all of them.
   const byDefault = graph.getAttribute("edgedefault") !== "undirected";
   const edgeElements = [...graph.querySelectorAll("edge")];
-  const oneWay = edgeElements.map(
-    (e) => (e.getAttribute("directed") ?? String(byDefault)) !== "false",
-  );
+  const oneWay = edgeElements.map((e) => {
+    const said = e.getAttribute("directed")?.trim();
+    return said === undefined ? byDefault : said !== "false" && said !== "0";
+  });
   const directed = oneWay.length === 0 ? byDefault : oneWay.includes(true);
   const mixed = directed && oneWay.includes(false);
 

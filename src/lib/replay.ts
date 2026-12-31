@@ -1,13 +1,16 @@
 import type { BaseGraph, GraphDoc } from "../types";
-import { edgeKeys } from "./cells";
+import { deleteColumn } from "./bulk";
+import { compoundKey, edgeKeys } from "./cells";
 import { applyComputedColumns, nameNow, presentWeights } from "./doc";
+import { tableOf } from "./edit";
+import { listed } from "./format";
 import { buildBaseGraph, endpointId } from "./graph";
 import { distanceMethod, metricMethod, scriptMethod, type Method } from "./methods";
-import { listed } from "./format";
 import { hopsColumn, METRICS, toMetricGraph, type MetricRunResult } from "./metrics";
 import { computeMetrics, runScriptInWorker, type MetricRun } from "./metrics/runner";
-import type { SavedRun } from "./runs";
+import { columnsOf, type SavedRun } from "./runs";
 import { interpretResult, normalizeEdgeKeys, toScriptGraph } from "./script/payload";
+import { writtenTo } from "./setup";
 
 /** Making the runs that `runs.ts` describes, the first time and again. */
 
@@ -89,6 +92,12 @@ function wordsFor(run: SavedRun): string {
   return listed(rest > 1 ? [...names.slice(0, MOST_NAMED), `${rest} more`] : names);
 }
 
+/** The columns a run writes, each as one key. A later run can write one too. */
+const keysOf = (run: SavedRun): string[] =>
+  (["nodes", "edges"] as const).flatMap((table) =>
+    columnsOf(run, table).map((own) => compoundKey(table, nameNow(run.renamed, own) ?? own)),
+  );
+
 /**
  * Make the runs again on other rows, over the whole graph: the filters may name
  * the very columns being worked out. A script or a distance that no longer
@@ -110,7 +119,7 @@ export async function makeRunsAgain(
   } = {},
 ): Promise<{ doc: GraphDoc; lost: string[] }> {
   let next = doc;
-  const lost: string[] = [];
+  const lost = new Map<string, string>();
   for (const [i, run] of runs.entries()) {
     signal?.throwIfAborted();
     const place = runs.length > 1 ? ` (${i + 1} of ${runs.length})` : "";
@@ -123,13 +132,19 @@ export async function makeRunsAgain(
         throw new Error("The script gave no values for this graph.");
       }
       next = applyComputedColumns(next, result, run.renamed, method);
+      for (const key of keysOf(run)) lost.delete(key);
     } catch (e) {
       if ("metrics" in run) throw e;
       const name = nameNow(run.renamed, run.column);
       const why = e instanceof Error ? e.message : "The script failed.";
       const stop = /[.!?]$/.test(why) ? "" : ".";
-      lost.push(`"${name}" could not be worked out on the new rows and is gone. ${why}${stop}`);
+      const gone = `"${name}" could not be worked out on the new rows and is gone. ${why}${stop}`;
+      for (const key of keysOf(run)) lost.set(key, gone);
+      // One that an earlier run wrote is not what this one made of it.
+      const target = "script" in run ? run.target : "nodes";
+      const older = writtenTo(run, run.column, tableOf(next, target));
+      if (older !== null) next = deleteColumn(next, target, older);
     }
   }
-  return { doc: next, lost };
+  return { doc: next, lost: [...lost.values()] };
 }

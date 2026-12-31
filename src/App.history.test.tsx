@@ -710,6 +710,26 @@ describe("the columns that no measure wrote", () => {
     expect(runs()).toHaveLength(5);
   });
 
+  test("are lost to an update only if nothing wrote them again", async () => {
+    // What another run may have read is kept, and so is made again as well.
+    await open();
+    await script("ana", "Ties");
+    await script("twice", "Twice");
+    await script("ties", "Ties");
+    await update(["ben,chess,2,b"]);
+    expect(values("Ties")).toEqual({ ben: 1, chess: 1 });
+    expect(told()).not.toContain('"Ties"');
+
+    // The other way round, what is left would be the first one's.
+    await open();
+    await script("ties", "Ties");
+    await script("twice", "Twice");
+    await script("ana", "Ties");
+    await update(["ben,chess,2,b"]);
+    expect(nodeColumns()).toEqual(["Id", "Twice"]);
+    expect(told()).toContain('"Ties" could not be worked out on the new rows and is gone.');
+  });
+
   test("are not run because the workspace they are in was opened", async () => {
     await open();
     await script("ties", "Ties");

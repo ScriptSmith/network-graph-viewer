@@ -292,8 +292,8 @@ test("new tables take the order the columns had, and put their own where the fil
   // Unless both are there, and then they are two columns.
   const both = duplicateColumn(renamed, "edges", "From");
   const own = { ...both, mapping: { ...both.mapping, source: "From copy" } };
-  const moved = reorderColumns(own, "edges", ["Kind", "From copy", "To", "From"]);
-  expect(columnNames(inOrderOf(moved, both).edges)).toEqual(["Kind", "From copy", "To", "From"]);
+  const moved = reorderColumns(own, "edges", ["From", "Kind", "From copy", "To"]);
+  expect(columnNames(inOrderOf(moved, both).edges)).toEqual(["From", "Kind", "From copy", "To"]);
 });
 
 test("a duplicate carries the values and takes a free name", () => {

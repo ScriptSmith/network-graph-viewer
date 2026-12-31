@@ -332,10 +332,11 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   `undirected.json` (the workspace schema), `column_types.json`
   (`infer_column_type` and `infer.ts`) and `endpoint_columns.json`
   (`_guess_ends` and `guessMapping`). Change both ends and add a case.
-- Nothing holds together the lists that both ends have: layouts, roles and
-  weight merges in `workspace.py`, and panels, themes and renderers in
-  `widget.py`. `BRIDGE_LAYOUTS` in `hostBridge.ts` is one more list of the
-  layouts. Change them by hand.
+- `layouts.test.ts` compares the layouts in `workspace.py` with the app's.
+  Nothing holds together the other lists that both ends have: roles and weight
+  merges in `workspace.py`, and panels, themes and renderers in `widget.py`.
+  `BRIDGE_LAYOUTS` in `hostBridge.ts` is one more list of the layouts. Change
+  them by hand.
 
 ### Writing files
 

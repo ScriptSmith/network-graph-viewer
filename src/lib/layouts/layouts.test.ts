@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { forceSimulation } from "d3-force";
+import workspacePy from "../../../python/src/network_graph_viewer/workspace.py?raw";
 import type { BaseGraph, CellValue, GraphLink, GraphNode } from "../../types";
 import { circlePackLayout } from "./circlepack";
 import { forceAtlas2 } from "./forceatlas2";
@@ -343,4 +344,10 @@ test("projectGeo with nothing placeable still parks every node", () => {
   const { targets, parked } = projectGeo(graphOf(nodes), "Lat", "Lon");
   expect(parked).toEqual(["a", "b"]);
   expect(targets.size).toBe(2);
+});
+
+test("a notebook can ask for every layout there is", () => {
+  const [, list] = /^LAYOUTS = \(([^)]*)\)/m.exec(workspacePy)!;
+  const known = [...list.matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  expect(known.sort()).toEqual(LAYOUTS.map((l) => l.id).sort());
 });

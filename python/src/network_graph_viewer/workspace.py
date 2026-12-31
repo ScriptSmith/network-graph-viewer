@@ -32,6 +32,7 @@ DEFAULT_NODE_ID_COLUMN = "Id"
 LAYOUTS = (
     "force",
     "forceatlas2",
+    "gpu",
     "hierarchy",
     "radial",
     "circle",

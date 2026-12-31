@@ -1,5 +1,6 @@
 import { nameNow } from "../lib/doc";
 import type { ScriptRecipe } from "../lib/runs";
+import { useSeen } from "../useSeen";
 import { ScriptCode, TheirName } from "./ScriptCode";
 
 interface ScriptQuestionProps {
@@ -13,6 +14,7 @@ interface ScriptQuestionProps {
  * whoever wrote the file can have made those two differ.
  */
 export function ScriptQuestion({ runs, onAnswer }: ScriptQuestionProps) {
+  const seen = useSeen(runs);
   const one = runs.length === 1;
   return (
     <section className="script-question" aria-label="Scripts that came with this graph">
@@ -33,10 +35,10 @@ export function ScriptQuestion({ runs, onAnswer }: ScriptQuestionProps) {
         ))}
       </div>
       <div className="btn-row">
-        <button type="button" className="btn" onClick={() => onAnswer(true)}>
+        <button type="button" className="btn" onClick={(e) => seen(e) && onAnswer(true)}>
           Run {one ? "the script" : "the scripts"}
         </button>
-        <button type="button" className="btn" onClick={() => onAnswer(false)}>
+        <button type="button" className="btn" onClick={(e) => seen(e) && onAnswer(false)}>
           Go on without {one ? "it" : "them"}
         </button>
       </div>

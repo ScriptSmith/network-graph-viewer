@@ -156,6 +156,12 @@ async function press(name: string, within?: ParentNode) {
   await act(async () => target.click());
 }
 
+/** Answer a question once it has been on the screen, as nobody can before. */
+async function answer(name: string) {
+  await act(() => new Promise<void>((seen) => requestAnimationFrame(() => setTimeout(seen))));
+  await press(name);
+}
+
 /** The control a label stands over. */
 const field = (name: string) =>
   only(host.querySelectorAll("label.field, label.check-item"), name, (el) =>
@@ -907,7 +913,7 @@ test("a script that came with a file runs on new rows only when the user lets it
   expect(words(question()!.querySelector("pre"))).toBe(`// Ones.\\u2028\n${ones}`);
   expect(words(question()!.querySelector(".code-count"))).toBe("4 lines");
   expect(tableRows()).toEqual(was);
-  await press("Go on without it");
+  await answer("Go on without it");
   await until(() => expect(message()).toContain('Updated the data from "more.csv"'));
   expect(question()).toBeNull();
   expect(message()).toContain('"Root degree" could not be worked out on the new rows and is gone.');
@@ -926,7 +932,7 @@ test("a script that came with a file runs on new rows only when the user lets it
 
   await update(more);
   await until(() => expect(question()).not.toBeNull());
-  await press("Run the script");
+  await answer("Run the script");
   await until(() => expect(message()).toContain('Updated the data from "more.csv"'));
   const ran = ["ana", "ben", "cat", "dan", "eve"].map((id) => `${id},it ran`);
   expect(tableRows()).toEqual(ran);
@@ -958,7 +964,7 @@ test("a yes to pictures doesn't cover which of them other rows would ask for", a
   const question = "The addresses, and which of them are asked for, can also give away";
   await until(() => expect(messages()).toContain(question));
   expect(messages()).not.toContain("A script wrote");
-  await press("Load images");
+  await answer("Load images");
   expect(fetched()).toEqual(["https://pictures.example/ana.png"]);
 
   await update(csv(["eve,gus,1,work"], "more.csv"));
@@ -968,10 +974,50 @@ test("a yes to pictures doesn't cover which of them other rows would ask for", a
   expect(messages()).toContain(question);
   await undo();
   expect(fetched()).toEqual([]);
-  await press("Load images");
+  await answer("Load images");
   expect(fetched()).toEqual(["https://pictures.example/ana.png"]);
   await press("Redo updating the data", drawer());
   expect(fetched()).toEqual([]);
+});
+
+test("a yes to pictures is about the rows that were on the screen when it was given", async () => {
+  const files = downloads();
+  await open(csv());
+  await press("Workspace", step("Export"));
+  const file = JSON.parse(await files[0].text());
+  const picture = (id: string) => [id, { image: `https://pictures.example/${id}.png` }];
+  const styles = Object.fromEntries(["ana", "eve", "gus"].map(picture));
+  file.style.typeStyles = { column: "Id", styles };
+  const asks = (pictures: string) => `This graph points at ${pictures} on the web.`;
+  const more = csv(["eve,gus,1,work"], "more.csv");
+  const given = "Update the data from a file";
+  const input = () => only(host.querySelectorAll<HTMLInputElement>("input[type=file]"), given);
+
+  // The new rows are there, and the window has yet to be drawn with them.
+  await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
+  await until(() => expect(messages()).toContain(asks("1 picture")));
+  await act(async () => {
+    Object.defineProperty(input(), "files", { value: [more], configurable: true });
+    input().dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((done) => setTimeout(done, 300));
+    expect(messages()).toContain(asks("1 picture"));
+    button("Load images").click();
+  });
+  await until(() => expect(messages()).toContain(asks("2 pictures")));
+  expect(fetched()).toEqual([]);
+
+  // It was drawn while the click waited for that to be done.
+  await undo();
+  const made = performance.now();
+  await update(more);
+  await until(() => expect(messages()).toContain(asks("2 pictures")));
+  await answer("Dismiss notice");
+  const late = new MouseEvent("click", { bubbles: true });
+  Object.defineProperty(late, "timeStamp", { value: made });
+  await act(async () => void button("Load images").dispatchEvent(late));
+  expect(fetched()).toEqual([]);
+  await answer("Load images");
+  expect(fetched()).toHaveLength(2);
 });
 
 test("an image column that a graph file came with asks before it loads any", async () => {
@@ -1001,7 +1047,7 @@ test("an image column that a graph file came with asks before it loads any", asy
   await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
   await until(() => expect(messages()).toContain("points at 2 pictures on the web"));
   expect(fetched()).toEqual([]);
-  await press("Load images");
+  await answer("Load images");
   expect(fetched()).toEqual(["ana", "ben"].map(at));
 
   await update(gexf("ana", "ben", "cat"));
@@ -1051,20 +1097,20 @@ return out;`;
   delete file.doc.nodes.columns.at(-1).method;
   await hand(new File([JSON.stringify(file)], "faces.ngv.json"));
   await until(asked);
-  await press("Load images");
+  await answer("Load images");
   expect(fetched()).toEqual(["https://pictures.example/anabencatdan"]);
 
   await update(csv([...ROWS, "eve,ana,5,work"], "more.csv"));
   await until(() => button("Run the script"));
-  await press("Run the script");
+  await answer("Run the script");
   await until(() => expect(messages()).toContain('Updated the data from "more.csv"'));
   asked();
-  await press("Load images");
+  await answer("Load images");
   expect(fetched()).toEqual(["https://pictures.example/anabencatdaneve"]);
 
   await undo();
   asked();
-  await press("Load images");
+  await answer("Load images");
   await runScript(code.replace('join("")', 'join("-")'));
   await until(asked);
 });

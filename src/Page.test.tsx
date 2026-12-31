@@ -201,6 +201,8 @@ test("a yes to pictures doesn't outlive a crash", async () => {
   const fetched = () => [...el.querySelectorAll("image")].map((mark) => mark.getAttribute("href"));
   await openAt("/?kiosk=display");
   await post(load(pictures));
+  // Nobody can answer before it is on the screen.
+  await act(() => new Promise<void>((seen) => requestAnimationFrame(() => setTimeout(seen))));
   await act(async () => question()!.click());
   expect(fetched()).toEqual([image]);
 

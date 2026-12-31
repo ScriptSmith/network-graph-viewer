@@ -507,6 +507,8 @@ test("a yes to pictures is for one view, and not for the graph it reports", asyn
   };
   const first = await cell(model);
   expectAsked(first);
+  // Nobody can answer before it is on the screen.
+  await act(() => new Promise<void>((seen) => requestAnimationFrame(() => setTimeout(seen))));
   await first.press(() => first.button("Load images"));
   expect(fetched(first.root)).toEqual([image]);
   await sent();

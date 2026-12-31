@@ -194,6 +194,10 @@ function slow(file: File, broken = false) {
   };
 }
 
+/** Until a question is on the screen, which nobody can answer before. */
+const seen = () =>
+  act(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
+
 const answer = async () => {
   const waiting = held.answers.splice(0);
   expect(waiting.length).toBeGreaterThan(0);
@@ -430,6 +434,7 @@ test("a link given up while it is on its way leaves the page as it was", async (
   await go(() =>
     sidebar().onStyleChange({ typeStyles: { column: "Id", styles: { ana: picture } } }),
   );
+  await seen();
   await go(() => only("Load images").click());
   await giveUp();
   expect(canvas().allowRemoteImages).toBe(true);
@@ -607,6 +612,7 @@ test("a yes to pictures holds through a measure and a projection, and ends with 
   await go(() =>
     sidebar().onStyleChange({ typeStyles: { column: "Id", styles: { ana: picture } } }),
   );
+  await seen();
   await go(() => only("Load images").click());
   const methods = () => sidebar().doc?.nodes.columns.map((c) => c.method?.by);
   const later = (name: string) => () =>
@@ -827,6 +833,7 @@ test("a load of more rows that is called off leaves everything as it was", async
   await go(() =>
     sidebar().onStyleChange({ typeStyles: { column: "Id", styles: { ana: picture } } }),
   );
+  await seen();
   await go(() => only("Load images").click());
   const before = sidebar().doc;
 
@@ -890,6 +897,7 @@ test("loading more rows asks before it runs a script that came with a file", asy
   await settle();
   expect(held.answers).toEqual([]);
   expect(sidebar().doc?.edges.rows).toHaveLength(1);
+  await seen();
   await go(() => only("Go on without it").click());
   await settle();
   expect(sidebar().doc?.edges.rows).toHaveLength(2);

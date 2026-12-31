@@ -727,6 +727,8 @@ test("a node whose picture cannot go in a PNG wears its colour there", async () 
   file.style.nodeImage = "column:Face";
   await open(new File([JSON.stringify(file)], "faces.ngv.json"));
   const load = [...host.querySelectorAll("button")].find((b) => b.textContent === "Load images");
+  // Nobody can answer before it is on the screen.
+  await act(() => new Promise<void>((seen) => requestAnimationFrame(() => setTimeout(seen))));
   await click(load ?? null);
   expect(markOf("ana").getAttribute("fill")).toContain("url(");
 

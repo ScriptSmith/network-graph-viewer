@@ -79,7 +79,7 @@ test("a yes to pictures ends with other rows and with what a script made, for go
   const probe = mount();
   const doc = docOf();
   const held = () => probe.current().imagesAllowed;
-  const allow = () => act(() => probe.current().allowImages());
+  const allow = () => act(() => probe.current().allowImages(probe.current().doc!));
   const cell = (value: number) =>
     act(() =>
       probe.current().edit("the cell edit", (d) => setCell(d, "edges", 0, "Weight", value)),
@@ -112,6 +112,13 @@ test("a yes to pictures ends with other rows and with what a script made, for go
     back();
     expect(held()).toBe(true);
     back();
+    expect(held()).toBe(false);
+    // Nor is one for what has gone by the time that it is given.
+    act(() => {
+      const { doc: asked, allowImages } = probe.current();
+      step();
+      allowImages(asked!);
+    });
     expect(held()).toBe(false);
   }
   allow();

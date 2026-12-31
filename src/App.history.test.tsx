@@ -146,6 +146,10 @@ const until = (shown: () => boolean) =>
     expect(shown()).toBe(true);
   });
 
+/** Until a question is on the screen, which nobody can answer before. */
+const seen = () =>
+  go(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
+
 /** Hand the app new rows, and wait until they land or are refused. */
 async function give(what: () => unknown) {
   await go(() => host.querySelector<HTMLElement>("[aria-label='Dismiss error']")?.click());
@@ -792,6 +796,7 @@ describe("the columns that no measure wrote", () => {
     await go(() => sidebar().onUpdateFile(csv(CLUBS)));
     await until(() => yes() !== null);
     expect(ran).not.toHaveBeenCalled();
+    await seen();
     await give(() => yes()?.click());
     expect(ran).toHaveBeenCalledOnce();
     expect(nodeColumns()).toEqual(["Id", "Ties", "Hops from ana"]);
@@ -817,6 +822,7 @@ describe("the columns that no measure wrote", () => {
     await go(() => stats().onExpandFrom("ben"));
     await until(() => host.querySelector(".script-question") !== null);
     expect(told()).toContain(unrun);
+    await seen();
     await go(() => host.querySelector<HTMLElement>(".script-question button")?.click());
     await until(() => sidebar().doc !== before);
     expect(rows()).toHaveLength(2);

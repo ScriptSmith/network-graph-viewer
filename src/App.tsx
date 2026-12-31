@@ -172,6 +172,7 @@ import {
 } from "./components/GraphCanvas";
 import { Timeline, type TimeWindow } from "./components/Timeline";
 import { NodeSearch } from "./components/NodeSearch";
+import { PictureQuestion } from "./components/PictureQuestion";
 import { ScriptQuestion } from "./components/ScriptQuestion";
 import { Sidebar } from "./components/Sidebar";
 import { SampleList } from "./components/SampleList";
@@ -1169,6 +1170,7 @@ export default function App({
           : null,
       );
       revealGraph();
+      return nextDoc;
     },
     [adoptDoc, revealGraph],
   );
@@ -2102,7 +2104,7 @@ export default function App({
     (network: SampleNetwork) => {
       makeRequest().comesThrough();
       forgetUrlSource();
-      adoptDataset(network.dataset, {
+      const opened = adoptDataset(network.dataset, {
         nodeTable: network.nodeTable,
         style: network.style,
         nodeAttrs: network.nodeAttrs,
@@ -2122,7 +2124,7 @@ export default function App({
       }
       // A shipped sample is ours. Its images are a known list on a known CDN,
       // not somebody else's choice of who this machine should talk to.
-      allowImages();
+      allowImages(opened);
     },
     [makeRequest, adoptDataset, forgetUrlSource, setParamsByLayout, allowImages],
   );
@@ -3875,20 +3877,13 @@ export default function App({
                   </span>
                 </div>
               )}
-              {heldBackImages > 0 && (
-                <div className="toast" role="status">
-                  <span>
-                    This graph points at {heldBackImages}{" "}
-                    {heldBackImages === 1 ? "picture" : "pictures"} on the web. Loading{" "}
-                    {heldBackImages === 1 ? "it" : "them"} tells{" "}
-                    {heldBackImages === 1 ? "that site" : "those sites"} you opened this graph. The
-                    addresses, and which of them are asked for, can also give away what is in it.
-                    {scriptedImages !== "" && ` A script wrote the addresses in ${scriptedImages}.`}
-                  </span>
-                  <button type="button" className="toast-action" onClick={allowImages}>
-                    Load images
-                  </button>
-                </div>
+              {doc !== null && heldBackImages > 0 && (
+                <PictureQuestion
+                  doc={doc}
+                  pictures={heldBackImages}
+                  scripted={scriptedImages}
+                  onYes={allowImages}
+                />
               )}
               {error && (
                 <div className="toast error" role="alert">

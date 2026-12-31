@@ -304,6 +304,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   yes to images ends with every step that brings in rows or a script's work
   (`imagesAllowed` in `useDocHistory.ts`), and an address in a computed column
   is never made a link.
+- A click waits while the page is busy, and can come through when other rows, or
+  another question, are where it was made. A question that something depends on
+  takes its answer through `useSeen`, and a yes says which document it is for.
 - Opening the page loads nothing from another host. Fonts, the query engine and
   its extension are served with it. `origins.test.ts` checks `index.html` and
   the stylesheets.

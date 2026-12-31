@@ -229,7 +229,11 @@ export interface DocHistory {
   renames: ReadonlyMap<string, string>;
   /** Whether the user said yes to pictures from the web for what is here now. */
   imagesAllowed: boolean;
-  allowImages: () => void;
+  /**
+   * Say yes to them for this document. Nothing comes of it if another one has
+   * taken its place, which can happen before the window shows as much.
+   */
+  allowImages: (about: GraphDoc) => void;
   /** The filters that the last step left keeping other rows of the same tables. */
   changedFilters: readonly ChangedFilter[];
   /** Whether undo still reaches back to before the projection in force. */
@@ -319,7 +323,9 @@ export function useDocHistory(): DocHistory {
     }));
   }, []);
 
-  const allowImages = useCallback(() => setState((s) => ({ ...s, imagesAllowed: true })), []);
+  const allowImages = useCallback((about: GraphDoc) => {
+    setState((s) => (s.present === about ? { ...s, imagesAllowed: true } : s));
+  }, []);
 
   // Each entry is weighed against where the history then stands, so one moved
   // from the future back to the past keeps the accounting honest.

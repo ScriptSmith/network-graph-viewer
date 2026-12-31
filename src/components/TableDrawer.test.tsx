@@ -109,3 +109,24 @@ test("grouping and hidden columns go by a column's name through a rename and its
   await go(() => history.redo());
   expect(state()).toEqual(["Sort", { Note: false }]);
 });
+
+test("rows are deleted from the table that they were counted in, and no other", async () => {
+  const kinds = () => history.doc!.edges.rows.map((row) => row.Kind);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const item = (label: string) =>
+    [...document.querySelectorAll("button")].find((el) => el.textContent?.startsWith(label))!;
+  const open = () => go(() => item("Delete rows").click());
+  await open();
+  // Other rows are there already when it is pressed, and aren't on the screen.
+  await go(() => {
+    const rows = ["new", "newer"].map((Kind) => ({ Source: "c", Target: "d", Kind, Note: "" }));
+    history.edit("updating", (doc) => ({ ...doc, edges: { ...doc.edges, rows } }));
+    item("Rows in view").click();
+  });
+  expect(confirm).toHaveBeenLastCalledWith("Delete all 1 rows from this table?");
+  expect(kinds()).toEqual(["new", "newer"]);
+  await open();
+  await go(() => item("Rows in view").click());
+  expect(kinds()).toEqual([]);
+  confirm.mockRestore();
+});

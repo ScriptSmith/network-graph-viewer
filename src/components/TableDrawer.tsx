@@ -300,8 +300,9 @@ export function TableDrawer({
     }
     deleteMenu.close();
     setAddedIndex(null);
+    // They were counted here, and other rows can be there by now.
     onBulkEdit(`deleting ${indexes.length} row${indexes.length === 1 ? "" : "s"}`, (current) =>
-      deleteRows(current, target, indexes),
+      current === doc ? deleteRows(current, target, indexes) : current,
     );
   };
 

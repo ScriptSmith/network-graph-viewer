@@ -17,7 +17,7 @@ import {
   METRIC_IDS,
   networkMetrics,
   runMetrics,
-  shortestPathInfo,
+  shortestRoutes,
   toMetricGraph,
 } from "./metrics";
 
@@ -163,7 +163,7 @@ describe("the measures", () => {
 
   test("a route cannot be told to follow arrows that are not there", () => {
     const metric = toMetricGraph(graphOf([["b", "a"]]));
-    expect(shortestPathInfo(metric, "a", "b", { directed: true })?.path).toEqual(["a", "b"]);
+    expect(shortestRoutes(metric, "a", "b", { directed: true })?.routes[0]).toEqual(["a", "b"]);
   });
 });
 

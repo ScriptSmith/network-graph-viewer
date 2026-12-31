@@ -124,6 +124,12 @@ export interface EdgeSelection extends Endpoints {
   edgeLimit: number;
 }
 
+/** The selection as it is walked for an undirected graph, which has no arrows to follow. */
+export function walkFor(selection: EdgeSelection, undirected: boolean | undefined): EdgeSelection {
+  if (undirected !== true || selection.direction === "any") return selection;
+  return { ...selection, direction: "any" };
+}
+
 export interface HopCount {
   depth: number;
   /** Nodes first reached at this depth. */

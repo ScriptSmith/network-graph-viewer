@@ -435,8 +435,14 @@ export function NodeStyleSection({
               onChange={(e) => onStyleChange({ nodeSize: e.target.value })}
             >
               <option value="metric:degree">Connections</option>
-              <option value="metric:in">Incoming connections</option>
-              <option value="metric:out">Outgoing connections</option>
+              {/* Left on either by a graph that had directions, it shows as the
+                  connections it now goes by. */}
+              {!doc.undirected && (
+                <>
+                  <option value="metric:in">Incoming connections</option>
+                  <option value="metric:out">Outgoing connections</option>
+                </>
+              )}
               <option value="metric:uniform">Uniform</option>
               <optgroup label="Network metric">
                 <option value="metric:betweenness">Betweenness centrality</option>
@@ -820,14 +826,16 @@ export function EdgeStyleSection({
               onChange={(edgeWidthCurve) => onStyleChange({ edgeWidthCurve })}
             />
           )}
-          <label className="check-item">
-            <input
-              type="checkbox"
-              checked={style.arrows}
-              onChange={(e) => onStyleChange({ arrows: e.target.checked })}
-            />
-            <span className="check-name">Direction arrows</span>
-          </label>
+          {!doc.undirected && (
+            <label className="check-item">
+              <input
+                type="checkbox"
+                checked={style.arrows}
+                onChange={(e) => onStyleChange({ arrows: e.target.checked })}
+              />
+              <span className="check-name">Direction arrows</span>
+            </label>
+          )}
           {detailCandidates.length > 0 && (
             <fieldset className="check-list">
               <legend className="field-label">Details on hover</legend>

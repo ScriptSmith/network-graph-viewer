@@ -22,6 +22,8 @@ interface SourceCardProps {
   source: DataSource;
   schema: SourceSchema;
   selection: EdgeSelection;
+  /** Whether the graph on stage has no directions, so there are none to walk by. */
+  undirected?: boolean;
   onSelectionChange: (next: EdgeSelection) => void;
   /** Carve the working set out and hand it to the app. */
   onLoad: () => void;
@@ -55,6 +57,7 @@ export function SourceCard({
   source,
   schema,
   selection,
+  undirected,
   onSelectionChange,
   onLoad,
   loading,
@@ -396,18 +399,20 @@ export function SourceCard({
             onChange={(e) => update({ depth: Number(e.target.value) })}
           />
         </label>
-        <label className="field">
-          <span className="field-label">Direction</span>
-          <select
-            className="control"
-            value={selection.direction}
-            onChange={(e) => update({ direction: e.target.value as "any" | "out" | "in" })}
-          >
-            <option value="any">Either direction</option>
-            <option value="out">Follow arrows out</option>
-            <option value="in">Follow arrows in</option>
-          </select>
-        </label>
+        {!undirected && (
+          <label className="field">
+            <span className="field-label">Direction</span>
+            <select
+              className="control"
+              value={selection.direction}
+              onChange={(e) => update({ direction: e.target.value as "any" | "out" | "in" })}
+            >
+              <option value="any">Either direction</option>
+              <option value="out">Follow arrows out</option>
+              <option value="in">Follow arrows in</option>
+            </select>
+          </label>
+        )}
       </div>
 
       {/* The walk constraint, in the same two forms the ego step reads. Only

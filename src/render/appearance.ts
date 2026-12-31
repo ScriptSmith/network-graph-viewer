@@ -8,7 +8,7 @@
  * paints the answers its own way, which is what keeps three painters from
  * drifting into three opinions.
  */
-import type { GraphLink, GraphNode } from "../types";
+import { edgeJoins, type GraphLink, type GraphNode } from "../types";
 import { endpointId as endpoint, markColor } from "../lib/graph";
 import { edgeKey } from "../lib/cells";
 import type { LayoutId } from "../lib/layouts";
@@ -80,7 +80,7 @@ export function edgeBase(d: GraphLink, view: ViewState): string {
 
 function linkPicked(d: GraphLink, view: ViewState): boolean {
   const edge = view.selectedEdge;
-  if (edge !== null && endpoint(d.source) === edge.source && endpoint(d.target) === edge.target) {
+  if (edge !== null && edgeJoins(edge, endpoint(d.source), endpoint(d.target), view.undirected)) {
     return true;
   }
   return view.hoverLink === d;

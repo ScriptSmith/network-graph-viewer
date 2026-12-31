@@ -23,5 +23,8 @@ export function formatMetric(v: number | null): string {
   return v.toFixed(1);
 }
 
+/** How many edges a node has, where they have no direction to be told apart by. */
+export const connections = (n: number): string => (n === 1 ? "1 connection" : `${n} connections`);
+
 /** Names as they read in a sentence: "a, b and c". */
 export const listed = (names: string[]): string => new Intl.ListFormat("en-GB").format(names);

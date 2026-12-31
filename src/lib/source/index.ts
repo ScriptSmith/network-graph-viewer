@@ -16,6 +16,7 @@ export type {
 } from "./types";
 
 export { WORKING_SET_LIMIT } from "./limits";
+export { walkFor } from "./types";
 export { checkUrl, fetchFile, isJsonUrl, plainUrl } from "./remote";
 
 /**

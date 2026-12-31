@@ -50,7 +50,7 @@ import { endpointId as endpoint, weightScale } from "../lib/graph";
 import { incidenceOf, nodeIndex, sameStructure } from "../lib/graphIndex";
 import { isRemoteSource } from "../lib/images";
 import { contentBounds } from "../lib/export";
-import { displayCell, formatMetric } from "../lib/format";
+import { connections, displayCell, formatMetric } from "../lib/format";
 import { DEFAULT_COLORS, type GraphTheme, type Palette } from "../theme";
 import type {
   MarkSet,
@@ -549,7 +549,8 @@ export function GraphCanvas({
     if (d.group !== null) parts.push(d.group);
     if (graph.ranking && d.value !== null) parts.push(formatMetric(d.value));
     if (liveRef.current.pinned.has(d.id)) parts.push("pinned");
-    parts.push(`${d.inDegree} in, ${d.outDegree} out`);
+    // The neighbours are all there is to count where no edge points either way.
+    if (!graph.undirected) parts.push(`${d.inDegree} in, ${d.outDegree} out`);
     parts.push(neighbors === 1 ? "1 neighbour" : `${neighbors} neighbours`);
     return parts.join(", ");
   };
@@ -593,6 +594,7 @@ export function GraphCanvas({
         edgeColors: live.edgeColors,
         ranking: graphRef.current.ranking,
         arrows: live.style.arrows && !graphRef.current.undirected,
+        undirected: graphRef.current.undirected === true,
         layout: live.layout,
         selectedId: live.selectedId,
         selectedEdge:
@@ -1110,9 +1112,12 @@ export function GraphCanvas({
           )}</div>`,
       )
       .join("");
+    const degree = graph.undirected
+      ? connections(d.degree)
+      : `${d.inDegree} in · ${d.outDegree} out`;
     return (
       `<div class="tip-title">${escapeHtml(d.label)}</div>${idLine}${group}${value}${image}` +
-      `${lines}<div class="tip-meta">${d.inDegree} in · ${d.outDegree} out</div>`
+      `${lines}<div class="tip-meta">${degree}</div>`
     );
   };
   const nodeTooltipRef = useRef(nodeTooltip);
@@ -1121,7 +1126,8 @@ export function GraphCanvas({
   const linkTooltip = (l: GraphLink): string => {
     const attrs = liveRef.current.edgeAttrsFor(l);
     const name = (e: string | GraphNode) => (typeof e === "string" ? e : e.label);
-    const head = `<div class="tip-title">${escapeHtml(name(l.source))} → ${escapeHtml(name(l.target))}</div>`;
+    const between = graph.undirected ? "–" : "→";
+    const head = `<div class="tip-title">${escapeHtml(name(l.source))} ${between} ${escapeHtml(name(l.target))}</div>`;
     const row = l.rows[0] as Row | undefined;
     const lines = row
       ? attrs

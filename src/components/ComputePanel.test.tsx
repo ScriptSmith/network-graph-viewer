@@ -123,6 +123,27 @@ test("choosing a weight says which measures use it and how repeated rows combine
   expect(asked[1].weightMerge).toBe("max");
 });
 
+test("a measure that goes by direction is not offered or run where there is none", async () => {
+  const doc = docOf(PAYMENTS, "Amount");
+  const names = () => [...el.querySelectorAll(".check-list .check-name")].map((n) => n.textContent);
+  mount(doc);
+  const hits = "HITS hub and authority";
+  act(() => {
+    [...el.querySelectorAll("label")].find((l) => l.textContent === hits)?.click();
+  });
+  expect(names()).toContain(hits);
+
+  show({ ...doc, undirected: true });
+  expect(names()).not.toContain(hits);
+  pick("Edge weight", "Amount");
+  expect(el.textContent).toContain("Used by PageRank, Modularity class and Disparity alpha.");
+  expect(el.textContent).toContain("Rows between the same two nodes");
+  expect(el.textContent).not.toContain("two directions of a pair");
+  await run();
+  expect(el.textContent).toContain("Degree · PageRank · Modularity class");
+  expect(el.textContent).not.toMatch(/Hub|In-degree/);
+});
+
 test("a weight chosen on one document is not asked of the next", async () => {
   mount(docOf(PAYMENTS, "Amount"));
   pick("Edge weight", "Amount");

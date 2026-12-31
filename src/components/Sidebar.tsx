@@ -63,6 +63,7 @@ interface SidebarProps {
   onClear: () => void;
   onTableChange: (edgeIndex: number, nodeIndex: number | null) => void;
   onMappingChange: (patch: Partial<Mapping>) => void;
+  onDirectedChange: (directed: boolean) => void;
   onProject: (keep: ProjectionSide) => void;
   onStyleChange: (patch: Partial<GraphStyle>) => void;
   onChainChange: (chain: FilterStep[]) => void;
@@ -141,6 +142,7 @@ export function Sidebar({
   onClear,
   onTableChange,
   onMappingChange,
+  onDirectedChange,
   onProject,
   onStyleChange,
   onChainChange,
@@ -410,6 +412,17 @@ export function Sidebar({
                   skipped.
                 </p>
               )}
+              <label
+                className="check-item"
+                title="Arrowheads, measures and exported files go by this"
+              >
+                <input
+                  type="checkbox"
+                  checked={!doc.undirected}
+                  onChange={(e) => onDirectedChange(e.target.checked)}
+                />
+                <span className="check-name">Edges have a direction</span>
+              </label>
               <p className="note">
                 {doc.nodes.rows.length} nodes{" "}
                 {doc.nodesDeclared ? "from the node sheet" : "derived from the edge endpoints"}.

@@ -45,6 +45,8 @@ export interface ViewState {
   edgeColors: Map<string, string>;
   ranking: Graph["ranking"];
   arrows: boolean;
+  /** Whether the edges have no direction, so the selected one may be named either way round. */
+  undirected: boolean;
   layout: LayoutId;
   selectedId: string | null;
   selectedEdge: { source: string; target: string } | null;

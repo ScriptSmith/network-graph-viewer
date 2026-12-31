@@ -34,6 +34,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 ### Shaping the graph
 
 - Pick which columns are the edge source and target and which show up as edge details
+- Say whether the edges have a direction. Without one there are no arrowheads, `a,b` and `b,a` are the same edge, every measure takes an edge both ways, and exported files say the graph is undirected
 - Nodes are first-class: they keep their own attributes and can exist without any edges
 - A data table over both the node and edge tables: search, sort, group with count/sum/average/min/max, hide columns, add and delete rows, and edit any cell with the graph updating as you type
 
@@ -73,6 +74,7 @@ travel into an export.
 - Louvain modularity classes, with a resolution control; deterministic, so a rerun gives the same communities
 - k-core, triangle counts, connected components
 - Edge measures: shared neighbours, Simmelian strength, disparity-filter significance
+- An undirected graph is not offered what only means something with a direction: in-degree, out-degree, HITS and Simmelian strength
 - An edge weight from any number column, for PageRank, HITS, the modularity classes and disparity-filter significance. Several rows from one node to the same other node add up, or you can average them or take the largest. The modularity classes and disparity-filter significance ignore direction, so they then add the two directions of a pair together. An edge with a missing or negative weight is left out of those measures, and the panel says how many were
 - Whole-graph metrics with plain-language explanations: density, diameter, average path length, clustering
 

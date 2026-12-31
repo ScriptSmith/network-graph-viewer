@@ -116,7 +116,12 @@ export function FilterChain({
   // Steps name themselves with the labels on screen. The library's entries are
   // keyed on the plain description, so saving and matching stay id-based: a
   // saved step outlives the document whose labels it was described with.
-  const describe = (step: FilterStep) => describeStep(step, (id) => labels.get(id) ?? id);
+  // Without directions every way of counting a degree is the same one.
+  const describe = (step: FilterStep) =>
+    describeStep(
+      doc.undirected && step.kind === "degree" ? { ...step, mode: "all" } : step,
+      (id) => labels.get(id) ?? id,
+    );
 
   const update = (id: string, patch: Partial<FilterStep>) => {
     onChange(chain.map((s) => (s.id === id ? ({ ...s, ...patch } as FilterStep) : s)));
@@ -133,6 +138,8 @@ export function FilterChain({
     onChange([...chain, defaultStep(kind, doc)]);
     setAdding(false);
   };
+
+  const kinds = FILTER_KINDS.filter((k) => !doc.undirected || k.kind !== "mutual");
 
   const saveStep = (step: FilterStep) => {
     const { id: _id, enabled: _enabled, ...spec } = step;
@@ -265,7 +272,7 @@ export function FilterChain({
 
       {adding ? (
         <div className="chain-add">
-          {FILTER_KINDS.map((k) => (
+          {kinds.map((k) => (
             <button key={k.kind} type="button" className="chain-kind" onClick={() => add(k.kind)}>
               <strong>{k.name}</strong>
               <span>{k.blurb}</span>
@@ -415,15 +422,17 @@ function StepBody({
                 onChange={(e) => onChange({ depth: Number(e.target.value) })}
               />
             </label>
-            <select
-              className="control"
-              value={step.direction}
-              onChange={(e) => onChange({ direction: e.target.value as "any" | "out" | "in" })}
-            >
-              <option value="any">Either direction</option>
-              <option value="out">Follow arrows out</option>
-              <option value="in">Follow arrows in</option>
-            </select>
+            {!doc.undirected && (
+              <select
+                className="control"
+                value={step.direction}
+                onChange={(e) => onChange({ direction: e.target.value as "any" | "out" | "in" })}
+              >
+                <option value="any">Either direction</option>
+                <option value="out">Follow arrows out</option>
+                <option value="in">Follow arrows in</option>
+              </select>
+            )}
           </div>
           <EgoWhere doc={doc} step={step} onChange={onChange} />
           <label className="check-item">
@@ -440,7 +449,11 @@ function StepBody({
     case "mutual":
       return (
         <div className="chain-body">
-          <p className="note">Keeps only edges whose reverse edge also exists.</p>
+          <p className="note">
+            {doc.undirected
+              ? "The edges of this graph have no reverse, so this keeps them all."
+              : "Keeps only edges whose reverse edge also exists."}
+          </p>
         </div>
       );
 
@@ -815,15 +828,17 @@ function DegreeStep({
 
   return (
     <div className="chain-body">
-      <select
-        className="control"
-        value={step.mode}
-        onChange={(e) => onChange({ mode: e.target.value as "all" | "in" | "out" })}
-      >
-        <option value="all">All connections</option>
-        <option value="in">Incoming only</option>
-        <option value="out">Outgoing only</option>
-      </select>
+      {!doc.undirected && (
+        <select
+          className="control"
+          value={step.mode}
+          onChange={(e) => onChange({ mode: e.target.value as "all" | "in" | "out" })}
+        >
+          <option value="all">All connections</option>
+          <option value="in">Incoming only</option>
+          <option value="out">Outgoing only</option>
+        </select>
+      )}
       {bins && (
         <Histogram
           bins={bins}
@@ -988,6 +1003,7 @@ function BackboneStep({
         <>
           <WeightMergeSelect
             value={step.weightMerge}
+            undirected={doc.undirected}
             onChange={(weightMerge) => onChange({ weightMerge })}
           />
           <p className="note">Edges with a missing or negative weight are dropped.</p>

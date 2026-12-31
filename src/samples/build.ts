@@ -25,6 +25,8 @@ export interface SampleNetwork {
   dataset: Dataset;
   /** Index into `dataset.tables` of the node attribute table. */
   nodeTable?: number;
+  /** Its edges have no direction, which a table can't say of itself. */
+  undirected?: true;
   /** Appearance worth starting from, merged over the guessed defaults. */
   style?: Partial<GraphStyle>;
   /** The layout the network is meant to be seen in, when force is not it. */

@@ -29,8 +29,8 @@ import type {
 import { OVERLAYS, PANELS, nodeSelection, selectedNode, styleColumn } from "./types";
 import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
-import { listed } from "./lib/format";
-import { clippedNotice, fetchFile, isJsonUrl, SOURCE_EXTENSIONS } from "./lib/source";
+import { connections, listed } from "./lib/format";
+import { clippedNotice, fetchFile, isJsonUrl, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
 import type { EdgeSelection } from "./lib/source";
 import { useSource } from "./useSource";
 import { DetachedSourceCard, SourceCard } from "./components/SourceCard";
@@ -373,7 +373,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   // The result is kept as a fact beside the paint, so the info panel can say
   // what the route is and the reader can walk it.
   const [pathFrom, setPathFrom] = useState<string | null>(null);
-  const [pathDirected, setPathDirected] = useState(false);
+  const [followArrows, setFollowArrows] = useState(false);
   const [pathHighlight, setPathHighlight] = useState<PathHighlight | null>(null);
   const [pathResult, setPathResult] = useState<{
     from: string;
@@ -866,12 +866,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   const adoptDataset = useCallback(
     (
       next: Dataset,
-      options: { nodeTable?: number; style?: Partial<GraphStyle>; nodeAttrs?: string[] } = {},
+      options: Pick<SampleNetwork, "nodeTable" | "style" | "nodeAttrs" | "undirected"> = {},
     ) => {
       const edges = next.tables[0];
       const nodeIndex = options.nodeTable ?? null;
       const nodes = nodeIndex === null ? undefined : next.tables[nodeIndex];
-      const nextDoc = buildDoc(next.fileName, edges, { nodes, nodeAttrs: options.nodeAttrs });
+      const nextDoc = withDirection(
+        buildDoc(next.fileName, edges, { nodes, nodeAttrs: options.nodeAttrs }),
+        options.undirected,
+      );
       adoptDoc(
         nextDoc,
         { ...guessStyle(edges, nextDoc.mapping, nextDoc.nodes), ...options.style },
@@ -1020,9 +1023,10 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
    * costs the reader nothing they had already done to it.
    */
   const rematerialize = useCallback(
-    async (selection: EdgeSelection) => {
+    async (wanted: EdgeSelection) => {
       if (!doc || refuseProjected("More rows can't be loaded")) return;
       setError(null);
+      const selection = walkFor(wanted, doc.undirected);
       const asked = liveSourceRef.current?.selection;
       const result = await reloadSource(selection);
       if (result === null) return;
@@ -1030,11 +1034,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       // here, unless it was set in the card and can be loaded from there.
       const keepHeld = () => {
         const held = sourceSelectionRef.current;
-        if (
-          held !== null &&
-          asked !== selection &&
-          liveSourceRef.current?.selection === selection
-        ) {
+        if (held !== null && asked !== wanted && liveSourceRef.current?.selection === selection) {
           setLiveSelection(held);
         }
       };
@@ -1094,6 +1094,12 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     setLiveSelection(sourceSelection);
   }, [sourceSelection, liveSourceRef, setLiveSelection]);
 
+  const heldSelection = src.live?.selection ?? null;
+  const liveSelection = useMemo(
+    () => heldSelection && walkFor(heldSelection, doc?.undirected),
+    [heldSelection, doc?.undirected],
+  );
+
   /**
    * The source behind the graph, as a card in the sidebar's Data step.
    *
@@ -1119,14 +1125,15 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         onCancel={cancelSource}
         error={src.pendingError}
       />
-    ) : src.live !== null ? (
+    ) : src.live !== null && liveSelection !== null ? (
       <SourceCard
         key={src.live.id}
         mode="live"
         name={src.live.ref.kind === "file" ? src.live.ref.name : src.live.ref.url}
         source={src.live.source}
         schema={src.live.schema}
-        selection={src.live.selection}
+        selection={liveSelection}
+        undirected={doc?.undirected}
         onSelectionChange={setLiveSelection}
         onLoad={() => {
           const live = liveSourceRef.current;
@@ -1440,6 +1447,9 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
     });
   }, []);
 
+  /** Whether a path is traced along the arrows, which takes a graph that has some. */
+  const pathDirected = followArrows && !doc?.undirected;
+
   /** What a node is called on screen right now, for messages about it. */
   const labelFor = useCallback(
     (id: string) => graph?.nodes.find((n) => n.id === id)?.label ?? id,
@@ -1564,7 +1574,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
   /** Flipping direction re-answers the question already on screen. */
   const handlePathDirectedChange = useCallback(
     (directed: boolean) => {
-      setPathDirected(directed);
+      setFollowArrows(directed);
       if (pathResult !== null) tracePath(pathResult.from, pathResult.to, directed);
     },
     [pathResult, tracePath],
@@ -1740,6 +1750,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         nodeTable: network.nodeTable,
         style: network.style,
         nodeAttrs: network.nodeAttrs,
+        undirected: network.undirected,
       });
       // A sample that names its layout opens in it; one that does not still
       // steps off the map, which would otherwise park all of its nodes.
@@ -2080,6 +2091,21 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
       });
     },
     [dataset, edgeTableIndex, overlay.projected, doc?.undirected, adoptDoc],
+  );
+
+  const handleDirectedChange = useCallback(
+    (directed: boolean) => {
+      editDoc(
+        directed ? "giving the edges a direction" : "taking the direction off the edges",
+        (d) => withDirection(d, directed ? undefined : true),
+      );
+      if (computedRuns.length > 0) {
+        setNotice(
+          "The computed columns are from before this change. Run the measures again to update them.",
+        );
+      }
+    },
+    [editDoc, computedRuns],
   );
 
   const handleMappingChange = useCallback(
@@ -2931,6 +2957,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
         onClear={handleClear}
         onTableChange={handleTableChange}
         onMappingChange={handleMappingChange}
+        onDirectedChange={handleDirectedChange}
         onProject={handleProject}
         onStyleChange={handleStyleChange}
         onChainChange={setChain}
@@ -3196,9 +3223,7 @@ export default function App({ embed }: { embed?: EmbedProps } = {}) {
               {picked && kiosk?.card && statsCollapsed && (
                 <aside className="kiosk-card" aria-live="polite">
                   <h2 className="kiosk-card-title">{picked.label}</h2>
-                  <p className="kiosk-card-sub">
-                    {picked.degree === 1 ? "1 connection" : `${picked.degree} connections`}
-                  </p>
+                  <p className="kiosk-card-sub">{connections(picked.degree)}</p>
                   {picked.neighbors.length > 0 && (
                     <p className="kiosk-card-list">
                       {picked.neighbors.slice(0, 8).join(", ")}

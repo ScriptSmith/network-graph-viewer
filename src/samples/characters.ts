@@ -3,7 +3,7 @@ import { sample, table } from "./build";
 /**
  * Scene co-appearance for a fictional saga: four households, each dense
  * inside and thin between, which is the shape community detection is for.
- * Undirected in spirit, so the sample turns arrowheads off.
+ * Sharing a scene has no direction, so neither do the edges.
  */
 const edgeColumns = ["Character A", "Character B", "Scenes together", "Bond"];
 
@@ -114,11 +114,11 @@ export const CHARACTERS = sample({
     tables: [table("Scenes", edgeColumns, edges), table("Characters", nodeColumns, nodes)],
   },
   nodeTable: 1,
+  undirected: true,
   style: {
     nodeColor: "column:House",
     edgeColor: "column:Bond",
     edgeWidth: "column:Scenes together",
-    arrows: false,
     // The bonds are edge types: each kind of tie has a color of its own, so
     // the households read in the nodes and the relationships in the lines.
     edgeTypeStyles: {

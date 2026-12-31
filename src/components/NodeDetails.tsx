@@ -8,7 +8,7 @@ import { whereWalks, type EgoWhere } from "../lib/filter";
 import { expansionPreview } from "../lib/expand";
 import { imageSource, isRemoteSource } from "../lib/images";
 import { type Palette } from "../theme";
-import { displayCell } from "../lib/format";
+import { connections, displayCell } from "../lib/format";
 
 interface NodeDetailsProps {
   doc: GraphDoc;
@@ -86,7 +86,7 @@ function AttrValue({
 const EDGE_PAGE = 50;
 
 /**
- * One direction's incident edges, a page at a time.
+ * One direction's incident edges, or all of them, a page at a time.
  *
  * A card per edge is fine for a node with six of them and is a few thousand
  * DOM nodes for a hub with two thousand, which is long past the point anybody
@@ -96,14 +96,17 @@ const EDGE_PAGE = 50;
 function EdgeList({
   title,
   links,
-  direction,
+  arrow,
+  selectedId,
   doc,
   style,
   onSelect,
 }: {
   title: string;
   links: GraphLink[];
-  direction: "in" | "out";
+  /** Which way these run, seen from the selected node; none where they don't. */
+  arrow?: "→" | "←";
+  selectedId: string;
   doc: GraphDoc;
   style: GraphStyle;
   onSelect: (id: string) => void;
@@ -122,7 +125,8 @@ function EdgeList({
         <EdgeCard
           key={i}
           link={l}
-          direction={direction}
+          arrow={arrow}
+          selectedId={selectedId}
           attrColumns={edgeDetailColumnsFor(doc, style, l.rows as Row[])}
           onSelect={onSelect}
         />
@@ -138,16 +142,18 @@ function EdgeList({
 
 function EdgeCard({
   link,
-  direction,
+  arrow,
+  selectedId,
   attrColumns,
   onSelect,
 }: {
   link: GraphLink;
-  direction: "in" | "out";
+  arrow?: "→" | "←";
+  selectedId: string;
   attrColumns: string[];
   onSelect: (id: string) => void;
 }) {
-  const end = direction === "out" ? link.target : link.source;
+  const end = endpointId(link.source) === selectedId ? link.target : link.source;
   const other = endpointId(end);
   const otherLabel = typeof end === "string" ? end : end.label;
   const row = link.rows[0] as Row | undefined;
@@ -155,7 +161,7 @@ function EdgeCard({
   return (
     <div className="edge-card">
       <button type="button" className="edge-other" onClick={() => onSelect(other)}>
-        <span className="edge-dir">{direction === "out" ? "→" : "←"}</span>
+        {arrow && <span className="edge-dir">{arrow}</span>}
         {otherLabel}
       </button>
       {details.length > 0 && (
@@ -317,7 +323,9 @@ export function NodeDetails({
       <p className="insp-meta">
         {node.label !== node.id ? `${node.id} · ` : ""}
         {node.group ? `${node.group} · ` : ""}
-        {incoming.length} in · {outgoing.length} out
+        {graph.undirected
+          ? connections(incoming.length + outgoing.length)
+          : `${incoming.length} in · ${outgoing.length} out`}
       </p>
       {/* Progressive expansion: each press folds this node's reach into the
           view. The control edits the chain's ego step, so the exploration
@@ -461,14 +469,16 @@ export function NodeDetails({
       {pathArmed && (
         <>
           <p className="note">Now pick the far end: click a node, or walk to it and press Enter.</p>
-          <label className="check-item">
-            <input
-              type="checkbox"
-              checked={pathDirected}
-              onChange={(e) => onPathDirectedChange(e.target.checked)}
-            />
-            <span className="check-name">Follow arrows only</span>
-          </label>
+          {!graph.undirected && (
+            <label className="check-item">
+              <input
+                type="checkbox"
+                checked={pathDirected}
+                onChange={(e) => onPathDirectedChange(e.target.checked)}
+              />
+              <span className="check-name">Follow arrows only</span>
+            </label>
+          )}
         </>
       )}
       {nodeAttrs.length > 0 && (
@@ -488,24 +498,40 @@ export function NodeDetails({
       )}
       {/* Keyed on the node, so a fresh selection starts back at the first
           page rather than inheriting how far the last one was unrolled. */}
-      <EdgeList
-        key={`o${selectedId}`}
-        title="Outgoing"
-        links={outgoing}
-        direction="out"
-        doc={doc}
-        style={style}
-        onSelect={onSelect}
-      />
-      <EdgeList
-        key={`i${selectedId}`}
-        title="Incoming"
-        links={incoming}
-        direction="in"
-        doc={doc}
-        style={style}
-        onSelect={onSelect}
-      />
+      {graph.undirected ? (
+        <EdgeList
+          key={selectedId}
+          title="Connections"
+          links={[...outgoing, ...incoming]}
+          selectedId={selectedId}
+          doc={doc}
+          style={style}
+          onSelect={onSelect}
+        />
+      ) : (
+        <>
+          <EdgeList
+            key={`o${selectedId}`}
+            title="Outgoing"
+            links={outgoing}
+            arrow="→"
+            selectedId={selectedId}
+            doc={doc}
+            style={style}
+            onSelect={onSelect}
+          />
+          <EdgeList
+            key={`i${selectedId}`}
+            title="Incoming"
+            links={incoming}
+            arrow="←"
+            selectedId={selectedId}
+            doc={doc}
+            style={style}
+            onSelect={onSelect}
+          />
+        </>
+      )}
     </section>
   );
 }

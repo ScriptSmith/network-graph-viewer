@@ -20,10 +20,13 @@ import { formatMetric, formatNumber } from "../lib/format";
 import { NodeDetails } from "./NodeDetails";
 import { EdgeDetails } from "./EdgeDetails";
 
-const METRIC_HELP: { term: string; text: string }[] = [
+/** What the measures mean, and where it differs, what they mean without directions. */
+const METRIC_HELP: { term: string; text: string; undirected?: string }[] = [
   {
     term: "Density",
     text: "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else, in both directions.",
+    undirected:
+      "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else.",
   },
   {
     term: "Components",
@@ -44,6 +47,7 @@ const METRIC_HELP: { term: string; text: string }[] = [
   {
     term: "Degree",
     text: "The number of connections a node has, in and out. Two nodes joined in both directions count as two. The simplest measure of importance.",
+    undirected: "The number of connections a node has. The simplest measure of importance.",
   },
   {
     term: "Betweenness",
@@ -383,7 +387,7 @@ export function StatsPanel({
                         : ", and the only route this short"}
                       .
                     </p>
-                    {!pathDirected && hops > 0 && (
+                    {!pathDirected && !base.undirected && hops > 0 && (
                       <p className="insp-meta">
                         {pathResult.forward === hops
                           ? "Follows the arrows the whole way."
@@ -432,14 +436,16 @@ export function StatsPanel({
                 );
               })()
             )}
-            <label className="check-item">
-              <input
-                type="checkbox"
-                checked={pathDirected}
-                onChange={(e) => onPathDirectedChange(e.target.checked)}
-              />
-              <span className="check-name">Follow arrows only</span>
-            </label>
+            {!base.undirected && (
+              <label className="check-item">
+                <input
+                  type="checkbox"
+                  checked={pathDirected}
+                  onChange={(e) => onPathDirectedChange(e.target.checked)}
+                />
+                <span className="check-name">Follow arrows only</span>
+              </label>
+            )}
           </section>
         )}
 
@@ -519,14 +525,16 @@ export function StatsPanel({
               {METRIC_HELP.map((h) => (
                 <div key={h.term}>
                   <dt>{h.term}</dt>
-                  <dd>{h.text}</dd>
+                  <dd>{(base.undirected && h.undirected) || h.text}</dd>
                 </div>
               ))}
             </dl>
-            <p className="note">
-              Density, PageRank and HITS go by the direction of connections. The other measures
-              treat a connection as running both ways.
-            </p>
+            {!base.undirected && (
+              <p className="note">
+                Density, PageRank and HITS go by the direction of connections. The other measures
+                treat a connection as running both ways.
+              </p>
+            )}
           </details>
         </section>
 

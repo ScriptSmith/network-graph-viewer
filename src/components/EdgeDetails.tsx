@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { Graph, GraphDoc, GraphStyle, Row } from "../types";
+import { edgeJoins, type Graph, type GraphDoc, type GraphStyle, type Row } from "../types";
 import { isBlank } from "../lib/cells";
 import { edgeDetailColumnsFor } from "../lib/doc";
 import { endpointId, markColor } from "../lib/graph";
@@ -41,17 +41,17 @@ export function EdgeDetails({
   const [limit, setLimit] = useState(ROW_PAGE);
   const link = useMemo(
     () =>
-      graph.links.find(
-        (l) => endpointId(l.source) === edge.source && endpointId(l.target) === edge.target,
+      graph.links.find((l) =>
+        edgeJoins(edge, endpointId(l.source), endpointId(l.target), graph.undirected),
       ),
-    [graph, edge.source, edge.target],
+    [graph, edge],
   );
   if (!link) return null;
 
   const rows = link.rows as Row[];
   const attrColumns = edgeDetailColumnsFor(doc, style, rows);
   // Each end wears the same dot it wears in the graph and at the head of its
-  // own card, and the arrow between them takes the edge's own color.
+  // own card, and what is between them takes the edge's own color.
   const dot = (id: string) => {
     const node = graph.nodes.find((n) => n.id === id);
     if (!node) return nodeColor(null, colors, palette.categorical);
@@ -64,7 +64,11 @@ export function EdgeDetails({
   return (
     <section
       className="node-details"
-      aria-label={`Details for the edge from ${edge.source} to ${edge.target}`}
+      aria-label={
+        graph.undirected
+          ? `Details for the edge between ${edge.source} and ${edge.target}`
+          : `Details for the edge from ${edge.source} to ${edge.target}`
+      }
     >
       <header className="insp-head">
         <h3 className="insp-edge">
@@ -73,7 +77,7 @@ export function EdgeDetails({
             {edge.source}
           </button>
           <span className="edge-dir" aria-hidden="true" style={{ color: arrowColor }}>
-            →
+            {graph.undirected ? "–" : "→"}
           </span>
           <button type="button" className="insp-end" onClick={() => onSelectNode(edge.target)}>
             <span className="legend-dot" style={{ background: dot(edge.target) }} />

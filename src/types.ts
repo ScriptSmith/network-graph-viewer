@@ -307,6 +307,17 @@ export function selectedNode(selection: GraphSelection | null): string | null {
   return selection?.kind === "node" ? selection.id : null;
 }
 
+/** Whether an edge joins these two, either way round where edges have no direction. */
+export function edgeJoins(
+  edge: { source: string; target: string },
+  source: string | null,
+  target: string | null,
+  undirected: boolean | undefined,
+): boolean {
+  if (edge.source === source && edge.target === target) return true;
+  return undirected === true && edge.source === target && edge.target === source;
+}
+
 export function sameSelection(a: GraphSelection | null, b: GraphSelection | null): boolean {
   if (a === null || b === null) return a === b;
   if (a.kind === "node") return b.kind === "node" && a.id === b.id;

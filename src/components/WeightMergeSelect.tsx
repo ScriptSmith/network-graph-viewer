@@ -1,17 +1,23 @@
 import { WEIGHT_MERGES, type WeightMerge } from "../lib/metrics";
 
-/** How rows from one node to the same other become one weight; unset is the mean. */
+/** How rows that are one edge become one weight; unset is the mean. */
 export function WeightMergeSelect({
   value,
+  undirected,
   onChange,
 }: {
   value: WeightMerge | undefined;
+  undirected: boolean | undefined;
   onChange: (merge: WeightMerge) => void;
 }) {
   return (
     <>
       <label className="field">
-        <span className="field-label">Rows from one node to the same other node</span>
+        <span className="field-label">
+          {undirected
+            ? "Rows between the same two nodes"
+            : "Rows from one node to the same other node"}
+        </span>
         <select
           className="control"
           value={value ?? "mean"}
@@ -24,10 +30,12 @@ export function WeightMergeSelect({
           ))}
         </select>
       </label>
-      <p className="note">
-        The modularity and disparity measures ignore direction, so they then add the two directions
-        of a pair together.
-      </p>
+      {!undirected && (
+        <p className="note">
+          The modularity and disparity measures ignore direction, so they then add the two
+          directions of a pair together.
+        </p>
+      )}
     </>
   );
 }

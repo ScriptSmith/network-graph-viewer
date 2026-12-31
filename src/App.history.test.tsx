@@ -17,6 +17,7 @@ import type { FilterStep } from "./lib/filter";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
 import { DEFAULT_METRIC_OPTIONS } from "./lib/metrics";
 import { computeMetrics } from "./lib/metrics/runner";
+import { SAMPLES, type SampleNetwork } from "./samples";
 
 const panels = vi.hoisted(() => ({
   sidebar: null as unknown,
@@ -617,4 +618,100 @@ test("undoing an added node hides the unconnected ones again", async () => {
   expect(sidebar().showIsolated).toBe(true);
   await undo();
   expect(sidebar().showIsolated).toBe(false);
+});
+
+/* ---- Whether the edges have a direction ---- */
+
+const undirected = () => sidebar().doc?.undirected === true;
+const directed = (on: boolean) => go(() => sidebar().onDirectedChange(on));
+const told = () => host.querySelector(".toast:not(.error) span")?.textContent ?? null;
+
+test("taking the direction off the edges is one step, and stays through new rows", async () => {
+  await open([...CLUBS, "chess,ana,5,a"]);
+  expect([undirected(), links()]).toEqual([false, 5]);
+  await directed(false);
+  expect([undirected(), links()]).toEqual([true, 4]);
+  await undo();
+  expect([undirected(), links()]).toEqual([false, 5]);
+  await redo();
+  expect([undirected(), links()]).toEqual([true, 4]);
+
+  await go(() => table().onEditCell("edges", 0, "Weight", 9));
+  await go(() => sidebar().onMappingChange({ source: "Club", target: "Person" }));
+  expect(undirected()).toBe(true);
+  await update();
+  expect([undirected(), links()]).toEqual([true, 4]);
+
+  const file = saved();
+  await open();
+  expect(undirected()).toBe(false);
+  await reopen(file);
+  expect(undirected()).toBe(true);
+});
+
+test("a projection has no direction, and undoing one brings the graph's back", async () => {
+  await open();
+  await go(() => sidebar().onProject("source"));
+  expect(undirected()).toBe(true);
+  await undo();
+  expect(undirected()).toBe(false);
+});
+
+test("other nodes leave the edges as they were, and other edges do not", async () => {
+  const sheets = { edges: [{ from: "ana", to: "ben" }], more: [{ from: "ben", to: "cat" }] };
+  const file = JSON.stringify({ ...sheets, people: [{ id: "ana" }, { id: "ben" }] });
+  await give(() => sidebar().onFile(new File([file], "book.json")));
+  await directed(false);
+  await go(() => sidebar().onTableChange(0, 2));
+  expect(undirected()).toBe(true);
+  await go(() => sidebar().onTableChange(1, 2));
+  expect(undirected()).toBe(false);
+});
+
+test("a large file is walked both ways once its edges have no direction", async () => {
+  await openSource();
+  await go(() =>
+    card().onSelectionChange({ ...card().selection, seeds: ["ben"], direction: "out" }),
+  );
+  await give(() => card().onLoad());
+  expect(rows()).toEqual([{ Person: "ben", Friend: "cat", Since: "2002" }]);
+
+  await directed(false);
+  expect(card().undirected).toBe(true);
+  expect(card().selection.direction).toBe("any");
+  await give(() => card().onLoad());
+  expect(rows()).toHaveLength(2);
+  expect(undirected()).toBe(true);
+});
+
+test("columns computed before the direction changed are said to be old", async () => {
+  await open();
+  await directed(false);
+  expect(told()).toBeNull();
+  await go(() => sidebar().onCompute(["pagerank"], DEFAULT_METRIC_OPTIONS));
+  await directed(true);
+  expect(told()).toContain("computed columns are from before");
+});
+
+test("the sample whose ties run both ways opens undirected", async () => {
+  const sample = (id: string) =>
+    go(() => sidebar().onSample(SAMPLES.find((s) => s.id === id) as SampleNetwork));
+  await sample("characters");
+  expect(undirected()).toBe(true);
+  await sample("citations");
+  expect(undirected()).toBe(false);
+});
+
+test("a path follows no arrows in a graph that has none", async () => {
+  await open();
+  await go(() => stats().onPathDirectedChange(true));
+  const trace = async () => {
+    await go(() => stats().onPathFrom("ana"));
+    await go(() => stats().onSelectNode("ben"));
+    return stats().pathResult?.routes;
+  };
+  expect(await trace()).toEqual([]);
+  await directed(false);
+  expect(stats().pathResult).toBeNull();
+  expect(await trace()).toEqual([["ana", "chess", "ben"]]);
 });

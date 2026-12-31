@@ -29,7 +29,7 @@ function heldSource(): { source: DataSource; letGo: () => Promise<void> } {
   };
 }
 
-async function mounted(source: DataSource) {
+async function mounted(source: DataSource, undirected = false) {
   const schema = await source.schema();
   let chosen = selection({ seeds: ["a"], depth: 1 });
   let setChosen: (next: EdgeSelection) => void = () => {};
@@ -42,6 +42,7 @@ async function mounted(source: DataSource) {
         source={source}
         schema={schema}
         selection={chosen}
+        undirected={undirected}
         onSelectionChange={setChosen}
         onLoad={() => {}}
         loading={false}
@@ -203,4 +204,12 @@ test("a saved link is asked for again, starting from the part that was kept", ()
   act(() => el.querySelector("button")!.click());
   expect(onReattachUrl).toHaveBeenCalledWith(whole);
   act(() => root.unmount());
+});
+
+test("which way to walk is only asked where edges have a direction", async () => {
+  for (const undirected of [false, true]) {
+    const { el, unmount } = await mounted(nativeSource(FIXTURE_DATASET), undirected);
+    expect(el.textContent?.includes("Follow arrows out")).toBe(!undirected);
+    unmount();
+  }
 });

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { GraphDoc } from "../types";
 import {
+  columnsFor,
   DEFAULT_METRIC_OPTIONS,
   METRICS,
   SAMPLE_LIMIT,
@@ -26,9 +27,6 @@ interface ComputePanelProps {
 /** Above this many nodes the all-pairs measures take long enough to say so. */
 const HEAVY_NODE_WARNING = 2000;
 
-/** Named beside the weight, since nothing else shows which measures use it. */
-const WEIGHTED_COLUMNS = listed(METRICS.flatMap((m) => m.weighted ?? []));
-
 interface LastRun {
   nodeColumns: string[];
   edgeColumns: string[];
@@ -45,7 +43,7 @@ export function ComputePanel({
   onClearComputed,
   onShowColumns,
 }: ComputePanelProps) {
-  const [selected, setSelected] = useState<string[]>(["degree", "pagerank", "louvain"]);
+  const [ticked, setTicked] = useState<string[]>(["degree", "pagerank", "louvain"]);
   const [chosen, setOptions] = useState<MetricOptions>(DEFAULT_METRIC_OPTIONS);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,8 +64,18 @@ export function ComputePanel({
     [doc],
   );
 
+  // A measure with nothing to say without directions is not one to offer, or to
+  // run because it was ticked while there were some.
+  const offered = METRICS.filter((m) => columnsFor(m, doc.undirected).length > 0);
+  const selected = ticked.filter((id) => offered.some((m) => m.id === id));
+
+  /** Named beside the weight, since nothing else shows which measures use it. */
+  const weighted = listed(
+    offered.flatMap((m) => columnsFor(m, doc.undirected).filter((c) => m.weighted?.includes(c))),
+  );
+
   const toggle = (id: string) => {
-    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+    setTicked((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   };
 
   const heavySelected = selected.some((id) => METRICS.find((m) => m.id === id)?.cost === "heavy");
@@ -104,7 +112,7 @@ export function ComputePanel({
 
       <fieldset className="check-list">
         <legend className="field-label">Measures</legend>
-        {METRICS.map((metric) => (
+        {offered.map((metric) => (
           <label key={metric.id} className="check-item metric-item" title={metric.blurb}>
             <input
               type="checkbox"
@@ -138,10 +146,11 @@ export function ComputePanel({
         <>
           <WeightMergeSelect
             value={options.weightMerge}
+            undirected={doc.undirected}
             onChange={(weightMerge) => setOptions((o) => ({ ...o, weightMerge }))}
           />
           <p className="note">
-            Used by {WEIGHTED_COLUMNS}. The other measures ignore it and count every edge once.
+            Used by {weighted}. The other measures ignore it and count every edge once.
           </p>
         </>
       )}

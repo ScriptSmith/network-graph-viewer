@@ -414,6 +414,20 @@ test("a cell the sizes are read from resizes its node where it stands", async ()
   expectSamePlaces(places(), before, 9);
 });
 
+test("whether the edges have a direction is changed where the nodes stand", async () => {
+  const before = await openArranged([...EDGES, "ben,ana,7"], () => {});
+  const view = camera();
+  const drawn = () => host.querySelectorAll("[data-links] path").length;
+  expect(drawn()).toBe(7);
+  await edit(() => sidebar().onDirectedChange(false));
+  expect(drawn()).toBe(6);
+  expectSamePlaces(places(), before, 9);
+  await edit(() => sidebar().onDirectedChange(true));
+  expect(drawn()).toBe(7);
+  expectSamePlaces(places(), before, 9);
+  expect(camera()).toBe(view);
+});
+
 test("adding and deleting nodes and links leaves the rest where they are", async () => {
   const before = await openArranged();
   const view = camera();

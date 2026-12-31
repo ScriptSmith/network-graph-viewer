@@ -9,6 +9,7 @@ import type {
   GraphSelection,
   Row,
 } from "../types";
+import { edgeJoins } from "../types";
 import { deleteRows, type EditTarget } from "../lib/edit";
 import { addColumn, reorderColumns, structuralColumns } from "../lib/bulk";
 import { cellToId } from "../lib/cells";
@@ -180,7 +181,7 @@ export function TableDrawer({
       const source = cellToId(row[doc.mapping.source]);
       const targetId = cellToId(row[doc.mapping.target]);
       if (selection.kind === "edge") {
-        if (source === selection.source && targetId === selection.target) set.add(row);
+        if (edgeJoins(selection, source, targetId, doc.undirected)) set.add(row);
       } else if (source === selection.id || targetId === selection.id) {
         set.add(row);
       }
@@ -198,12 +199,16 @@ export function TableDrawer({
       const source = cellToId(row[doc.mapping.source]);
       const targetId = cellToId(row[doc.mapping.target]);
       if (source === null || targetId === null) return null;
+      // The selected edge is this row's too when it runs the other way in a
+      // graph without directions, and is then let go of from here as well.
+      const joined =
+        selection?.kind === "edge" && edgeJoins(selection, source, targetId, doc.undirected);
       return {
-        selection: { kind: "edge", source, target: targetId },
-        label: `${source} → ${targetId}`,
+        selection: joined ? selection : { kind: "edge", source, target: targetId },
+        label: `${source} ${doc.undirected ? "–" : "→"} ${targetId}`,
       };
     },
-    [target, doc],
+    [target, doc, selection],
   );
 
   // On the edge table both endpoint cells name a node, so each carries its own

@@ -420,18 +420,31 @@ def test_the_keys_of_a_multigraph_are_a_column_when_somebody_chose_them(kind):
     assert [c["name"] for c in columns] == ["source", "target"]
 
 
-def test_arrows_follow_the_direction_of_the_graph_unless_asked_for():
-    def arrows(edges, **kwargs):
-        return build_workspace(edges, **kwargs)["style"]["arrows"]
+def test_a_graph_is_undirected_when_networkx_says_so_or_it_is_asked_for():
+    def undirected(edges, **kwargs):
+        doc = build_workspace(edges, **kwargs)["doc"]
+        # Left out rather than written as false, the way the app writes it.
+        assert doc.get("undirected", True) is True
+        return "undirected" in doc
 
-    assert arrows(nx.DiGraph([("a", "b")])) is True
-    assert arrows(nx.MultiDiGraph([("a", "b")])) is True
-    assert arrows(nx.Graph([("a", "b")])) is False
-    assert arrows(nx.MultiGraph([("a", "b")])) is False
-    assert arrows(nx.Graph([("a", "b")]), arrows=True) is True
-    assert arrows(nx.DiGraph([("a", "b")]), arrows=False) is False
-    # Nothing else says which way it was meant.
-    assert arrows([("a", "b")]) is True
+    pair = [("a", "b")]
+    assert undirected(nx.Graph(pair))
+    assert undirected(nx.MultiGraph(pair))
+    assert not undirected(nx.DiGraph(pair))
+    assert not undirected(nx.MultiDiGraph(pair))
+    # Nothing else can say how it was meant.
+    assert not undirected(pair)
+    assert undirected(pair, directed=False)
+    assert undirected(nx.DiGraph(pair), directed=False)
+    assert not undirected(nx.Graph(pair), directed=True)
+
+
+def test_arrowheads_can_be_left_off_a_graph_that_still_has_a_direction():
+    plain = build_workspace(nx.DiGraph([("a", "b")]), arrows=False)
+    assert plain["style"]["arrows"] is False
+    assert "undirected" not in plain["doc"]
+    # What an undirected graph is drawn like is up to the app, which draws none.
+    assert build_workspace(nx.Graph([("a", "b")]))["style"]["arrows"] is True
 
 
 def test_a_graph_with_nodes_and_no_edges_draws_its_nodes():
@@ -725,7 +738,11 @@ class TestToCell:
         assert to_cell(False) is False
 
 
-def test_the_committed_fixture_still_matches_what_we_build():
-    """The JavaScript side reads this same file, so drift here breaks it there."""
+def test_the_committed_fixtures_still_match_what_we_build():
+    """The JavaScript side reads these same files, so drift here breaks it there."""
     expected = json.loads(FIXTURE.read_text())
     assert build_workspace(EDGES, source="from", target="to", name="Team", color="team") == expected
+
+    graph = nx.Graph([("ana", "ben"), ("cleo", "ben"), ("ana", "cleo")])
+    undirected = json.loads((FIXTURES / "undirected.json").read_text())
+    assert build_workspace(graph, name="Friends") == undirected

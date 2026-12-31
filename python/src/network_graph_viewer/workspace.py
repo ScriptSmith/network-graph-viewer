@@ -794,7 +794,8 @@ def build_workspace(
     label: str | None = None,
     edge_color: str | None = None,
     edge_width: str | None = None,
-    arrows: bool | None = None,
+    directed: bool | None = None,
+    arrows: bool = True,
     spacing: float = 1.0,
     layout: str = "force",
     show_isolated: bool | None = None,
@@ -826,8 +827,10 @@ def build_workspace(
     ``{"x": x, "y": y}`` mapping is the app's own form, with y downwards, and is
     used exactly as it is.
 
-    ``arrows`` draws arrowheads. By default an undirected networkx graph has
-    none and everything else has them.
+    ``directed`` says whether the edges point from their source to their target,
+    which is what the measures go by. By default a networkx graph says so itself
+    and everything else is directed. ``arrows=False`` leaves the arrowheads off a
+    directed graph, and an undirected one has none either way.
 
     The style's optional curve fields (``nodeSizeCurve``, ``nodeColorCurve``,
     ``edgeWidthCurve``) are not emitted here; they can be chosen in the app,
@@ -841,8 +844,8 @@ def build_workspace(
     if _is_networkx(edges):
         if nodes is not None:
             raise TypeError("A networkx graph already carries its nodes; pass one or the other.")
-        if arrows is None:
-            arrows = edges.is_directed()
+        if directed is None:
+            directed = edges.is_directed()
         edges, nodes = _from_networkx(edges)
         source, target = ends
 
@@ -916,6 +919,8 @@ def build_workspace(
                 **({} if node_attrs is None else {"nodeAttrs": list(node_attrs)}),
             },
             "nodesDeclared": declared,
+            # Directed is what a document is that says nothing.
+            **({} if directed is None or directed else {"undirected": True}),
         },
         "style": {
             "nodeColor": _style_token(color, default="none"),
@@ -924,7 +929,7 @@ def build_workspace(
             "nodeLabel": _style_token(label, default="none"),
             "edgeColor": _style_token(edge_color, default="uniform"),
             "edgeWidth": _style_token(edge_width, default="uniform"),
-            "arrows": True if arrows is None else arrows,
+            "arrows": arrows,
             "spacing": spacing,
             **(
                 {}

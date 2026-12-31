@@ -1,0 +1,78 @@
+{
+  "format": "network-graph-viewer",
+  "version": 1,
+  "doc": {
+    "name": "Friends",
+    "edges": {
+      "name": "Edges",
+      "columns": [
+        {
+          "name": "source",
+          "type": "text"
+        },
+        {
+          "name": "target",
+          "type": "text"
+        }
+      ],
+      "rows": [
+        {
+          "source": "ana",
+          "target": "ben"
+        },
+        {
+          "source": "ana",
+          "target": "cleo"
+        },
+        {
+          "source": "ben",
+          "target": "cleo"
+        }
+      ]
+    },
+    "nodes": {
+      "name": "Nodes",
+      "columns": [
+        {
+          "name": "Id",
+          "type": "text"
+        }
+      ],
+      "rows": [
+        {
+          "Id": "ana"
+        },
+        {
+          "Id": "ben"
+        },
+        {
+          "Id": "cleo"
+        }
+      ]
+    },
+    "nodeIdColumn": "Id",
+    "mapping": {
+      "source": "source",
+      "target": "target",
+      "attrs": []
+    },
+    "nodesDeclared": true,
+    "undirected": true
+  },
+  "style": {
+    "nodeColor": "none",
+    "nodeSize": "metric:degree",
+    "nodeImage": "none",
+    "nodeLabel": "none",
+    "edgeColor": "uniform",
+    "edgeWidth": "uniform",
+    "arrows": true,
+    "spacing": 1.0
+  },
+  "chain": [],
+  "layout": "force",
+  "layoutParams": {},
+  "showIsolated": true,
+  "preventOverlap": false,
+  "positions": {}
+}

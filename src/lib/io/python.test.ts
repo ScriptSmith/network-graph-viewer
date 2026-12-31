@@ -2,16 +2,18 @@
  * The other end of the notebook widget.
  *
  * The Python package writes a workspace and this reads it. Neither side can
- * see the other, so both are pinned to one committed fixture: Python asserts
- * it still builds that file, and this asserts the app can still open it. A
+ * see the other, so both are pinned to committed fixtures: Python asserts it
+ * still builds those files, and this asserts the app can still open them. A
  * change to either end that the other has not heard about fails here.
  */
 import { expect, test } from "vitest";
 import text from "../../../python/tests/fixtures/workspace.json?raw";
+import undirectedText from "../../../python/tests/fixtures/undirected.json?raw";
 import columnTypes from "../../../python/tests/fixtures/column_types.json";
 import endpointColumns from "../../../python/tests/fixtures/endpoint_columns.json";
 import { parseWorkspace } from "./ngv";
 import { applyStyle, buildBaseGraph } from "../graph";
+import { networkMetrics, toMetricGraph } from "../metrics";
 import { guessMapping, inferColumns } from "../parse";
 
 test("a workspace written by the Python package opens as a document", () => {
@@ -37,6 +39,14 @@ test("and draws the graph it describes, styled the way it asked", () => {
   expect(workspace.style.nodeColor).toBe("column:team");
   expect(graph.groups).toEqual(["design", "research"]);
   expect(new Map(graph.nodes.map((n) => [n.id, n.group])).get("ben")).toBe("design");
+});
+
+test("an undirected networkx graph is one here, and the other fixture is not", () => {
+  const { doc } = parseWorkspace(undirectedText, "fallback");
+  expect(doc.undirected).toBe(true);
+  // A triangle, which has every edge it can only if none of them points anywhere.
+  expect(networkMetrics(toMetricGraph(buildBaseGraph(doc))).density).toBe(1);
+  expect(parseWorkspace(text, "fallback").doc).not.toHaveProperty("undirected");
 });
 
 test("the fixture carries nothing a cell cannot hold", () => {

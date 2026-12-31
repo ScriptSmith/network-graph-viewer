@@ -73,7 +73,12 @@ of `(source, target, attributes)` tuples, and those are read as they stand.
 An attribute with the same name as a column the graph needs (`source`, `target`,
 `key` or `Id`) becomes `source 2` and so on, since the ends of an edge have to
 stay its ends. The keys of a multigraph are the `key` column if you chose them.
-An undirected graph is drawn without arrowheads, unless you pass `arrows=True`.
+
+An undirected graph arrives as one: no arrowheads, and measures that take each
+edge both ways. Anything else is directed, since a table has no way to say, and
+`directed=False` or `directed=True` settles it for any kind of data. The sidebar
+has the same switch. To keep the direction and only leave off the arrowheads,
+pass `arrows=False`.
 
 Node attributes that live in their own table go in as `nodes`, and any node an
 edge names but the table does not gets a row anyway:

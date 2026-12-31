@@ -4,7 +4,7 @@
  * The card in front of a large file: what it asks of the source and when, and
  * that an answer is only shown for the question on screen.
  */
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { nativeSource, type DataSource, type EdgeSelection } from "../lib/source";
@@ -63,14 +63,14 @@ async function mounted(source: DataSource) {
       select.value = value;
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-  /** Type into the search box, and give it as long as it waits for more. */
+  /** Type into the search box, and let the clock run on, which has to be a fake one. */
   const search = async (text: string, wait = 300) => {
     const input = el.querySelector<HTMLInputElement>("input[type=text]")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(() => new Promise((done) => setTimeout(done, wait)));
+    await act(() => vi.advanceTimersByTimeAsync(wait));
   };
   const paste = (text: string) =>
     act(async () => {
@@ -132,6 +132,8 @@ test("a count goes when something else changes the selection, as an undo does", 
 });
 
 test("a search that is cleared leaves nothing behind", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
   const { source, letGo } = heldSource();
   const { el, search, unmount } = await mounted(source);
   const matches = () => el.querySelectorAll(".chain-seed-opt").length;

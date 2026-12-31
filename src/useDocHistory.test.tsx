@@ -74,14 +74,26 @@ test("undo rewinds the overlay with the document, and redo brings both back", ()
 
 test("the edited cells each step has a list of its own of count against the budget", () => {
   const probe = mount();
-  const dirtyCells = new Set(Array.from({ length: ROW_BUDGET / 4 }, (_, i) => `cell ${i}`));
-  act(() => probe.current().reset(docOf(), { ...EMPTY_OVERLAY, dirtyCells }));
-  const steps = MIN_DEPTH + 2;
-  for (let i = 0; i < steps; i++) {
+  const cells = 1_000;
+  const dirtyCells = new Set(Array.from({ length: cells }, (_, i) => `cell ${i}`));
+  const overlay = { ...EMPTY_OVERLAY, dirtyCells };
+  const editCell = (value: number) =>
     act(() =>
-      probe.current().edit("the cell edit", (d) => setCell(d, "edges", 0, "Weight", 9 + i)),
+      probe.current().edit("the cell edit", (d) => setCell(d, "edges", 0, "Weight", value)),
     );
-  }
+  const replace = (doc: GraphDoc) =>
+    act(() => probe.current().edit("the update", () => doc, { overlay }));
+
+  // One step takes the budget down to less than the lists need. Its rows are
+  // all the same one, since the weight goes by how many there are.
+  const large = docOf();
+  large.edges.rows = new Array<Row>(ROW_BUDGET - 2 * cells).fill(large.edges.rows[0]);
+  act(() => probe.current().reset(docOf(), overlay));
+  for (const value of [2, 3]) editCell(value);
+  replace(large);
+  replace(docOf());
+  for (let i = 1; i < MIN_DEPTH; i++) editCell(10 + i);
+
   let undone = 0;
   while (probe.current().undoLabel !== null) {
     act(() => probe.current().undo());

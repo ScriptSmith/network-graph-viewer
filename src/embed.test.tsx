@@ -10,7 +10,14 @@ import { beforeAll, expect, test, vi } from "vitest";
 import { act } from "react";
 import fixture from "../python/tests/fixtures/workspace.json?raw";
 import { mount } from "./embed";
+import type { GraphNode } from "./types";
 import widget from "./widget";
+
+/** A layout takes 300 frames to come to rest, and here nobody is watching them. */
+vi.hoisted(() => {
+  window.requestAnimationFrame = (draw) => window.setTimeout(() => draw(performance.now()), 1);
+  window.cancelAnimationFrame = (frame) => window.clearTimeout(frame);
+});
 
 // jsdom implements neither, and the canvas asks for both the moment it draws.
 // Enough of each to get past the mount; measuring is a browser's job.
@@ -242,21 +249,30 @@ test("a notebook hears where the nodes are when they come to rest, and not befor
     on: (event: string) => watched.add(event),
     off() {},
   };
+  const el = host();
   let close!: () => void;
   await act(async () => {
-    close = widget.render({ model, el: host() });
+    close = widget.render({ model, el });
   });
+  const waited = () => act(async () => new Promise((done) => setTimeout(done, 50)));
   await vi.waitFor(
     async () => {
-      await act(async () => new Promise((done) => setTimeout(done, 50)));
+      await waited();
       expect(sent).toContain("positions");
     },
-    { timeout: 15_000 },
+    { timeout: 4_000 },
   );
 
-  expect(Object.keys(state.positions as object).sort()).toEqual(["ana", "ben", "cleo"]);
+  await waited();
+  const places: Record<string, unknown> = {};
+  for (const mark of el.shadowRoot!.querySelectorAll("[data-nodes] circle")) {
+    const { id, x = NaN, y = NaN } = (mark as unknown as { __data__: GraphNode }).__data__;
+    places[id] = { x: expect.closeTo(x, 1), y: expect.closeTo(y, 1) };
+  }
+  expect(Object.keys(places).sort()).toEqual(["ana", "ben", "cleo"]);
+  expect(state.positions).toEqual(places);
   expect(sent.filter((key) => key === "positions")).toHaveLength(1);
   // Heard by nobody on this end, or it would open the graph again each time.
   expect(watched).not.toContain("change:positions");
   await act(async () => close());
-}, 20_000);
+});

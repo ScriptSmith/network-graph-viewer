@@ -751,9 +751,8 @@ test("the renderer question is asked once for a graph, however much it is edited
 
 test("a graph that grows past the question is asked about where it stands", async () => {
   gpu.available = true;
+  localStorage.setItem("ngv:renderer", "canvas");
   await start(true);
-  await open(ring(10_500));
-  await click(button("Use Canvas"));
   await open(ring(9_999));
   const where = async () => JSON.parse(await saved("workspace").text()).positions as Places;
   const before = await where();

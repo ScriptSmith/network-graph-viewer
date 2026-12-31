@@ -1721,7 +1721,7 @@ describe("a column that becomes an end, or no longer is one", () => {
     await ends("Day", "Line");
     expect(kept()).toBe(1);
     expect(notices()).toEqual([
-      "The filter on Stop now keeps 1 row where it kept 2, because the column is read as numbers.",
+      'The filter on "Stop" now keeps 1 row where it kept 2, because the column is read as numbers.',
     ]);
     await undo();
     expect(kept()).toBe(2);
@@ -1756,7 +1756,7 @@ describe("a column that becomes an end, or no longer is one", () => {
     await undo();
     expect(kept()).toBe(3);
     expect(notices()).toEqual([
-      "The filter on Stop now keeps 3 rows where it kept 2, because the column is read as numbers.",
+      'The filter on "Stop" now keeps 3 rows where it kept 2, because the column is read as numbers.',
     ]);
   });
 
@@ -1767,7 +1767,7 @@ describe("a column that becomes an end, or no longer is one", () => {
     await ends("Day", "Line");
     expect(kept()).toBe(1);
     expect(notices()).toEqual([
-      "The filter on Stop now keeps 1 row where it kept 2, because the column is read as numbers.",
+      'The filter on "Stop" now keeps 1 row where it kept 2, because the column is read as numbers.',
     ]);
   });
 
@@ -1814,7 +1814,7 @@ describe("a column that becomes an end, or no longer is one", () => {
     expect(sidebar().doc?.mapping).toMatchObject({ source: "Amount", target: "Day" });
     expect(sidebar().style.edgeWidth).toBe("uniform");
     expect(notices().join()).toContain(
-      "Amount is an end of the edges now, and no longer sets the edge width.",
+      '"Amount" is an end of the edges now, and no longer sets the edge width.',
     );
     expect(notices().join()).not.toContain("columns not in this file");
     // What else was said of the update stays.
@@ -1831,7 +1831,7 @@ describe("a column that becomes an end, or no longer is one", () => {
     await give(() => stats().onExpandFrom("ben"));
     expect(sidebar().doc?.mapping).toMatchObject({ source: "Person", target: "Friend" });
     expect(sidebar().style.edgeColor).toBe("uniform");
-    expect(notices().join()).toContain("Friend is an end of the edges now");
+    expect(notices().join()).toContain('"Friend" is an end of the edges now');
   });
 
   test("says what is no longer drawn by it", async () => {
@@ -1841,7 +1841,7 @@ describe("a column that becomes an end, or no longer is one", () => {
     await ends("Day", "Amount");
     expect(sidebar().style).toMatchObject({ edgeWidth: "uniform", nodeColor: "none" });
     expect(notices()).toEqual([
-      "Amount is an end of the edges now, and no longer sets the node color and the edge width.",
+      '"Amount" is an end of the edges now, and no longer sets the node color and the edge width.',
     ]);
 
     // For as long as it is so.

@@ -299,14 +299,14 @@ function filterChange({ table, column, was, now }: ChangedFilter, doc: GraphDoc 
     was === now
       ? "other rows than before"
       : `${counted(now, "row")} where it kept ${was.toLocaleString()}`;
-  return `The filter on ${column} now keeps ${kept}, because the column is read as ${read}.`;
+  return `The filter on "${column}" now keeps ${kept}, because the column is read as ${read}.`;
 }
 
 /** Said once the edges have other ends, of each column that is one now and drew something. */
 const drawnOff = (style: GraphStyle, was: Mapping, now: Mapping): Map<string, string> => {
   const said = new Map<string, string>();
   for (const [column, what] of styleOffEnds(style, was, now).dropped) {
-    said.set(column, `${column} is an end of the edges now, and no longer sets ${listed(what)}.`);
+    said.set(column, `"${column}" is an end of the edges now, and no longer sets ${listed(what)}.`);
   }
   return said;
 };

@@ -1,5 +1,5 @@
 import type { BaseGraph, GraphDoc } from "../types";
-import { deleteColumn } from "./bulk";
+import { deleteColumn, retypeColumn, setColumnRole } from "./bulk";
 import { compoundKey, edgeKeys } from "./cells";
 import { applyComputedColumns, nameNow, presentWeights } from "./doc";
 import { tableOf } from "./edit";
@@ -98,14 +98,32 @@ const keysOf = (run: SavedRun): string[] =>
     columnsOf(run, table).map((own) => compoundKey(table, nameNow(run.renamed, own) ?? own)),
   );
 
+/** The columns a run wrote, with the type and the use they were given since. */
+function asDeclared(doc: GraphDoc, was: GraphDoc, run: SavedRun): GraphDoc {
+  let next = doc;
+  for (const target of ["nodes", "edges"] as const) {
+    for (const own of columnsOf(run, target)) {
+      const held = writtenTo(run, own, tableOf(was, target));
+      const name = writtenTo(run, own, tableOf(next, target));
+      const column = tableOf(was, target).columns.find((c) => c.name === held);
+      if (name === null || column === undefined) continue;
+      next = retypeColumn(next, target, name, column.type);
+      next = setColumnRole(next, target, name, column.role);
+    }
+  }
+  return next;
+}
+
 /**
  * Make the runs again on other rows, over the whole graph: the filters may name
- * the very columns being worked out. A script or a distance that no longer
+ * the very columns being worked out. The columns keep what was declared of them
+ * in the document from before, `was`. A script or a distance that no longer
  * works costs its own column and no more, and `lost` says which and why. So does
  * one the reader would not have run. Each run is said as it begins, and none
  * begins once the signal has been given.
  */
 export async function makeRunsAgain(
+  was: GraphDoc,
   doc: GraphDoc,
   runs: SavedRun[],
   {
@@ -131,7 +149,7 @@ export async function makeRunsAgain(
       if ("script" in run && !gaveValues(result, graph)) {
         throw new Error("The script gave no values for this graph.");
       }
-      next = applyComputedColumns(next, result, run.renamed, method);
+      next = asDeclared(applyComputedColumns(next, result, run.renamed, method), was, run);
       for (const key of keysOf(run)) lost.delete(key);
     } catch (e) {
       if ("metrics" in run) throw e;

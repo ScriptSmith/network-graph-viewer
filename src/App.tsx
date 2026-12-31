@@ -1254,11 +1254,16 @@ export default function App({
           ? { doc: result.doc, overlay: EMPTY_OVERLAY }
           : mergeWithOverlay(doc, overlay, result.doc);
         const refused = await askAboutScripts(computedRuns, signal);
-        const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns, {
-          refused,
-          signal,
-          say,
-        });
+        const again = await makeRunsAgain(
+          doc,
+          withDirection(merged.doc, doc.undirected),
+          computedRuns,
+          {
+            refused,
+            signal,
+            say,
+          },
+        );
         if (signal.aborted) return;
         done();
         // An edit made in the meantime is not in the merge, nor may it be lost.
@@ -1470,11 +1475,16 @@ export default function App({
         // Whether edges have a direction is part of the setup, like the style:
         // the reader may have set it, and a CSV has no way to say.
         const refused = await askAboutScripts(computedRuns, signal);
-        const again = await makeRunsAgain(withDirection(merged.doc, doc.undirected), computedRuns, {
-          refused,
-          signal,
-          say,
-        });
+        const again = await makeRunsAgain(
+          doc,
+          withDirection(merged.doc, doc.undirected),
+          computedRuns,
+          {
+            refused,
+            signal,
+            say,
+          },
+        );
         let final = again.doc;
 
         // The hover pickers are refiltered only now, against the merged

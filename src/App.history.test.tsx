@@ -17,7 +17,15 @@ import type { TableDrawer } from "./components/TableDrawer";
 import type { FilterStep } from "./lib/filter";
 import { exportAs, type ExportInput } from "./lib/io";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
-import { addColumn, duplicateColumn, fillColumn, renameValues, reorderColumns } from "./lib/bulk";
+import {
+  addColumn,
+  duplicateColumn,
+  fillColumn,
+  renameValues,
+  reorderColumns,
+  retypeColumn,
+  setColumnRole,
+} from "./lib/bulk";
 import { addRow } from "./lib/edit";
 import { methodSentences } from "./lib/methods";
 import { DEFAULT_METRIC_OPTIONS, type ComputedRecipe, type MetricOptions } from "./lib/metrics";
@@ -728,6 +736,28 @@ describe("the columns that no measure wrote", () => {
     await update(["ben,chess,2,b"]);
     expect(nodeColumns()).toEqual(["Id", "Twice"]);
     expect(told()).toContain('"Ties" could not be worked out on the new rows and is gone.');
+  });
+
+  test("keep the type and the use they were given through an update", async () => {
+    const declared = () =>
+      sidebar()
+        .doc!.nodes.columns.slice(1)
+        .map(({ name, type, role }) => [name, type, role]);
+    await open();
+    await script("ties", "Ties");
+    await bulk((doc) => retypeColumn(doc, "nodes", "Ties", "text"));
+    await bulk((doc) => setColumnRole(doc, "nodes", "Ties", "color"));
+    await compute();
+    await go(() => table().onRenameColumn("nodes", "PageRank", "Clout"));
+    await bulk((doc) => setColumnRole(doc, "nodes", "Clout", "size"));
+    const were = [
+      ["Ties", "text", "color"],
+      ["Clout", "number", "size"],
+    ];
+    expect(declared()).toEqual(were);
+    await update();
+    expect(declared()).toEqual(were);
+    expect(values("Ties")).toMatchObject({ ana: "1", chess: "2" });
   });
 
   test("are not run because the workspace they are in was opened", async () => {

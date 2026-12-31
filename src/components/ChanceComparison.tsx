@@ -263,7 +263,7 @@ function Outcome({
     return (
       <p className="note">
         {short === "slow"
-          ? `This was stopped early, as not even half of the ${LEAST_GRAPHS} random graphs that are needed would be ready in ${CHANCE_SECONDS} seconds.`
+          ? `This was stopped early. By the time taken so far, probably not even half of the ${LEAST_GRAPHS} random graphs that are needed would be ready in ${CHANCE_SECONDS} seconds.`
           : graphs === 0
             ? `Not one random graph was ready in ${CHANCE_SECONDS} seconds.`
             : `There was only time for ${graphs} random ${graphs === 1 ? "graph" : "graphs"}, which is too few to say anything by.`}{" "}

@@ -205,7 +205,7 @@ test("it says why there is no answer, or less of one", async () => {
   show(graphOf("ab bc cd da"));
   await press("Compare with random graphs");
   await answer({ graphs: 2, short: "slow", figures: [] });
-  expect(said()).toContain("not even half of the 20 random graphs that are needed would be ready");
+  expect(said()).toContain("By the time taken so far, probably not even half of the 20");
 
   show({ ...graphOf(RINGS), hasWeights: true, projected: true });
   show({ ...graphOf("ab bc ca cd"), hasWeights: true, projected: true });

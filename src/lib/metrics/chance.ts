@@ -94,8 +94,8 @@ export interface ChanceResult {
   /** How many random graphs were made. */
   graphs: number;
   /**
-   * Why there are fewer than wanted: the time was up, or it was plain early on
-   * that it would be long before there were enough, or the graph has too few swaps
+   * Why there are fewer than wanted: the time was up, or it looked early on as
+   * if it would be long before there were enough, or the graph has too few swaps
    * to make, and then there are none.
    */
   short?: "time" | "slow" | "rigid";
@@ -119,7 +119,7 @@ export function compareWithChance(
 ): ChanceResult {
   const started = performance.now();
   const until = started + 1000 * seconds;
-  /** Whether not even half of the graphs that it takes will be ready in time. */
+  /** Whether, at this pace, not even half of the graphs that it takes will be ready in time. */
   const tooSlow = (made: number, each: number): boolean => {
     const now = performance.now();
     const halfAt = now + each * (LEAST_GRAPHS / 2 - made);

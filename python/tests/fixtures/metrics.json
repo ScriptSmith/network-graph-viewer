@@ -17,6 +17,8 @@
       "diameter": 2,
       "avgPathLength": 1.75,
       "clustering": 0,
+      "reciprocity": 0,
+      "assortativity": -1,
       "degree": [
         7, 1, 1, 1, 1, 1, 1, 1
       ],
@@ -89,6 +91,8 @@
       "diameter": 59,
       "avgPathLength": 20.333333333,
       "clustering": 0,
+      "reciprocity": 0,
+      "assortativity": -0.017241379,
       "degree": [
         1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
         2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1
@@ -200,6 +204,8 @@
       "diameter": 9,
       "avgPathLength": 4.246376812,
       "clustering": 0,
+      "reciprocity": 0,
+      "assortativity": -0.054673721,
       "degree": [
         3, 4, 1, 4, 1, 2, 3, 3, 1, 2, 3, 2, 1, 3, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1
       ],
@@ -281,6 +287,8 @@
       "diameter": 5,
       "avgPathLength": 2.553719008,
       "clustering": 0,
+      "reciprocity": 0,
+      "assortativity": -0.498154982,
       "degree": [
         4, 1, 3, 1, 1, 0, 3, 8, 2, 2, 2, 1, 2, 3, 1, 2, 4, 1, 0, 1
       ],
@@ -358,6 +366,8 @@
       "diameter": 2,
       "avgPathLength": 1.117647059,
       "clustering": 0.916666667,
+      "reciprocity": 0,
+      "assortativity": 0.816326531,
       "degree": [
         4, 4, 4, 4, 4, 2, 2, 3, 1, 1, 1, 0
       ],
@@ -432,6 +442,8 @@
       "diameter": 6,
       "avgPathLength": 2.959064327,
       "clustering": 0.847222222,
+      "reciprocity": 0,
+      "assortativity": 0.12481767,
       "degree": [
         8, 7, 7, 8, 7, 7, 7, 7, 8, 7, 7, 7, 7, 7, 7, 7, 2, 2, 1
       ],
@@ -517,6 +529,8 @@
       "diameter": 4,
       "avgPathLength": 2.460591133,
       "clustering": 0.163080541,
+      "reciprocity": 0.070175439,
+      "assortativity": -0.1875,
       "degree": [
         4, 2, 5, 7, 2, 3, 7, 4, 0, 3, 2, 1, 3, 3, 4, 6, 2, 3, 3, 8, 4, 5, 6, 6, 2, 3, 2, 10, 3, 1
       ],
@@ -622,6 +636,8 @@
       "diameter": 2,
       "avgPathLength": 1.437908497,
       "clustering": 0.540197765,
+      "reciprocity": 0.346153846,
+      "assortativity": -0.140340558,
       "degree": [
         14, 16, 16, 11, 13, 13, 5, 14, 13, 11, 11, 12, 10, 9, 12, 11, 9, 8
       ],
@@ -709,6 +725,8 @@
       "diameter": 3,
       "avgPathLength": 1.758333333,
       "clustering": 0.380793651,
+      "reciprocity": 0.173913043,
+      "assortativity": -0.226964113,
       "degree": [
         6, 5, 7, 8, 6, 9, 5, 8, 5, 3, 4, 8, 7, 6, 1, 4
       ],
@@ -788,6 +806,8 @@
       "diameter": 1,
       "avgPathLength": 1,
       "clustering": 1,
+      "reciprocity": null,
+      "assortativity": null,
       "degree": [
         2, 2, 2
       ],
@@ -846,6 +866,8 @@
       "diameter": 2,
       "avgPathLength": 1.75,
       "clustering": 0,
+      "reciprocity": null,
+      "assortativity": -1,
       "degree": [
         7, 1, 1, 1, 1, 1, 1, 1
       ],
@@ -905,6 +927,8 @@
       "diameter": 9,
       "avgPathLength": 4.246376812,
       "clustering": 0,
+      "reciprocity": null,
+      "assortativity": -0.054673721,
       "degree": [
         3, 4, 1, 4, 1, 2, 3, 3, 1, 2, 3, 2, 1, 3, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1
       ],
@@ -978,6 +1002,8 @@
       "diameter": 2,
       "avgPathLength": 1.117647059,
       "clustering": 0.916666667,
+      "reciprocity": null,
+      "assortativity": 0.816326531,
       "degree": [
         4, 4, 4, 4, 4, 2, 2, 3, 1, 1, 1, 0
       ],
@@ -1045,6 +1071,8 @@
       "diameter": 4,
       "avgPathLength": 2.460591133,
       "clustering": 0.163080541,
+      "reciprocity": null,
+      "assortativity": -0.159839874,
       "degree": [
         4, 2, 5, 7, 2, 3, 7, 4, 0, 3, 2, 1, 3, 3, 4, 6, 2, 3, 3, 7, 4, 5, 6, 6, 2, 2, 2, 9, 2, 1
       ],
@@ -1134,6 +1162,8 @@
       "diameter": 2,
       "avgPathLength": 1.437908497,
       "clustering": 0.540197765,
+      "reciprocity": null,
+      "assortativity": -0.215517241,
       "degree": [
         11, 14, 12, 9, 11, 10, 5, 12, 9, 10, 8, 8, 9, 8, 11, 10, 8, 7
       ],

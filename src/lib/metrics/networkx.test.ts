@@ -21,7 +21,8 @@ interface Reference {
   target: number[];
   weight: number[];
   /**
-   * HITS is null where several answers are as good as each other, and with the
+   * Null where there is no answer, as for the reciprocity of edges with no
+   * direction. HITS is null where several answers are as good as each other, and with the
    * in and out-degrees where the edges have no direction.
    */
   expected: Record<string, number | number[] | null>;
@@ -46,7 +47,14 @@ const NODE_COLUMNS = {
   "Component size": "componentSize",
 };
 const EDGE_COLUMNS = { Embeddedness: "embeddedness" };
-const WHOLE_GRAPH = ["density", "diameter", "avgPathLength", "clustering"] as const;
+const WHOLE_GRAPH = [
+  "density",
+  "diameter",
+  "avgPathLength",
+  "clustering",
+  "reciprocity",
+  "assortativity",
+] as const;
 
 function graphOf(reference: Reference): MetricGraph {
   return {
@@ -101,7 +109,10 @@ for (const reference of REFERENCES) {
 
     test("the whole-graph figures", () => {
       const ours = networkMetrics(graph);
-      for (const key of WHOLE_GRAPH) expect(ours[key]).toBeCloseTo(expected[key] as number, 6);
+      for (const key of WHOLE_GRAPH) {
+        if (expected[key] === null) expect([key, ours[key]]).toEqual([key, null]);
+        else expect(ours[key], key).toBeCloseTo(expected[key] as number, 6);
+      }
     });
 
     test("modularity, of a fixed grouping and of the one Louvain finds", () => {

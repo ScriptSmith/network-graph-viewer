@@ -188,6 +188,45 @@ test("the clustering figure counts the busiest nodes too", () => {
   expect(networkMetrics(g).clustering).toBeCloseTo((400 + hub) / 401, 10);
 });
 
+test("reciprocity is the share of edges that are returned, and nothing without a direction", () => {
+  const g = graphOf([
+    ["a", "b"],
+    ["b", "a"],
+    ["b", "c"],
+    ["c", "d"],
+  ]);
+  expect(networkMetrics(g).reciprocity).toBe(0.5);
+  expect(networkMetrics({ ...g, undirected: true }).reciprocity).toBeNull();
+  expect(networkMetrics(graphOf([], ["a", "b"])).reciprocity).toBeNull();
+});
+
+test("degree assortativity is null with nothing to compare, and exact at its ends", () => {
+  const assortativity = (g: MetricGraph) => networkMetrics(g).assortativity;
+  expect(assortativity(graphOf([], ["a", "b"]))).toBeNull();
+  // Every node of a ring has two connections.
+  expect(
+    assortativity(
+      graphOf([
+        ["a", "b"],
+        ["b", "c"],
+        ["c", "a"],
+      ]),
+    ),
+  ).toBeNull();
+  // A pair and a triangle: each node connects only to others of its degree.
+  expect(assortativity(graphOf([["x", "y"], ...clique(["a", "b", "c"])]))).toBe(1);
+  // A hierarchy has an answer although every report has just one boss.
+  expect(
+    assortativity(
+      graphOf([
+        ["boss", "a"],
+        ["boss", "b"],
+        ["boss", "c"],
+      ]),
+    ),
+  ).toBe(-1);
+});
+
 test("components are numbered largest first", () => {
   const g = graphOf([
     ["a", "b"],

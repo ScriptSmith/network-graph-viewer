@@ -76,7 +76,7 @@ travel into an export.
 - Edge measures: shared neighbours, Simmelian strength, disparity-filter significance
 - An undirected graph is not offered what only means something with a direction: in-degree, out-degree, HITS and Simmelian strength
 - An edge weight from any number column, for PageRank, HITS, the modularity classes and disparity-filter significance. Several rows from one node to the same other node add up, or you can average them or take the largest. The modularity classes and disparity-filter significance ignore direction, so they then add the two directions of a pair together. An edge with a missing or negative weight is left out of those measures, and the panel says how many were
-- Whole-graph metrics with plain-language explanations: density, diameter, average path length, clustering
+- Whole-graph metrics with plain-language explanations: density, diameter, average path length, clustering, reciprocity, assortativity by degree
 
 ### Layouts
 

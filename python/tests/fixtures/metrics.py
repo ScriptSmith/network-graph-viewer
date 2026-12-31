@@ -18,9 +18,11 @@ both sides score one fixed grouping instead.
 
 import itertools
 import json
+import math
 import pathlib
 import random
 import textwrap
+from collections.abc import Callable
 
 import networkx as nx
 import numpy as np
@@ -117,6 +119,21 @@ def undirected(directed: nx.DiGraph) -> nx.Graph:
     return merged
 
 
+def both_ways(given: nx.Graph) -> nx.MultiGraph:
+    """Every edge taken either way round, so a pair joined in both directions has two."""
+    graph = nx.MultiGraph()
+    graph.add_nodes_from(given)
+    graph.add_edges_from(given.edges)
+    return graph
+
+
+def figure(measure: Callable[..., float], *args: object) -> float | None:
+    """None where networkx divides zero by zero, having nothing to compare."""
+    with np.errstate(invalid="ignore"):
+        value = measure(*args)
+    return None if math.isnan(value) else float(value)
+
+
 def leading(graph: nx.Graph) -> tuple[float, np.ndarray]:
     values, vectors = np.linalg.eigh(nx.to_numpy_array(graph, weight=None))
     return float(values[-1]), np.abs(vectors[:, -1])
@@ -174,6 +191,8 @@ def expected(given: nx.Graph) -> dict:
         "diameter": max(distances),
         "avgPathLength": sum(distances) / len(distances),
         "clustering": sum(clustered) / len(clustered),
+        "reciprocity": nx.overall_reciprocity(given) if directed else None,
+        "assortativity": figure(nx.degree_assortativity_coefficient, both_ways(given)),
         "degree": by_node(dict(given.degree), graph),
         "inDegree": by_node(dict(given.in_degree), graph) if directed else None,
         "outDegree": by_node(dict(given.out_degree), graph) if directed else None,

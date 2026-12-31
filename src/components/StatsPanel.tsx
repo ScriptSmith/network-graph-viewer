@@ -20,8 +20,11 @@ import { formatMetric, formatNumber } from "../lib/format";
 import { NodeDetails } from "./NodeDetails";
 import { EdgeDetails } from "./EdgeDetails";
 
-/** What the measures mean, and where it differs, what they mean without directions. */
-const METRIC_HELP: { term: string; text: string; undirected?: string }[] = [
+/**
+ * What the measures mean, and where it differs, what they mean without
+ * directions. Null for one that means nothing then.
+ */
+const METRIC_HELP: { term: string; text: string; undirected?: string | null }[] = [
   {
     term: "Density",
     text: "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else, in both directions.",
@@ -43,6 +46,15 @@ const METRIC_HELP: { term: string; text: string; undirected?: string }[] = [
   {
     term: "Clustering",
     text: "How often two neighbors of the same node are also connected to each other, from 0 to 1. High values mean tight cliques. Nodes with fewer than two neighbors are left out of the average; tools that count them as 0 give a lower figure.",
+  },
+  {
+    term: "Reciprocity",
+    text: "The share of connections that are returned. 1 means that every connection has one going back the other way, and 0 that none has.",
+    undirected: null,
+  },
+  {
+    term: "Degree assortativity",
+    text: "Whether nodes connect to others with about as many connections as their own, from -1 to 1. Above 0, hubs connect to hubs. Below 0, hubs connect to nodes with few connections. Where every node has the same number there is nothing to compare, and no figure.",
   },
   {
     term: "Degree",
@@ -132,6 +144,8 @@ const NO_FIGURES: NetworkMetrics = {
   diameter: null,
   avgPathLength: null,
   clustering: null,
+  reciprocity: null,
+  assortativity: null,
   approximate: false,
 };
 const NO_SCORES = new Map<string, number>();
@@ -507,6 +521,16 @@ export function StatsPanel({
               <span className="metric-name">Clustering</span>
               <span className="metric-value">{formatMetric(metrics.clustering)}</span>
             </div>
+            {!base.undirected && (
+              <div className="metric-row">
+                <span className="metric-name">Reciprocity</span>
+                <span className="metric-value">{formatMetric(metrics.reciprocity)}</span>
+              </div>
+            )}
+            <div className="metric-row">
+              <span className="metric-name">Degree assortativity</span>
+              <span className="metric-value">{formatMetric(metrics.assortativity)}</span>
+            </div>
           </div>
           {figuresLate && (
             <p className="note" role="status">
@@ -524,7 +548,7 @@ export function StatsPanel({
           <details className="metric-help">
             <summary>What do these mean?</summary>
             <dl>
-              {METRIC_HELP.map((h) => (
+              {METRIC_HELP.filter((h) => !base.undirected || h.undirected !== null).map((h) => (
                 <div key={h.term}>
                   <dt>{h.term}</dt>
                   <dd>{(base.undirected && h.undirected) || h.text}</dd>
@@ -533,8 +557,8 @@ export function StatsPanel({
             </dl>
             {!base.undirected && (
               <p className="note">
-                Density, PageRank and HITS go by the direction of connections. The other measures
-                treat a connection as running both ways.
+                Density, reciprocity, PageRank and HITS go by the direction of connections. The
+                other measures treat a connection as running both ways.
               </p>
             )}
           </details>

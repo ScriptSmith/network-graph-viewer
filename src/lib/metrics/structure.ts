@@ -1,3 +1,5 @@
+import { degree } from "./centrality";
+import { numberMixing } from "./mixing";
 import {
   bfsDistances,
   sampleSources,
@@ -19,6 +21,13 @@ export interface NetworkMetrics {
    * counted as 0, which is what networkx does.
    */
   clustering: number | null;
+  /**
+   * The share of edges that another one goes back along. Null where edges have
+   * no direction, or there are none.
+   */
+  reciprocity: number | null;
+  /** Whether nodes connect to others of about their own degree. See `mixing.ts`. */
+  assortativity: number | null;
   /** True when path measures were estimated from sampled BFS sources. */
   approximate: boolean;
 }
@@ -31,6 +40,8 @@ export function networkMetrics(graph: MetricGraph): NetworkMetrics {
       diameter: null,
       avgPathLength: null,
       clustering: null,
+      reciprocity: null,
+      assortativity: null,
       approximate: false,
     };
   }
@@ -47,6 +58,12 @@ export function networkMetrics(graph: MetricGraph): NetworkMetrics {
     if (k < 2) continue;
     clusterSum += (2 * closed[v]) / (k * (k - 1));
     clusterCount++;
+  }
+
+  const degrees = degree(graph);
+  const mixing = numberMixing();
+  for (let e = 0; e < graph.source.length; e++) {
+    mixing.add(degrees[graph.source[e]], degrees[graph.target[e]]);
   }
 
   const sources = sampleSources(n);
@@ -71,8 +88,23 @@ export function networkMetrics(graph: MetricGraph): NetworkMetrics {
     diameter: pathCount > 0 ? diameter : null,
     avgPathLength: pathCount > 0 ? pathSum / pathCount : null,
     clustering: clusterCount > 0 ? clusterSum / clusterCount : null,
+    reciprocity: reciprocity(graph),
+    assortativity: mixing.result(),
     approximate: n > sources.length,
   };
+}
+
+function reciprocity(graph: MetricGraph): number | null {
+  const edges = graph.source.length;
+  if (graph.undirected || edges === 0) return null;
+  const n = graph.ids.length;
+  const pairs = new Set<number>();
+  for (let e = 0; e < edges; e++) pairs.add(graph.source[e] * n + graph.target[e]);
+  let returned = 0;
+  for (let e = 0; e < edges; e++) {
+    if (pairs.has(graph.target[e] * n + graph.source[e])) returned++;
+  }
+  return returned / edges;
 }
 
 /**

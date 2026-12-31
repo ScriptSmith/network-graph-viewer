@@ -945,6 +945,32 @@ test("an update leaves the columns in the order they were in", async () => {
   expect(edgeColumns()).toEqual([...order.slice(0, 4), "Since", ...order.slice(4)]);
 });
 
+test("an update keeps a column of the user's own as an end of the edges", async () => {
+  const cells = () =>
+    rows()?.map((row) =>
+      edgeColumns()
+        ?.map((name) => row[name])
+        .join(),
+    );
+  await open();
+  await bulk((doc) => duplicateColumn(doc, "edges", "Person"));
+  await go(() => sidebar().onMappingChange({ source: "Person copy" }));
+  const was = cells();
+  expect(edgeColumns()).toEqual(["Person", "Person copy", "Club", "Weight", "Kind"]);
+  await update();
+  expect(sidebar().doc?.mapping).toMatchObject({ source: "Person copy", target: "Club" });
+  expect(edgeColumns()).toEqual(["Person", "Person copy", "Club", "Weight", "Kind"]);
+  expect(cells()).toEqual(was);
+
+  // The file's own column for it is still there to go back to, edits and all.
+  await go(() => table().onEditCell("edges", 0, "Person", "anna"));
+  await go(() => sidebar().onMappingChange({ source: "Person" }));
+  await update([...CLUBS, "dan,chess,5,a"]);
+  expect(cells()?.[0]).toBe("anna,ana,chess,1,a");
+  expect(cells()?.at(-1)).toBe("dan,,chess,5,a");
+  expect(sidebar().doc?.mapping.source).toBe("Person");
+});
+
 test("more rows from a source leave the columns in the order they were in", async () => {
   await openSource();
   await bulk((doc) => reorderColumns(doc, "edges", ["Since", "Person", "Friend"]));

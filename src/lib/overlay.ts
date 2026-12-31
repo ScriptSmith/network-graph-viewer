@@ -10,7 +10,13 @@ import type {
 } from "../types";
 import { isColumnRole } from "../types";
 import { cellToId, compoundKey, splitKey } from "./cells";
-import { DEFAULT_NODE_ID_COLUMN, DERIVED_NODES, hasColumn, reconcileNodes } from "./doc";
+import {
+  DEFAULT_NODE_ID_COLUMN,
+  DERIVED_NODES,
+  hasColumn,
+  reconcileNodes,
+  sameColumns,
+} from "./doc";
 import { fillHoles, foldedInto, tableOf, type EditTarget } from "./edit";
 import { readForEnds } from "./parse";
 import { PROJECTION_TABLE, SHARED_COUNT } from "./project";
@@ -999,12 +1005,28 @@ export function mergeWithOverlay(
   }
   renameUpTo(overlay.idRenames.length);
 
+  // An end can be a column of the user's own. The file knows nothing of it, and
+  // the replay has just put it back.
+  const fileMapping = staged.mapping;
+  const { source, target } = current.mapping;
+  const isThere = (name: string) => hasColumn(staged.edges, name);
+  const isOwn = (name: string) =>
+    isThere(name) && fileColumn(overlay.columnOps, "edges", name) === null;
+  if (isOwn(source) || isOwn(target)) {
+    const mapping = {
+      ...fileMapping,
+      source: isThere(source) ? source : fileMapping.source,
+      target: isThere(target) ? target : fileMapping.target,
+    };
+    staged = { ...staged, mapping };
+  }
+
   // The id and the two ends are found by what they are for, since the new file
   // can have other names for them.
   const idHere = new Map([[staged.nodeIdColumn, current.nodeIdColumn]]);
-  const endsHere = new Map([
-    [staged.mapping.source, current.mapping.source],
-    [staged.mapping.target, current.mapping.target],
+  const endsHere = sameColumns(staged.edges, current.edges, [
+    [staged.mapping.source, source],
+    [staged.mapping.target, target],
   ]);
   const toFile = (table: EditTarget, names: ReadonlyMap<string, string>): ColumnOp[] =>
     [...names].flatMap(([to, from]) => (to === from ? [] : [{ op: "rename", table, from, to }]));
@@ -1091,7 +1113,7 @@ export function mergeWithOverlay(
   // Edges: the same policy, by key alone.
   /** A row the file has turned round, turned back when an end of it was edited here. */
   const facing = (row: Row, here: Row, key: string): Row => {
-    const { source, target } = staged.mapping;
+    const { source, target } = fileMapping;
     const end = dirty.get(key)?.find((column) => column === source || column === target);
     if (!current.undirected || end === undefined) return row;
     // The end nobody edited says which way round the row is here.

@@ -288,6 +288,12 @@ test("new tables take the order the columns had, and put their own where the fil
   expect(columnNames(kept.nodes)).toEqual(["Name", "Team", "Note"]);
   expect(kept.nodesDeclared).toBe(later.nodesDeclared);
   expect(inOrderOf(kept, kept)).toBe(kept);
+
+  // Unless both are there, and then they are two columns.
+  const both = duplicateColumn(renamed, "edges", "From");
+  const own = { ...both, mapping: { ...both.mapping, source: "From copy" } };
+  const moved = reorderColumns(own, "edges", ["Kind", "From copy", "To", "From"]);
+  expect(columnNames(inOrderOf(moved, both).edges)).toEqual(["Kind", "From copy", "To", "From"]);
 });
 
 test("a duplicate carries the values and takes a free name", () => {

@@ -1411,7 +1411,9 @@ export default function App({
         // The recipe keeps the mapping wherever the new file still answers to
         // it; otherwise the columns are guessed the way a fresh load guesses
         // them. A column renamed here still has its first name there.
-        const ends = fileEnds(overlay.columnOps, doc.mapping);
+        // One of the user's own is not in the file, which then goes by the ends
+        // it had. The merge puts the user's back.
+        const ends = fileEnds(overlay.columnOps, doc.mapping) ?? overlay.ends;
         const mappingFor = (edges: Table): Mapping | undefined =>
           ends !== null && hasColumn(edges, ends.source) && hasColumn(edges, ends.target)
             ? { ...doc.mapping, ...ends }

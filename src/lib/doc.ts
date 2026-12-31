@@ -263,6 +263,19 @@ export function edgeStyleColumns(doc: GraphDoc): Column[] {
   );
 }
 
+/**
+ * The names that an id or an end has in one table, by the name of the same in
+ * another. It is one column whatever each calls it, unless either table has one
+ * under the other's name as well, and then they are two.
+ */
+export function sameColumns(
+  from: Table,
+  to: Table,
+  pairs: readonly [string, string][],
+): ReadonlyMap<string, string> {
+  return new Map(pairs.filter(([was, now]) => !hasColumn(to, was) && !hasColumn(from, now)));
+}
+
 /** The hover details picked in a mapping, on fresh tables that may lack some. */
 export function withHoverPicks(doc: GraphDoc, { attrs, nodeAttrs }: Mapping): GraphDoc {
   return {

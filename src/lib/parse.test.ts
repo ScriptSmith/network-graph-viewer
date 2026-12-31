@@ -232,6 +232,11 @@ describe("delimited text", () => {
     ["a list in a cell, and spaces after them", "from, to, tags\nann, bob, x|y\nbob, cat, u|v\n"],
     ["a title over them", "Friends; 2024\nann,bob\nbob,cat\n"],
     ["a short row", "from,to,tags\nann,bob,x|y|z|w\nbob\n"],
+    ["spaces after them, and a list at the end", "Ann, Bob, a;b\nBob, Cat, c;d\n"],
+    ["spaces after them, and a list at the end of two", "Ann, a|b\nBob, c|d\n"],
+    ["numbers beside them", "A|1, B|2, 3\nB|2, C|3, 4\n"],
+    ["spaces after them, and lines that end in another", "a, b;\nb, c;\nc, a;\n"],
+    ["spaces after them, and longer or shorter lists", "a, b|c, d\nb, c|d|e, f\n"],
   ])("commas separate the cells: %s", async (_, text) => {
     expect((await textLayout(text)).delimiter).toBe(",");
   });

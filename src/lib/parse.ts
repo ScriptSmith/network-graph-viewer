@@ -226,8 +226,8 @@ const DELIMITER_SAMPLE = 1024;
  * so outright. Otherwise it is a tab when every line has the same number of
  * them, since tabs are not in the cells the way the comma in "Smith, John" is,
  * and failing that whichever candidate the text opens with most of, out of those
- * that are on every line. A comma that always has a space after it is part of a
- * name wherever something else could be the separator. Quoted cells do not
+ * that are on every line. A comma that always has a space after it is not one
+ * where another of them separates names with a comma in. Quoted cells do not
  * count. It is decided here rather than by SheetJS because what a comma inside a
  * cell means depends on the answer.
  */
@@ -242,13 +242,34 @@ function delimiterOf(text: string): string {
   if (tabs[0] > 1 && tabs.every((count) => count === tabs[0])) return "\t";
 
   let candidates = DELIMITERS.filter((delimiter) => rows.every((row) => row.includes(delimiter)));
-  if (candidates.length > 1 && !/,(?! )/.test(sample)) {
-    candidates = candidates.filter((delimiter) => delimiter !== ",");
+  if (candidates[0] === "," && !/,(?! )/.test(sample)) {
+    const others = candidates.slice(1).filter((delimiter) => separatesNames(rows, delimiter));
+    if (others.length > 0) candidates = others;
   }
   // A title over the cells or a short row has none, and then they all count.
   if (rows.length === 0 || candidates.length === 0) candidates = DELIMITERS;
   const counts = candidates.map((delimiter) => sample.split(delimiter).length - 1);
   return candidates[counts.indexOf(Math.max(...counts))];
+}
+
+/** A cell with no comma in it, or one with a single comma that has no digit beside it. */
+const NAME = /^[^,]*(?:[^,\d], [^,\d][^,]*)?$/;
+
+/**
+ * Whether what this separates are names like "Smith, John", rather than it being
+ * in the cells of a list that commas separate, like the last of `Ann, Bob, a;b`.
+ * A name has one comma at most, so two in a row on one side of it are a list, and
+ * so are more cells on one line than on another, unless tabs made them. A line
+ * with one comma could be either, and is not enough to go by.
+ */
+function separatesNames(rows: string[], delimiter: string): boolean {
+  const cells = rows.map((row) => row.split(delimiter));
+  const isEven = cells.every((row) => row.length === cells[0].length);
+  return (
+    (isEven || delimiter === "\t") &&
+    cells.every((row) => row.every((cell) => NAME.test(cell))) &&
+    cells.some((row) => row.filter((cell) => cell.includes(",")).length > 1)
+  );
 }
 
 /** Text as one quoted cell, whatever is in it. */

@@ -70,6 +70,7 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
     "ids in a column that isn't guessed for an end",
     "when,line,stop,next\n1,x,1.10,1\n2,x,1.1,2\n3,y,2.0,3\n4,y,3.50,\n",
   ],
+  ["commas between names, and a list at the end", "Ann, Bob, a;b\nBob, Cat, c;d\nCat, Ann, a;d\n"],
   ["bars between names with a comma", "from|to\nSmith, John|Doe, Jane\nDoe, Jane|Roe, Ann\n"],
   [
     "semicolons between names with a comma, and no header",

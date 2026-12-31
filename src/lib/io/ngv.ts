@@ -152,7 +152,11 @@ export function writtenPositions(
 
 export function writtenTables(input: WorkspaceInput): WorkspaceTables {
   return {
-    doc: { ...input.doc, edges: withWritten(input.doc.edges) },
+    doc: {
+      ...input.doc,
+      edges: withWritten(input.doc.edges),
+      nodes: withWritten(input.doc.nodes),
+    },
     ...(input.computed && input.computed.length > 0 ? { computed: input.computed } : {}),
     ...(input.edits && !overlayIsEmpty(input.edits)
       ? { edits: overlayToJson(input.edits, input.doc) }

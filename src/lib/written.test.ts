@@ -223,6 +223,26 @@ test("a saved workspace has the file's text with it, for the cells that need it"
   ]);
 });
 
+test("and so does the table of nodes", async () => {
+  const { tables } = await parsePastedText("Id,kind,zone\na,x,1.10\nb,y,2\n");
+  const doc = buildDoc("x", (await parsePastedText("from,to\na,b\n")).tables[0], {
+    nodes: tables[0],
+  });
+  expect(doc.nodes.rows.map((row) => row.zone)).toEqual([1.1, 2]);
+  const saved = writeWorkspace({
+    doc,
+    graph: null,
+    style: DEFAULT_STYLE,
+    chain: [],
+    layout: "force",
+    layoutParams: {},
+    showIsolated: false,
+    preventOverlap: false,
+  });
+  const back = retypeColumn(parseWorkspace(saved, "x").doc, "nodes", "zone", "text");
+  expect(back.nodes.rows.map((row) => row.zone)).toEqual(["1.10", "2"]);
+});
+
 test("a workspace that lies about the text still opens", async () => {
   const lie = (column: Record<string, unknown>) =>
     parseWorkspace(

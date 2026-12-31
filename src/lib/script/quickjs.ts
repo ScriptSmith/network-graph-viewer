@@ -88,6 +88,21 @@ for (const made of [() => {}, async () => {}, function* () {}, async function* (
 const TOO_DEEP =
   "The script called itself too deeply, or made something that is nested too deeply, and was stopped.";
 
+/** How much is said of what a script threw. */
+const MOST_THROWN = 300;
+
+/** A script can throw anything: an error goes by its name, the rest by what it holds. */
+function thrownWords(thrown: unknown): string {
+  const { name, message } = (typeof thrown === "object" && thrown ? thrown : {}) as Partial<Error>;
+  const text =
+    typeof message === "string"
+      ? [typeof name === "string" ? name : "Error", message].filter(Boolean).join(": ")
+      : typeof thrown === "object"
+        ? JSON.stringify(thrown)
+        : String(thrown);
+  return text.length > MOST_THROWN ? `${text.slice(0, MOST_THROWN)}…` : text;
+}
+
 export class ScriptError extends Error {
   detail?: string;
 
@@ -143,17 +158,15 @@ ${code}
 
     const result = context.evalCode(source);
     if (result.error) {
-      const dumped = context.dump(result.error) as { name?: string; message?: string } | string;
+      const dumped = context.dump(result.error) as unknown;
       result.error.dispose();
       if (interrupted) {
         throw new ScriptError(ranTooLong(options.deadlineMs ?? DEFAULT_DEADLINE_MS));
       }
-      if (typeof dumped !== "string" && dumped.message === "stack overflow") {
-        throw new ScriptError(TOO_DEEP);
-      }
-      const detail =
-        typeof dumped === "string" ? dumped : `${dumped.name ?? "Error"}: ${dumped.message ?? ""}`;
-      throw new ScriptError("The script threw.", detail.trim());
+      const detail = thrownWords(dumped);
+      // The second is from `JSON.parse`.
+      if (/^(Internal|Syntax)Error: stack overflow$/.test(detail)) throw new ScriptError(TOO_DEEP);
+      throw new ScriptError("The script threw.", detail);
     }
 
     const text = context.getString(result.value);

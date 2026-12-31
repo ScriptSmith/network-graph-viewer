@@ -118,6 +118,26 @@ test("no way to any of them is left on what a script can reach", async () => {
 
 test("a script that throws says what it threw", async () => {
   await expect(runScript(`throw new Error("nope");`, {})).rejects.toThrow(/threw/);
+  const said = (code: string) => runScript(code, {}).catch((e) => [e.message, e.detail]);
+  for (const [thrown, detail] of [
+    [`new TypeError("nope")`, "TypeError: nope"],
+    ["new Error()", "Error"],
+    ["{ a: 1 }", `{"a":1}`],
+    [`[1, "two"]`, `[1,"two"]`],
+    [`{ message: "no", code: 4 }`, "Error: no"],
+    ["{ message: { a: 1 }, name: 5 }", `{"message":{"a":1},"name":5}`],
+    [`"nope"`, "nope"],
+    ["5", "5"],
+    ["null", "null"],
+    ["undefined", "undefined"],
+  ]) {
+    expect(await said(`throw ${thrown};`)).toEqual(["The script threw.", detail]);
+  }
+  // Only the start of something long, whichever way it was thrown.
+  for (const long of ["Array(9000).fill(7)", "'x'.repeat(9000)", "Error('x'.repeat(9000))"]) {
+    const [, detail] = (await said(`throw ${long};`)) as string[];
+    expect(detail).toMatch(/^.{300}…$/);
+  }
 });
 
 test("a script that calls itself for ever is told so, and the next one runs", async () => {

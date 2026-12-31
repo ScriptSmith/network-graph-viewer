@@ -195,6 +195,24 @@ test("edges between the same two nodes aren't drawn as one for sharing a key", (
   }
 });
 
+test("no column has a name that pydot takes for an argument of its own", () => {
+  // It passes the attributes on by name, and stops at one it has given already.
+  const { doc } = parseDot(
+    `digraph { a [name=Ada, self=1, column_name=x]; b [name=Bob];
+      a -> b [src=census, dst=diary, name=knows]; }`,
+    "x",
+  );
+  const text = write(doc);
+  const [nodes, edges] = [/^  [ab] \[.*/gm, /^  a -> b \[.*/gm].map((line) => text.match(line));
+  expect(nodes?.join()).not.toMatch(/[[ ](name|self|obj_dict)=/);
+  expect(edges?.join()).not.toMatch(/[[ ](src|dst|self|obj_dict)=/);
+  expect(edges?.join()).toMatch(/[[ ]name=/);
+  expect(parseDot(text, "x").doc).toEqual(doc);
+
+  // A file with no such column says nothing about them.
+  expect(write(parseDot("digraph { a -> b }", "x").doc)).not.toMatch(/name|src/);
+});
+
 test("a layout of any width keeps its nodes apart", () => {
   const { doc } = parseDot("digraph { a -> b -> c }", "x");
   const graph = applyStyle(buildBaseGraph(doc), doc, DEFAULT_STYLE);

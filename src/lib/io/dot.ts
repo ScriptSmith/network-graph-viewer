@@ -64,6 +64,15 @@ const DRAWN_NODE_ATTRS = [
   "height",
 ];
 
+/**
+ * What pydot, which networkx reads DOT with, calls the arguments it makes a node
+ * and an edge from. It passes the attributes along with them, by name, so one of
+ * these stops it from opening the file. A column of such a name is written the
+ * way one of the drawing's is.
+ */
+const PYDOT_NODE_ARGS = ["self", "name", "obj_dict"];
+const PYDOT_EDGE_ARGS = ["self", "src", "dst", "obj_dict"];
+
 /** Attributes whose text Graphviz expands `\N` and its kin in. */
 const EXPANDED_ATTRS =
   /^(id|x?label|(head|tail)label|(edge|head|label|tail)?(href|URL|target|tooltip))$/;
@@ -717,8 +726,9 @@ export interface DotExportOptions {
  *
  * Graphviz draws by the names of attributes, so the ones the drawing uses say
  * what the graph is showing, and a column that happens to be called `color` is
- * written as `column_color`. `ngv_drawn` lists them for the reader, which gives
- * the columns their names back and leaves the drawing out of the tables.
+ * written as `column_color`. So is one called `name`, for the sake of networkx.
+ * `ngv_drawn` lists them for the reader, which gives the columns their names back
+ * and leaves the drawing out of the tables.
  */
 export function writeDot({
   doc,
@@ -741,7 +751,10 @@ export function writeDot({
   // A column called weight is already the attribute it would be copied to.
   const widthColumn = styleColumn(style.edgeWidth);
   const weighted = widthColumn !== null && widthColumn !== "weight";
-  const drawnOnNodes = new Set(DRAWN_NODE_ATTRS);
+  const drawnOnNodes = new Set([
+    ...DRAWN_NODE_ATTRS,
+    ...PYDOT_NODE_ARGS.filter((arg) => nodeAttrs.some((c) => c.name === arg)),
+  ]);
   // Two edges that share their ends and a `key` are one edge to Graphviz.
   const keyed = edgeAttrs.some((c) => c.name === "key");
   // A digraph is drawn with arrowheads until it is told not to be.
@@ -750,6 +763,7 @@ export function writeDot({
     ...(weighted ? ["weight"] : []),
     ...(keyed ? ["key"] : []),
     ...(headless ? ["dir"] : []),
+    ...PYDOT_EDGE_ARGS.filter((arg) => edgeAttrs.some((c) => c.name === arg)),
   ]);
 
   const dataAttrs = (

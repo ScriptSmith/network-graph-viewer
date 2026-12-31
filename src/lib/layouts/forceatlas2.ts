@@ -1,6 +1,6 @@
 import { quadtree, type Quadtree } from "d3-quadtree";
 import type { GraphLink, GraphNode } from "../../types";
-import { mergedWeight } from "../metrics/model";
+import { mergedWeight, type EdgeWeights } from "../metrics/model";
 
 /**
  * ForceAtlas2 as a d3 force, so it shares the one simulation the canvas
@@ -82,7 +82,7 @@ export interface ForceAtlas2 {
 export function forceAtlas2(
   links: GraphLink[],
   params: ForceAtlas2Params,
-  weightColumn: string | null,
+  { weightColumn, weightMerge }: EdgeWeights = { weightColumn: null },
 ): ForceAtlas2 {
   let nodes: GraphNode[] = [];
   let mass = new Float64Array(0);
@@ -115,7 +115,7 @@ export function forceAtlas2(
     if (!weightColumn) return;
     let lightest = Infinity;
     for (let i = 0; i < links.length; i++) {
-      linkWeights[i] = mergedWeight(links[i].rows, weightColumn, "mean");
+      linkWeights[i] = mergedWeight(links[i].rows, weightColumn, weightMerge ?? "mean");
       if (linkWeights[i] < lightest) lightest = linkWeights[i];
     }
     // A picture rather than a measure: a link with no usable weight is still

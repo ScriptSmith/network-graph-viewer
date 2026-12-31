@@ -4,7 +4,7 @@ import type { BaseGraph, CellValue, GraphLink, GraphNode } from "../../types";
 import { circlePackLayout } from "./circlepack";
 import { forceAtlas2 } from "./forceatlas2";
 import { labelNoverlap, noverlap, noverlapPass } from "./noverlap";
-import { computeTargets, defaultParams, forceAtlas2Params, LAYOUTS } from "./index";
+import { computeTargets, defaultParams, forceAtlas2Params, LAYOUTS, layoutWeights } from "./index";
 import { mercator, projectGeo, MERCATOR_LAT_LIMIT } from "./geo";
 
 function node(id: string, radius = 8, group?: string): GraphNode {
@@ -136,7 +136,7 @@ function hubGraph(): { nodes: GraphNode[]; links: GraphLink[] } {
 test("ForceAtlas2 stays finite on a hub-heavy graph", () => {
   const { nodes, links } = hubGraph();
   const sim = forceSimulation<GraphNode, GraphLink>(nodes).velocityDecay(0.45).stop();
-  sim.force("fa2", forceAtlas2(links, forceAtlas2Params(defaultParams("forceatlas2")), null));
+  sim.force("fa2", forceAtlas2(links, forceAtlas2Params(defaultParams("forceatlas2"))));
 
   // Held at full alpha, the way a drag or a slider kick holds the real
   // simulation, so nothing here is rescued by alpha decay.
@@ -161,7 +161,9 @@ test("ForceAtlas2 stays finite on a hub-heavy graph", () => {
 });
 
 /** Where ForceAtlas2 puts a ring of nodes whose edges hold these weights. */
-function ringOf(...weights: CellValue[][]): [number, number][] {
+const ringOf = (...weights: CellValue[][]) => ringMerged(undefined, ...weights);
+
+function ringMerged(merge: string | undefined, ...weights: CellValue[][]): [number, number][] {
   const nodes = weights.map((_, i) => {
     const n = node(`n${i}`);
     n.degree = 2;
@@ -178,8 +180,9 @@ function ringOf(...weights: CellValue[][]): [number, number][] {
     curve: false,
   }));
   const sim = forceSimulation<GraphNode, GraphLink>(nodes).velocityDecay(0.45).stop();
-  const params = forceAtlas2Params(defaultParams("forceatlas2"));
-  sim.force("fa2", forceAtlas2(links, params, "Amount"));
+  const { weightMerge: _default, ...held } = defaultParams("forceatlas2");
+  const params = { ...held, weightColumn: "Amount", ...(merge ? { weightMerge: merge } : {}) };
+  sim.force("fa2", forceAtlas2(links, forceAtlas2Params(params), layoutWeights(params)));
   sim.tick(100);
   return nodes.map((n) => [n.x ?? 0, n.y ?? 0]);
 }
@@ -193,8 +196,16 @@ test("a ForceAtlas2 edge with no usable weight pulls like the lightest one", () 
 
   // With nothing to go by, every edge pulls the same.
   expect(ringOf([null], [-1], [""], [null])).toEqual(ringOf([1], [1], [1], [1]));
-  // Repeated rows average, whatever the measures do with them.
-  expect(ringOf([0.2, 0.6], [0.9], [0.3], [null, 0.5])).toEqual(ringOf([0.4], [0.9], [0.3], [0.5]));
+});
+
+test("ForceAtlas2 takes repeated rows the way that was chosen, and averages them by default", () => {
+  const rows: CellValue[][] = [[0.25, 0.75], [0.9], [0.3], [null, 0.5]];
+  const averaged = ringOf([0.5], [0.9], [0.3], [0.5]);
+  expect(ringOf(...rows)).toEqual(averaged);
+  expect(ringMerged("mean", ...rows)).toEqual(averaged);
+  expect(ringMerged("median", ...rows)).toEqual(averaged);
+  expect(ringMerged("sum", ...rows)).toEqual(ringOf([1], [0.9], [0.3], [0.5]));
+  expect(ringMerged("max", ...rows)).toEqual(ringOf([0.75], [0.9], [0.3], [0.5]));
 });
 
 test("noverlap leaves an already-clear layout alone", () => {

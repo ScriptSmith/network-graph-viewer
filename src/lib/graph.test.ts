@@ -9,6 +9,7 @@ import {
   CELL_WIDTH,
   curveFn,
   markColor,
+  mergedWidthText,
   weightScale,
 } from "./graph";
 import { applyChain, type FilterStep } from "./filter";
@@ -300,6 +301,55 @@ test("edge colors and widths in a column reach the links as written", () => {
   expect(graph.links.every((l) => width(l) === CELL_WIDTH.max)).toBe(true);
   // Without the pixel token the same weights normalize onto the usual scale.
   expect(weightScale(graph.links)(graph.links[0])).toBeLessThan(CELL_WIDTH.max);
+});
+
+test("rows between the same two nodes come to one width the way that was chosen", () => {
+  const rows = [
+    { Source: "a", Target: "b", Amount: 2 },
+    { Source: "a", Target: "b", Amount: null },
+    { Source: "a", Target: "b", Amount: 4 },
+    { Source: "b", Target: "c", Amount: -3 },
+    { Source: "b", Target: "c", Amount: -5 },
+    { Source: "c", Target: "d", Amount: "none" },
+  ];
+  const repeated = buildDoc("test", {
+    name: "Edges",
+    columns: ["Source", "Target", "Amount"].map((name) => ({ name, type: "text" as const })),
+    rows,
+  });
+  const base = buildBaseGraph(repeated);
+  const styled = (style: Partial<GraphStyle>) =>
+    applyStyle(base, repeated, { ...DEFAULT_STYLE, ...style }).links;
+  const weights = (edgeWidthMerge?: GraphStyle["edgeWidthMerge"]) =>
+    ["column:Amount", "cell:Amount"].map((edgeWidth) =>
+      styled({ edgeWidth, edgeWidthMerge }).map((l) => l.weight),
+    );
+
+  // A saved style that names no choice was drawn by the mean. Below zero is a
+  // place on the scale here, where a measure would have no use for it.
+  expect(weights()).toEqual([
+    [3, -4, null],
+    [3, -4, null],
+  ]);
+  expect(weights("mean")).toEqual(weights());
+  expect(weights("sum")).toEqual([
+    [6, -8, null],
+    [6, -8, null],
+  ]);
+  expect(weights("max")).toEqual([
+    [4, -3, null],
+    [4, -3, null],
+  ]);
+
+  // The tooltip and the details say what was drawn, where that takes saying.
+  const said = (edgeWidth: string, edgeWidthMerge?: GraphStyle["edgeWidthMerge"]) => {
+    const style = { ...DEFAULT_STYLE, edgeWidth, edgeWidthMerge };
+    return applyStyle(base, repeated, style).links.map((l) => mergedWidthText(l, style));
+  };
+  expect(said("column:Amount")).toEqual(["Amount averages 3", "Amount averages -4", null]);
+  expect(said("column:Amount", "sum")[0]).toBe("Amount adds up to 6");
+  expect(said("cell:Amount", "max")[0]).toBe("The largest Amount is 4");
+  expect(said("uniform", "sum")).toEqual([null, null, null]);
 });
 
 test("a label column names the nodes without re-keying them", () => {

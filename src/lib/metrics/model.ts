@@ -120,11 +120,8 @@ export function toMetricGraph(graph: BaseGraph, weights: EdgeWeights | null = nu
   };
 }
 
-/**
- * The one weight a column gives for several rows. NaN when that is no usable
- * weight: no row holds a number, or they come to a negative or infinite one.
- */
-export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): number {
+/** The one number a column gives for several rows, or null when none holds one. */
+export function mergedNumber(rows: Row[], column: string, merge: WeightMerge): number | null {
   let sum = 0;
   let max = -Infinity;
   let seen = 0;
@@ -135,9 +132,17 @@ export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): n
     if (v > max) max = v;
     seen++;
   }
-  if (seen === 0) return NaN;
-  const merged = merge === "sum" ? sum : merge === "max" ? max : sum / seen;
-  return isFinite(merged) && merged >= 0 ? merged : NaN;
+  if (seen === 0) return null;
+  return merge === "sum" ? sum : merge === "max" ? max : sum / seen;
+}
+
+/**
+ * The same as a weight. NaN when that is no usable one: no row holds a number,
+ * or they come to a negative or infinite one.
+ */
+export function mergedWeight(rows: Row[], column: string, merge: WeightMerge): number {
+  const merged = mergedNumber(rows, column, merge);
+  return merged !== null && isFinite(merged) && merged >= 0 ? merged : NaN;
 }
 
 /** The smallest usable weight of several rows, given that they have one. */

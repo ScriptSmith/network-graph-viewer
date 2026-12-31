@@ -40,7 +40,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 
 ### Styling
 
-- Colour nodes by a column or a network metric, size them by degree or any number column, and colour and weight the edges the same way
+- Colour nodes by a column or a network metric, size them by degree or any number column, and colour and weight the edges the same way. Several rows from one node to the same other node share a line, whose width is their average unless you add them up or take the largest
 - Or let the data do the styling: a column of colours (`#b7410e`, `#b41`, `rgb(183, 65, 14)` or a colour name) paints the nodes and edges exactly as written, and a column of numbers sets radii and stroke widths in pixels, no palette or scale in the way. The shipped **Metro lines** sample is the case for it, a network whose colours are its identity rather than a category to map
 - Four categorical palettes, including the published colourblind-safe Okabe-Ito and Tol bright sets, and four ramps for numeric rankings
 - Light and dark, switchable in the View menu, and the graph's own colours change with it rather than only the chrome around them

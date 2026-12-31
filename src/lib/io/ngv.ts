@@ -279,12 +279,13 @@ function validStyle(value: unknown): GraphStyle {
   const raw = isRecord(value) ? value : {};
   const token = (key: keyof GraphStyle & string): string =>
     typeof raw[key] === "string" ? raw[key] : (DEFAULT_STYLE[key] as string);
-  // The curves come off an enum; anything else written in their place is
-  // dropped so the channel falls back to its unset behaviour.
+  // The curves and the merge come off an enum; anything else written in their
+  // place is dropped so the channel falls back to its unset behaviour.
   const {
     nodeSizeCurve: rawSizeCurve,
     nodeColorCurve: rawColorCurve,
     edgeWidthCurve: rawWidthCurve,
+    edgeWidthMerge: rawWidthMerge,
     ...rest
   } = raw;
   return {
@@ -293,6 +294,7 @@ function validStyle(value: unknown): GraphStyle {
     ...(isStyleCurve(rawSizeCurve) ? { nodeSizeCurve: rawSizeCurve } : {}),
     ...(isStyleCurve(rawColorCurve) ? { nodeColorCurve: rawColorCurve } : {}),
     ...(isStyleCurve(rawWidthCurve) ? { edgeWidthCurve: rawWidthCurve } : {}),
+    ...(isWeightMerge(rawWidthMerge) ? { edgeWidthMerge: rawWidthMerge } : {}),
     nodeColor: token("nodeColor"),
     nodeSize: token("nodeSize"),
     nodeImage: token("nodeImage"),

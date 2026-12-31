@@ -634,6 +634,18 @@ def test_declared_roles_override_and_are_checked():
         build_workspace(EDGES, source="from", target="to", roles={"nope": "color"})
 
 
+def test_repeated_rows_make_one_width_the_way_that_is_asked_for():
+    pair = {"source": "from", "target": "to", "edge_width": "weight"}
+    workspace = build_workspace(EDGES, **pair, edge_width_merge="sum")
+    assert workspace["style"]["edgeWidth"] == "column:weight"
+    assert workspace["style"]["edgeWidthMerge"] == "sum"
+    # Absent is how the app says the mean, for this and for every older file.
+    assert "edgeWidthMerge" not in build_workspace(EDGES, **pair)["style"]
+
+    with pytest.raises(ValueError, match="Unknown edge_width_merge 'median'"):
+        build_workspace(EDGES, **pair, edge_width_merge="median")
+
+
 def test_type_styles_pass_through_shape_checked():
     workspace = build_workspace(
         EDGES,

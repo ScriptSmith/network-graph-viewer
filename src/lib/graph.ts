@@ -15,7 +15,9 @@ import { findColumn, hasColumn } from "./doc";
 import { imageSource } from "./images";
 import { asNumber } from "./parse";
 import { extentOf } from "./numbers";
+import { formatMetric } from "./format";
 import { centralityValues, type CentralityKind } from "./metrics";
+import { mergedNumber } from "./metrics/model";
 import { NEUTRAL, nodeColor, parseColor, sequentialColor, type Palette } from "../theme";
 
 /** Style tokens that rank nodes by a computed network metric. */
@@ -182,7 +184,9 @@ const clamp = (v: number, { min, max }: { min: number; max: number }) =>
  * Column tokens resolve against the node table first and fall back to the
  * edge rows: a categorical value is taken from the first incident row naming
  * the node as a target, or at either end when the graph is undirected, and a
- * numeric one is summed over every incident row.
+ * numeric one is summed over every incident row. An edge that several rows
+ * share takes the width that `edgeWidthMerge` makes of them, and the first of
+ * their colors or types, which are names and don't add up.
  *
  * A "cell:" token means the column is not a value to encode but the answer
  * itself, a color to paint or a size in pixels, so it skips the palettes and
@@ -332,12 +336,7 @@ export function applyStyle(
       color: null,
       width: null,
     };
-    if (widthCol) {
-      const values = l.rows
-        .map((r) => asNumber(r[widthCol]))
-        .filter((v): v is number => v !== null);
-      if (values.length > 0) link.weight = values.reduce((a, b) => a + b, 0) / values.length;
-    }
+    if (widthCol) link.weight = mergedNumber(l.rows, widthCol, style.edgeWidthMerge ?? "mean");
     if (edgeColorCol) {
       const value = l.rows.map((r) => cellKey(r[edgeColorCol])).find((k) => k !== "") ?? null;
       if (edgeColorFromCells) link.color = parseColor(value);
@@ -500,6 +499,20 @@ export function markColor(
     return sequentialColor(curveFn(ranking.curve ?? "linear")(t), palette.sequential);
   }
   return nodeColor(node.group, colors, palette.categorical);
+}
+
+/**
+ * What an edge is drawn by, in words, for beside the first of its rows. Null
+ * when that is one row's own number, or when no column has a say in the width.
+ */
+export function mergedWidthText(link: GraphLink, style: GraphStyle): string | null {
+  const column = styleColumn(style.edgeWidth);
+  if (column === null || link.weight === null || link.width !== null) return null;
+  if (link.rows.length < 2) return null;
+  const value = formatMetric(link.weight);
+  if (style.edgeWidthMerge === "sum") return `${column} adds up to ${value}`;
+  if (style.edgeWidthMerge === "max") return `The largest ${column} is ${value}`;
+  return `${column} averages ${value}`;
 }
 
 /**

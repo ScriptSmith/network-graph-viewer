@@ -36,7 +36,7 @@ import {
   forceAtlas2,
   forceAtlas2Params,
   labelNoverlap,
-  layoutWeightColumn,
+  layoutWeights,
   LAYOUTS,
   noverlap,
   placeNewcomers,
@@ -46,7 +46,7 @@ import {
 } from "../lib/layouts";
 import { cellToId, edgeKey, isBlank } from "../lib/cells";
 import { hasColumn } from "../lib/doc";
-import { endpointId as endpoint, weightScale } from "../lib/graph";
+import { endpointId as endpoint, mergedWidthText, weightScale } from "../lib/graph";
 import { incidenceOf, nodeIndex, sameStructure } from "../lib/graphIndex";
 import { isRemoteSource } from "../lib/images";
 import { contentBounds } from "../lib/export";
@@ -832,7 +832,7 @@ export function GraphCanvas({
       if (!amb && current === "forceatlas2") {
         // ForceAtlas2 supplies its own repulsion, attraction and gravity, so
         // it replaces the charge and link forces rather than joining them.
-        sim.force("fa2", forceAtlas2(links, forceAtlas2Params(params), layoutWeightColumn(params)));
+        sim.force("fa2", forceAtlas2(links, forceAtlas2Params(params), layoutWeights(params)));
       } else {
         sim
           .force(
@@ -1154,7 +1154,9 @@ export function GraphCanvas({
       l.rows.length > 1
         ? `<div class="tip-meta">+${counted(l.rows.length - 1, "more row")}</div>`
         : "";
-    return head + lines + more;
+    const drawnBy = mergedWidthText(l, style);
+    const width = drawnBy === null ? "" : `<div class="tip-meta">${escapeHtml(drawnBy)}</div>`;
+    return head + lines + more + width;
   };
   const linkTooltipRef = useRef(linkTooltip);
   linkTooltipRef.current = linkTooltip;

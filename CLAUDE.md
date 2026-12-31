@@ -189,6 +189,10 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   which `python/tests/fixtures/metrics.py` writes.
 - An edge with no usable weight is NaN in `MetricGraph.weight`. Weighted
   measures work on `weighted(graph)`, which leaves those out.
+- Several rows on one edge add up in a new measure and are averaged in edge
+  widths and ForceAtlas2, until the user chooses. An absent `weightMerge` or
+  `edgeWidthMerge` means the mean everywhere, since that is how older files were
+  made.
 - `@cosmos.gl/graph` is MIT. Never move to `@cosmograph/cosmos`, which reads the
   same on npm and is CC-BY-NC.
 - `@duckdb/duckdb-wasm` is pinned at `1.32.0`, since npm's `latest` is a dev
@@ -321,8 +325,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   `undirected.json` (the workspace schema), `column_types.json`
   (`infer_column_type` and `infer.ts`) and `endpoint_columns.json`
   (`_guess_ends` and `guessMapping`). Change both ends and add a case.
-- Nothing holds together the lists that both ends have: layouts and roles in
-  `workspace.py`, and panels, themes and renderers in `widget.py`.
+- Nothing holds together the lists that both ends have: layouts, roles and
+  weight merges in `workspace.py`, and panels, themes and renderers in `widget.py`.
   `BRIDGE_LAYOUTS` in `hostBridge.ts` is one more list of the layouts. Change
   them by hand.
 

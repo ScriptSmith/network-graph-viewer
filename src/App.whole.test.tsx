@@ -345,6 +345,53 @@ test("a column renamed in the table keeps its filter and its colours, and undo g
   filtered("Kind");
 });
 
+test("how repeated rows make one width is only asked where there are some, and is saved", async () => {
+  const again = "Rows from one node to the same other node";
+  const asked = (where: string) =>
+    [...step(where).querySelectorAll(".field-label")].map(words).filter((label) => label === again);
+  const widths = () =>
+    [...host.querySelectorAll(".graph-canvas:not(.ambient) [data-links] path")].map((line) =>
+      Math.round(Number(line.getAttribute("stroke-width"))),
+    );
+
+  // Columns are listed twice, for a scale and for pixels, so by value here.
+  const set = (select: Element, value: string) =>
+    act(async () => {
+      (select as HTMLSelectElement).value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+  await open(csv());
+  await set(field("Edge width from"), "column:Weight");
+  expect(asked("Style")).toEqual([]);
+
+  // Averaged, ana and ben share the narrowest line, and added up the widest.
+  await open(
+    csv(["ana,ben,3,work", "ana,ben,3,work", "ben,cat,4,work", "cat,dan,5,home"], "b.csv"),
+  );
+  expect(asked("Style")).toEqual([]);
+  await set(field("Edge width from"), "column:Weight");
+  expect(chosen(again)).toBe("Average");
+  expect(widths()).toEqual([1, 5, 6]);
+  await choose(again, "Add up");
+  expect(widths()).toEqual([6, 1, 5]);
+
+  const line = host.querySelector(".graph-canvas:not(.ambient) [data-hits] path");
+  await act(async () => void line!.dispatchEvent(new MouseEvent("mouseenter")));
+  expect(words(host.querySelector(".graph-tooltip"))).toMatch(/\+1 more row.*Weight adds up to 6/);
+
+  await layOut("ForceAtlas2");
+  expect(asked("Layout")).toEqual([]);
+  await set(step("Layout").querySelector("select")!, "Weight");
+  expect(asked("Layout")).toEqual([again]);
+
+  const files = downloads();
+  await press("Workspace", step("Export"));
+  const saved = JSON.parse(await files[0].text());
+  expect(saved.style.edgeWidthMerge).toBe("sum");
+  expect(saved.layoutParams).toMatchObject({ weightColumn: "Weight", weightMerge: "mean" });
+});
+
 test("typed over cells and the colours outlast an update of the file behind them", async () => {
   await open(csv());
   await choose("Color edges by", "Kind");

@@ -340,12 +340,17 @@ test("the geographic layout and its columns survive the workspace round trip", (
   expect(workspace.layoutParams).toEqual({ latColumn: "Lat", lonColumn: "Lon" });
 });
 
-test("style curves round-trip when valid and are dropped when not", () => {
+test("style curves and the width's merge round-trip when valid and are dropped when not", () => {
   const written = JSON.parse(
     writeWorkspace({
       doc,
       graph: null,
-      style: { ...DEFAULT_STYLE, nodeSizeCurve: "log", edgeWidthCurve: "linear" },
+      style: {
+        ...DEFAULT_STYLE,
+        nodeSizeCurve: "log",
+        edgeWidthCurve: "linear",
+        edgeWidthMerge: "sum",
+      },
       chain: [],
       layout: "force",
       layoutParams: {},
@@ -357,10 +362,13 @@ test("style curves round-trip when valid and are dropped when not", () => {
   expect(workspace.style.nodeSizeCurve).toBe("log");
   expect(workspace.style.edgeWidthCurve).toBe("linear");
   expect(workspace.style.nodeColorCurve).toBeUndefined();
+  expect(workspace.style.edgeWidthMerge).toBe("sum");
 
   written.style.nodeSizeCurve = "cubic"; // not a curve the app knows
+  written.style.edgeWidthMerge = "median";
   const cleaned = parseWorkspace(JSON.stringify(written), "x").workspace.style;
   expect(cleaned.nodeSizeCurve).toBeUndefined();
+  expect("edgeWidthMerge" in cleaned).toBe(false);
   expect(cleaned.edgeWidthCurve).toBe("linear");
 });
 

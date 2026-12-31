@@ -4,6 +4,7 @@ import type { Dataset, Graph, GraphDoc, GraphStyle, LabelMode, Mapping } from ".
 import { styleColumn } from "../types";
 import {
   layoutDefinition,
+  layoutWeights,
   LAYOUTS,
   type LayoutId,
   type LayoutParams,
@@ -16,6 +17,7 @@ import type { ProjectionSide } from "../lib/project";
 import { ACCEPTED_EXTENSIONS } from "../lib/parse";
 import { edgeStyleColumns, nodeLabels } from "../lib/doc";
 import { counted } from "../lib/format";
+import { WeightMergeSelect } from "./WeightMergeSelect";
 import type { MetricOptions } from "../lib/metrics";
 import type { MetricRun } from "../lib/metrics/runner";
 import { exportAs, TEXT_EXTENSIONS, type ExportFormat, type ExportInput } from "../lib/io";
@@ -182,6 +184,8 @@ export function Sidebar({
   // These two lists survive here for the Layout step's column parameters; the
   // Style step's own lists live with the style sections now.
   const edgeColumns = useMemo(() => (doc ? edgeStyleColumns(doc) : []), [doc]);
+  // Whether how they combine is a question at all for the graph on screen.
+  const repeatedRows = graph !== null && graph.rows.length > graph.links.length;
   const nodeTableColumns = useMemo(
     () => (doc ? doc.nodes.columns.filter((c) => c.name !== doc.nodeIdColumn) : []),
     [doc],
@@ -499,6 +503,7 @@ export function Sidebar({
               />
               <EdgeStyleSection
                 doc={doc}
+                repeatedRows={repeatedRows}
                 style={style}
                 edgeColors={edgeColors}
                 chosenScope={edgeStyleScope}
@@ -582,6 +587,19 @@ export function Sidebar({
                       onChange={(e) => onLayoutParamChange(param.key, Number(e.target.value))}
                     />
                   </label>
+                );
+              }
+              if (param.kind === "merge") {
+                const { weightMerge } = layoutWeights(layoutParams);
+                if (!repeatedRows || !layoutParams[param.column]) return null;
+                return (
+                  <WeightMergeSelect
+                    key={param.key}
+                    value={weightMerge}
+                    undirected={graph.undirected}
+                    drawn
+                    onChange={(merge) => onLayoutParamChange(param.key, merge)}
+                  />
                 );
               }
               if (param.kind === "boolean") {

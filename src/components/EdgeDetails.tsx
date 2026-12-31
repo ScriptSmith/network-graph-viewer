@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { edgeJoins, type Graph, type GraphDoc, type GraphStyle, type Row } from "../types";
 import { isBlank } from "../lib/cells";
 import { edgeDetailColumnsFor } from "../lib/doc";
-import { endpointId, markColor } from "../lib/graph";
+import { endpointId, markColor, mergedWidthText } from "../lib/graph";
 import { NEUTRAL, nodeColor, type Palette } from "../theme";
 
 /** How many row cards one edge shows before asking. */
@@ -50,6 +50,7 @@ export function EdgeDetails({
 
   const rows = link.rows as Row[];
   const attrColumns = edgeDetailColumnsFor(doc, style, rows);
+  const drawnBy = mergedWidthText(link, style);
   // Each end wears the same dot it wears in the graph and at the head of its
   // own card, and what is between them takes the edge's own color.
   const dot = (id: string) => {
@@ -97,6 +98,7 @@ export function EdgeDetails({
       <p className="insp-meta">
         {rows.length === 1 ? "1 row" : `${rows.length} rows`}
         {link.colorValue ? ` · ${link.colorValue}` : ""}
+        {drawnBy && ` · ${drawnBy}`}
       </p>
       {rows.slice(0, limit).map((row, i) => {
         const details = attrColumns.filter((c) => !isBlank(row[c]));

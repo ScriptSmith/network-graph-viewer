@@ -4,10 +4,13 @@ import { WEIGHT_MERGES, type WeightMerge } from "../lib/metrics";
 export function WeightMergeSelect({
   value,
   undirected,
+  drawn,
   onChange,
 }: {
   value: WeightMerge | undefined;
   undirected: boolean | undefined;
+  /** For a picture rather than a measure, so nothing else adds rows together. */
+  drawn?: boolean;
   onChange: (merge: WeightMerge) => void;
 }) {
   return (
@@ -30,7 +33,7 @@ export function WeightMergeSelect({
           ))}
         </select>
       </label>
-      {!undirected && (
+      {!undirected && !drawn && (
         <p className="note">
           The community, structural hole and disparity measures ignore direction, so they then add
           the two directions of a pair together.

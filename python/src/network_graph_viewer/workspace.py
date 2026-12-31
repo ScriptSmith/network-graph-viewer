@@ -41,6 +41,9 @@ LAYOUTS = (
     "script",
 )
 
+#: What several rows between the same two nodes can come to as one width.
+WEIGHT_MERGES = ("sum", "mean", "max")
+
 # Past this an integer would not survive the trip through JSON's number type,
 # and an id that rounds is an id that collides with its neighbour.
 _MAX_SAFE = 2**53 - 1
@@ -794,6 +797,7 @@ def build_workspace(
     label: str | None = None,
     edge_color: str | None = None,
     edge_width: str | None = None,
+    edge_width_merge: str | None = None,
     directed: bool | None = None,
     arrows: bool = True,
     spacing: float = 1.0,
@@ -832,12 +836,21 @@ def build_workspace(
     and everything else is directed. ``arrows=False`` leaves the arrowheads off a
     directed graph, and an undirected one has none either way.
 
+    ``edge_width_merge`` says what the rows between the same two nodes come to in
+    the ``edge_width`` column: ``"sum"``, ``"max"`` or ``"mean"``, which is what
+    it is when left out.
+
     The style's optional curve fields (``nodeSizeCurve``, ``nodeColorCurve``,
     ``edgeWidthCurve``) are not emitted here; they can be chosen in the app,
     and a workspace without them keeps each channel's default scale.
     """
     if layout not in LAYOUTS:
         raise ValueError(f"Unknown layout {layout!r}; expected one of {', '.join(LAYOUTS)}.")
+    if edge_width_merge is not None and edge_width_merge not in WEIGHT_MERGES:
+        raise ValueError(
+            f"Unknown edge_width_merge {edge_width_merge!r}; "
+            f"expected one of {', '.join(WEIGHT_MERGES)}."
+        )
 
     # What the ends are called in data that has no names for them.
     ends = (source or _free_name("source", (target,)), target or _free_name("target", (source,)))
@@ -929,6 +942,7 @@ def build_workspace(
             "nodeLabel": _style_token(label, default="none"),
             "edgeColor": _style_token(edge_color, default="uniform"),
             "edgeWidth": _style_token(edge_width, default="uniform"),
+            **({} if edge_width_merge is None else {"edgeWidthMerge": edge_width_merge}),
             "arrows": arrows,
             "spacing": spacing,
             **(

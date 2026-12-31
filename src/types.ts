@@ -1,4 +1,5 @@
 import type { SimulationLinkDatum, SimulationNodeDatum } from "d3-force";
+import type { WeightMerge } from "./lib/metrics/model";
 import { DEFAULT_PALETTE, DEFAULT_RAMP, type PaletteChoice } from "./theme";
 
 export type CellValue = string | number | boolean | null;
@@ -175,6 +176,11 @@ export interface GraphStyle extends PaletteChoice {
   nodeSizeCurve?: StyleCurve;
   nodeColorCurve?: StyleCurve;
   edgeWidthCurve?: StyleCurve;
+  /**
+   * How rows between the same two nodes become the one width. Absent means the
+   * mean, which is what every graph was drawn with before there was a choice.
+   */
+  edgeWidthMerge?: WeightMerge;
   typeStyles?: TypeStyles<NodeTypeStyle>;
   edgeTypeStyles?: TypeStyles<EdgeTypeStyle>;
 }
@@ -253,7 +259,7 @@ export interface GraphLink extends SimulationLinkDatum<GraphNode> {
   target: string | GraphNode;
   /** Original spreadsheet rows merged into this edge. */
   rows: Row[];
-  /** Mean of the mapped edge-width column, or null. */
+  /** What the edge-width column comes to over the rows, or null. */
   weight: number | null;
   /** Value of the edge-color column, or null. */
   colorValue: string | null;

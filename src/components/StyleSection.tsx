@@ -17,6 +17,7 @@ import {
   nodeDetailColumns,
   nodeStyleColumns,
 } from "../lib/doc";
+import { WeightMergeSelect } from "./WeightMergeSelect";
 
 /**
  * The Style step, split the way the graph is: a Nodes group and an Edges
@@ -653,6 +654,7 @@ export function NodeStyleSection({
 
 export function EdgeStyleSection({
   doc,
+  repeatedRows,
   style,
   edgeColors,
   chosenScope,
@@ -661,6 +663,8 @@ export function EdgeStyleSection({
   onMappingChange,
 }: {
   doc: GraphDoc;
+  /** Whether any edge on screen stands for several rows. */
+  repeatedRows: boolean;
   style: GraphStyle;
   edgeColors: Map<string, string>;
   /** See `NodeStyleSection`: the scope lives with the app. */
@@ -817,6 +821,14 @@ export function EdgeStyleSection({
               Numbers are stroke widths in pixels, held between {CELL_WIDTH.min} and{" "}
               {CELL_WIDTH.max}.
             </p>
+          )}
+          {style.edgeWidth !== "uniform" && repeatedRows && (
+            <WeightMergeSelect
+              value={style.edgeWidthMerge}
+              undirected={doc.undirected}
+              drawn
+              onChange={(edgeWidthMerge) => onStyleChange({ edgeWidthMerge })}
+            />
           )}
           {style.edgeWidth.startsWith("column:") && (
             <CurveSelect

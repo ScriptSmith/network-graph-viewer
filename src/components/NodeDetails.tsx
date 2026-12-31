@@ -2,13 +2,13 @@ import { useMemo, useState } from "react";
 import type { CellValue, Column, Graph, GraphDoc, GraphLink, GraphStyle, Row } from "../types";
 import { isBlank } from "../lib/cells";
 import { edgeDetailColumnsFor, nodeDetailColumnsFor } from "../lib/doc";
-import { endpointId, markColor } from "../lib/graph";
+import { endpointId, markColor, mergedWidthText } from "../lib/graph";
 import { distinctsOf } from "../lib/stats";
 import { whereWalks, type EgoWhere } from "../lib/filter";
 import { expansionPreview } from "../lib/expand";
 import { imageSource, isRemoteSource } from "../lib/images";
 import { type Palette } from "../theme";
-import { connections, displayCell } from "../lib/format";
+import { connections, counted, displayCell } from "../lib/format";
 
 interface NodeDetailsProps {
   doc: GraphDoc;
@@ -128,6 +128,7 @@ function EdgeList({
           arrow={arrow}
           selectedId={selectedId}
           attrColumns={edgeDetailColumnsFor(doc, style, l.rows as Row[])}
+          drawnBy={mergedWidthText(l, style)}
           onSelect={onSelect}
         />
       ))}
@@ -145,12 +146,15 @@ function EdgeCard({
   arrow,
   selectedId,
   attrColumns,
+  drawnBy,
   onSelect,
 }: {
   link: GraphLink;
   arrow?: "→" | "←";
   selectedId: string;
   attrColumns: string[];
+  /** What the rows came to together, when the edge is drawn by that. */
+  drawnBy: string | null;
   onSelect: (id: string) => void;
 }) {
   const end = endpointId(link.source) === selectedId ? link.target : link.source;
@@ -174,7 +178,12 @@ function EdgeCard({
           ))}
         </dl>
       )}
-      {link.rows.length > 1 && <p className="note">+{link.rows.length - 1} more rows</p>}
+      {link.rows.length > 1 && (
+        <p className="note">
+          +{counted(link.rows.length - 1, "more row")}
+          {drawnBy && ` · ${drawnBy}`}
+        </p>
+      )}
     </div>
   );
 }

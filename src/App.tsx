@@ -241,6 +241,18 @@ const editsUnknown = (overlay: EditsOverlay): string[] =>
       ]
     : [];
 
+/** Said once other rows are in, of the computed columns that were typed over. */
+function typedOver(was: GraphDoc, now: GraphDoc): string[] {
+  const names = (["nodes", "edges"] as const).flatMap((table) =>
+    was[table].columns.flatMap(({ name, method }) =>
+      method?.edited && hasColumn(now[table], name) ? [`"${name}"`] : [],
+    ),
+  );
+  return names.length === 0
+    ? []
+    : [`The values you had typed in ${listed(names)} were worked out again.`];
+}
+
 /** Said once other rows are in, if a filter is on and there are columns to say it of. */
 const ofWholeGraph = (doc: GraphDoc, chain: FilterStep[]): string[] =>
   chain.some((step) => step.enabled) &&
@@ -1280,6 +1292,7 @@ export default function App({
         const notices = [
           ...(result.truncated ? [clippedNotice(result.truncated)] : []),
           ...editsUnknown(overlay),
+          ...typedOver(doc, final),
           ...ofWholeGraph(final, chain),
           ...again.lost,
         ];
@@ -1559,7 +1572,12 @@ export default function App({
           }
           parts.push(`${kept.join(", ")}.`);
         }
-        parts.push(...editsUnknown(overlay), ...ofWholeGraph(final, nextChain), ...again.lost);
+        parts.push(
+          ...editsUnknown(overlay),
+          ...typedOver(doc, final),
+          ...ofWholeGraph(final, nextChain),
+          ...again.lost,
+        );
         if (droppedSteps > 0 || changedChannels > 0) {
           const what: string[] = [];
           if (droppedSteps > 0) {

@@ -924,6 +924,16 @@ describe("a computed column says how it was made", () => {
     expect(how("PageRank")).toContain("by hand");
     await compute();
     expect(how("PageRank")).not.toContain("by hand");
+
+    // An update works it out again as well, over what was typed.
+    await update();
+    expect(told()).not.toContain("typed");
+    await go(() => table().onEditCell("nodes", 0, "PageRank", 1));
+    await update();
+    expect(told()).toContain('The values you had typed in "PageRank" were worked out again.');
+    expect(how("PageRank")).not.toContain("by hand");
+    await update();
+    expect(told()).not.toContain("typed");
   });
 
   test("and that it isn't known where the workspace is from before it was kept", async () => {

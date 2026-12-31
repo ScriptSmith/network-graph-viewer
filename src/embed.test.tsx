@@ -490,6 +490,34 @@ test("a view that is opened again shows the graph as it was left, and that is no
   await first.close();
 });
 
+test("a yes to pictures is for one view, and not for the graph it reports", async () => {
+  const workspace = JSON.parse(fixture);
+  const image = "https://pictures.example/ana.png";
+  workspace.style.typeStyles = { column: "Id", styles: { ana: { image } } };
+  const { model, put, sent } = kernel({
+    workspace: JSON.stringify(workspace),
+    _opened: 1,
+    _reported: 0,
+  });
+  const fetched = (root: ShadowRoot) =>
+    [...root.querySelectorAll("image")].map((el) => el.getAttribute("href"));
+  const expectAsked = ({ root, button }: Awaited<ReturnType<typeof cell>>) => {
+    expect(button("Load images")).toBeDefined();
+    expect(fetched(root)).toEqual([]);
+  };
+  const first = await cell(model);
+  expectAsked(first);
+  await first.press(() => first.button("Load images"));
+  expect(fetched(first.root)).toEqual([image]);
+  await sent();
+  const second = await cell(model);
+  expectAsked(second);
+  await put("height", "420px");
+  expectAsked(first);
+  await second.close();
+  await first.close();
+});
+
 test("a view that opens leaves alone what another one reports in the meantime", async () => {
   const state: Record<string, unknown> = {
     workspace: fixture,

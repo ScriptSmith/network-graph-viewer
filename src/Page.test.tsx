@@ -192,6 +192,25 @@ test("a crashed kiosk still answers", async () => {
   expect(crashed()).toBe(true);
 });
 
+test("a yes to pictures doesn't outlive a crash", async () => {
+  const image = "https://pictures.example/cleo.png";
+  const typeStyles = { column: "Id", styles: { cleo: { image } } };
+  const pictures = { ...fixture, style: { ...fixture.style, typeStyles } };
+  const question = () =>
+    [...el.querySelectorAll("button")].find((button) => button.textContent === "Load images");
+  const fetched = () => [...el.querySelectorAll("image")].map((mark) => mark.getAttribute("href"));
+  await openAt("/?kiosk=display");
+  await post(load(pictures));
+  await act(async () => question()!.click());
+  expect(fetched()).toEqual([image]);
+
+  await post(load(BAD));
+  expect(crashed()).toBe(true);
+  await post(load(pictures));
+  expect(question()).toBeDefined();
+  expect(fetched()).toEqual([]);
+});
+
 test("the layout and the theme that the host set outlive a crash", async () => {
   const table = await link("cleo,dev");
   const set = () => [

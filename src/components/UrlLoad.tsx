@@ -9,9 +9,9 @@ interface UrlLoadProps {
 }
 
 /**
- * A file by its link: parquet and delimited text for the query engine, JSON for
- * the app's own reader. All of it is downloaded, unless it is parquet on a server
- * that can send parts of it.
+ * A file by its link, which opens the way a dropped one does. All of it is
+ * downloaded, unless it is parquet too large to open whole on a server that can
+ * send parts of it.
  * Whether the read works at all is the far server's call: it has to allow
  * cross-origin requests, and the error says so when it does not.
  */

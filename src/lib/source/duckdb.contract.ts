@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker as Thread } from "node:worker_threads";
+import { gzipSync } from "node:zlib";
 import type { SchemaElement } from "hyparquet";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { describe, expect, test, vi, type TestContext } from "vitest";
@@ -21,6 +22,7 @@ import { parseParquet } from "../parquet";
 import { FIXTURE, runContract, selection } from "./contract";
 import { runTextContract } from "./textContract";
 import { duckdbSource } from "./duckdb";
+import { WORKING_SET_LIMIT } from "./limits";
 import type { DataSource } from "./types";
 import type { EngineScript } from "./nodeWorker";
 
@@ -389,6 +391,15 @@ describe("a file behind a link", () => {
     return new Uint8Array(parquetWriteBuffer({ columnData, rowGroupSize: 50_000 }));
   };
   const file = ring(1);
+  /** One row more than is opened whole. */
+  const long = (() => {
+    const data = Array.from({ length: WORKING_SET_LIMIT + 1 }, (_, i) => `${i}-${Math.sin(i)}`);
+    const columnData = [
+      { name: "src", data },
+      { name: "dst", data },
+    ];
+    return new Uint8Array(parquetWriteBuffer({ columnData }));
+  })();
   const changed = {
     file: ring(2),
     headers: { "Last-Modified": "Thu, 02 Jan 2025 00:00:00 GMT" },
@@ -501,6 +512,27 @@ describe("a file behind a link", () => {
     const requests = seen.length;
     await source.materialize(ends);
     expect(seen).toHaveLength(requests);
+  });
+
+  test("is given back whole where it is small, and only there", async (context) => {
+    const small = parquetWriteBuffer({ columnData: [{ name: "a", data: ["x", "y"] }] });
+    const text = new TextEncoder().encode("a,b\nx,y\n");
+    for (const [name, bytes] of [
+      ["small.parquet", new Uint8Array(small)],
+      ["small.csv", text],
+    ] as const) {
+      const { source } = await serve(context, name, { file: bytes });
+      const whole = await source.whole!();
+      expect(whole!.name).toBe(name);
+      expect(new Uint8Array(await whole!.arrayBuffer())).toEqual(bytes);
+    }
+    const zipped = await serve(context, "small.csv.gz", { file: gzipSync(text) });
+    expect(await zipped.source.whole!()).toBeNull();
+    expect((await zipped.source.schema()).tables[0].rowCount).toBe(1);
+    const large = await serve(context, "ring.parquet", { file: long });
+    expect(await large.source.whole!()).toBeNull();
+    expect(large.sent()).toBeLessThan(long.length);
+    expect((await large.source.schema()).tables[0].rowCount).toBe(WORKING_SET_LIMIT + 1);
   });
 
   test("is downloaded once if it is text", async (context) => {

@@ -930,6 +930,29 @@ export default function App({
     });
   }, []);
 
+  /** Read a file whole and put its graph on stage. */
+  const openWhole = useCallback(
+    async (file: File, request: ReturnType<typeof makeRequest>) => {
+      const lowered = file.name.toLowerCase();
+      if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
+        const imported = await parseText(await readText(file), file.name);
+        if (!request.comesThrough()) return;
+        // Only once the file has actually read: a link is worth keeping
+        // until something has arrived to replace what it points at.
+        forgetUrlSource();
+        if (imported.dataset) adoptDataset(imported.dataset);
+        else adoptImported(imported);
+        return;
+      }
+
+      const parsed = await parseFile(file);
+      if (!request.comesThrough()) return;
+      forgetUrlSource();
+      adoptDataset(parsed);
+    },
+    [adoptDataset, adoptImported, forgetUrlSource],
+  );
+
   const handleFile = useCallback(
     async (file: File) => {
       const request = makeRequest();
@@ -952,27 +975,13 @@ export default function App({
           }
         }
 
-        if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-          const imported = await parseText(await readText(file), file.name);
-          if (!request.comesThrough()) return;
-          // Only once the file has actually read: a link is worth keeping
-          // until something has arrived to replace what it points at.
-          forgetUrlSource();
-          if (imported.dataset) adoptDataset(imported.dataset);
-          else adoptImported(imported);
-          return;
-        }
-
-        const parsed = await parseFile(file);
-        if (!request.comesThrough()) return;
-        forgetUrlSource();
-        adoptDataset(parsed);
+        await openWhole(file, request);
       } catch (e) {
         if (request.overtaken()) return;
         setError(e instanceof Error ? e.message : "Could not read that file.");
       }
     },
-    [makeRequest, adoptDataset, adoptImported, forgetUrlSource, revealSidebar, openSourceFile],
+    [makeRequest, openWhole, forgetUrlSource, revealSidebar, openSourceFile],
   );
 
   /** Put the chosen slice of the source on stage, through the import door. */
@@ -989,24 +998,19 @@ export default function App({
   }, [makeRequest, adoptImported, loadSource]);
 
   /**
-   * Open a remote file: as a source whatever its size, or as a document of its
-   * own where it is JSON, which the engine we ship does not read.
+   * Open a remote file the way a dropped one is: as a source where it is large,
+   * and otherwise as a document of its own. JSON always is one, since the engine
+   * we ship does not read it.
    */
   const handleOpenUrl = useCallback(
     async (url: string) => {
       const request = makeRequest();
       setError(null);
       try {
-        if (isJsonUrl(url)) {
-          const file = await fetchFile(url);
-          const imported = await parseText(await readText(file), file.name);
-          if (!request.comesThrough()) return;
-          forgetUrlSource();
-          if (imported.dataset) adoptDataset(imported.dataset);
-          else adoptImported(imported);
-          return;
-        }
-        await openSourceUrl(url, () => !request.overtaken());
+        const file = isJsonUrl(url)
+          ? await fetchFile(url)
+          : await openSourceUrl(url, () => !request.overtaken());
+        if (file !== null) return await openWhole(file, request);
         if (!request.comesThrough()) return;
         forgetUrlSource();
         if (docRef.current !== null) revealSidebar();
@@ -1015,7 +1019,7 @@ export default function App({
         setError(e instanceof Error ? e.message : "Could not open that URL.");
       }
     },
-    [makeRequest, adoptDataset, adoptImported, openSourceUrl, forgetUrlSource, revealSidebar],
+    [makeRequest, openWhole, openSourceUrl, forgetUrlSource, revealSidebar],
   );
 
   /**

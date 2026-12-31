@@ -19,6 +19,7 @@ import {
 import { layoutWithoutQuotes } from "../quotes";
 import { columnType } from "./cellSql";
 import * as Csv from "./csvSql";
+import { probeFile } from "./index";
 import { WORKING_SET_LIMIT } from "./limits";
 import { partsUrl, type LinkedParts } from "./parts";
 import { fetchFile, openLink, remoteError, urlFileName } from "./remote";
@@ -516,6 +517,16 @@ export function duckdbSource(
   };
 
   const answers: Omit<DataSource, "searchMode" | "dispose"> = {
+    async whole(): Promise<File | null> {
+      if (input instanceof File) return null;
+      await follow();
+      // How many rows are in a zipped file can't be told from outside, and only
+      // the engine unzips one.
+      if (fileName.toLowerCase().endsWith(".gz")) return null;
+      const { overLimit } = await probeFile(file ?? parts!);
+      return overLimit ? null : (file ?? fetchFile(input.url));
+    },
+
     async schema(): Promise<SourceSchema> {
       schema ??= await readSchema(await open());
       return schema;
@@ -668,6 +679,7 @@ export function duckdbSource(
   };
 
   return {
+    whole: () => inTurn(() => answers.whole!()),
     schema: () => inTurn(() => answers.schema()),
     distinct: (...asked) => inTurn(() => answers.distinct(...asked)),
     nodeCount: (ends) => inTurn(() => answers.nodeCount(ends)),

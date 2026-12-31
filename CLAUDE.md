@@ -294,8 +294,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - DuckDB reads a dropped file by byte range. A linked CSV is downloaded first, and
   so is parquet whose server can't be relied on for parts. Otherwise `parts.ts`
   answers DuckDB's requests inside its worker: each block is fetched once, and
-  refused if it is of another version than the one opened. Links to JSON skip
-  DuckDB.
+  refused if it is of another version than the one opened. Links to JSON and to
+  files under the limit skip DuckDB.
 - DuckDB keeps a part it failed to read as if it had read it. After any error on a
   file read in parts, `duckdb.ts` throws the engine away and starts another.
 

@@ -2,7 +2,8 @@ import { parquetMetadataAsync } from "hyparquet";
 import { formatNumber } from "../format";
 import { PARQUET_EXTENSIONS } from "../parquet";
 import { WORKING_SET_LIMIT } from "./limits";
-import { plainUrl } from "./remote";
+import type { LinkedParts } from "./parts";
+import { plainUrl, readPart, urlFileName } from "./remote";
 import type { MaterializeResult, SourceRef } from "./types";
 
 export { nativeSource } from "./native";
@@ -58,13 +59,14 @@ export interface Probe {
  * count. The point is only to choose a path: under the limit the file opens
  * the way it always has, and over it the engine is worth starting.
  */
-export async function probeFile(file: File): Promise<Probe> {
-  const lower = file.name.toLowerCase();
+export async function probeFile(file: File | LinkedParts): Promise<Probe> {
+  const lower = (file instanceof File ? file.name : urlFileName(file.url)).toLowerCase();
   if (PARQUET_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
     try {
       const metadata = await parquetMetadataAsync({
         byteLength: file.size,
-        slice: (start, end) => file.slice(start, end).arrayBuffer(),
+        slice: (start, end = file.size) =>
+          file instanceof File ? file.slice(start, end).arrayBuffer() : readPart(file, start, end),
       });
       const rows = Number(metadata.num_rows);
       return { rows, exact: true, overLimit: rows > WORKING_SET_LIMIT };
@@ -73,6 +75,9 @@ export async function probeFile(file: File): Promise<Probe> {
       // reader itself will say so far more usefully than a probe can.
     }
   }
+  // A linked file read in parts has no first block here to estimate from. The
+  // engine will say what is wrong with it.
+  if (!(file instanceof File)) return { rows: Infinity, exact: false, overLimit: true };
   return estimateRows(file);
 }
 

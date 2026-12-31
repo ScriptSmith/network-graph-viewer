@@ -99,8 +99,11 @@ export interface SourceApi {
    * `wanted` says whether nothing asked for later has arrived in its place.
    */
   open: (file: File, wanted: () => boolean) => Promise<boolean>;
-  /** Open a remote URL as a source. Always source-backed; throws on failure. */
-  openUrl: (url: string, wanted: () => boolean) => Promise<void>;
+  /**
+   * Open a remote URL as a source if it is over the limit. What is not comes
+   * back as a file, downloaded. Throws on failure.
+   */
+  openUrl: (url: string, wanted: () => boolean) => Promise<File | null>;
   setPendingSelection: (next: EdgeSelection) => void;
   setLiveSelection: (next: EdgeSelection) => void;
   /** Materialize the pending selection and promote it to live. */
@@ -205,11 +208,20 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
     putDetached(null);
   }, [dropPending, putOpening, putLive, putDetached]);
 
-  /** Start an engine over a file or URL and read its schema. */
+  /** Start an engine over a file or URL and read its schema, unless the URL's file is small. */
   const openSource = useCallback(
-    async (input: File | { url: string }, name: string, ref: SourceRef): Promise<PendingSource> => {
+    async (
+      input: File | { url: string },
+      name: string,
+      ref: SourceRef,
+    ): Promise<PendingSource | File> => {
       const source = await engineFor(input);
       try {
+        const whole = await source.whole?.();
+        if (whole) {
+          source.dispose();
+          return whole;
+        }
         const schema = await source.schema();
         const table = schema.tables[0];
         if (!table || table.columns.length < 2) {
@@ -240,16 +252,21 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
     [engineFor],
   );
 
-  /** Bring a source to the card, in place of whatever was there or on its way. */
+  /**
+   * Bring a source to the card, in place of whatever was there or on its way,
+   * or give back the file that has no need of one.
+   */
   const bring = useCallback(
-    async (mine: Opening, ...from: Parameters<typeof openSource>): Promise<void> => {
+    async (mine: Opening, ...from: Parameters<typeof openSource>): Promise<File | null> => {
       dropPending();
       putOpening(mine);
       try {
         const next = await openSource(...from);
+        if (next instanceof File) return next;
         // Cancelled or replaced while the engine was starting.
         if (openingRef.current !== mine) next.source.dispose();
         else putPending(next);
+        return null;
       } finally {
         if (openingRef.current === mine) putOpening(null);
       }
@@ -275,12 +292,12 @@ export function useSource(options: { engineFor?: EngineFactory } = {}): SourceAp
   );
 
   const openUrl = useCallback(
-    async (url: string, wanted: () => boolean): Promise<void> => {
+    async (url: string, wanted: () => boolean): Promise<File | null> => {
       const reason = checkSourceUrl(url);
       if (reason !== null) throw new Error(reason);
       const plain = plainUrl(url);
       const mine = { turn: ++turns.current, wanted };
-      await bring(mine, { url: new URL(url).toString() }, plain, { kind: "url", url: plain });
+      return bring(mine, { url: new URL(url).toString() }, plain, { kind: "url", url: plain });
     },
     [bring],
   );

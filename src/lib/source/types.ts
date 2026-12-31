@@ -22,6 +22,12 @@ import type { ImportedGraph } from "../io/types";
  * end of a comms channel.
  */
 export interface DataSource {
+  /**
+   * The file itself, where a link turns out to lead to one that is small enough
+   * to open whole. Costs less than anything else that can be asked, and is of
+   * no use after it.
+   */
+  whole?(): Promise<File | null>;
   /** Table names, their columns and their exact row counts. Metadata only. */
   schema(): Promise<SourceSchema>;
   distinct(table: string, column: string, limit: number): Promise<DistinctValue[]>;

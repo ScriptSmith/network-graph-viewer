@@ -27,7 +27,7 @@ const panels = vi.hoisted(() => ({
 }));
 
 /** What the source waits for before it reads anything. */
-const engine = vi.hoisted(() => ({ ready: Promise.resolve() }));
+const engine = vi.hoisted(() => ({ ready: Promise.resolve(), whole: null as File | null }));
 
 vi.mock("./components/Sidebar", () => ({
   Sidebar: (props: unknown) => {
@@ -72,7 +72,8 @@ vi.mock("#duckdb", async () => {
     await engine.ready;
     return source.schema();
   };
-  return { duckdbSource: () => ({ ...source, schema, materialize }) };
+  const whole = async () => engine.whole;
+  return { duckdbSource: () => ({ ...source, whole, schema, materialize }) };
 });
 
 const sidebar = () => panels.sidebar as ComponentProps<typeof Sidebar>;
@@ -552,7 +553,7 @@ test("a selection with nothing in it leaves the rows and what they came from", a
   expect(card().selection).toBe(loaded);
 });
 
-test("a link to a table says how it is read", async () => {
+test("a link to a table says how it is read, and a small one opens as a graph of its own", async () => {
   const card = () => host.querySelector(".empty-card")!.textContent;
   expect(card()).toContain("open a CSV, Parquet or JSON file from a link");
   expect(card()).not.toContain("however large");
@@ -563,6 +564,17 @@ test("a link to a table says how it is read", async () => {
   expect(card()).toContain("Parquet is read in parts");
   await go(ready);
   await until(() => card()!.includes("far.csv"));
+  // Three rows, so nothing about the size of it.
+  expect(card()).toContain("3 edge rows");
+  expect(card()).not.toContain("Too large");
+
+  engine.whole = csv(CLUBS);
+  await give(() => sidebar().onOpenUrl("https://example.org/far.csv?sig=s3cret"));
+  engine.whole = null;
+  expect(rows()).toHaveLength(CLUBS.length);
+  expect(sidebar().sourcePanel).toBeNull();
+  expect(host.querySelector(".source-card")).toBeNull();
+  expect(saved()).not.toMatch(/example\.org|s3cret/);
 });
 
 describe("a link to JSON", () => {

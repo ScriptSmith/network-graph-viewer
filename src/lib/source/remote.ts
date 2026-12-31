@@ -110,6 +110,13 @@ async function partsOf(first: Response, url: string): Promise<LinkedParts | null
   return all?.status === 206 && size > 0 ? { url, size, version } : null;
 }
 
+/** Part of a linked file, for a look at it. Nothing says that the file is still the same. */
+export async function readPart({ url }: LinkedParts, from: number, to: number) {
+  const response = await askFor(url, `bytes=${from}-${to - 1}`);
+  if (response?.status !== 206) throw new Error("The server did not send that part of the file.");
+  return response.arrayBuffer();
+}
+
 /**
  * What is wrong with a server's answer, or null when nothing is. No answer at
  * all, with the browser not saying why, is what CORS looks like.

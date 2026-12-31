@@ -414,6 +414,28 @@ test("a detached recipe reattaches only to its own file", async () => {
   act(() => root.unmount());
 });
 
+test("a link to a small file gives the file back, and leaves no engine behind", async () => {
+  const fake = fakeSource();
+  const small = new File(["a,b"], "small.csv");
+  let arrive = () => {};
+  const arrived = new Promise<void>((done) => (arrive = done));
+  const whole = async () => {
+    await arrived;
+    return small;
+  };
+  const { api, root } = mount(async () => ({ ...fake.source, whole }));
+  const opened = api().openUrl("https://example.com/small.csv", wanted);
+  await act(async () => {});
+  expect(api().opening).toBe(true);
+  await act(async () => {
+    arrive();
+    expect(await opened).toBe(small);
+  });
+  expect(fake.disposed()).toBe(true);
+  expect(api()).toMatchObject({ opening: false, pending: null, live: null });
+  act(() => root.unmount());
+});
+
 test("a signed link reaches the engine and nothing else", async () => {
   const signed = "https://example.com/data/edges.parquet?sig=s3cret#s3cret";
   const plain = "https://example.com/data/edges.parquet";

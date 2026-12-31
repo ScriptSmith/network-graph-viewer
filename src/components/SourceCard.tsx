@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { WORKING_SET_LIMIT } from "../lib/source";
 import type { DataSource, EdgeSelection, NeighborhoodCounts, SourceSchema } from "../lib/source";
 import type { SavedSource } from "../lib/io";
 import { compoundKey } from "../lib/cells";
@@ -287,7 +288,7 @@ export function SourceCard({
       </header>
       <p className="note">
         {mode === "open"
-          ? "Too large to open whole. Choose what to bring in; the rest stays in the file."
+          ? `${(table?.rowCount ?? 0) > WORKING_SET_LIMIT ? "Too large to open whole. " : ""}Choose what to bring in; the rest stays in the file.`
           : "The graph is a piece of this file. Widen the selection to go back for more."}
       </p>
       {schema.notes?.map((note) => (

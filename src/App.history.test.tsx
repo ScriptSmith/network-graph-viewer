@@ -653,6 +653,12 @@ describe("a reopened graph is updated the way it was before it was saved", () =>
   });
 });
 
+/** Offer the link again that the rows of a reopened workspace came from. */
+const reattach = (url: string) =>
+  (
+    sidebar().sourcePanel as ReactElement<ComponentProps<typeof DetachedSourceCard>>
+  ).props.onReattachUrl(url);
+
 describe("the columns that no measure wrote", () => {
   /** The scripts there are, by their code. */
   const SCRIPTS: Record<string, (graph: ScriptGraph) => unknown> = {
@@ -789,6 +795,62 @@ describe("the columns that no measure wrote", () => {
     await give(() => yes()?.click());
     expect(ran).toHaveBeenCalledOnce();
     expect(nodeColumns()).toEqual(["Id", "Ties", "Hops from ana"]);
+  });
+
+  test("are said not to have been run only until they have", async () => {
+    const unrun = "It hasn't been run";
+    await openSource();
+    await script("ties", "Ties");
+    const kept = saved();
+    await reopen(kept);
+    expect(told()).toContain(unrun);
+    // Another script is none of those that came with the graph.
+    await script("twice", "Twice");
+    expect(told()).toContain(unrun);
+    await script("ties", "Ties");
+    expect(told()).toBeNull();
+
+    await reopen(kept);
+    await go(() => reattach("https://example.org/far.csv"));
+    await until(() => card().mode === "live");
+    const before = sidebar().doc;
+    await go(() => stats().onExpandFrom("ben"));
+    await until(() => host.querySelector(".script-question") !== null);
+    expect(told()).toContain(unrun);
+    await go(() => host.querySelector<HTMLElement>(".script-question button")?.click());
+    await until(() => sidebar().doc !== before);
+    expect(rows()).toHaveLength(2);
+    expect(told()).toBeNull();
+  });
+
+  test("are no longer asked about once the tables have changed under the question", async () => {
+    const question = () => host.querySelector<HTMLElement>(".script-question");
+    await openSource();
+    await script("ties", "Ties");
+    await reopen(saved());
+    await go(() => reattach("https://example.org/far.csv"));
+    await until(() => card().mode === "live");
+    ran.mockClear();
+    const recipe = card().selection;
+    const asks: [() => void, string][] = [
+      [() => sidebar().onUpdateFile(csv(CLUBS)), 'Run "Update data" again.'],
+      [() => stats().onExpandFrom("ben"), "Load them again."],
+    ];
+    for (const [ask, said] of asks) {
+      await go(ask);
+      await until(() => question() !== null);
+      // How the graph looks is none of that.
+      await colour("column:Ties");
+      expect(question()).not.toBeNull();
+      await go(() => table().onEditCell("edges", 0, "Weight", 9));
+      expect(question()).toBeNull();
+      expect(message()).toContain("The tables changed while");
+      expect(message()).toContain(said);
+      expect(rows()?.[0].Weight).toBe(9);
+      expect(card().selection.seeds).toEqual(recipe.seeds);
+      await undo();
+    }
+    expect(ran).not.toHaveBeenCalled();
   });
 
   test("follow the node they are from to its new name, and back", async () => {

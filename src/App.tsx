@@ -224,6 +224,11 @@ const WEBGL_SUGGESTION = 20_000;
 const ROWS_REPLACED =
   "The data changed while this was running, so the result was left out. Run it again.";
 
+/** Said when the tables were edited while other rows were on their way to them. */
+const CHANGED_UNDER_ROWS = "The tables changed while more rows were being read. Load them again.";
+const CHANGED_UNDER_UPDATE =
+  'The tables changed while the update was being prepared. Run "Update data" again.';
+
 /** Said once the edges are given a direction or lose it, until measures are run. */
 const COLUMNS_FROM_BEFORE =
   "The computed columns are from before this change. Run the measures again to update them.";
@@ -260,9 +265,13 @@ const ofWholeGraph = (doc: GraphDoc, chain: FilterStep[]): string[] =>
     ? ["The computed columns cover the whole graph, and not only what the filters show."]
     : [];
 
+const scriptsAmong = (runs: SavedRun[]): ScriptRecipe[] => runs.filter((run) => "script" in run);
+
+/** In a graph that came with no scripts. */
+const NO_SCRIPTS = { codes: new Set<string>(), said: null };
+
 /** Said of a graph that has just been opened, if scripts wrote some of it. */
-function scriptsNotice(runs: SavedRun[] = []): string | null {
-  const scripts = runs.filter((run) => "script" in run);
+function scriptsNotice(scripts: ScriptRecipe[]): string | null {
   if (scripts.length === 0) return null;
   const written = new Set(scripts.map((run) => `"${nameNow(run.renamed, run.column)}"`));
   const [came, them, are] =
@@ -897,29 +906,49 @@ export default function App({
    * new rows are given to it.
    */
   const scriptsAgreedRef = useRef(new Set<string>());
+  /** The scripts that came with this graph, and what was said of them then. */
+  const scriptsCameRef = useRef<{ codes: ReadonlySet<string>; said: string | null }>(NO_SCRIPTS);
+  const agreeToScripts = useCallback((scripts: string[]) => {
+    for (const script of scripts) scriptsAgreedRef.current.add(script);
+    const { codes, said } = scriptsCameRef.current;
+    // From here on it isn't so that they haven't been run.
+    if (said === null || !scripts.some((script) => codes.has(script))) return;
+    setNotice((current) => current?.replace(said, "").trim() || null);
+  }, []);
   const [scriptsAsked, setScriptsAsked] = useState<{
     runs: ScriptRecipe[];
+    /** The tables that the new rows are for. */
+    over: GraphDoc | null;
     answer: (run: boolean) => void;
   } | null>(null);
-  /** The runs that are not to be made, once the reader has said. */
+  /**
+   * The runs that are not to be made, once the reader has said. An edit to the
+   * tables leaves nothing to say it about: `changed` is thrown in its place.
+   */
   const askAboutScripts = useCallback(
-    async (runs: SavedRun[], signal: AbortSignal): Promise<ReadonlySet<SavedRun>> => {
+    async (
+      runs: SavedRun[],
+      signal: AbortSignal,
+      changed: string,
+    ): Promise<ReadonlySet<SavedRun>> => {
       const agreed = scriptsAgreedRef.current;
-      const asked = runs.filter(
-        (run): run is ScriptRecipe => "script" in run && !agreed.has(run.script),
-      );
+      const asked = scriptsAmong(runs).filter(({ script }) => !agreed.has(script));
       if (asked.length === 0 || signal.aborted) return new Set();
       const yes = await new Promise<boolean>((answer) => {
         signal.addEventListener("abort", () => answer(false));
-        setScriptsAsked({ runs: asked, answer });
+        setScriptsAsked({ runs: asked, over: doc, answer });
       });
       setScriptsAsked(null);
+      if (docRef.current !== doc && !signal.aborted) throw new Error(changed);
       if (!yes) return new Set(asked);
-      for (const { script } of asked) agreed.add(script);
+      agreeToScripts(asked.map(({ script }) => script));
       return new Set();
     },
-    [],
+    [doc, agreeToScripts],
   );
+  useEffect(() => {
+    if (scriptsAsked !== null && scriptsAsked.over !== doc) scriptsAsked.answer(false);
+  }, [scriptsAsked, doc]);
 
   /**
    * One document is making way for another, or for nothing. Only the positions
@@ -935,6 +964,7 @@ export default function App({
       releaseExports(false);
       stopRows();
       scriptsAgreedRef.current = new Set();
+      scriptsCameRef.current = NO_SCRIPTS;
     },
     [releaseExports, stopRows],
   );
@@ -1036,9 +1066,10 @@ export default function App({
       setSelection(null);
       setError(null);
       // Where no other rows can be brought in, no script is run either.
-      setNotice(
-        imported.notice ?? (embedded || kiosk !== null ? null : scriptsNotice(workspace?.computed)),
-      );
+      const scripts = scriptsAmong(workspace?.computed ?? []);
+      const said = embedded || kiosk !== null ? null : scriptsNotice(scripts);
+      scriptsCameRef.current = { codes: new Set(scripts.map(({ script }) => script)), said };
+      setNotice(imported.notice ?? said);
       revealGraph();
     },
     [
@@ -1239,7 +1270,7 @@ export default function App({
         const merged = overlayIsEmpty(overlay)
           ? { doc: result.doc, overlay: EMPTY_OVERLAY }
           : mergeWithOverlay(doc, overlay, result.doc);
-        const refused = await askAboutScripts(computedRuns, signal);
+        const refused = await askAboutScripts(computedRuns, signal, CHANGED_UNDER_ROWS);
         const again = await makeRunsAgain(
           doc,
           withDirection(merged.doc, doc.undirected),
@@ -1254,7 +1285,7 @@ export default function App({
         done();
         // An edit made in the meantime is not in the merge, nor may it be lost.
         if (docRef.current !== doc) {
-          setError("The tables changed while more rows were being read. Load them again.");
+          setError(CHANGED_UNDER_ROWS);
           keepHeld();
           return;
         }
@@ -1458,7 +1489,7 @@ export default function App({
 
         // Whether edges have a direction is part of the setup, like the style:
         // the reader may have set it, and a CSV has no way to say.
-        const refused = await askAboutScripts(computedRuns, signal);
+        const refused = await askAboutScripts(computedRuns, signal, CHANGED_UNDER_UPDATE);
         const again = await makeRunsAgain(
           doc,
           withDirection(merged.doc, doc.undirected),
@@ -1500,9 +1531,7 @@ export default function App({
         // before the parse and the metrics awaited; an edit made in that
         // window must not be steamrolled by a merge that never saw it.
         if (docRef.current !== doc) {
-          setError(
-            'The tables changed while the update was being prepared. Run "Update data" again.',
-          );
+          setError(CHANGED_UNDER_UPDATE);
           return;
         }
 
@@ -2480,7 +2509,7 @@ export default function App({
   const writeRun = useCallback(
     async (label: string, run: SavedRun) => {
       if (!base || !doc) throw new Error("Load data before computing columns.");
-      if ("script" in run) scriptsAgreedRef.current.add(run.script);
+      if ("script" in run) agreeToScripts([run.script]);
       const filters = filterWords(doc, effectiveChain, {
         showIsolated,
         nodes: base.nodes.length,
@@ -2497,7 +2526,7 @@ export default function App({
       );
       return made;
     },
-    [base, doc, effectiveChain, showIsolated, editDoc, rowsReplaced],
+    [agreeToScripts, base, doc, effectiveChain, showIsolated, editDoc, rowsReplaced],
   );
 
   const handleCompute = useCallback(

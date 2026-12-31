@@ -265,14 +265,17 @@ export function NodeDetails({
     () => graph.nodes.find((n) => n.id === selectedId) ?? null,
     [graph, selectedId],
   );
-  const { outgoing, incoming } = useMemo(() => {
+  const { outgoing, incoming, all } = useMemo(() => {
     const out: GraphLink[] = [];
     const inn: GraphLink[] = [];
+    const all: GraphLink[] = [];
     for (const l of graph.links) {
-      if (endpointId(l.source) === selectedId) out.push(l);
-      if (endpointId(l.target) === selectedId) inn.push(l);
+      const [from, to] = [endpointId(l.source) === selectedId, endpointId(l.target) === selectedId];
+      if (from) out.push(l);
+      if (to) inn.push(l);
+      if (from || to) all.push(l);
     }
-    return { outgoing: out, incoming: inn };
+    return { outgoing: out, incoming: inn, all };
   }, [graph, selectedId]);
 
   if (!node) return null;
@@ -324,7 +327,7 @@ export function NodeDetails({
         {node.label !== node.id ? `${node.id} · ` : ""}
         {node.group ? `${node.group} · ` : ""}
         {graph.undirected
-          ? connections(incoming.length + outgoing.length)
+          ? connections(all.length)
           : `${incoming.length} in · ${outgoing.length} out`}
       </p>
       {/* Progressive expansion: each press folds this node's reach into the
@@ -502,7 +505,7 @@ export function NodeDetails({
         <EdgeList
           key={selectedId}
           title="Connections"
-          links={[...outgoing, ...incoming]}
+          links={all}
           selectedId={selectedId}
           doc={doc}
           style={style}

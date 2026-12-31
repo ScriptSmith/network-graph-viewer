@@ -7,7 +7,7 @@
 import { afterEach, expect, test } from "vitest";
 import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import { buildDoc } from "../lib/doc";
+import { buildDoc, withDirection } from "../lib/doc";
 import { applyStyle, buildBaseGraph } from "../lib/graph";
 import { DEFAULT_STYLE, type Table } from "../types";
 import { resolvePalette } from "../theme";
@@ -51,12 +51,15 @@ function render(ui: ReactElement): HTMLElement {
 
 afterEach(() => document.body.replaceChildren());
 
-test("a node with no cells of its own lists no attributes", () => {
-  const nothing = () => {};
-  const el = render(
+const nothing = () => {};
+
+/** The inspector on one node of a graph. */
+const inspect = (selectedId: string, given: Partial<typeof shared> = {}) =>
+  render(
     <NodeDetails
       {...shared}
-      selectedId="zed"
+      {...given}
+      selectedId={selectedId}
       pinned={false}
       onTogglePin={nothing}
       allowRemoteImages={false}
@@ -77,9 +80,24 @@ test("a node with no cells of its own lists no attributes", () => {
       onSelect={nothing}
     />,
   );
+
+test("a node with no cells of its own lists no attributes", () => {
+  const el = inspect("zed");
   expect(el.querySelector("h3")?.textContent).toBe("zed");
   expect(el.querySelectorAll(".edge-attr")).toHaveLength(0);
   expect(el.textContent).not.toContain("undefined");
+});
+
+test("the connections of an undirected graph keep the order of the rows, whichever way round", () => {
+  const listed = (rows: { source: string; target: string }[]) => {
+    const doc = withDirection(buildDoc("friends", { ...edges, rows }), true);
+    const graph = applyStyle(buildBaseGraph(doc), doc, DEFAULT_STYLE);
+    const others = inspect("b", { doc, graph }).querySelectorAll(".edge-other");
+    return [...others].map((other) => other.textContent);
+  };
+  const rows = ["a", "c", "d"].map((source) => ({ source, target: "b" }));
+  expect(listed(rows)).toEqual(["a", "c", "d"]);
+  expect(listed(rows.with(1, { source: "b", target: "c" }))).toEqual(["a", "c", "d"]);
 });
 
 test("an edge row that is missing a cell does not list it", () => {

@@ -101,7 +101,7 @@ import { withRun, type SavedRun, type ScriptRecipe } from "./lib/runs";
 import { deleteColumn, inOrderOf, renameColumn } from "./lib/bulk";
 import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
 import { imageSource, isRemoteSource } from "./lib/images";
-import { applyChain, findValueStep, newStepId, type EgoWhere } from "./lib/filter";
+import { applyChain, findValueStep, newStepId, type EgoWhere, type FilterStep } from "./lib/filter";
 import {
   coordinateColumns,
   defaultParams,
@@ -226,6 +226,13 @@ const ROWS_REPLACED =
 /** Said once the edges are given a direction or lose it, until measures are run. */
 const COLUMNS_FROM_BEFORE =
   "The computed columns are from before this change. Run the measures again to update them.";
+
+/** Said once other rows are in, if a filter is on and there are columns to say it of. */
+const ofWholeGraph = (doc: GraphDoc, chain: FilterStep[]): string[] =>
+  chain.some((step) => step.enabled) &&
+  [...doc.nodes.columns, ...doc.edges.columns].some((c) => c.computed)
+    ? ["The computed columns cover the whole graph, and not only what the filters show."]
+    : [];
 
 /** Said of a graph that has just been opened, if scripts wrote some of it. */
 function scriptsNotice(runs: SavedRun[] = []): string | null {
@@ -1243,6 +1250,7 @@ export default function App({
         });
         const notices = [
           ...(result.truncated ? [clippedNotice(result.truncated)] : []),
+          ...ofWholeGraph(final, chain),
           ...again.lost,
         ];
         if (notices.length > 0) setNotice(notices.join(" "));
@@ -1256,6 +1264,7 @@ export default function App({
     [
       askAboutScripts,
       bringRows,
+      chain,
       computedRuns,
       doc,
       editDoc,
@@ -1514,7 +1523,7 @@ export default function App({
           }
           parts.push(`${kept.join(", ")}.`);
         }
-        parts.push(...again.lost);
+        parts.push(...ofWholeGraph(final, nextChain), ...again.lost);
         if (droppedSteps > 0 || changedChannels > 0) {
           const what: string[] = [];
           if (droppedSteps > 0) {

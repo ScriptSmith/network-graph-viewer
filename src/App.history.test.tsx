@@ -18,6 +18,7 @@ import type { FilterStep } from "./lib/filter";
 import { exportAs, type ExportInput } from "./lib/io";
 import { writeWorkspace, type WorkspaceInput } from "./lib/io/ngv";
 import { addColumn, duplicateColumn, fillColumn, renameValues, reorderColumns } from "./lib/bulk";
+import { addRow } from "./lib/edit";
 import { methodSentences } from "./lib/methods";
 import { DEFAULT_METRIC_OPTIONS, type ComputedRecipe, type MetricOptions } from "./lib/metrics";
 import { computeMetrics, runScriptInWorker } from "./lib/metrics/runner";
@@ -810,9 +811,55 @@ describe("a computed column says how it was made", () => {
     // Working it out again does, and an undo of that takes it back.
     await update();
     const again = column("Clout").method!;
-    expect(again).toMatchObject({ nodes: 5, edges: 4, filters: [], weight: { column: "Load" } });
+    expect(again).toMatchObject({ nodes: 5, edges: 4, whole: true, weight: { column: "Load" } });
     await undo();
     expect(column("Clout").method).toEqual(made);
+  });
+
+  test("without the time window that is lifted while it plays", async () => {
+    const dated = ["ana,chess,2020-01-01,a", "ben,chess,2021-01-01,b", "cat,rugby,2022-01-01,a"];
+    await give(() => sidebar().onFile(csv(dated, "Person,Club,Since,Kind")));
+    const max = Date.UTC(2021, 6, 1);
+    const since = { table: "edges", column: "Since", min: null, max } as const;
+    await filter({ id: "w", enabled: true, kind: "timewindow", ...since });
+    await compute();
+    expect(column("PageRank").method).toMatchObject({
+      edges: 2,
+      filters: ['edges where "Since" is at most 2021-07-01', "nodes with an edge"],
+    });
+    const play = host.querySelector<HTMLButtonElement>(".timeline-play");
+    await go(() => play?.click());
+    await compute();
+    expect(column("PageRank").method).toMatchObject({
+      edges: 3,
+      filters: ['edges where "Since" is a time'],
+    });
+    await go(() => play?.click());
+  });
+
+  test("and that an update goes over the whole graph, whatever the filters show", async () => {
+    await open();
+    await bulk((doc) => addRow(doc, "nodes"));
+    await go(() => table().onEditCell("nodes", 5, "Id", "eve"));
+    await go(() => sidebar().onShowIsolatedChange(false));
+    await compute();
+    await update();
+    expect(told()).not.toContain("whole graph");
+
+    await filter(only("Kind", "a"));
+    await update();
+    expect(told()).toContain(
+      "The computed columns cover the whole graph, and not only what the filters show.",
+    );
+    // Five from the file and the one that has no edge, which isn't shown.
+    expect(column("PageRank").method).toMatchObject({ nodes: 6, edges: 4, filters: [] });
+    expect(how("PageRank")).toContain("The whole graph was used, whatever the filters showed.");
+    expect(how("PageRank")).not.toContain("No filters");
+    await reopen(saved());
+    expect(how("PageRank")).toContain("whole graph");
+    await filter({ ...only("Kind", "a"), enabled: false });
+    await update();
+    expect(told()).not.toContain("whole graph");
   });
 
   test("and that a value was changed by hand, until it is worked out again", async () => {

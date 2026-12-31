@@ -16,18 +16,21 @@ export interface MadeRun extends MetricRun {
   method: (own: string) => Method;
 }
 
-/** Make a run on a graph that the filters named here have left. */
+/**
+ * Make a run on a graph that the filters named here have left, or on the whole
+ * one, whatever filters there are, when they are null.
+ */
 export async function makeRun(
   run: SavedRun,
   graph: BaseGraph,
   doc: GraphDoc,
-  filters: string[],
+  filters: string[] | null,
 ): Promise<MadeRun> {
   const subject = {
     nodes: graph.nodes.length,
     edges: graph.links.length,
     undirected: graph.undirected,
-    filters,
+    ...(filters === null ? { filters: [], whole: true as const } : { filters }),
   };
   if ("metrics" in run) {
     const options = { ...run.options, ...presentWeights(doc, run.options) };
@@ -115,7 +118,7 @@ export async function makeRunsAgain(
     const graph = buildBaseGraph(next, { showIsolated: true });
     try {
       if (refused?.has(run)) throw new Error("Its script came with the graph and wasn't run.");
-      const { result, method } = await makeRun(run, graph, next, []);
+      const { result, method } = await makeRun(run, graph, next, null);
       if ("script" in run && !gaveValues(result, graph)) {
         throw new Error("The script gave no values for this graph.");
       }

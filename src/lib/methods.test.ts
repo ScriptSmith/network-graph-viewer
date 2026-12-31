@@ -250,7 +250,7 @@ test("a method out of a file is read whole or not at all", () => {
     metricMethod("PageRank", options, { edgesLeftOut: 2 }, { ...SEEN, filters: ["edges"] }),
     metricMethod("PageRank", DEFAULT_METRIC_OPTIONS, { unsettled: ["PageRank"] }, SEEN),
     metricMethod("Betweenness", options, { estimated: ["Betweenness"] }, SEEN),
-    { ...scriptMethod("return {}", SEEN), edited: true },
+    { ...scriptMethod("return {}", { ...SEEN, whole: true }), edited: true },
     distanceMethod("a", { ...SEEN, undirected: true }),
   ];
   for (const method of good) {
@@ -276,6 +276,7 @@ test("a method out of a file is read whole or not at all", () => {
     { ...first, settings: [["damping factor"]] },
     { ...first, settings: [["damping factor", { toString: "x" }]] },
     { ...first, unsettled: "yes" },
+    { ...first, whole: "yes" },
     { ...first, edited: 1 },
     { ...good[3], code: null },
     { ...good[4], from: ["a"] },

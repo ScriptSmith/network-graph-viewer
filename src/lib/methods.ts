@@ -67,6 +67,8 @@ export type Method = Maker & {
   direction: (typeof DIRECTIONS)[number];
   /** The filters in force, in order and in words. */
   filters: string[];
+  /** That it was made on the whole graph, whatever filters there were. */
+  whole?: true;
   /** That values have been typed over since. */
   edited?: true;
 };
@@ -77,6 +79,7 @@ export interface Subject {
   edges: number;
   undirected?: boolean;
   filters: string[];
+  whole?: true;
 }
 
 /* ---- Made with the column ---- */
@@ -358,12 +361,14 @@ export function methodSentences(column: Column, inFile?: GraphDoc): string[] {
   if (method === undefined) {
     return ["How this column was made isn't known. It was computed before the app kept a record."];
   }
-  const { nodes, edges, direction, filters, edited } = method;
+  const { nodes, edges, direction, filters, whole, edited } = method;
   return [
     ...makerWords(method, inFile),
     `The graph had ${counted(nodes, "node")} and ${counted(edges, "edge")}.`,
     DIRECTION_WORDS[direction],
-    filtersInForce(filters, inFile !== undefined),
+    whole
+      ? "The whole graph was used, whatever the filters showed."
+      : filtersInForce(filters, inFile !== undefined),
     ...(edited ? ["Some of the values have been changed by hand since."] : []),
   ];
 }
@@ -447,11 +452,20 @@ function validMaker(raw: Record<string, unknown>): Maker | null {
  */
 export function validMethod(value: unknown): Method | null {
   if (!isRecord(value)) return null;
-  const { nodes, edges, filters, edited } = value;
+  const { nodes, edges, filters, whole, edited } = value;
   const maker = validMaker(value);
   const direction = DIRECTIONS.find((d) => d === value.direction);
   if (maker === null || direction === undefined || !isCount(nodes) || !isCount(edges)) return null;
   if (!Array.isArray(filters) || !filters.every((f) => typeof f === "string")) return null;
+  if (whole !== undefined && whole !== true) return null;
   if (edited !== undefined && edited !== true) return null;
-  return { ...maker, nodes, edges, direction, filters, ...(edited ? { edited } : {}) };
+  return {
+    ...maker,
+    nodes,
+    edges,
+    direction,
+    filters,
+    ...(whole ? { whole } : {}),
+    ...(edited ? { edited } : {}),
+  };
 }

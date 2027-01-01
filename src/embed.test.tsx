@@ -210,6 +210,36 @@ test("a closed tab names its panel beside the arrow, not in place of it", async 
   }
 });
 
+/** The app of `el` with its table open, and its View menu or that of the columns. */
+async function withMenu(el: HTMLElement, name: "View" | "Columns") {
+  await act(async () => {
+    mount(el, { workspace: fixture, panels: ["table"] });
+  });
+  const root = el.shadowRoot!;
+  const button = [...root.querySelectorAll("button")].find((b) => b.textContent === name)!;
+  await act(async () => button.click());
+  return root;
+}
+
+const press = (on: Element) =>
+  act(async () => {
+    on.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+  });
+
+test("a press anywhere on the host's page puts a menu away", async () => {
+  for (const [name, menu] of [
+    ["View", ".view-menu"],
+    ["Columns", ".drawer-menu"],
+  ] as const) {
+    const el = host();
+    const root = await withMenu(el, name);
+    await press(root.querySelector(`${menu} input`)!);
+    expect(root.querySelector(menu)).not.toBeNull();
+    await press(document.body);
+    expect(root.querySelector(menu)).toBeNull();
+  }
+});
+
 /**
  * The notebook's end of the widget, with each message that its views send it.
  * What goes into a message is what ipywidgets would put there: the values that

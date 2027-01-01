@@ -37,6 +37,9 @@ export function activeWithin(root: Document | ShadowRoot): Element | null {
  * union of the two root types collapses `addEventListener` to its untyped
  * signature, so the generic is what keeps a keydown handler taking a
  * `KeyboardEvent` at the call site.
+ *
+ * A press is listened for on the whole page. It is what puts a menu away, and a
+ * press outside an embedded app never reaches the app's root.
  */
 export function listen<K extends keyof DocumentEventMap>(
   root: Document | ShadowRoot,
@@ -46,5 +49,13 @@ export function listen<K extends keyof DocumentEventMap>(
 ): () => void {
   const listener = handler as EventListener;
   root.addEventListener(type, listener, options);
-  return () => root.removeEventListener(type, listener, options);
+  const page = type === "pointerdown" && root instanceof ShadowRoot ? root.ownerDocument : null;
+  const outside = (event: Event) => {
+    if (!event.composedPath().includes(root)) listener(event);
+  };
+  page?.addEventListener(type, outside, true);
+  return () => {
+    root.removeEventListener(type, listener, options);
+    page?.removeEventListener(type, outside, true);
+  };
 }

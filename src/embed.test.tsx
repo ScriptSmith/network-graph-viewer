@@ -219,6 +219,14 @@ test("the colour scheme lands on the host, where the popovers can see it", async
   expect(el.getAttribute("data-theme")).toBe("light");
 });
 
+test("a mount in a row with others takes a share of it", async () => {
+  const el = host();
+  await act(async () => {
+    mount(el);
+  });
+  expect(mounted(el).css).toMatch(/^:host \{ flex-grow: 1 \}/);
+});
+
 test("the app takes focus on a click, so the shortcuts have somewhere to land", async () => {
   const el = host();
   await act(async () => {

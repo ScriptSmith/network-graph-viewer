@@ -113,7 +113,8 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
   shadow.replaceChildren();
 
   const style = document.createElement("style");
-  style.textContent = sizedByMount(css, options.narrow);
+  // Beside others, as in an HBox, a mount takes a share. It has no width of its own.
+  style.textContent = `:host { flex-grow: 1 }\n${sizedByMount(css, options.narrow)}`;
 
   const container = document.createElement("div");
   // The app sizes itself to the viewport as a page and to this as an embed.

@@ -281,6 +281,17 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   above the components' own rules, so on equal specificity the component wins.
   At that width a panel fills the window and its tab is the only way out. The
   order of the rules that hide the tabs decides which one stays, so keep it.
+- It ends with a Touch section, which stands last so that on equal specificity it
+  wins over the components' own rules.
+- In an embed the narrow layout goes by the mount and not by the window.
+  `sizedByMount` in `embed.tsx` makes container queries out of the size queries,
+  and the widget has 640px where a page has 900 (`widget.ts`). A container query
+  knows sizes only, so never put another feature in the same one. In code, ask
+  `isNarrow` and `fitsBothSides` in `narrow.ts`, with the root.
+- A menu or a hint that opens over the rest is placed against the window and goes
+  into `usePortalTarget()`. In an embed that is a layer of its own above the host's
+  page, since a notebook's cell cuts off what is past its edge. The last one made is
+  on top, so ask for it in a component that is there only while the menu is open.
 - The app may be in a shadow root. Take the document from `RootContext`, and
   state anything inherited on `body, :host`, or the notebook's own value comes
   through.
@@ -379,6 +390,11 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   gist token included. Anything new that is remembered has to check `kiosk` too.
 - The protocol is written down in `hostBridge.ts` and in `docs/kiosk.md`. Change
   both.
+- Jupyter catches its shortcuts before the widget hears of a key, and would delete
+  the cell for two Ds typed in a field. `data-lm-suppress-shortcuts`, which
+  `widget.ts` puts on its element, turns them off, and Ctrl+S is passed on by hand.
+  The app's own keys are only heard while the focus is in it, so a click that takes
+  away its button has to leave the focus there (`keepFocus` in `App.tsx`).
 - What the browser reports to the notebook is never sent out again, or the two
   ends answer each other forever. `_opened` and `_reported` number the
   workspaces, so a late report on an earlier one is dropped. A new one has to be

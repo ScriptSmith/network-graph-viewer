@@ -2374,6 +2374,21 @@ select.drawer-select {
     display: grid;
   }
 
+  /* The dates of the window get a line of their own, where they fit. */
+  .timeline .timeline-head {
+    flex-wrap: wrap;
+  }
+
+  .timeline .timeline-column {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .timeline .timeline-readout {
+    order: 1;
+    flex-basis: 100%;
+  }
+
   /* Which leaves the statistics panel's own cross with nothing to do: two of
      them in the same corner is one too many. The one in the corner hangs lower,
      so the head is made as tall, or it would lie on the next line's buttons. */

@@ -1410,8 +1410,8 @@ select.drawer-select {
 
 /* ---- Empty state ---- */
 
-/* Flex rather than grid so the card's max-height resolves against the stage
-   and it scrolls inside itself on a short window. */
+/* The card's own margin centres it, so that one taller than the window can still
+   be scrolled to its top. */
 .empty {
   position: absolute;
   inset: 0;

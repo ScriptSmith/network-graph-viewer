@@ -769,6 +769,24 @@ test("a node whose picture cannot go in a PNG wears its colour there", async () 
   expect(fills).toEqual([...NAMES, ...NAMES].map(() => DEFAULT_COLORS.categorical[0]));
 });
 
+test("a preview that can't be drawn says so, and the picture can still be saved", async () => {
+  await open(csv());
+  const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const link = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  URL.createObjectURL = () => "blob:";
+  URL.revokeObjectURL = () => {};
+  onTestFinished(() => [context, link].forEach((spy) => spy.mockRestore()));
+
+  await go(() => sidebar().onExportImage());
+  const shown = host.querySelector(".image-preview")!;
+  await vi.waitFor(() => expect(shown.textContent).toBe("The preview could not be drawn."));
+  expect(shown.querySelector("img")).toBeNull();
+  await go(() => host.querySelector<HTMLElement>("dialog .btn-quiet")!.click());
+
+  await exportImage("svg");
+  expect(link).toHaveBeenCalledOnce();
+});
+
 test("a node with no value is drawn neutral, and the legend says what that means", async () => {
   await open(csv());
   const workspace = JSON.parse(await saved("workspace").text());

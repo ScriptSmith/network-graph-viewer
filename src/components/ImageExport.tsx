@@ -37,6 +37,7 @@ export function ImageExport({
   const [transparent, setTransparent] = useState(false);
   const [sizeIndex, setSizeIndex] = useState<number | null>(null);
   const [picture, setPicture] = useState<string | null>(null);
+  const [hasFailed, setHasFailed] = useState(false);
   const legend = hasLegend && withLegend;
   const sizes = sizesFor(legend);
   // Twice the size of the screen, unless that is more than there is.
@@ -49,11 +50,17 @@ export function ImageExport({
   useEffect(() => {
     let url: string | null = null;
     let isGone = false;
-    void preview({ legend, transparent, longestSide: PREVIEW_SIDE }).then((blob) => {
-      if (isGone || blob === null) return;
-      url = URL.createObjectURL(blob);
-      setPicture(url);
-    });
+    preview({ legend, transparent, longestSide: PREVIEW_SIDE }).then(
+      (blob) => {
+        if (isGone || blob === null) return;
+        url = URL.createObjectURL(blob);
+        setPicture(url);
+        setHasFailed(false);
+      },
+      () => {
+        if (!isGone) setHasFailed(true);
+      },
+    );
     return () => {
       isGone = true;
       if (url !== null) URL.revokeObjectURL(url);
@@ -67,7 +74,11 @@ export function ImageExport({
       onSubmit={() => onSave(format, { legend, transparent, scale: chosen?.scale ?? 1 })}
     >
       <div className={transparent ? "image-preview image-preview-clear" : "image-preview"}>
-        {picture !== null && <img src={picture} alt="Preview of the image" />}
+        {hasFailed ? (
+          <p className="hint">The preview could not be drawn.</p>
+        ) : (
+          picture !== null && <img src={picture} alt="Preview of the image" />
+        )}
       </div>
       <label className="field field-inline">
         <span className="field-label">Format</span>

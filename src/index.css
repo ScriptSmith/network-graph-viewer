@@ -4792,6 +4792,17 @@ input.swatch::-moz-color-swatch {
     inset: -12px -12px -4px -4px;
   }
 
+  /* The toolbar's would lie on its last button. "View" puts the toolbar away too. */
+  .toolbar .overlay-x {
+    display: none;
+  }
+
+  /* The names in Details that go to a node. */
+  .stats-panel :is(.edge-other, .insp-end, .path-stop),
+  .group-list button {
+    min-height: 40px;
+  }
+
   /* A double tap opens a cell, where Safari would otherwise zoom in on it. */
   .dt-table {
     touch-action: manipulation;

@@ -377,6 +377,7 @@ export function GraphCanvas({
   const selectedId = selection?.kind === "node" ? selection.id : null;
   const selectedEdge = selection?.kind === "edge" ? selection : null;
   const containerRef = useRef<HTMLDivElement>(null);
+  const fitsWhenSeenRef = useRef(false);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
   /** Whether the drag in progress has gone anywhere yet. */
@@ -1105,11 +1106,16 @@ export function GraphCanvas({
    * jumps loses the reader's place, where one that travels keeps it. Asked for
    * less movement, it jumps anyway, because keeping someone's place is not
    * worth making them unwell.
+   *
+   * Out of sight, as in the tab of a notebook that is not the open one, there is no
+   * size to fit it to, and it waits until there is.
    */
   const fit = (duration = 600) => {
     const r = rendererRef.current;
     const nodes = shared.scene.nodes;
     if (!r || nodes.length === 0) return;
+    fitsWhenSeenRef.current = !containerRef.current?.clientWidth;
+    if (fitsWhenSeenRef.current) return;
     if (reducedMotion.current) duration = 0;
     r.fit(contentBounds(nodes, 60), duration);
   };
@@ -1118,6 +1124,13 @@ export function GraphCanvas({
   // reached the same way the repaint is: through a ref.
   const fitRef = useRef(fit);
   fitRef.current = fit;
+  useEffect(() => {
+    const observer = new ResizeObserver(() => {
+      if (fitsWhenSeenRef.current) fitRef.current(0);
+    });
+    observer.observe(containerRef.current!);
+    return () => observer.disconnect();
+  }, []);
 
   /** Place the tooltip near a point in the container's own coordinates. */
   const showTooltipAt = (px: number, py: number, html: string) => {

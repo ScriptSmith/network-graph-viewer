@@ -1262,8 +1262,13 @@ const send = (to: EventTarget, type: string, init: MouseEventInit) => {
 };
 const click = (name: string, init: MouseEventInit = {}) =>
   act(async () => {
-    // A press and its release, which the drag that pins a node hears too.
-    send(mark(name), "mousedown", init);
+    const view = host.querySelector(".graph-svg g")!.getAttribute("transform")!;
+    const [x, y, scale] = view.match(/-?[\d.]+/g)!.map(Number);
+    const [cx, cy] = ["cx", "cy"].map((axis) => Number(mark(name).getAttribute(axis)));
+    // A press and its release, which the drag that pins a node hears too. Where the
+    // press is says whether it is on the node, or begins a rectangle beside it.
+    const there = { clientX: x + scale * cx, clientY: y + scale * cy, ...init };
+    send(mark(name), "mousedown", there);
     send(window, "mouseup", init);
     send(mark(name), "click", init);
   });

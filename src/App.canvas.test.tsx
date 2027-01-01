@@ -699,6 +699,48 @@ test("finding a node puts it in the middle of what the panel leaves", async () =
   }
 });
 
+test("a graph that arrives out of sight is fitted once it is seen", async () => {
+  const Observer = globalThis.ResizeObserver;
+  const told = new Set<ResizeObserverCallback>();
+  globalThis.ResizeObserver = class extends Observer {
+    constructor(callback: ResizeObserverCallback) {
+      super(callback);
+      told.add(callback);
+    }
+  };
+  let shown = false;
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get");
+  width.mockImplementation(() => (shown ? 1000 : 0));
+  height.mockImplementation(() => (shown ? 500 : 0));
+  onTestFinished(() => {
+    globalThis.ResizeObserver = Observer;
+    width.mockRestore();
+    height.mockRestore();
+  });
+  const resized = () => go(() => told.forEach((tell) => tell([], {} as ResizeObserver)));
+
+  await start(true);
+  await openArranged();
+  await resized();
+  shown = true;
+  await resized();
+  const ids = ["ana", "ben", "cat", "dan", "fay"];
+  for (const id of ids) {
+    const { x, y } = onStage(id);
+    expect([x > 0 && x < 1000, y > 0 && y < 500], id).toEqual([true, true]);
+  }
+  expect(Math.abs(onStage("ana").x - onStage("fay").x)).toBeGreaterThan(200);
+
+  // And is then left as it is when it goes out of sight and comes back.
+  const view = camera();
+  shown = false;
+  await resized();
+  shown = true;
+  await resized();
+  expect(camera()).toBe(view);
+});
+
 test("selecting leaves the view as it is, whether or not that opens the panel", async () => {
   measured();
   await openArranged();

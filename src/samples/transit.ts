@@ -114,8 +114,7 @@ const nodes: [string, string, number, string, number][] = [
 export const TRANSIT = sample({
   id: "transit",
   name: "Metro lines",
-  blurb:
-    "Twenty-nine stations on five lines and a ring. Every segment carries its line's own colour and the width the map draws it at, so this is the sample for styling straight from a column.",
+  blurb: "Metro map. Colours and widths come from columns.",
   dataset: {
     fileName: "sample-metro-lines",
     tables: [

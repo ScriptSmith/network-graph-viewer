@@ -137,10 +137,10 @@ function said(): string {
   ]);
   return [host.textContent, ...spoken]
     .join("\n")
-    .replaceAll("Edges have a direction", "")
+    .replaceAll("Directed", "")
     .replaceAll("Left and right arrows", "")
     .replaceAll("use the arrow keys", "")
-    .replaceAll("Save In-degree for reuse", "")
+    .replaceAll("Save In-degree", "")
     .replaceAll("by direction where edges have one", "");
 }
 
@@ -156,7 +156,7 @@ const everywhere = async (look: () => void) => {
   look();
   await click(node("ben"));
   look();
-  await click(button("Path from here…"));
+  await click(button("Find path…"));
   look();
   await click(node("cat"));
   look();
@@ -172,11 +172,11 @@ test("nothing on screen speaks of the direction of edges that have none", async 
 test("a directed graph says which way its edges run where it did before", async () => {
   await open(false);
   await click(node("ben"));
-  expect(details()?.textContent).toMatch(/2 in · 2 out.*Outgoing.*Incoming/);
+  expect(details()?.textContent).toMatch(/2 in, 2 out.*Outgoing.*Incoming/);
   await click(link());
   expect(details()?.textContent).toContain("→");
-  expect(box("Direction arrows")).toBeTruthy();
-  expect(said()).toMatch(/Follow arrows in.*Incoming only/s);
+  expect(box("Arrowheads")).toBeTruthy();
+  expect(said()).toMatch(/Outgoing.*Incoming/s);
 });
 
 test("a node of an undirected graph lists its connections once", async () => {
@@ -201,12 +201,12 @@ test("tooltips of an undirected graph have no arrow in them", async () => {
 
 test("the switch turns the direction off and on again", async () => {
   await open(false);
-  expect(box("Edges have a direction")?.checked).toBe(true);
-  await click(box("Edges have a direction"));
+  expect(box("Directed")?.checked).toBe(true);
+  await click(box("Directed"));
   await vi.waitFor(() => expect(doc.undirected).toBe(true));
-  expect(box("Edges have a direction")?.checked).toBe(false);
+  expect(box("Directed")?.checked).toBe(false);
   expect(direction()).toBe("Undo taking the direction off the edges");
-  await click(box("Edges have a direction"));
+  await click(box("Directed"));
   await vi.waitFor(() => expect(doc).not.toHaveProperty("undirected"));
   expect(direction()).toBeDefined();
 });
@@ -223,7 +223,7 @@ test("the breakdown of an undirected graph goes by neither end of an edge", asyn
   await open(false);
   expect(groups()).toEqual(["Person", "Friend", "Weight"]);
   expect(bars()).toEqual(["ben", "ana", "cat"]);
-  await click(box("Edges have a direction"));
+  await click(box("Directed"));
   await vi.waitFor(() => expect(groups()).toEqual(["Weight"]));
   expect(bars()).toEqual(["1", "2", "3", "4"]);
 
@@ -259,7 +259,7 @@ test("the sides of an undirected graph are named by nodes that are on them", asy
 
   await act(async () => root?.unmount());
   await open(false);
-  expect((await projection()).buttons).toEqual(["Keep sources", "Keep targets"]);
+  expect((await projection()).buttons).toEqual(["Keep Person", "Keep Friend"]);
 });
 
 test("sides that are a guess are said to be one before the graph is projected", async () => {
@@ -279,7 +279,7 @@ test("sides that are a guess are said to be one before the graph is projected", 
 test("a graph without two sides is not offered a projection", async () => {
   await open(true, undefined, [...ROWS, { Person: "cat", Friend: "ana", Weight: 5 }]);
   const { text, buttons } = await projection();
-  expect(text).toContain("do not fall into two such kinds");
+  expect(text).toContain("isn't bipartite");
   expect(buttons).toEqual([]);
 });
 

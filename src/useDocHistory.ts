@@ -3,6 +3,7 @@ import type { Dataset, GraphDoc, Table } from "./types";
 import { EMPTY_OVERLAY, recordEdit, type EditsOverlay } from "./lib/overlay";
 import {
   carrySetup,
+  choiceMade,
   EMPTY_SETUP,
   filtersChanged,
   followCells,
@@ -11,6 +12,7 @@ import {
   NO_RENAMES,
   NONE_CHANGED,
   renamesMade,
+  withChoicesOf,
   type ChangedFilter,
   type ColumnRename,
   type Setup,
@@ -41,9 +43,11 @@ import {
  * goes with the new rows instead.
  *
  * So does the setup: the style, the filters, the saved compute runs and
- * whatever else names a column. It can also change with no step at all, so an
- * undo doesn't put back the setup of the time. It takes back what the step
- * changed and leaves what was chosen before or since.
+ * whatever else names a column. A filter or a style that the user chooses is a
+ * step of its own, and weighs nothing, since the tables are the same on both
+ * sides of it. The rest (pins, layout settings) changes with no step at all, so
+ * an undo doesn't put back the setup of the time. It takes back what the step
+ * changed and leaves everything else.
  *
  * And the yes to pictures from the web, since steps are what ends it. It was
  * given for what the graph held then. Other rows, or what a script made of
@@ -53,8 +57,11 @@ import {
  * the file can have shown every one of them before the yes.
  */
 
-/** How many steps back the table remembers, at most. */
-const DEPTH = 50;
+/** How many steps back can be taken, at most. Most are a filter or a style. */
+const DEPTH = 200;
+
+/** How soon a control has to move again, in ms, for it to be the same step. */
+const SAME_MOVE = 1000;
 
 /** Steps always kept, whatever they weigh. */
 export const MIN_DEPTH = 5;
@@ -83,6 +90,8 @@ interface Entry {
   tables: symbol;
   /** Row objects and edited cells kept for this entry alone, not its successor. */
   weight: number;
+  /** The control that made the step and when it last moved, if one did. */
+  moved?: { control: string; at: number };
 }
 
 /** Rows in `before` that `after` no longer holds, by identity. */
@@ -141,7 +150,12 @@ interface State {
   /** The filters that the last step left keeping other rows of the same tables. */
   changedFilters: readonly ChangedFilter[];
   future: Entry[];
+  /** The graph that was open before this one, if it was asked to be kept. */
+  closed: Closed | null;
 }
+
+/** A graph as it was left, without the steps that led to it, which can weigh far more. */
+type Closed = Pick<State, "overlay" | "setup" | "tables"> & { doc: GraphDoc };
 
 type Loaded = State & { present: GraphDoc };
 
@@ -198,6 +212,21 @@ const changesTo = (s: Loaded, doc: GraphDoc, setup: Setup, reached?: Setup) =>
 
 const isLoaded = (s: State): s is Loaded => s.present !== null;
 
+const closedFrom = (s: State): Closed | null =>
+  isLoaded(s) ? { doc: s.present, overlay: s.overlay, setup: s.setup, tables: s.tables } : null;
+
+const freshStart = (doc: GraphDoc | null, overlay: EditsOverlay, setup: Setup) => ({
+  past: [],
+  present: doc,
+  overlay,
+  setup,
+  tables: Symbol(),
+  renames: NO_RENAMES,
+  imagesAllowed: false,
+  changedFilters: NONE_CHANGED,
+  future: [],
+});
+
 export interface EditOptions {
   /** The overlay to hold from here, for a step that is not itself an edit. */
   overlay?: EditsOverlay;
@@ -210,6 +239,13 @@ export interface EditOptions {
   renamed?: ColumnRename;
   /** Whether the step writes what a script made. */
   scripted?: boolean;
+  /** Whether it writes what is in another file. */
+  brought?: boolean;
+}
+
+export interface CloseOptions {
+  /** Whether to keep the graph that is open now, for `reopen`. */
+  keep?: boolean;
 }
 
 export interface DocHistory {
@@ -220,6 +256,8 @@ export interface DocHistory {
   setup: Setup;
   /** Change the setup alone, which is not a step to take back. */
   changeSetup: (update: (setup: Setup) => Setup) => void;
+  /** Change the filters or the style as the user asked, which is one. */
+  choose: (update: (setup: Setup) => Setup) => void;
   /**
    * The same for as long as the rows on stage are the ones that came in, edited
    * or not. What was worked out from others doesn't belong to these.
@@ -244,7 +282,11 @@ export interface DocHistory {
    * Adopt a document as a fresh start; the history goes with the old one. The
    * setup stays for the caller to change, since parts of it may be wanted.
    */
-  reset: (doc: GraphDoc | null, overlay?: EditsOverlay) => void;
+  reset: (doc: GraphDoc | null, overlay?: EditsOverlay, options?: CloseOptions) => void;
+  /** Go back to the graph that the last `reset` kept, as a fresh start of its own. */
+  reopen: (options?: CloseOptions) => void;
+  /** Let go of the graph that `reopen` would go back to. */
+  forgetClosed: () => void;
   undo: () => void;
   redo: () => void;
   /** What undo would take back, or null when there is nothing to take back. */
@@ -263,6 +305,7 @@ export function useDocHistory(): DocHistory {
     imagesAllowed: false,
     changedFilters: NONE_CHANGED,
     future: [],
+    closed: null,
   });
 
   const edit = useCallback(
@@ -280,7 +323,10 @@ export function useDocHistory(): DocHistory {
           : followCells(followNodes(asked, s.present, next, "on"), s.present, next);
         const { renamed } = options;
         // A projection has other rows as well, but they are made of these.
-        const foreign = options.scripted === true || options.overlay?.projected === false;
+        const foreign =
+          options.scripted === true ||
+          options.brought === true ||
+          options.overlay?.projected === false;
         const setup = followColumns(named, s.present, next, renamed);
         const overlay = options.overlay ?? recordEdit(s.overlay, s.present, next);
         const left = leave(s, { doc: next, overlay, setup }, { label, replaced, foreign, renamed });
@@ -294,6 +340,7 @@ export function useDocHistory(): DocHistory {
           imagesAllowed: s.imagesAllowed && !foreign,
           changedFilters: replaced ? NONE_CHANGED : changesTo(s, next, setup),
           future: [],
+          closed: s.closed,
         };
       });
     },
@@ -309,18 +356,67 @@ export function useDocHistory(): DocHistory {
     });
   }, []);
 
-  const reset = useCallback((doc: GraphDoc | null, overlay: EditsOverlay = EMPTY_OVERLAY) => {
-    setState(({ setup }) => ({
-      past: [],
-      present: doc,
-      overlay,
-      setup,
-      tables: Symbol(),
-      renames: NO_RENAMES,
-      imagesAllowed: false,
-      changedFilters: NONE_CHANGED,
-      future: [],
-    }));
+  const choose = useCallback((update: (setup: Setup) => Setup) => {
+    const at = Date.now();
+    setState((s) => {
+      const setup = update(s.setup);
+      const made = setup === s.setup ? null : choiceMade(s.setup, setup);
+      if (made === null) return s;
+      const changedFilters = setup.chain === s.setup.chain ? s.changedFilters : NONE_CHANGED;
+      if (!isLoaded(s)) return { ...s, setup, changedFilters };
+      const { label, control } = made;
+      const last = s.past[s.past.length - 1];
+      const isSameMove =
+        s.future.length === 0 && last?.moved?.control === control && at - last.moved.at < SAME_MOVE;
+      const before = isSameMove ? withChoicesOf(setup, last.setup.left) : s.setup;
+      const past = isSameMove ? s.past.slice(0, -1) : s.past;
+      // A control that is back where it started has made no step.
+      if (isSameMove && choiceMade(before, setup) === null) {
+        return { ...s, setup: before, changedFilters, past };
+      }
+      const left = leave(
+        { ...s, setup: before },
+        { doc: s.present, overlay: s.overlay, setup },
+        { label: isSameMove ? last.label : label, replaced: false, foreign: false },
+      );
+      return {
+        ...s,
+        setup,
+        changedFilters,
+        past: trimPast([...past, { ...left, moved: { control, at } }]),
+        future: [],
+      };
+    });
+  }, []);
+
+  const reset = useCallback(
+    (
+      doc: GraphDoc | null,
+      overlay: EditsOverlay = EMPTY_OVERLAY,
+      { keep = false }: CloseOptions = {},
+    ) => {
+      setState((s) => ({
+        ...freshStart(doc, overlay, s.setup),
+        closed: keep ? closedFrom(s) : null,
+      }));
+    },
+    [],
+  );
+
+  const reopen = useCallback(({ keep = false }: CloseOptions = {}) => {
+    setState((s) => {
+      if (s.closed === null) return s;
+      const { doc, overlay, setup, tables } = s.closed;
+      return {
+        ...freshStart(doc, overlay, setup),
+        tables,
+        closed: keep ? closedFrom(s) : null,
+      };
+    });
+  }, []);
+
+  const forgetClosed = useCallback(() => {
+    setState((s) => (s.closed === null ? s : { ...s, closed: null }));
   }, []);
 
   const allowImages = useCallback((about: GraphDoc) => {
@@ -348,6 +444,7 @@ export function useDocHistory(): DocHistory {
           leave(s, { doc, overlay, setup }, { label, replaced, foreign, renamed }),
           ...s.future,
         ],
+        closed: s.closed,
       };
     });
   }, []);
@@ -371,6 +468,7 @@ export function useDocHistory(): DocHistory {
         imagesAllowed: s.imagesAllowed && !foreign,
         changedFilters: replaced ? NONE_CHANGED : changesTo(s, doc, setup, next.setup.reached),
         future: rest,
+        closed: s.closed,
       };
     });
   }, []);
@@ -380,6 +478,7 @@ export function useDocHistory(): DocHistory {
     overlay: state.overlay,
     setup: state.setup,
     changeSetup,
+    choose,
     tables: state.tables,
     renames: state.renames,
     imagesAllowed: state.imagesAllowed,
@@ -388,6 +487,8 @@ export function useDocHistory(): DocHistory {
     canUndoProjection: state.overlay.projected && state.past.some((e) => !e.overlay.projected),
     edit,
     reset,
+    reopen,
+    forgetClosed,
     undo,
     redo,
     undoLabel: state.past[state.past.length - 1]?.label ?? null,

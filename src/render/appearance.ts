@@ -59,7 +59,7 @@ export interface NodeRing {
 
 /** Whether the node wears the ring that says it was picked out. */
 export function nodePicked(d: GraphNode, view: ViewState): boolean {
-  return d.id === view.selectedId || onPathNode(d, view);
+  return d.id === view.selectedId || view.group.has(d.id) || onPathNode(d, view);
 }
 
 export function nodeRing(d: GraphNode, view: ViewState): NodeRing {
@@ -92,6 +92,21 @@ export interface LinkPaint {
   opacity: number;
   /** The arrowhead's colour: the stroke's, but brighter on a plain edge. */
   arrow: string;
+  /** Whether it was picked out, by the pointer, a selection or a route. */
+  lit: boolean;
+}
+
+/** The faintest an edge gets as the view goes out. */
+const FADE_FLOOR = 0.045;
+
+/**
+ * How much of its opacity an edge keeps in a renderer whose edges are as wide
+ * on screen at any zoom. Drawn to scale, an edge thinner than a pixel gets
+ * fainter as the view goes out, and that is what lets a large graph show its
+ * shape. At full strength the edges cover the nodes.
+ */
+export function zoomFade(k: number): number {
+  return Math.min(1, Math.max(FADE_FLOOR, k));
 }
 
 export function linkPaint(d: GraphLink, view: ViewState): LinkPaint {
@@ -119,6 +134,7 @@ export function linkPaint(d: GraphLink, view: ViewState): LinkPaint {
     width: view.strokeWidth(d) * (picked || onPath ? 2.2 : 1),
     opacity,
     arrow: plain ? view.theme.arrowDim : stroke,
+    lit,
   };
 }
 
@@ -130,8 +146,12 @@ export function labelVisible(d: GraphNode, view: ViewState): boolean {
   // Selecting an edge names both of its ends and nothing else, whatever the
   // label mode: the rest of the graph is muted under it.
   if (selectedEdge !== null) return d.id === selectedEdge.source || d.id === selectedEdge.target;
-  return view.baseLabels.has(d.id) || d.id === view.selectedId;
+  return view.baseLabels.has(d.id) || d.id === view.selectedId || view.group.has(d.id);
 }
+
+/** Whether a click adds to what is selected instead of taking its place. */
+export const isAdding = (event: MouseEvent): boolean =>
+  event.shiftKey || event.ctrlKey || event.metaKey;
 
 /** The endpoints and, for reciprocal pairs, the arc's control point. */
 export interface LinkGeometry {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CellValue, Column, ColumnRole, ColumnType, GraphDoc, Row, Table } from "../types";
 import type { EditTarget } from "../lib/edit";
+import { counted } from "../lib/format";
 import { cellKey, parseCell } from "../lib/cells";
 import { methodSentences } from "../lib/methods";
 import { distinctsOf } from "../lib/stats";
@@ -42,12 +43,12 @@ const TYPES: { id: ColumnType; name: string }[] = [
 ];
 
 const ROLES: { id: ColumnRole | ""; name: string; blurb: string }[] = [
-  { id: "", name: "Ordinary values", blurb: "Nothing special hangs on them" },
-  { id: "color", name: "Colors", blurb: "Cells hold colors the marks can wear as written" },
-  { id: "size", name: "Sizes", blurb: "Cells hold pixel sizes for the marks" },
-  { id: "image", name: "Images", blurb: "Cells hold pictures, or links to them" },
-  { id: "url", name: "Links", blurb: "Cells hold web addresses, shown as links" },
-  { id: "time", name: "Time", blurb: "Cells hold moments; the timeline runs along them" },
+  { id: "", name: "None", blurb: "Ordinary values" },
+  { id: "color", name: "Colours", blurb: "CSS colours" },
+  { id: "size", name: "Sizes", blurb: "Sizes in pixels" },
+  { id: "image", name: "Images", blurb: "Images or image URLs" },
+  { id: "url", name: "Links", blurb: "Web addresses" },
+  { id: "time", name: "Dates", blurb: "Dates or times, for the timeline" },
 ];
 
 /** Above this many distinct values the list gets a box to narrow it down. */
@@ -83,6 +84,9 @@ export function ColumnMenu({
   onClose,
 }: ColumnMenuProps) {
   const [view, setView] = useState<View>("menu");
+  // Each view takes the focus when it opens, as the button that opened it is
+  // gone, and coming back gives it to that button again.
+  const [cameFrom, setCameFrom] = useState<View>("menu");
   const [inViewOnly, setInViewOnly] = useState(true);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -97,12 +101,15 @@ export function ColumnMenu({
     onClose();
   };
 
-  const back = () => setView("menu");
+  const back = () => {
+    setCameFrom(view);
+    setView("menu");
+  };
 
   if (view === "method") {
     return (
       <>
-        <FormHead title="How it was made" onBack={back} />
+        <FormHead title="Method" onBack={back} autoFocus />
         {methodSentences(column).map((sentence, i) => (
           <p key={i} className="note">
             <Message text={sentence} />
@@ -165,7 +172,7 @@ export function ColumnMenu({
         onBack={back}
         onApply={(role) =>
           apply(
-            `treating "${column.name}" as ${role === undefined ? "ordinary values" : ROLES.find((r) => r.id === role)?.name.toLowerCase()}`,
+            `giving "${column.name}" the role ${role === undefined ? "none" : ROLES.find((r) => r.id === role)?.name.toLowerCase()}`,
             (doc) => setColumnRole(doc, target, column.name, role),
           )
         }
@@ -229,11 +236,11 @@ export function ColumnMenu({
         onBack={back}
         initial={chosen.length === 1 ? chosen[0] : ""}
         label="New value"
-        action={`Apply · ${countValues(table, column.name, scope, picked)} rows`}
+        action={`Rename in ${counted(countValues(table, column.name, scope, picked), "row")}`}
         canApply={(value) => value.trim() !== ""}
         note={() =>
           isNodeId && chosen.length > 1
-            ? "These nodes will be merged: the survivor keeps its own attributes and takes the rest's edges."
+            ? "These nodes will be merged into one, with the edges of all of them."
             : null
         }
         extra={
@@ -261,18 +268,18 @@ export function ColumnMenu({
         <span className="cm-type">
           {TYPES.find((t) => t.id === column.type)?.name}
           {column.role !== undefined
-            ? ` · ${ROLES.find((r) => r.id === column.role)?.name.toLowerCase()}`
+            ? `, ${ROLES.find((r) => r.id === column.role)?.name.toLowerCase()}`
             : ""}
         </span>
       </div>
 
       <div className="cm-list">
         {column.computed && (
-          <button type="button" onClick={() => setView("method")}>
-            How it was made…
+          <button type="button" autoFocus={cameFrom === "method"} onClick={() => setView("method")}>
+            Method…
           </button>
         )}
-        <button type="button" onClick={() => setView("rename")}>
+        <button type="button" autoFocus={cameFrom === "rename"} onClick={() => setView("rename")}>
           Rename column…
         </button>
         <button
@@ -285,19 +292,17 @@ export function ColumnMenu({
         >
           Duplicate column
         </button>
-        <button type="button" onClick={() => setView("type")}>
+        <button type="button" autoFocus={cameFrom === "type"} onClick={() => setView("type")}>
           Change type…
         </button>
-        <button type="button" onClick={() => setView("role")}>
-          Treat as…
+        <button type="button" autoFocus={cameFrom === "role"} onClick={() => setView("role")}>
+          Role…
         </button>
         <button
           type="button"
           disabled={structural}
           title={
-            structural
-              ? `The graph is built out of ${column.name}, so it cannot be removed`
-              : undefined
+            structural ? `${column.name} identifies the nodes, so it can't be deleted` : undefined
           }
           onClick={() => {
             onDeleteColumn();
@@ -311,10 +316,10 @@ export function ColumnMenu({
       <div className="cm-sep" />
 
       <div className="cm-list">
-        <button type="button" onClick={() => setView("replace")}>
+        <button type="button" autoFocus={cameFrom === "replace"} onClick={() => setView("replace")}>
           Find and replace…
         </button>
-        <button type="button" onClick={() => setView("fill")}>
+        <button type="button" autoFocus={cameFrom === "fill"} onClick={() => setView("fill")}>
           Fill…
         </button>
       </div>
@@ -327,6 +332,7 @@ export function ColumnMenu({
         isNodeId={isNodeId}
         picked={picked}
         onPicked={setPicked}
+        cameBack={cameFrom === "values"}
         onRename={() => setView("values")}
       />
     </>
@@ -360,7 +366,7 @@ function ScopeCheck({
   total: number;
 }) {
   return (
-    <label className="cm-check" title="Leave the rows the filter chain removed as they are">
+    <label className="cm-check" title="Leaves rows removed by filters as they are">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       In view only
       <span className="cm-count">
@@ -377,6 +383,7 @@ function Facets({
   isNodeId,
   picked,
   onPicked,
+  cameBack,
   onRename,
 }: {
   table: Table;
@@ -384,6 +391,8 @@ function Facets({
   isNodeId: boolean;
   picked: ReadonlySet<string>;
   onPicked: (next: ReadonlySet<string>) => void;
+  /** The form that the button opens has just been left. */
+  cameBack: boolean;
   onRename: () => void;
 }) {
   const [needle, setNeedle] = useState("");
@@ -405,17 +414,16 @@ function Facets({
   return (
     <div className="cm-facets">
       <div className="cm-facet-head">
-        <span>Values</span>
-        <span className="cm-count">{values.length}</span>
+        <span>Values ({values.length.toLocaleString()})</span>
       </div>
       {values.length > FILTERABLE && (
         <input
           className="cm-input"
           type="search"
-          placeholder="Narrow the list"
+          placeholder="Find value"
           value={needle}
           onChange={(e) => setNeedle(e.target.value)}
-          aria-label={`Narrow the values of ${column.name}`}
+          aria-label={`Find a value of ${column.name}`}
         />
       )}
       <div className="cm-values">
@@ -431,12 +439,13 @@ function Facets({
       <button
         type="button"
         className="cm-apply"
+        autoFocus={cameBack}
         disabled={picked.size === 0}
         onClick={onRename}
         title={
           isNodeId
-            ? "Renaming several ids to one merges those nodes"
-            : "Give every ticked value the same new value"
+            ? "Renaming several IDs to one merges those nodes"
+            : "Rename or merge the ticked values"
         }
       >
         {picked.size === 0
@@ -499,10 +508,25 @@ function Form({
   );
 }
 
-function FormHead({ title, onBack }: { title: string; onBack: () => void }) {
+function FormHead({
+  title,
+  onBack,
+  autoFocus,
+}: {
+  title: string;
+  onBack: () => void;
+  /** For a view with no control of its own to start at. */
+  autoFocus?: boolean;
+}) {
   return (
     <div className="cm-head">
-      <button type="button" className="cm-back" onClick={onBack} aria-label="Back to the menu">
+      <button
+        type="button"
+        className="cm-back"
+        autoFocus={autoFocus}
+        onClick={onBack}
+        aria-label="Back to the menu"
+      >
         ‹
       </button>
       <span className="cm-title">{title}</span>
@@ -530,16 +554,14 @@ function TypeForm({
   return (
     <>
       <FormHead title="Change type" onBack={onBack} />
-      <p className="note">
-        The type is guessed once, at import. Everything downstream trusts it: which filter a column
-        gets, how it exports, whether it can drive a size.
-      </p>
+
       <div className="cm-radios">
         {TYPES.map((t) => (
           <label key={t.id} className="check-item">
             <input
               type="radio"
               name="column-type"
+              autoFocus={t.id === column.type}
               checked={type === t.id}
               onChange={() => setType(t.id)}
             />
@@ -549,7 +571,7 @@ function TypeForm({
       </div>
       {losses > 0 && (
         <p className="note warn">
-          {losses} cell{losses === 1 ? "" : "s"} cannot be read that way and will be emptied.
+          {losses} cell{losses === 1 ? "" : "s"} can't be read that way and will be emptied.
         </p>
       )}
       <button
@@ -578,18 +600,15 @@ function RoleForm({
 
   return (
     <>
-      <FormHead title="Treat as" onBack={onBack} />
-      <p className="note">
-        Says what the values are for, without changing them: colors can paint the marks, links and
-        images get their own rendering in the details panel. Nothing is ever fetched because of a
-        role alone.
-      </p>
+      <FormHead title="Role" onBack={onBack} />
+
       <div className="cm-radios">
         {ROLES.map((r) => (
           <label key={r.id} className="check-item" title={r.blurb}>
             <input
               type="radio"
               name="column-role"
+              autoFocus={r.id === current}
               checked={role === r.id}
               onChange={() => setRole(r.id)}
             />
@@ -750,7 +769,6 @@ function FillForm({
           autoFocus
           value={raw}
           onChange={(e) => setRaw(e.target.value)}
-          placeholder="Leave empty to clear"
         />
       </label>
       <label className="cm-check">
@@ -759,7 +777,7 @@ function FillForm({
           checked={onlyBlanks}
           onChange={(e) => setOnlyBlanks(e.target.checked)}
         />
-        Only the blanks
+        Empty cells only
       </label>
       {scopeControl}
       <button

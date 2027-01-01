@@ -187,6 +187,29 @@ test("the sidebar of a kiosk has no way to pick a file, for a keyboard either", 
   expect(el.querySelectorAll("input[type=file]")).toHaveLength(0);
 });
 
+test.each(["panels", "app"])(
+  "a kiosk at %s filters by several nodes only where that can be undone",
+  async (step) => {
+    const host = hostPage();
+    const el = await openAt(`/?kiosk=${step}`);
+    await host.post({ type: "load", workspace: fixture });
+    const marks = [...el.querySelectorAll<SVGCircleElement>("[data-nodes] circle")];
+    expect(marks.length).toBeGreaterThan(1);
+    for (const [i, mark] of marks.slice(0, 2).entries()) {
+      await act(async () => {
+        mark.focus();
+        mark.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, shiftKey: i > 0 }),
+        );
+      });
+    }
+    const panel = el.querySelector("[aria-label='Selected nodes']");
+    expect(panel?.querySelector("h3")?.textContent).toBe("2 nodes selected");
+    const offered = [...panel!.querySelectorAll(".btn-row button")].map((b) => b.textContent);
+    expect(offered).toEqual(step === "app" ? ["Show only these", "Hide", "Pin"] : ["Pin"]);
+  },
+);
+
 test("a graph the kiosk's own address cannot open is reported too", async () => {
   const host = hostPage();
   await openAt("/?kiosk=display#data=broken");
@@ -405,9 +428,9 @@ test("a kiosk keeps nothing of its visitors, and shows nothing the page kept", a
     await press("Sidebar width");
     expect(width()).toContain("--sidebar-width: 332px");
     await press("Add filter");
-    expect(el.textContent).not.toContain("Saved steps");
-    await press("Largest componentsKeep the biggest islands, drop the rest.");
-    await press("Save Giant component for reuse");
+    expect(el.textContent).not.toContain("Saved filters");
+    await press("Largest components");
+    await press("Save Largest component");
     const name = el.querySelector<HTMLInputElement>(".script-save-row input")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "x");
@@ -441,7 +464,7 @@ test("a kiosk has no use for the gist token that the page kept, and keeps none",
     expect(asked).toEqual([null]);
     const token = label(el, "Token")!;
     expect(token.value).toBe("");
-    expect(label(el, "Remember on this device")).toBeUndefined();
+    expect(label(el, "Remember token on this device")).toBeUndefined();
 
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
@@ -464,7 +487,7 @@ test("a kiosk has no use for the gist token that the page kept, and keeps none",
     el = await openAt(`/?gist=${GIST}`);
     await vi.waitFor(() => expect(asked).toEqual(["Bearer of the tab"]));
     expect(label(el, "Token")!.value).toBe("of the tab");
-    expect(label(el, "Remember on this device")!.checked).toBe(true);
+    expect(label(el, "Remember token on this device")!.checked).toBe(true);
   } finally {
     localStorage.clear();
     sessionStorage.clear();

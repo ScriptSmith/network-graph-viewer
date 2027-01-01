@@ -49,7 +49,7 @@ test("the graph goes in and the answer comes back", async () => {
 
 test("a runaway loop is stopped at the deadline", async () => {
   await expect(runScript(`while (true) {}`, {}, { deadlineMs: 300 })).rejects.toThrow(
-    /ran longer than/,
+    /stopped after 0\.3 seconds/,
   );
 });
 

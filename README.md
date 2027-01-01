@@ -9,7 +9,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 
 **Live app:** https://adamsm.com/network-graph-viewer/
 
-![The sample supervision network as a force-directed graph, nodes coloured by department, with the sidebar for data, filters, style and layout on the left, a statistics panel of network metrics and top nodes on the right, and the edge table below](docs/screenshot.png)
+![The sample supervision network as a force-directed graph, nodes coloured by department, with tabs for data, filters, style, layout, measures and export on the left, a statistics panel of network metrics and top nodes on the right, and the edge table below](docs/screenshot.png)
 
 ## Features
 
@@ -32,6 +32,7 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Any file you can upload can also be opened from a link, if its server lets other sites read it. It opens the way an uploaded one does. A CSV is downloaded whole. A Parquet file of more than 200,000 rows is read in parts as they are needed, if its server can send parts, and no part is fetched twice while the file stays open. Loading rows brings all their columns along, so that can still take most of the file
 - Load from a public GitHub gist by URL or id, or share a `?gist=…` link that opens straight into the graph
 - A workbook with several sheets can use one as the edges and another as node attributes
+- Node attributes can also come from a file of their own, with "Add node attributes" in the Data tab. It finds the column that names the nodes, says how many of them match, and can add the rest as nodes without edges. Adding a newer version of the same file replaces the values
 
 ### Shaping the graph
 
@@ -49,24 +50,37 @@ Turn a spreadsheet edge list into an interactive network graph, in your browser 
 - Four categorical palettes, including the published colourblind-safe Okabe-Ito and Tol bright sets, and four ramps for numeric rankings
 - Light and dark, switchable in the View menu, and the graph's own colours change with it rather than only the chrome around them
 - Or build your own: edit any slot, add and remove colours, and the palette travels with the workspace, the export and the shared link
-- Node images from a column of `https` links, data URIs, bare base64, or SVG markup: the picture fills the node and its colour becomes the ring, so an image costs nothing the colours were saying. The shipped **Web toolchain** sample is 42 projects wearing their logos, and the only sample that fetches anything. A graph that arrives from a link or a file asks first, since requesting an image tells that server you opened the graph, and which images are requested can give away what is in it. It asks again after "Update data", after loading more of a large file and after a script has run. It doesn't ask again when you edit the table: once you have said yes, a value you type can choose another picture, and that one is requested as well
+- Node images from a column of `https` links, data URIs, bare base64, or SVG markup: the picture fills the node and its colour becomes the ring, so an image costs nothing the colours were saying. The shipped **Web toolchain** sample is 42 projects wearing their logos, and the only sample that fetches anything. A graph that arrives from a link or a file asks first, since requesting an image tells that server you opened the graph, and which images are requested can give away what is in it. It asks again after "Update data", after loading more of a large file, after adding node attributes from a file and after a script has run. It doesn't ask again when you edit the table: once you have said yes, a value you type can choose another picture, and that one is requested as well
 
 ### Reading it without a mouse
 
 Tab into the graph and you land on the most connected node; left and right walk
-every node in turn, up and down walk the neighbours, Enter selects. Focus is
-announced, and anything that moves for effect stops when your system asks for
-less motion.
+every node in turn, up and down walk the neighbours, Enter selects, and Shift and
+Enter adds to the selection. Focus is announced, and anything that moves for
+effect stops when your system asks for less motion.
+
+The data table is one stop for Tab, and the arrow keys move inside it. Enter
+edits a cell, or sorts from a heading, and typing replaces what is there. Delete
+clears the cell, Space selects its node or edge in the graph, and Alt and Down on
+a heading opens the column's menu. On the button before a row, Delete removes the
+row.
+
+### Selecting several nodes
+
+Hold Shift and click nodes, or drag a rectangle around them, to select several.
+The details panel then says how many edges are between them, and can show only
+those nodes, hide them, or pin them in place. Shift-dragging a node pins it.
 
 ### Filters that chain
 
 Filters apply in order, each one seeing the subgraph the last produced, so
 `two steps out from Alex` followed by `degree ≥ 2` measures degree _inside that
-neighbourhood_. Reordering the same two steps asks a different question.
+neighbourhood_. Reordering the same two steps asks a different question. Undo
+takes back a filter or a style as well as an edit to the tables.
 
 - Column values on either the nodes or the edges
 - Degree range, k-core, largest components, ego networks, reciprocated edges only
-- A time window over a column that reads as dates or years, or any that you set to "Treat as time". The timeline on the graph sets the same filter: drag its window, or press play to watch it move along
+- A range over a column that reads as dates or years, or any whose role you set to "Dates". The timeline, which the View menu turns on, sets the same filter: drag its window, or press play to watch it move along
 - Disparity backbone: keep only the edges carrying more weight than their endpoints' other edges can explain, by a number column on the edges
 
 ### Measures
@@ -83,15 +97,15 @@ travel into an export.
 - An undirected graph is not offered what only means something with a direction: in-degree, out-degree, HITS and Simmelian strength
 - An edge weight from any number column, for PageRank, HITS, the communities, structural holes and disparity-filter significance. Several rows from one node to the same other node add up, or you can average them or take the largest. The communities, structural holes and disparity-filter significance ignore direction, so they then add the two directions of a pair together. An edge with a missing or negative weight is left out of those measures, and the panel says how many were
 - Shortest paths that count steps, or go by the weight: a larger one can be closer (the length is 1 / weight) or further apart (the length is the weight). Betweenness, closeness and harmonic closeness then use it too
-- Whole-graph metrics with plain-language explanations: density, diameter, average path length, clustering, reciprocity, assortativity by degree
+- Whole-graph metrics, each explained in a tooltip: density, diameter, average path length, clustering, reciprocity, assortativity by degree
 - A comparison with chance: clustering, reciprocity, assortativity by degree, average path length and the modularity that Louvain and Leiden find, set against up to 200 random graphs in which every node keeps its number of connections (the ends of pairs of edges are swapped). If the nodes are of two kinds that only connect to each other, the random graphs keep to that, or the panel says why they can't. It shows the range that the middle 95% of them fall in and whether the real figure is above, inside or below it. Random graphs have communities to find too, so a high modularity says little on its own
 - Long runs say how far they are and can be stopped, and the figures in the panels don't wait for them
 - Whether like connects to like, by any column of the nodes: Newman's assortativity for groups or for numbers
 
 A computed column keeps a record of how it was made: the measure, the weight,
 the settings, the filters in force, and how many nodes and edges there were. It
-is in the column's menu under "How it was made", and "Copy methods" in the Export
-step copies it for every computed column, as text for a paper. "Update data"
+is in the column's menu under "Method", and "Copy method notes" in the Export
+tab copies it for every computed column, as text for a paper. "Update data"
 works the columns out again on all of the new rows, whatever the filters show.
 
 ### Layouts
@@ -103,7 +117,7 @@ Ten layouts that morph into one another rather than jumping:
 - **Force (GPU)**, cosmos.gl's simulation on the graphics card, for graphs the CPU layouts crawl on; it appears when the WebGL renderer is drawing
 - **Geographic**, nodes at their real coordinates from two columns
 - **Circle pack**, one disc per group
-- **Scripted**, positions from your own code
+- **From script**, positions from your own code
 - Plus an anti-overlap force, a one-shot Noverlap pass, and a Pause button whenever a simulation is running
 
 ### Renderers
@@ -148,7 +162,7 @@ writes.
 
 ### Getting data out
 
-- SVG and PNG of the whole graph as it is drawn, whatever part of it is on screen. Node images from the web are left out of a PNG
+- SVG and PNG of the whole graph as it is drawn, whatever part of it is on screen, with the legend beside it and the background left out if you like. Node images from the web are left out of a PNG
 - GEXF including positions and colours, so Gephi opens it looking like it did here, and how the computed columns were made in its description
 - GraphML with typed attribute keys, each computed one described by how it was made, and a note of the column the nodes are shown by
 - Graphviz DOT carrying the colours and sizes on screen, and, for a graph that has been laid out, every node pinned where it sits so `neato` draws the same picture. A column named after something Graphviz draws by, such as `label` or `width`, is written as `column_label` and gets its own name back when the file is opened here
@@ -170,10 +184,10 @@ go to others as one of the other files.
 | --------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `display` | The graph alone, not touchable. The host drives it                                                                              |
 | `touch`   | Plus pan, zoom, drag and tap to select, with a small card for the selected node. `1`, `true`, `on` and an empty value mean this |
-| `panels`  | Plus the read-only panels: find, fit, layout and view buttons, the legend, the timeline and the info panel                      |
+| `panels`  | Plus the read-only panels: find, fit, layout and view buttons, the legend, the timeline and the details panel                   |
 | `app`     | The whole app (data table, filters, style, metrics, export, keyboard shortcuts) minus every way of bringing data in             |
 
-An unrecognised word means `display`. A double tap on a node narrows the graph to its neighbours only from `panels` up, where the info panel can undo it; `expand=1` or `expand=0` overrides that. Other options: `theme=light|dark`, `renderer=svg|canvas|webgl` to draw every graph with that one instead of whichever suits its size, `card=0` to leave the node card to the host.
+An unrecognised word means `display`. A double tap on a node narrows the graph to its neighbours only from `panels` up, where the details panel can undo it; `expand=1` or `expand=0` overrides that. Several nodes can be selected from `panels` up, and shown alone or hidden only at `app`, which has the undo. Other options: `theme=light|dark`, `renderer=svg|canvas|webgl` to draw every graph with that one instead of whichever suits its size, `card=0` to leave the node card to the host.
 
 A host page drives a kiosk with `postMessage` to the window the app runs in, as objects tagged `{ ngv: 1, type, … }`. Only messages from the parent window are accepted.
 

@@ -95,6 +95,20 @@ export function keepWrittenIn(columns: Column[], from: Row, to: Row): Row {
   return to;
 }
 
+/** A key like this one that none of the columns has. */
+export function freeTextKey(columns: readonly Column[], key: string): string {
+  const taken = new Set(columns.map((column) => column.text?.key));
+  // The end of a name can say that it holds ids, so what is added goes before it.
+  let free = key;
+  while (taken.has(free)) free = `copy of ${free}`;
+  return free;
+}
+
+/** Give a row the text that one of another table has for a cell, or none. */
+export function bringWritten(from: Row | undefined, was: string, to: Row, key: string): void {
+  (to as Kept)[placeOf(key)] = (from as Kept | undefined)?.[placeOf(was)] ?? null;
+}
+
 /**
  * Give a column that was copied from another one a text of its own, so that
  * reading either of them again leaves the other's alone.
@@ -102,10 +116,7 @@ export function keepWrittenIn(columns: Column[], from: Row, to: Row): Row {
 export function copyWritten(table: Table, from: Column, to: string): Table {
   const { text } = from;
   if (text === undefined) return table;
-  const taken = new Set(table.columns.map((column) => column.text?.key));
-  // The end of a name can say that it holds ids, so what is added goes before it.
-  let key = `copy of ${text.key}`;
-  while (taken.has(key)) key = `copy of ${key}`;
+  const key = freeTextKey(table.columns, text.key);
   return {
     ...table,
     columns: table.columns.map((column) =>

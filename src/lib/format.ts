@@ -2,7 +2,7 @@ import type { CellValue, Column } from "../types";
 import type { Progress } from "./metrics";
 
 export function formatNumber(v: number): string {
-  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+  return v.toLocaleString("en-GB", { maximumFractionDigits: 1 });
 }
 
 /**
@@ -12,16 +12,17 @@ export function formatNumber(v: number): string {
  */
 export function displayCell(column: Column, value: CellValue): string {
   if (value === null || value === undefined) return "";
-  if (column.computed && typeof value === "number") return formatMetric(value);
+  if (column.computed && typeof value === "number") {
+    return Number.isInteger(value) ? String(value) : formatMetric(value);
+  }
   return String(value);
 }
 
-/** Metric formatting: two significant digits below 1, one decimal above. */
+/** Three significant digits, and never fewer than the whole number has. */
 export function formatMetric(v: number | null): string {
   if (v === null || !isFinite(v)) return "–";
-  if (Number.isInteger(v)) return String(v);
-  if (Math.abs(v) < 1) return Number(v.toPrecision(2)).toString();
-  return v.toFixed(1);
+  if (Math.abs(v) >= 100) return Math.round(v).toLocaleString("en-GB");
+  return Number(v.toPrecision(3)).toString();
 }
 
 /** How many edges a node has, where they have no direction to be told apart by. */

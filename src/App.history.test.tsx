@@ -65,8 +65,8 @@ vi.mock("./components/StatsPanel", () => ({
 }));
 vi.mock("./lib/metrics/runner", { spy: true });
 vi.mock("./components/GraphCanvas", () => ({
-  GraphCanvas: (props: { ambient?: boolean }) => {
-    if (!props.ambient) panels.canvas = props;
+  GraphCanvas: (props: object) => {
+    panels.canvas = props;
     return null;
   },
 }));
@@ -178,13 +178,94 @@ async function openSource() {
 
 const links = () => sidebar().graph?.links.length;
 const message = () => host.querySelector(".toast.error span")?.textContent ?? null;
-const told = () => host.querySelector(".toast:not(.error) span")?.textContent ?? null;
+/** What the app has to say, besides offering the last graph back. */
+const told = () =>
+  [...host.querySelectorAll(".toast:not(.error) span")]
+    .map((el) => el.textContent)
+    .find((text) => !text?.startsWith("Closed ")) ?? null;
 const rows = () => sidebar().doc?.edges.rows;
 
 /** The workspace saved from here, as a file to open. */
 const saved = () => writeWorkspace(sidebar().exportInput() as WorkspaceInput);
 const reopen = (text: string) =>
   give(() => sidebar().onFile(new File([text], "clubs.ngv.json", { type: "application/json" })));
+
+const reopenButton = () =>
+  [...host.querySelectorAll<HTMLButtonElement>(".toast-action")].find(
+    (el) => el.textContent === "Reopen",
+  );
+
+describe("a graph that another one takes the place of", () => {
+  const other = () => give(() => sidebar().onFile(csv(["eve,golf,1,a"])));
+  const leaving = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  test("goes without a word when nothing was done in it", async () => {
+    await open();
+    expect(leaving()).toBe(false);
+    await other();
+    expect(reopenButton()).toBeUndefined();
+  });
+
+  test("can be had back with the work that was in it", async () => {
+    await open();
+    await go(() => table().onEditCell("edges", 0, "Weight", 9));
+    await filter({ id: "d", enabled: true, kind: "degree", mode: "all", min: 2, max: null });
+    const was = { rows: rows(), links: links(), chain: sidebar().chain };
+    expect(leaving()).toBe(true);
+
+    await other();
+    expect(rows()).toHaveLength(1);
+    await go(() => reopenButton()!.click());
+    expect({ rows: rows(), links: links(), chain: sidebar().chain }).toEqual(was);
+    expect(reopenButton()).toBeUndefined();
+    // It is no more saved than it was.
+    expect(leaving()).toBe(true);
+    await update();
+    expect(told()).toContain("your 1 edit kept");
+  });
+
+  test("comes back after the stage is cleared, and by the key for undo", async () => {
+    await open();
+    await go(() => table().onEditCell("edges", 0, "Weight", 9));
+    const edited = rows();
+    await go(() => sidebar().onClear());
+    expect(sidebar().doc).toBeNull();
+    await go(() => reopenButton()!.click());
+    expect(rows()).toBe(edited);
+
+    const press = () =>
+      go(() =>
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }),
+        ),
+      );
+    await other();
+    await press();
+    expect(rows()).toBe(edited);
+    // Once there is work in the new one, the key is for that.
+    await other();
+    await go(() => table().onEditCell("edges", 0, "Weight", 2));
+    await press();
+    expect(rows()?.[0].Weight).toBe(1);
+  });
+
+  test("is not kept once it was saved", async () => {
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL() {} }),
+    );
+    await open();
+    await go(() => table().onEditCell("edges", 0, "Weight", 9));
+    await go(() => sidebar().onExportData("workspace"));
+    expect(leaving()).toBe(false);
+    await other();
+    expect(reopenButton()).toBeUndefined();
+  });
+});
 
 test("new rows are refused under a projection until it is undone", async () => {
   await open();
@@ -283,23 +364,22 @@ test("undoing a column rename takes the filter and the colour back with it", asy
   expect(links()).toBe(2);
 });
 
-test("undoing a deleted column brings back what named it, and no more", async () => {
+test("undoing a deleted column brings back what named it, once later choices are undone", async () => {
   await open();
   await colour("column:Kind");
   await filter(only("Club", "rugby"), only("Kind", "a"));
   await go(() => table().onDeleteColumn("edges", "Kind"));
   expect([sidebar().style.nodeColor, ...filtered()]).toEqual(["none", "Club"]);
 
-  // Chosen since, and so no part of what is undone.
   await go(() => sidebar().onStyleChange({ nodeSize: "metric:in", edgeColor: "column:Weight" }));
-  await filter(only("Club", "chess"), only("Person", "ben"));
+  await filter(only("Club", "rugby"), only("Person", "ben"));
   await undo();
-  expect(sidebar().style).toMatchObject({
-    nodeColor: "column:Kind",
-    nodeSize: "metric:in",
-    edgeColor: "column:Weight",
-  });
-  expect(filtered()).toEqual(["Club", "Kind", "Person"]);
+  expect(filtered()).toEqual(["Club"]);
+  await undo();
+  expect(sidebar().style).toMatchObject({ nodeColor: "none", edgeColor: "uniform" });
+  await undo();
+  expect(sidebar().style).toMatchObject({ nodeColor: "column:Kind", edgeColor: "uniform" });
+  expect(filtered()).toEqual(["Club", "Kind"]);
 });
 
 /** Give the node another name, or merge it into the one that has it. */
@@ -331,10 +411,11 @@ test("a filter around a node follows it to its new name, and back", async () => 
   await redo();
   expect(centres()).toEqual(["anna"]);
 
-  // Chosen since the rename, and still about the same node without it.
   await filter(around("anna", "chess"));
   await undo();
-  expect(centres()).toEqual(["ana", "chess"]);
+  expect(centres()).toEqual(["anna"]);
+  await undo();
+  expect(centres()).toEqual(["ana"]);
 
   // Merged, and apart again.
   await filter(around("ana", "ben"));
@@ -433,13 +514,30 @@ test("undoing a projection brings back the filters and the edge width", async ()
   expect(links()).toBe(2);
 });
 
-test("undoing a cell edit leaves a colour chosen since alone", async () => {
+test("a colour, a filter and a cell are undone in turn, and a layout setting stays", async () => {
   await open();
   await go(() => table().onEditCell("edges", 0, "Weight", 9));
   await colour("column:Kind");
+  await filter(only("Club", "rugby"));
+  await go(() => sidebar().onLayoutParamChange("linkDistance", 90));
+  expect(table().undoLabel).toBe("adding a filter");
+  await undo();
+  expect(filtered()).toEqual([]);
+  expect(table().undoLabel).toBe("the node colour");
+  await undo();
+  expect(sidebar().style.nodeColor).toBe("none");
+  expect(rows()?.[0].Weight).toBe(9);
   await undo();
   expect(rows()?.[0].Weight).toBe(1);
-  expect(sidebar().style.nodeColor).toBe("column:Kind");
+  expect(sidebar().layoutParams).toMatchObject({ linkDistance: 90 });
+  await redo();
+  await redo();
+  await redo();
+  expect([rows()?.[0].Weight, sidebar().style.nodeColor, ...filtered()]).toEqual([
+    9,
+    "column:Kind",
+    "Club",
+  ]);
 });
 
 const compute = (weightColumn: string | null = null) =>
@@ -453,14 +551,16 @@ test("undoing a metrics run takes it off the record", async () => {
   const name = nodeColumns()?.at(-1) as string;
   await colour(`column:${name}`);
   await undo();
+  await undo();
   expect(runs()).toEqual([]);
-  // Coloured by the column the run wrote, which is gone.
   expect(sidebar().style.nodeColor).toBe("none");
 
   await redo();
   expect(runs()).toHaveLength(1);
+  await redo();
   expect(sidebar().style.nodeColor).toBe(`column:${name}`);
 
+  await undo();
   await undo();
   await update();
   expect(nodeColumns()).not.toContain(name);
@@ -1275,17 +1375,16 @@ test("a selection with nothing in it leaves the rows and what they came from", a
 
 test("a link to a table says how it is read, and a small one opens as a graph of its own", async () => {
   const card = () => host.querySelector(".empty-card")!.textContent;
-  expect(card()).toContain("open a file from a link");
+  expect(card()).toContain("File URL");
   expect(card()).not.toContain("however large");
   let ready = () => {};
   engine.ready = new Promise((done) => (ready = done));
   await go(() => void sidebar().onOpenUrl("https://example.org/far.csv"));
-  expect(card()).toContain("A CSV from a link is downloaded first");
-  expect(card()).toContain("Parquet is read in parts");
+  expect(card()).toContain("one from a link may be downloaded first");
   await go(ready);
   await until(() => card()!.includes("far.csv"));
   // Three rows, so nothing about the size of it.
-  expect(card()).toContain("3 edge rows");
+  expect(card()).toContain("3 rows");
   expect(card()).not.toContain("Too large");
 
   engine.whole = csv(CLUBS);
@@ -1340,7 +1439,7 @@ describe("a link to JSON", () => {
       Response.json([]),
     );
     expect(asked).toEqual([]);
-    expect(message()).toMatch(/credentials/);
+    expect(message()).toMatch(/user name or password/);
     expect(rows()).toHaveLength(CLUBS.length);
   });
 });
@@ -1442,17 +1541,13 @@ test("an update says when its file has it the other way about direction", async 
   expect(await updated(graph("undirected"))).toEqual([true, onlyCounts]);
   expect(await updated(graph("directed"))).toEqual([
     true,
-    expect.stringContaining(
-      "The file opens as directed, and the graph stays undirected as it was.",
-    ),
+    expect.stringContaining("The file is directed, and the graph stays undirected."),
   ]);
   await directed(true);
   expect(await updated(graph("directed"))).toEqual([false, onlyCounts]);
   expect(await updated(graph("undirected"))).toEqual([
     false,
-    expect.stringContaining(
-      "The file opens as undirected, and the graph stays directed as it was.",
-    ),
+    expect.stringContaining("The file is undirected, and the graph stays directed."),
   ]);
   // A CSV has no say in it.
   await directed(false);
@@ -1803,7 +1898,7 @@ describe("a column that becomes an end, or no longer is one", () => {
     await filter(only("Stop", { kind: "range", min: null, max: 1.5 }));
     expect(notices()).toEqual([]);
 
-    // A filter made since is not what is taken back.
+    // Nor for undoing a filter, which is asking for the other rows.
     await filter(only("Stop", { kind: "values", selected: ["1.5"] }));
     expect(kept()).toBe(3);
     await ends("Stop", "Line");
@@ -1811,9 +1906,7 @@ describe("a column that becomes an end, or no longer is one", () => {
     expect(kept()).toBe(2);
     await undo();
     expect(kept()).toBe(3);
-    expect(notices()).toEqual([
-      'The filter on "Stop" now keeps 3 rows where it kept 2, because the column is read as numbers.',
-    ]);
+    expect(notices()).toEqual([]);
   });
 
   test("counts the rows that an inverted filter keeps", async () => {

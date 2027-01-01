@@ -167,13 +167,13 @@ test("floats that pandas made of one end match the other end, whichever they are
 test("the floats are settled again when the other end changes", async () => {
   // Neither column changes sides here: one was an end, and the other reads the same.
   const calls = await opened(
-    "date,caller,callee\n2024-01-05,1.0,2\n2024-01-06,2.0,3\n2024-01-07,3.0,1\n",
+    "date,person,friend\n2024-01-05,1.0,2\n2024-01-06,2.0,3\n2024-01-07,3.0,1\n",
   );
-  expect(cells(calls, "caller")).toEqual(["1.0", "2.0", "3.0"]);
-  expect(calls.mapping).toMatchObject({ source: "date", target: "caller" });
-  const picked = between(calls, "caller", "callee");
+  expect(cells(calls, "person")).toEqual(["1.0", "2.0", "3.0"]);
+  expect(calls.mapping).toMatchObject({ source: "date", target: "person" });
+  const picked = between(calls, "person", "friend");
   expect(drawn(picked)).toEqual(["1", "2", "3"]);
-  expect(typeOf(picked, "caller")).toBe("number");
+  expect(typeOf(picked, "person")).toBe("number");
 
   // Beside words the ".0" is the file's own again.
   const trips = await opened("from,upto,line\n1.0,2,a1\n2.0,3,b2\n");
@@ -247,7 +247,7 @@ test("ids match those of a second sheet, and text among an Excel file's numbers"
   expect(cells(doc, "stop")).toEqual([1.1, 3]);
   const picked = between(doc, "stop", "next");
   expect(drawn(picked)).toEqual(["1.1", "1.10", "3"]);
-  expect(picked.nodes.rows.map((row) => row.zone)).toEqual([2.5, 3, 4, null, null, null]);
+  expect(picked.nodes.rows.map((row) => row.zone)).toEqual([2.5, 3, 4]);
 });
 
 test("reading a column again is not an edit, and the edits there are still find their rows", async () => {

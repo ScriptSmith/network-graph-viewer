@@ -111,7 +111,6 @@ const EDGE_PAGE = 50;
 function EdgeList({
   title,
   links,
-  arrow,
   selectedId,
   doc,
   style,
@@ -119,8 +118,6 @@ function EdgeList({
 }: {
   title: string;
   links: GraphLink[];
-  /** Which way these run, seen from the selected node; none where they don't. */
-  arrow?: "→" | "←";
   selectedId: string;
   doc: GraphDoc;
   style: GraphStyle;
@@ -140,7 +137,6 @@ function EdgeList({
         <EdgeCard
           key={i}
           link={l}
-          arrow={arrow}
           selectedId={selectedId}
           attrColumns={edgeDetailColumnsFor(doc, style, l.rows as Row[])}
           drawnBy={mergedWidthText(l, style)}
@@ -158,7 +154,6 @@ function EdgeList({
 
 function EdgeCard({
   link,
-  arrow,
   selectedId,
   attrColumns,
   drawnBy,
@@ -180,7 +175,6 @@ function EdgeCard({
   return (
     <div className="edge-card">
       <button type="button" className="edge-other" onClick={() => onSelect(other)}>
-        {arrow && <span className="edge-dir">{arrow}</span>}
         {otherLabel}
       </button>
       {details.length > 0 && (
@@ -196,7 +190,7 @@ function EdgeCard({
       {link.rows.length > 1 && (
         <p className="note">
           +{counted(link.rows.length - 1, "more row")}
-          {drawnBy && ` · ${drawnBy}`}
+          {drawnBy && `, ${drawnBy}`}
         </p>
       )}
     </div>
@@ -333,7 +327,7 @@ export function NodeDetails({
           className={pinned ? "insp-pin active" : "insp-pin"}
           onClick={onTogglePin}
           aria-pressed={pinned}
-          title={pinned ? "Unpin: let the layout place it again" : "Pin where it is now"}
+          title={pinned ? "Let the layout place this node again" : "Keep this node in place"}
         >
           {pinned ? "Pinned" : "Pin"}
         </button>
@@ -348,11 +342,11 @@ export function NodeDetails({
         </button>
       </header>
       <p className="insp-meta">
-        {node.label !== node.id ? `${node.id} · ` : ""}
-        {node.group ? `${node.group} · ` : ""}
+        {node.label !== node.id ? `${node.id}, ` : ""}
+        {node.group ? `${node.group}, ` : ""}
         {graph.undirected
           ? connections(all.length)
-          : `${incoming.length} in · ${outgoing.length} out`}
+          : `${incoming.length} in, ${outgoing.length} out`}
       </p>
       {/* Progressive expansion: each press folds this node's reach into the
           view. The control edits the chain's ego step, so the exploration
@@ -365,11 +359,11 @@ export function NodeDetails({
           onClick={onExpandFrom}
           title={
             egoDepth === null
-              ? "Narrow the view to this node's neighbourhood, then grow it node by node"
-              : "Add this node to the centers the view is grown from"
+              ? "Filters to this node and its neighbours"
+              : "Include this node's neighbours too"
           }
         >
-          Expand from here
+          {egoDepth === null ? "Show neighbours only" : "Add its neighbours"}
         </button>
         {egoDepth !== null && (
           <span className="hop-stepper">
@@ -393,20 +387,45 @@ export function NodeDetails({
             <button
               type="button"
               onClick={onClearExpand}
-              aria-label="Stop expanding: show the whole graph again"
-              title="Stop expanding: takes the exploration's filter step off the chain"
+              aria-label="Show the whole graph"
+              title="Show the whole graph"
             >
               ×
             </button>
           </span>
         )}
       </div>
+      {/* The path tool arms here and resolves on the next node picked; the
+          distances tool writes a computed column, and pressing it again
+          takes the column back off. */}
+      <div className="expand-row">
+        <button
+          type="button"
+          className="btn"
+          onClick={pathArmed ? onCancelPath : onPathFrom}
+          title={pathArmed ? undefined : "Shortest path to the next node you select"}
+        >
+          {pathArmed ? "Cancel path" : "Find path…"}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={distancesColumn === null ? onDistancesFrom : onRemoveDistances}
+          title={
+            distancesColumn === null
+              ? "Adds a column with each node's hops from this one"
+              : `Delete the "${distancesColumn}" column`
+          }
+        >
+          {distancesColumn === null ? "Add distances" : "Remove distances"}
+        </button>
+      </div>
       <details
         className="expand-preview"
         open={previewOpen}
         onToggle={(e) => setPreviewOpen(e.currentTarget.open)}
       >
-        <summary>Preview the next hop</summary>
+        <summary>Hidden neighbours</summary>
         {preview &&
           (() => {
             // With hidden neighbours the preview is what would arrive; with
@@ -417,16 +436,13 @@ export function NodeDetails({
               <>
                 <p className="insp-meta">
                   {arriving
-                    ? `+${preview.total} node${preview.total === 1 ? "" : "s"} one hop out.`
-                    : egoDepth === null
-                      ? `Nothing is filtered away, so there is nothing to bring in. Expanding narrows the view to this node and its ${shown.total} neighbour${shown.total === 1 ? "" : "s"} first; grow it from there.`
-                      : `All ${shown.total} of this node's neighbour${shown.total === 1 ? "" : "s"} are already in view.`}
+                    ? `${counted(preview.total, "neighbour")} hidden.`
+                    : `None. ${counted(shown.total, "neighbour")} in view.`}
                 </p>
                 {shown.byNodeType.length > 0 && (
                   <ul className="expand-kinds">
                     {shown.byNodeType.map(({ kind, count }) => (
                       <li key={kind}>
-                        {arriving ? "+" : ""}
                         {count} {kind === "" ? "(untyped)" : kind}
                       </li>
                     ))}
@@ -464,38 +480,9 @@ export function NodeDetails({
             );
           })()}
       </details>
-      {/* The path tool arms here and resolves on the next node picked; the
-          distances tool writes a computed column, and pressing it again
-          takes the column back off. */}
-      <div className="expand-row">
-        <button
-          type="button"
-          className="btn"
-          onClick={pathArmed ? onCancelPath : onPathFrom}
-          title={
-            pathArmed
-              ? "Stop waiting for the far end"
-              : "Trace the shortest route from this node to the next one you select"
-          }
-        >
-          {pathArmed ? "Cancel path" : "Path from here…"}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          onClick={distancesColumn === null ? onDistancesFrom : onRemoveDistances}
-          title={
-            distancesColumn === null
-              ? 'Write each node\'s hop distance from this one as a "Hops from" column'
-              : `Delete the "${distancesColumn}" column`
-          }
-        >
-          {distancesColumn === null ? "Distances from here" : "Remove distances"}
-        </button>
-      </div>
       {pathArmed && (
         <>
-          <p className="note">Now pick the far end: click a node, or walk to it and press Enter.</p>
+          <p className="note">Select the destination node.</p>
           {!graph.undirected && (
             <label className="check-item">
               <input
@@ -503,7 +490,7 @@ export function NodeDetails({
                 checked={pathDirected}
                 onChange={(e) => onPathDirectedChange(e.target.checked)}
               />
-              <span className="check-name">Follow arrows only</span>
+              <span className="check-name">Follow edge direction</span>
             </label>
           )}
         </>
@@ -541,7 +528,6 @@ export function NodeDetails({
             key={`o${selectedId}`}
             title="Outgoing"
             links={outgoing}
-            arrow="→"
             selectedId={selectedId}
             doc={doc}
             style={style}
@@ -551,7 +537,6 @@ export function NodeDetails({
             key={`i${selectedId}`}
             title="Incoming"
             links={incoming}
-            arrow="←"
             selectedId={selectedId}
             doc={doc}
             style={style}

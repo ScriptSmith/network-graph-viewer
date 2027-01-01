@@ -35,9 +35,8 @@ import { WeightMergeSelect } from "./WeightMergeSelect";
 
 const MAX_TYPE_VALUES = 12;
 
-const COLOR_CELL_NOTE =
-  "Cells are painted as they read: #b7410e, #b41, rgb(183, 65, 14) or a color name. " +
-  "Anything else stays grey, and the legend steps aside, the colors being their own key.";
+const COLOUR_CELL_NOTE =
+  "Uses CSS colours such as #b7410e. Other values are grey, and no legend is shown.";
 
 /** The scope select's value for the global rules; type values ride behind a prefix. */
 const GLOBAL_SCOPE = "global";
@@ -50,11 +49,10 @@ interface ScopeSelectProps {
   /** Values carrying an override, marked in the list so they can be found. */
   styled: (key: string) => boolean;
   everyLabel: string;
-  unit: string;
   onChange: (scope: string | null) => void;
 }
 
-function ScopeSelect({ scope, values, styled, everyLabel, unit, onChange }: ScopeSelectProps) {
+function ScopeSelect({ scope, values, styled, everyLabel, onChange }: ScopeSelectProps) {
   return (
     <label className="field">
       <span className="field-label">Apply to</span>
@@ -66,8 +64,8 @@ function ScopeSelect({ scope, values, styled, everyLabel, unit, onChange }: Scop
         <option value={GLOBAL_SCOPE}>{everyLabel}</option>
         {values.slice(0, MAX_TYPE_VALUES).map(({ key, count }) => (
           <option key={key} value={typeScope(key)}>
-            {key === "" ? "(blank)" : key} · {count} {count === 1 ? unit : `${unit}s`}
-            {styled(key) ? " · styled" : ""}
+            {key === "" ? "(blank)" : key} ({count.toLocaleString()})
+            {styled(key) ? ", customised" : ""}
           </option>
         ))}
       </select>
@@ -91,25 +89,23 @@ function TypeColorField({
 }) {
   return (
     <div className="field">
-      <span className="field-label">Color</span>
+      <span className="field-label">Colour</span>
       <div className="ts-color-line">
         <input
           type="color"
           className="ts-color"
           value={color ?? fallback}
           onChange={(e) => onChange(e.target.value)}
-          aria-label={`Color for ${name}`}
+          aria-label={`Colour for ${name}`}
         />
-        <span className="ts-color-note">
-          {color !== undefined ? "its own" : "from the global rules"}
-        </span>
+        <span className="ts-color-note">{color === undefined && "Same as all"}</span>
         <button
           type="button"
           className="ts-clear"
           disabled={color === undefined}
           onClick={onClear}
-          title="Back to the global color"
-          aria-label={`Clear the color for ${name}`}
+          title="Reset"
+          aria-label={`Reset the colour for ${name}`}
         >
           ×
         </button>
@@ -141,7 +137,7 @@ function AttrsEditor({
           checked={custom}
           onChange={(e) => onChange(e.target.checked ? [...fallback] : undefined)}
         />
-        <span className="check-name">Own hover details</span>
+        <span className="check-name">Custom tooltip</span>
       </label>
       {custom && (
         <div className="ts-attrs">
@@ -216,7 +212,7 @@ function withOverride<T extends object>(
 
 function GroupShell({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="style-group">
+    <div className="style-group" role="group" aria-label={title}>
       <h3 className="style-group-head">{title}</h3>
       {children}
     </div>
@@ -226,7 +222,7 @@ function GroupShell({ title, children }: { title: string; children: ReactNode })
 /** The overflow note when a type column holds more values than are offered. */
 function OverflowNote({ total }: { total: number }) {
   if (total <= MAX_TYPE_VALUES) return null;
-  return <p className="note">+{total - MAX_TYPE_VALUES} more values keep the global rules.</p>;
+  return <p className="note">+{total - MAX_TYPE_VALUES} more values follow the rules for all.</p>;
 }
 
 export function NodeStyleSection({
@@ -355,7 +351,7 @@ export function NodeStyleSection({
     <GroupShell title="Nodes">
       {textColumns.length > 0 && (
         <label className="field">
-          <span className="field-label">Type column</span>
+          <span className="field-label">Type</span>
           <select
             className="control"
             value={types?.column ?? ""}
@@ -368,40 +364,39 @@ export function NodeStyleSection({
           </select>
         </label>
       )}
-      {types === undefined && textColumns.length > 0 && (
-        <p className="note">
-          A type column makes its values kinds of node, each stylable on its own: color, size,
-          image, label and hover details.
-        </p>
-      )}
+
       {types !== undefined && (
         <ScopeSelect
           scope={scope}
           values={values}
           styled={(key) => Object.hasOwn(types.styles, key) && !emptyOverride(types.styles[key])}
-          everyLabel="Global · every node"
-          unit="node"
+          everyLabel="All nodes"
+
           onChange={setChosenScope}
         />
       )}
 
       {scope === null ? (
         <>
-          <label className="field">
-            <span className="field-label">Color nodes by</span>
+          <label
+            className="field"
+            title={isCellStyle(style.nodeColor) ? COLOUR_CELL_NOTE : undefined}
+          >
+            <span className="field-label">Colour</span>
             <select
               className="control"
+              aria-label="Node colour"
               value={style.nodeColor}
               onChange={(e) => onStyleChange({ nodeColor: e.target.value })}
             >
-              <option value="none">None (single color)</option>
-              <optgroup label="Rank by network metric">
-                <option value="metric:degree">Connections (degree)</option>
-                <option value="metric:betweenness">Betweenness centrality</option>
-                <option value="metric:closeness">Closeness centrality</option>
-                <option value="metric:eigenvector">Eigenvector centrality</option>
+              <option value="none">Single colour</option>
+              <optgroup label="Measures">
+                <option value="metric:degree">Degree</option>
+                <option value="metric:betweenness">Betweenness</option>
+                <option value="metric:closeness">Closeness</option>
+                <option value="metric:eigenvector">Eigenvector</option>
               </optgroup>
-              <optgroup label="By column">
+              <optgroup label="Columns">
                 {styleColumns.map((c) => (
                   <option key={c.name} value={`column:${c.name}`}>
                     {c.name}
@@ -409,7 +404,7 @@ export function NodeStyleSection({
                 ))}
               </optgroup>
               {colorColumns.length > 0 && (
-                <optgroup label="Colors in the column">
+                <optgroup label="Exact colours">
                   {colorColumns.map((c) => (
                     <option key={c.name} value={`cell:${c.name}`}>
                       {c.name}
@@ -419,38 +414,46 @@ export function NodeStyleSection({
               )}
             </select>
           </label>
-          {isCellStyle(style.nodeColor) && <p className="note">{COLOR_CELL_NOTE}</p>}
+
           {colorNumeric && (
             <CurveSelect
-              label="Color scale"
+              label="Colour scale"
               value={style.nodeColorCurve}
               fallback="linear"
               onChange={(nodeColorCurve) => onStyleChange({ nodeColorCurve })}
             />
           )}
-          <label className="field">
-            <span className="field-label">Size nodes by</span>
+          <label
+            className="field"
+            title={
+              isCellStyle(style.nodeSize)
+                ? `Limited to ${CELL_RADIUS.max} px. Blank cells get the default size.`
+                : undefined
+            }
+          >
+            <span className="field-label">Size</span>
             <select
               className="control"
+              aria-label="Node size"
               value={style.nodeSize}
               onChange={(e) => onStyleChange({ nodeSize: e.target.value })}
             >
-              <option value="metric:degree">Connections</option>
+              <option value="metric:degree">Degree</option>
               {/* Left on either by a graph that had directions, it shows as the
                   connections it now goes by. */}
               {!doc.undirected && (
                 <>
-                  <option value="metric:in">Incoming connections</option>
-                  <option value="metric:out">Outgoing connections</option>
+                  <option value="metric:in">In-degree</option>
+                  <option value="metric:out">Out-degree</option>
                 </>
               )}
               <option value="metric:uniform">Uniform</option>
-              <optgroup label="Network metric">
-                <option value="metric:betweenness">Betweenness centrality</option>
-                <option value="metric:closeness">Closeness centrality</option>
-                <option value="metric:eigenvector">Eigenvector centrality</option>
+              <optgroup label="Measures">
+                <option value="metric:betweenness">Betweenness</option>
+                <option value="metric:closeness">Closeness</option>
+                <option value="metric:eigenvector">Eigenvector</option>
               </optgroup>
-              <optgroup label="By number column">
+              <optgroup label="Columns">
                 {numberColumns.map((c) => (
                   <option key={c.name} value={`column:${c.name}`}>
                     {c.name}
@@ -458,7 +461,7 @@ export function NodeStyleSection({
                 ))}
               </optgroup>
               {numberColumns.length > 0 && (
-                <optgroup label="Pixel radius in the column">
+                <optgroup label="Exact radius (px)">
                   {numberColumns.map((c) => (
                     <option key={c.name} value={`cell:${c.name}`}>
                       {c.name}
@@ -468,12 +471,7 @@ export function NodeStyleSection({
               )}
             </select>
           </label>
-          {isCellStyle(style.nodeSize) && (
-            <p className="note">
-              Numbers are radii in pixels, held between {CELL_RADIUS.min} and {CELL_RADIUS.max}. A
-              cell with no number in it keeps the plain size.
-            </p>
-          )}
+
           {sizeNumeric && (
             <CurveSelect
               label="Size scale"
@@ -482,10 +480,11 @@ export function NodeStyleSection({
               onChange={(nodeSizeCurve) => onStyleChange({ nodeSizeCurve })}
             />
           )}
-          <label className="field">
-            <span className="field-label">Node images from</span>
+          <label className="field" title="URLs, data URIs, base64 or SVG">
+            <span className="field-label">Image</span>
             <select
               className="control"
+              aria-label="Node image"
               value={style.nodeImage}
               onChange={(e) => onStyleChange({ nodeImage: e.target.value })}
             >
@@ -519,21 +518,18 @@ export function NodeStyleSection({
             </select>
           </label>
           {style.nodeImage !== "none" && (
-            <p className="note">
-              Cells can hold an https link, a data URI, bare base64, or SVG markup. Linked images
-              are fetched as the graph draws, so a PNG export leaves them out; embedded ones export
-              with it.
-            </p>
+            <p className="note">Linked images are left out of PNG files.</p>
           )}
           {textColumns.length > 0 && (
             <label className="field">
-              <span className="field-label">Label nodes with</span>
+              <span className="field-label">Label</span>
               <select
                 className="control"
+                aria-label="Node label"
                 value={style.nodeLabel}
                 onChange={(e) => onStyleChange({ nodeLabel: e.target.value })}
               >
-                <option value="none">Node id</option>
+                <option value="none">Node ID</option>
                 {textColumns.map((name) => (
                   <option key={name} value={`column:${name}`}>
                     {name}
@@ -543,20 +539,20 @@ export function NodeStyleSection({
             </label>
           )}
           <label className="field">
-            <span className="field-label">Labels</span>
+            <span className="field-label">Show labels</span>
             <select
               className="control"
               value={labelMode}
               onChange={(e) => onLabelModeChange(e.target.value as LabelMode)}
             >
-              <option value="auto">Auto (declutter large graphs)</option>
-              <option value="all">All nodes</option>
+              <option value="auto">Automatic</option>
+              <option value="all">All</option>
               <option value="none">None</option>
             </select>
           </label>
           {detailCandidates.length > 0 && (
             <fieldset className="check-list">
-              <legend className="field-label">Details on hover</legend>
+              <legend className="field-label">Tooltip</legend>
               {detailCandidates.map((name) => (
                 <label key={name} className="check-item">
                   <input
@@ -602,7 +598,7 @@ export function NodeStyleSection({
             <input
               className="cm-input"
               type="text"
-              placeholder="https link, data URI or SVG markup"
+              placeholder="URL, data URI or SVG"
               value={override.image ?? ""}
               onChange={(e) =>
                 update(scope, (o) => ({
@@ -614,7 +610,7 @@ export function NodeStyleSection({
             />
           </label>
           <label className="field">
-            <span className="field-label">Label from</span>
+            <span className="field-label">Label</span>
             <select
               className="control"
               value={override.labelColumn ?? ""}
@@ -625,7 +621,7 @@ export function NodeStyleSection({
                 }))
               }
             >
-              <option value="">Whatever labels the rest</option>
+              <option value="">Same as all nodes</option>
               {textColumns.map((name) => (
                 <option key={name}>{name}</option>
               ))}
@@ -643,7 +639,7 @@ export function NodeStyleSection({
             disabled={emptyOverride(override)}
             onClick={() => update(scope, () => null)}
           >
-            Give {scopeName} back to the global rules
+            Reset {scopeName}
           </button>
         </div>
       )}
@@ -739,7 +735,7 @@ export function EdgeStyleSection({
     <GroupShell title="Edges">
       {textColumns.length > 0 && (
         <label className="field">
-          <span className="field-label">Type column</span>
+          <span className="field-label">Type</span>
           <select
             className="control"
             value={types?.column ?? ""}
@@ -757,18 +753,21 @@ export function EdgeStyleSection({
           scope={scope}
           values={values}
           styled={(key) => Object.hasOwn(types.styles, key) && !emptyOverride(types.styles[key])}
-          everyLabel="Global · every edge"
-          unit="row"
+          everyLabel="All edges"
           onChange={setChosenScope}
         />
       )}
 
       {scope === null ? (
         <>
-          <label className="field">
-            <span className="field-label">Color edges by</span>
+          <label
+            className="field"
+            title={isCellStyle(style.edgeColor) ? COLOUR_CELL_NOTE : undefined}
+          >
+            <span className="field-label">Colour</span>
             <select
               className="control"
+              aria-label="Edge colour"
               value={style.edgeColor}
               onChange={(e) => onStyleChange({ edgeColor: e.target.value })}
             >
@@ -781,7 +780,7 @@ export function EdgeStyleSection({
                   </option>
                 ))}
               {colorColumns.length > 0 && (
-                <optgroup label="Colors in the column">
+                <optgroup label="Exact colours">
                   {colorColumns.map((c) => (
                     <option key={c.name} value={`cell:${c.name}`}>
                       {c.name}
@@ -791,22 +790,23 @@ export function EdgeStyleSection({
               )}
             </select>
           </label>
-          {isCellStyle(style.edgeColor) && <p className="note">{COLOR_CELL_NOTE}</p>}
+
           <label className="field">
-            <span className="field-label">Edge width from</span>
+            <span className="field-label">Width</span>
             <select
               className="control"
+              aria-label="Edge width"
               value={style.edgeWidth}
               onChange={(e) => onStyleChange({ edgeWidth: e.target.value })}
             >
-              <option value="uniform">Uniform width</option>
+              <option value="uniform">Uniform</option>
               {numberColumns.map((c) => (
                 <option key={c.name} value={`column:${c.name}`}>
                   {c.name}
                 </option>
               ))}
               {numberColumns.length > 0 && (
-                <optgroup label="Pixel width in the column">
+                <optgroup label="Exact width (px)">
                   {numberColumns.map((c) => (
                     <option key={c.name} value={`cell:${c.name}`}>
                       {c.name}
@@ -818,8 +818,7 @@ export function EdgeStyleSection({
           </label>
           {isCellStyle(style.edgeWidth) && (
             <p className="note">
-              Numbers are stroke widths in pixels, held between {CELL_WIDTH.min} and{" "}
-              {CELL_WIDTH.max}.
+              Limited to {CELL_WIDTH.min} to {CELL_WIDTH.max} px.
             </p>
           )}
           {style.edgeWidth !== "uniform" && repeatedRows && (
@@ -845,12 +844,12 @@ export function EdgeStyleSection({
                 checked={style.arrows}
                 onChange={(e) => onStyleChange({ arrows: e.target.checked })}
               />
-              <span className="check-name">Direction arrows</span>
+              <span className="check-name">Arrowheads</span>
             </label>
           )}
           {detailCandidates.length > 0 && (
             <fieldset className="check-list">
-              <legend className="field-label">Details on hover</legend>
+              <legend className="field-label">Tooltip</legend>
               {detailCandidates.map((name) => (
                 <label key={name} className="check-item">
                   <input
@@ -903,7 +902,7 @@ export function EdgeStyleSection({
             disabled={emptyOverride(override)}
             onClick={() => update(scope, () => null)}
           >
-            Give {scopeName} back to the global rules
+            Reset {scopeName}
           </button>
         </div>
       )}

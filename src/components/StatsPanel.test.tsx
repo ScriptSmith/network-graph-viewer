@@ -48,6 +48,10 @@ async function textFor(
     edgeColors: new Map(),
     chain: [],
     selection: null,
+    group: new Set(),
+    onKeepGroup: ignored,
+    onHideGroup: ignored,
+    onPinGroup: ignored,
     pinned: new Set(),
     onTogglePin: ignored,
     allowRemoteImages: false,
@@ -95,15 +99,13 @@ async function textFor(
 
 test("a sampled ranking says so, and an exact one does not", async () => {
   const past = SAMPLE_LIMIT + 1;
-  expect(await textFor(chain(past), "closeness")).toContain(
-    "Estimated from a sample of 600 nodes.",
-  );
-  expect(await textFor(chain(past), "harmonic")).not.toContain("Estimated from a sample");
-  expect(await textFor(chain(SAMPLE_LIMIT), "closeness")).not.toContain("Estimated from a sample");
+  expect(await textFor(chain(past), "closeness")).toContain("Estimated from 600 sampled nodes.");
+  expect(await textFor(chain(past), "harmonic")).not.toContain("Estimated from");
+  expect(await textFor(chain(SAMPLE_LIMIT), "closeness")).not.toContain("Estimated from");
 });
 
 test("so do the path figures for the whole network", async () => {
-  const note = "Diameter and average path length are estimates";
+  const note = "Diameter and path length estimated from";
   expect(await textFor(chain(SAMPLE_LIMIT + 1))).toContain(note);
   expect(await textFor(chain(SAMPLE_LIMIT))).not.toContain(note);
 });
@@ -161,19 +163,19 @@ test("how alike connected nodes are, by the colouring column until another is ch
     },
   };
   const first = await textFor(doc);
-  expect(first).toContain("Assortativity–All the nodes compared have the same Office");
+  expect(first).toContain("Coefficient–Undefined: all the nodes compared have the same Office");
   expect(first).not.toContain("no Office");
 
   const colored = await textFor(doc, "degree", { colorColumn: "Team" });
-  expect(colored).toContain("Assortativity1");
+  expect(colored).toContain("Coefficient1");
   expect(colored).toContain("stays inside a group");
   expect(colored).toContain("1 node has no Team and is left out.");
 
   const chosen = await textFor(doc, "degree", { colorColumn: "Team", compareBy: "Level" });
-  expect(chosen).toContain("Assortativity-1");
-  expect(chosen).toContain("high numbers connect to low ones");
+  expect(chosen).toContain("Coefficient-1");
+  expect(chosen).toContain("high values connect to low ones");
 
-  expect(await textFor(edges)).not.toContain("Like connects to like");
+  expect(await textFor(edges)).not.toContain("Coefficient");
 });
 
 test("a column with a name for each node is not one to compare them by", async () => {
@@ -208,8 +210,8 @@ test("a column with a name for each node is not one to compare them by", async (
     swim: ["", ""],
   };
   const both = await textFor(named(["Name", "Team"], people));
-  expect(both).toContain("Compare nodes byTeamAssortativity1");
-  expect(await textFor(named(["Name"], people))).not.toContain("Like connects to like");
+  expect(both).toContain("ByTeamCoefficient1");
+  expect(await textFor(named(["Name"], people))).not.toContain("Coefficient");
 });
 
 test("why there is no figure for how alike connected nodes are", async () => {
@@ -227,11 +229,11 @@ test("why there is no figure for how alike connected nodes are", async () => {
     ["c", "talk"],
   ];
   expect(await textFor(doc(met, teams))).toContain(
-    "Assortativity–No edge joins two nodes that both have a value for Team.1 node has no Team",
+    "Coefficient–Undefined: no edge joins two nodes that both have a value for Team.1 node has no Team",
   );
-  expect(await textFor(doc([], teams))).toContain("Assortativity–There are no edges to go by.");
+  expect(await textFor(doc([], teams))).toContain("Coefficient–Undefined: there are no edges.");
   // Of the two teams only one is at both ends of an edge.
   expect(await textFor(doc([...met, ["a", "b"]], teams))).toContain(
-    "Assortativity–All the nodes compared have the same Team",
+    "Coefficient–Undefined: all the nodes compared have the same Team",
   );
 });

@@ -60,7 +60,7 @@ const outcome = (run: Promise<{ result: unknown }>) => {
   );
   return seen;
 };
-const TOO_LONG = "The script ran longer than 3s and was stopped.";
+const TOO_LONG = "The script was stopped after 3 seconds.";
 
 test("a script that will not stop is ended, and the measures go on", async () => {
   const measures = outcome(measure());

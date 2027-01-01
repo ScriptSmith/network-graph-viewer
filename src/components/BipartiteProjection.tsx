@@ -23,7 +23,7 @@ export function BipartiteProjection({
 
   /** What to call a side: by its column, or without one by a node or two on it. */
   const nameOf = (side: ProjectionSide): string => {
-    if (sides === null) return `${side}s`;
+    if (sides === null) return doc.mapping[side];
     const labels = nodeLabels(doc, labelColumn);
     const names: string[] = [];
     for (const [id, on] of sides.of) {
@@ -38,20 +38,15 @@ export function BipartiteProjection({
       <summary>Bipartite projection</summary>
       <div className="load-other-body">
         <p className="note">
-          {doc.undirected
-            ? "For a graph with two kinds of node, each connected only to the other."
-            : "For an edge list whose two columns are different kinds of thing."}{" "}
-          Keeps one side, links two of its nodes wherever they share a counterpart, and weights the
-          link by the shared count. Replaces both tables; undo brings the original back.
+          Links nodes on one side that share a neighbour, weighted by how many they share. Replaces
+          both tables.
         </p>
         <p className="note">
-          Nodes with many links share some counterparts by luck alone. So each link also gets a{" "}
-          <em>{SHARED_CHANCE}</em>: how likely two nodes with as many links as these are to share at
-          least that many, if who links to whom were random (the stochastic degree sequence model).
-          Filter by it to leave the weak links out.
+          &quot;{SHARED_CHANCE}&quot; is the probability that two nodes of these degrees share at
+          least that many neighbours by chance (stochastic degree sequence model).
         </p>
         {doc.undirected && sides === null ? (
-          <p className="note">The nodes of this graph do not fall into two such kinds.</p>
+          <p className="note">This graph isn&apos;t bipartite.</p>
         ) : (
           <>
             {sides !== null && sides.guessed > 0 && (

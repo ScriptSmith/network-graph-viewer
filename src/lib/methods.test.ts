@@ -147,7 +147,7 @@ test("which measures went by the weight, and how, is said as the measures have i
   const further = measured(DOC, { ...weighted, weightMeans: "further" });
   expect(saying(further, "Closeness")).toEqual([
     'The measure "Closeness".',
-    "How short the way is from a node to everyone else.",
+    "How near a node is to all others, by shortest paths.",
     'Edges were weighted by "Amount", and the smallest weight of repeated rows was taken.',
     "The length of an edge was its weight.",
     "1 edge without a usable weight was left out.",

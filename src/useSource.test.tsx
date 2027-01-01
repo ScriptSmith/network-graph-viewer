@@ -665,7 +665,7 @@ test("a signed link reaches the engine and nothing else", async () => {
   await act(async () => {
     await api().reattachUrl("https://user:pw@example.com/data/edges.parquet");
   });
-  expect(api().liveError).toMatch(/credential/i);
+  expect(api().liveError).toMatch(/user name or password/);
 
   await act(async () => {
     await api().reattachUrl("https://example.com/data/edges.parquet?sig=another");
@@ -682,7 +682,7 @@ test("openUrl refuses credentials and bad schemes, and passes on what the engine
   });
   await expect(api().openUrl("ftp://example.com/x.csv", wanted)).rejects.toThrow(/http/);
   await expect(api().openUrl("https://user:pw@example.com/x.csv", wanted)).rejects.toThrow(
-    /credential/i,
+    /user name or password/,
   );
   await act(async () => {
     await expect(api().openUrl("https://example.com/edges.parquet", wanted)).rejects.toThrow(

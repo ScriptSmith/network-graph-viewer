@@ -48,8 +48,8 @@ vi.mock("./components/StatsPanel", () => ({
   },
 }));
 vi.mock("./components/GraphCanvas", () => ({
-  GraphCanvas: (props: { ambient?: boolean }) => {
-    if (!props.ambient) panels.canvas = props;
+  GraphCanvas: (props: object) => {
+    panels.canvas = props;
     return null;
   },
 }));

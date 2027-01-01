@@ -97,16 +97,16 @@ test("a count is dropped when the selection it was of has changed", async () => 
   const { source, letGo } = heldSource();
   const { el, press, choose, unmount } = await mounted(source);
 
-  await press("Count what this brings in");
+  await press("Count rows");
   await letGo();
-  expect(el.textContent).toContain("3 nodes · 3 edges");
+  expect(el.textContent).toContain("3 nodes, 3 edges");
 
-  await press("Count what this brings in");
+  await press("Count rows");
   await choose(2, "out");
   await letGo();
   expect(el.textContent).not.toContain("3 edges");
 
-  await press("count nodes");
+  await press("Count nodes");
   await choose(0, "line");
   await letGo();
   expect(el.textContent).not.toContain("7 nodes");
@@ -125,9 +125,9 @@ test("a count goes when something else changes the selection, as an undo does", 
   const { source, letGo } = heldSource();
   const { el, press, chosen, change, unmount } = await mounted(source);
   const counted = chosen();
-  await press("Count what this brings in");
+  await press("Count rows");
   await letGo();
-  expect(el.textContent).toContain("3 nodes · 3 edges");
+  expect(el.textContent).toContain("3 nodes, 3 edges");
   await change({ ...counted, depth: 0 });
   expect(el.textContent).not.toContain("3 edges");
   unmount();
@@ -218,7 +218,7 @@ test("a saved link is asked for again, starting from the part that was kept", ()
 test("which way to walk is only asked where edges have a direction", async () => {
   for (const undirected of [false, true]) {
     const { el, unmount } = await mounted(nativeSource(FIXTURE_DATASET), undirected);
-    expect(el.textContent?.includes("Follow arrows out")).toBe(!undirected);
+    expect(el.textContent?.includes("Outgoing")).toBe(!undirected);
     unmount();
   }
 });

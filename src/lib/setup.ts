@@ -418,6 +418,66 @@ export function styleOffEnds(
   return { style: next, dropped };
 }
 
+/* ---- Choices ---- */
+
+const STYLE_NAMES: Partial<Record<keyof GraphStyle, string>> = {
+  nodeColor: "the node colour",
+  nodeSize: "the node size",
+  nodeImage: "the node image",
+  nodeLabel: "the node labels",
+  edgeWidth: "the edge width",
+  edgeColor: "the edge colour",
+  arrows: "the arrows",
+  spacing: "the spacing",
+  palette: "the palette",
+  ramp: "the colour ramp",
+};
+
+/**
+ * What a change of the filters or the style is called on the undo button, and
+ * which control made it: a slider says so many times over while it is dragged.
+ * Null when neither has changed.
+ */
+export function choiceMade(before: Setup, after: Setup): { label: string; control: string } | null {
+  if (!same(before.chain, after.chain)) {
+    const [had, has] = [before.chain, after.chain];
+    const added = has.filter(({ id }) => !had.some((step) => step.id === id));
+    const removed = had.filter(({ id }) => !has.some((step) => step.id === id));
+    if (removed.length > 1) return { label: "clearing the filters", control: "filters" };
+    if (removed.length === 1) {
+      return { label: "removing a filter", control: `removed ${removed[0].id}` };
+    }
+    if (added.length > 0) return { label: "adding a filter", control: `added ${added[0].id}` };
+    const changed = has.filter(
+      (step) =>
+        !same(
+          step,
+          had.find(({ id }) => id === step.id),
+        ),
+    );
+    return changed.length === 0
+      ? { label: "the order of the filters", control: "order" }
+      : { label: "changing a filter", control: `filter ${changed.map(({ id }) => id).join()}` };
+  }
+  if (!same(before.style, after.style)) {
+    const keys = Object.keys({ ...before.style, ...after.style }) as (keyof GraphStyle)[];
+    const changed = keys.filter((key) => !same(before.style[key], after.style[key]));
+    const label = (changed.length === 1 ? STYLE_NAMES[changed[0]] : undefined) ?? "the style";
+    return { label, control: `style ${changed.join()}` };
+  }
+  return before.showIsolated === after.showIsolated
+    ? null
+    : { label: "showing isolated nodes", control: "isolated" };
+}
+
+/** A setup with the filters and the style of another. */
+export const withChoicesOf = (setup: Setup, { style, chain, showIsolated }: Setup): Setup => ({
+  ...setup,
+  style,
+  chain,
+  showIsolated,
+});
+
 /* ---- Going back and forth ---- */
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>

@@ -42,7 +42,7 @@ function Swatches({ colors, onChange, label }: SwatchesProps) {
             type="color"
             className="swatch"
             value={c}
-            aria-label={`${label} color ${i + 1}`}
+            aria-label={`${label} colour ${i + 1}`}
             onChange={(e) => replace(i, e.target.value)}
           />
           {colors.length > MIN_SLOTS && (
@@ -50,8 +50,8 @@ function Swatches({ colors, onChange, label }: SwatchesProps) {
               type="button"
               className="swatch-drop"
               onClick={() => onChange(colors.filter((_, j) => j !== i))}
-              title="Remove this color"
-              aria-label={`Remove ${label} color ${i + 1}`}
+              title="Remove this colour"
+              aria-label={`Remove ${label} colour ${i + 1}`}
             >
               ×
             </button>
@@ -63,8 +63,8 @@ function Swatches({ colors, onChange, label }: SwatchesProps) {
           type="button"
           className="swatch-add"
           onClick={() => onChange([...colors, colors[colors.length - 1]])}
-          title="Add a color"
-          aria-label={`Add a ${label} color`}
+          title="Add a colour"
+          aria-label={`Add a ${label} colour`}
         >
           +
         </button>
@@ -98,7 +98,7 @@ export function PalettePicker({ style, onStyleChange }: PalettePickerProps) {
   return (
     <>
       <label className="field">
-        <span className="field-label">Group colors</span>
+        <span className="field-label">Categories</span>
         <select
           className="control"
           value={style.palette}
@@ -116,13 +116,13 @@ export function PalettePicker({ style, onStyleChange }: PalettePickerProps) {
         </select>
       </label>
       <Swatches
-        label="Group"
+        label="Category"
         colors={current.categorical}
         onChange={customPalette ? (colors) => onStyleChange({ customPalette: colors }) : undefined}
       />
 
       <label className="field">
-        <span className="field-label">Ranking ramp</span>
+        <span className="field-label">Sequence</span>
         <select
           className="control"
           value={style.ramp}
@@ -142,7 +142,7 @@ export function PalettePicker({ style, onStyleChange }: PalettePickerProps) {
       {/* Stops read low to high, and are stepped rather than interpolated, so
           what the swatches show is what the nodes get. */}
       <Swatches
-        label="Ramp"
+        label="Sequence"
         colors={current.sequential}
         onChange={customRamp ? (colors) => onStyleChange({ customRamp: colors }) : undefined}
       />

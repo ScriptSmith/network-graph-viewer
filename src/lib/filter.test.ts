@@ -491,7 +491,7 @@ test("timewindow validates, describes, inverts and follows renames", () => {
   });
   expect(isFilterStep(window)).toBe(true);
   expect(isFilterStep({ ...window, min: "early" })).toBe(false);
-  expect(describeStep(window)).toBe("When window");
+  expect(describeStep(window)).toBe("When range");
 
   const renamed = retargetChain([window], "edges", "When", "At");
   expect(renamed[0].kind === "timewindow" && renamed[0].column).toBe("At");
@@ -771,8 +771,10 @@ test("a step describes itself with the names on screen", () => {
   const label = (id: string) => (id === "B" ? "Beatrice" : id);
   const ego = (extra: Partial<Extract<FilterSpec, { kind: "ego" }>> = {}) =>
     step({ kind: "ego", centers: ["B"], depth: 2, direction: "any", ...extra });
-  expect(describeStep(ego())).toBe("2 steps from B");
-  expect(describeStep(ego(), label)).toBe("2 steps from Beatrice");
+  expect(describeStep(ego())).toBe("2 hops from B");
+  expect(describeStep(ego(), label)).toBe("2 hops from Beatrice");
   expect(describeStep(ego({ depth: 0 }), label)).toBe("Beatrice");
-  expect(describeStep(ego({ walkedOnly: true }), label)).toBe("2 steps from Beatrice, walked only");
+  expect(describeStep(ego({ walkedOnly: true }), label)).toBe(
+    "2 hops from Beatrice, traversed edges only",
+  );
 });

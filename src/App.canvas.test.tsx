@@ -176,6 +176,18 @@ afterEach(async () => {
 
 /** One thing done to the app, as a click would do it. */
 const go = (what: () => unknown) => act(async () => void (await what()));
+
+async function exportImage(format: "png" | "svg") {
+  await go(() => sidebar().onExportImage());
+  const dialog = host.querySelector("dialog")!;
+  const select = dialog.querySelector("select")!;
+  await act(async () => {
+    select.value = format;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => dialog.querySelector<HTMLElement>("button[type=submit]")!.click());
+  expect(host.querySelector("dialog")).toBeNull();
+}
 const wait = (ms: number) => go(() => new Promise((done) => setTimeout(done, ms)));
 
 const NAMES = ["ana", "ben", "cat", "dan", "eve", "fay"];
@@ -198,7 +210,7 @@ async function open(file: File) {
 /** Where every node on stage is, off the objects the marks are drawn from. */
 function places(): Places {
   const at: Places = {};
-  for (const mark of host.querySelectorAll(".graph-canvas:not(.ambient) [data-nodes] circle")) {
+  for (const mark of host.querySelectorAll(".graph-canvas [data-nodes] circle")) {
     const node = (mark as unknown as { __data__: GraphNode }).__data__;
     at[node.id] = { x: node.x ?? NaN, y: node.y ?? NaN };
   }
@@ -317,8 +329,7 @@ test("a node one file hides does not get the place of its namesake in the last",
 });
 
 /** The view's own transform, as it stands on the drawing. */
-const camera = () =>
-  host.querySelector(".graph-canvas:not(.ambient) svg > g")?.getAttribute("transform");
+const camera = () => host.querySelector(".graph-canvas svg > g")?.getAttribute("transform");
 
 /** Do something, and give whatever waits on it a moment. */
 async function edit(what: () => unknown) {
@@ -558,7 +569,7 @@ test("a notebook hears where a node was pinned before the layout is at rest", as
   });
   await wait(300);
   expectSamePlaces(reports.at(-1)!, before);
-  await click(host.querySelector('[title="Run the layout again"]'));
+  await click(host.querySelector('[title="Runs the layout again from where the nodes are"]'));
   await wait(100);
   await pin("ben");
   const at = places().ben;
@@ -641,7 +652,7 @@ function measured() {
 
 const app = () => host.querySelector(".app") as HTMLElement;
 const markOf = (id: string) =>
-  [...host.querySelectorAll(".graph-canvas:not(.ambient) [data-nodes] circle")].find(
+  [...host.querySelectorAll(".graph-canvas [data-nodes] circle")].find(
     (mark) => (mark as unknown as { __data__: GraphNode }).__data__.id === id,
   ) as Element;
 const click = (element: Element | null) =>
@@ -752,9 +763,28 @@ test("a node whose picture cannot go in a PNG wears its colour there", async () 
   URL.revokeObjectURL = () => {};
   onTestFinished(() => [context, encoded, link].forEach((spy) => spy.mockRestore()));
 
-  await go(() => sidebar().onExport("png"));
+  await exportImage("png");
   expect(link).toHaveBeenCalledOnce();
-  expect(fills).toEqual(NAMES.map(() => DEFAULT_COLORS.categorical[0]));
+  // Painted once for the preview and once for the file.
+  expect(fills).toEqual([...NAMES, ...NAMES].map(() => DEFAULT_COLORS.categorical[0]));
+});
+
+test("a preview that can't be drawn says so, and the picture can still be saved", async () => {
+  await open(csv());
+  const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const link = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  URL.createObjectURL = () => "blob:";
+  URL.revokeObjectURL = () => {};
+  onTestFinished(() => [context, link].forEach((spy) => spy.mockRestore()));
+
+  await go(() => sidebar().onExportImage());
+  const shown = host.querySelector(".image-preview")!;
+  await vi.waitFor(() => expect(shown.textContent).toBe("The preview could not be drawn."));
+  expect(shown.querySelector("img")).toBeNull();
+  await go(() => host.querySelector<HTMLElement>("dialog .btn-quiet")!.click());
+
+  await exportImage("svg");
+  expect(link).toHaveBeenCalledOnce();
 });
 
 test("a node with no value is drawn neutral, and the legend says what that means", async () => {
@@ -819,11 +849,11 @@ function ring(count: number): File {
 const button = (label: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent === label) ?? null;
 const drawnBy = () =>
-  host.querySelector(".graph-canvas:not(.ambient) .graph-webgl")
+  host.querySelector(".graph-canvas .graph-webgl")
     ? "webgl"
-    : host.querySelector(".graph-canvas:not(.ambient) canvas")
+    : host.querySelector(".graph-canvas canvas")
       ? "canvas"
-      : host.querySelector(".graph-canvas:not(.ambient) svg.graph-svg")
+      : host.querySelector(".graph-canvas svg.graph-svg")
         ? "svg"
         : null;
 
@@ -1012,7 +1042,7 @@ test("a file with the picture in it waits for the centrality it is drawn by", as
   worker.waits = true;
   await restyle({ nodeSize: "metric:betweenness" });
   await go(() => sidebar().onExportData("gexf"));
-  await go(() => sidebar().onExport("svg"));
+  await exportImage("svg");
   expect(link).not.toHaveBeenCalled();
   expect(says()).toContain("The file is saved once that is done.");
   // One that holds the tables and the style has nothing to wait for.

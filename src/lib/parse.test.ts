@@ -396,7 +396,7 @@ describe("plain edge lists", () => {
   test.each(["one two", "a sentence of words\nand another one", "word\nword"])(
     "prose is not an edge list: %j",
     async (text) => {
-      await expect(open(text, "Pasted data")).rejects.toThrow(/at least two columns/);
+      await expect(open(text, "Pasted data")).rejects.toThrow(/has one column/);
     },
   );
 });
@@ -830,3 +830,17 @@ async function workbook(
   }
   return write(book, { type: "array", bookType }) as ArrayBuffer;
 }
+
+test("a file that can't be used is named, with what it lacks", async () => {
+  const file = (text: string, name: string) => parseFile(new File([text], name));
+  await expect(file("just one column\nalpha\nbeta\n", "one.csv")).rejects.toThrow(
+    '"one.csv" has one column.',
+  );
+  await expect(file("", "none.csv")).rejects.toThrow('"none.csv" is empty.');
+  await expect(file("a,b\n", "names.csv")).rejects.toThrow(
+    '"names.csv" has column names and no rows.',
+  );
+  await expect(
+    file("<!DOCTYPE html>\n<html><body>Sign in</body></html>", "edges.csv"),
+  ).rejects.toThrow('"edges.csv" is a web page with no table in it.');
+});

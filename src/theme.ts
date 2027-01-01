@@ -7,7 +7,7 @@
  * it. The other shipped sets are picked the same way: published
  * colorblind-safe sets, or tints chosen to sit on this surface.
  */
-export const SURFACE = "#1a1a19";
+export const SURFACE = "#1b1b1b";
 
 export const CATEGORICAL = [
   "#3987e5", // blue
@@ -271,17 +271,16 @@ const DARK: GraphTheme = {
 };
 
 /**
- * The same relationships inverted. Warm rather than pure white, to match the
- * dark theme's own warmth, and because a graph on #ffffff glares. The
+ * The same relationships inverted. Off white, because a graph on #ffffff glares. The
  * categorical palettes are not re-tuned: they were picked for saturation and
  * CVD separation, and both survive the swap.
  */
 const LIGHT: GraphTheme = {
-  surface: "#faf9f5",
+  surface: "#fafafa",
   edge: "#c4c2b8",
   edgeLit: "#3d3c37",
   label: "#3d3c37",
-  labelHalo: "#faf9f5",
+  labelHalo: "#fafafa",
   selectRing: "#1a1a19",
   neutral: "#7d7b74",
   arrowDim: "#a3a199",
@@ -292,12 +291,25 @@ export const GRAPH_THEMES: Record<ThemeMode, GraphTheme> = { dark: DARK, light: 
 /** Groups past the palette's last slot get folded into "Other". */
 export const OTHER_GROUP = "Other";
 
+/**
+ * The color of each group on screen. `whole` is the groups of the graph before
+ * any filter, which give out the colors, so that one means the same group
+ * whatever is filtered. A group too far down that list to have one takes a color
+ * that nothing on screen is using.
+ */
 export function groupColorMap(
   groups: string[],
   categorical: string[] = CATEGORICAL,
+  whole: string[] = groups,
 ): Map<string, string> {
+  const own = new Map(whole.slice(0, categorical.length).map((g, i) => [g, categorical[i]]));
+  const shown = new Set(groups);
+  const spare = categorical.filter((_, i) => i >= whole.length || !shown.has(whole[i]));
   const map = new Map<string, string>();
-  groups.slice(0, categorical.length).forEach((g, i) => map.set(g, categorical[i]));
+  for (const group of groups) {
+    const color = own.get(group) ?? spare.shift();
+    if (color !== undefined) map.set(group, color);
+  }
   return map;
 }
 

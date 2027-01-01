@@ -72,8 +72,8 @@ test("the budget evicts the oldest entries but a minimum always survives", () =>
   expect(kept[0].i).toBe(20 - MIN_DEPTH);
 
   // Light entries all fit, up to the depth cap.
-  const light = Array.from({ length: 60 }, (_, i) => ({ weight: 1, i }));
-  expect(trimPast(light)).toHaveLength(50);
+  const light = Array.from({ length: 230 }, (_, i) => ({ weight: 1, i }));
+  expect(trimPast(light)).toHaveLength(200);
 
   // A mixed history keeps everything under the budget plus the minimum.
   const mixed = [

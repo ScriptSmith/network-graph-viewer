@@ -1,26 +1,10 @@
 import { useMemo, type ReactNode } from "react";
 import type { Corner, Graph, GraphDoc, GraphStyle } from "../types";
-import { styleColumn } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
-import { formatMetric } from "../lib/format";
-import { CENTRALITY_TOKENS } from "../lib/graph";
-import { isEstimate, type CentralityKind } from "../lib/metrics";
+import { legendContent, legendNodeTable, type LegendEntry } from "../lib/legend";
+import type { CentralityKind } from "../lib/metrics";
 import { useCornerDrag } from "../useCornerDrag";
-import { NEUTRAL, OTHER_GROUP, type Palette } from "../theme";
-
-const RANK_LABELS: Record<string, string> = {
-  "metric:degree": "Connections",
-  "metric:betweenness": "Betweenness",
-  "metric:closeness": "Closeness",
-  "metric:eigenvector": "Eigenvector",
-};
-
-interface Entry {
-  name: string;
-  color: string;
-  /** What a click filters to; null for a bucket that stands for several values. */
-  value: string | null;
-}
+import type { Palette } from "../theme";
 
 interface LegendProps {
   doc: GraphDoc;
@@ -64,55 +48,14 @@ export function Legend({
 }: LegendProps) {
   const drag = useCornerDrag(corner, onCornerChange);
 
-  const colorColumn = styleColumn(style.nodeColor);
-  const edgeColorColumn = styleColumn(style.edgeColor);
-  // Node colors from an attribute of the nodes are matched against the node
-  // table; ones projected from the edges are matched against the rows they
-  // came from, the same way the styling resolved them in the first place.
-  const nodeTable =
-    colorColumn !== null && doc.nodes.columns.some((c) => c.name === colorColumn)
-      ? "nodes"
-      : "edges";
-
-  // However many slots the palette in force has is how many groups get one.
-  const slots = palette.categorical.length;
-
-  const nodeEntries = useMemo<Entry[]>(() => {
-    if (graph.unranked) return [{ name: "No value", color: NEUTRAL, value: null }];
-    if (graph.groups.length === 0) return [];
-    const entries: Entry[] = graph.groups.slice(0, slots).map((g) => ({
-      name: g,
-      color: colors.get(g) ?? NEUTRAL,
-      value: g,
-    }));
-    if (graph.groups.length > slots) {
-      entries.push({ name: OTHER_GROUP, color: NEUTRAL, value: null });
-    }
-    if (graph.nodes.some((n) => n.group === null)) {
-      entries.push({ name: "Unassigned", color: NEUTRAL, value: null });
-    }
-    return entries;
-  }, [graph, colors, slots]);
-
-  const edgeEntries = useMemo<Entry[]>(() => {
-    const entries: Entry[] = graph.edgeGroups.slice(0, slots).map((g) => ({
-      name: g,
-      color: edgeColors.get(g) ?? NEUTRAL,
-      value: g,
-    }));
-    if (graph.edgeGroups.length > slots) {
-      entries.push({ name: OTHER_GROUP, color: NEUTRAL, value: null });
-    }
-    return entries;
-  }, [graph, edgeColors, slots]);
-
-  const rankingLabel = RANK_LABELS[style.nodeColor] ?? colorColumn ?? "Value";
-  const rankedBy = CENTRALITY_TOKENS[style.nodeColor];
-  const estimated = rankedBy !== undefined && isEstimate(rankedBy, graph.nodes.length);
+  const { ranking, nodes, edges } = useMemo(
+    () => legendContent(graph, style, palette, colors, edgeColors, unsettled),
+    [graph, style, palette, colors, edgeColors, unsettled],
+  );
 
   const item = (
     key: string,
-    entry: Entry,
+    entry: LegendEntry,
     mark: ReactNode,
     table: "nodes" | "edges",
     column: string | null,
@@ -134,7 +77,7 @@ export function Legend({
         className={active ? "legend-item legend-pick active" : "legend-item legend-pick"}
         onClick={() => onToggleValueFilter(table, column, value)}
         aria-pressed={active}
-        title={active ? `Stop filtering to ${entry.name}` : `Filter down to ${entry.name}`}
+        title={active ? `Show everything again` : `Show only ${entry.name}`}
       >
         {mark}
         {entry.name}
@@ -149,40 +92,42 @@ export function Legend({
         drag.dragging ? " dragging" : ""
       }`}
       aria-label="Legend"
-      title="Drag into another corner"
+      title="Drag to move"
       {...drag.handleProps}
     >
-      {graph.ranking && (
+      {ranking && (
         <span className="legend-item">
           <span
             className="legend-gradient"
-            style={{ background: `linear-gradient(90deg, ${palette.sequential.join(",")})` }}
+            style={{ background: `linear-gradient(90deg, ${ranking.colors.join(",")})` }}
           />
-          <span>
-            {rankingLabel} {formatMetric(graph.ranking.min)} to {formatMetric(graph.ranking.max)}
-            {estimated && " (estimated)"}
-            {rankedBy !== undefined && unsettled.includes(rankedBy) && " (did not settle)"}
-          </span>
+          <span>{ranking.label}</span>
         </span>
       )}
-      {nodeEntries.map((e) =>
+      {nodes.column !== null && nodes.entries.length > 0 && (
+        <span className="legend-head">{nodes.column}</span>
+      )}
+      {nodes.entries.map((e) =>
         item(
           `n${e.name}`,
           e,
           <span className="legend-dot" style={{ background: e.color }} />,
-          nodeTable,
-          colorColumn,
+          legendNodeTable(doc, nodes.column),
+          nodes.column,
         ),
+      )}
+      {edges.column !== null && edges.entries.length > 0 && (
+        <span className="legend-head">{edges.column}</span>
       )}
       {/* Edge entries are marked with a line rather than a dot, which says which
           is which without a caption the node entries do not have. */}
-      {edgeEntries.map((e) =>
+      {edges.entries.map((e) =>
         item(
           `e${e.name}`,
           e,
           <span className="legend-line" style={{ background: e.color }} />,
           "edges",
-          edgeColorColumn,
+          edges.column,
         ),
       )}
       <button

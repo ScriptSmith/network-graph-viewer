@@ -33,13 +33,13 @@ export function checkUrl(url: string): string | null {
   try {
     parsed = new URL(url);
   } catch {
-    return "That does not look like a URL.";
+    return "Enter a full address, starting with https://.";
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return "Only http(s) URLs can be opened.";
+    return "Only http and https addresses can be opened.";
   }
   if (parsed.username !== "" || parsed.password !== "") {
-    return "URLs carrying credentials are not opened: a workspace must never hold a secret.";
+    return "Addresses with a user name or password in them can't be opened.";
   }
   return null;
 }

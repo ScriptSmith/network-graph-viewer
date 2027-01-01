@@ -18,8 +18,10 @@ import { findColumnStep, narrows, newStepId, type FilterStep } from "../lib/filt
 import { downloadText, toCsv } from "../lib/io";
 import type { PanelHandleProps } from "../usePanelSize";
 import { useHeaderPopover } from "../useHeaderPopover";
+import { formatNumber } from "../lib/format";
 import { DataTable, type Aggregation, type DataTableHandle, type RowTarget } from "./DataTable";
 import { HeaderPanel } from "./HeaderPanel";
+import { HistoryButton } from "./HistoryButton";
 
 interface TableDrawerProps {
   doc: GraphDoc;
@@ -31,6 +33,8 @@ interface TableDrawerProps {
   /** Node ids the filter chain kept. */
   visibleNodeIds: ReadonlySet<string>;
   selection: GraphSelection | null;
+  /** Several nodes selected together, or none. */
+  group: ReadonlySet<string>;
   onSelect: (next: GraphSelection | null) => void;
   /** The filter chain, which the column headers read and write directly. */
   chain: FilterStep[];
@@ -51,6 +55,8 @@ interface TableDrawerProps {
   /** What undo and redo would do, or null when they would do nothing. */
   undoLabel: string | null;
   redoLabel: string | null;
+  /** Whether the graph's own toolbar, which has the same pair, is put away. */
+  toolbarHidden: boolean;
   /** The pane's height is the shell's business, the way the sidebar's is. */
   gripProps: PanelHandleProps;
 }
@@ -69,7 +75,7 @@ const COLUMN_TYPES: { id: ColumnType; name: string }[] = [
 const AGGREGATIONS: { id: Aggregation; name: string }[] = [
   { id: "count", name: "Count" },
   { id: "sum", name: "Sum" },
-  { id: "avg", name: "Average" },
+  { id: "avg", name: "Mean" },
   { id: "min", name: "Minimum" },
   { id: "max", name: "Maximum" },
 ];
@@ -93,6 +99,7 @@ export function TableDrawer({
   visibleRows,
   visibleNodeIds,
   selection,
+  group,
   onSelect,
   chain,
   onChainChange,
@@ -106,6 +113,7 @@ export function TableDrawer({
   onRedo,
   undoLabel,
   redoLabel,
+  toolbarHidden,
   gripProps,
 }: TableDrawerProps) {
   const [search, setSearch] = useState("");
@@ -165,10 +173,26 @@ export function TableDrawer({
   /**
    * Every row the selection answers for. A link merges all the rows sharing its
    * endpoints, so an edge selection lights more than one; a node selection on
-   * the edge table lights everything the node takes part in.
+   * the edge table lights everything the node takes part in, and several nodes
+   * light what is between them, which is what the details panel counts.
    */
   const selectedRows = useMemo(() => {
     const set = new Set<Row>();
+    if (group.size > 0) {
+      const inGroup = (row: Row, column: string) => {
+        const id = cellToId(row[column]);
+        return id !== null && group.has(id);
+      };
+      const { source, target: end } = doc.mapping;
+      for (const row of doc[target].rows) {
+        const isIn =
+          target === "nodes"
+            ? inGroup(row, doc.nodeIdColumn)
+            : inGroup(row, source) && inGroup(row, end);
+        if (isIn) set.add(row);
+      }
+      return set;
+    }
     if (selection === null) return set;
     if (target === "nodes") {
       if (selection.kind !== "node") return set;
@@ -187,7 +211,7 @@ export function TableDrawer({
       }
     }
     return set;
-  }, [selection, target, doc]);
+  }, [selection, group, target, doc]);
 
   /** What a row stands for on the graph: a node here, an edge on the other tab. */
   const rowTarget = useCallback(
@@ -284,7 +308,7 @@ export function TableDrawer({
   /**
    * Delete a whole side of that split. A row is only ever deleted by something
    * that says how many it is about to take, and undo covers all of it as one
-   * step, so the only case worth stopping for is the one that empties the table.
+   * step, even where that empties the table, so there is no question to ask.
    */
   const deleteScope = (inView: boolean) => {
     const indexes: number[] = [];
@@ -292,12 +316,6 @@ export function TableDrawer({
       if (visible.has(row) === inView) indexes.push(i);
     });
     if (indexes.length === 0) return;
-    if (
-      indexes.length === table.rows.length &&
-      !window.confirm(`Delete all ${indexes.length} rows from this table?`)
-    ) {
-      return;
-    }
     deleteMenu.close();
     setAddedIndex(null);
     // They were counted here, and other rows can be there by now.
@@ -384,7 +402,7 @@ export function TableDrawer({
             >
               {id === "edges" ? "Edges" : "Nodes"}
               <span className="drawer-tab-count">
-                {id === "edges" ? doc.edges.rows.length : doc.nodes.rows.length}
+                {formatNumber(id === "edges" ? doc.edges.rows.length : doc.nodes.rows.length)}
               </span>
             </button>
           ))}
@@ -396,7 +414,7 @@ export function TableDrawer({
           <input
             className="drawer-search"
             type="search"
-            placeholder="Search all columns"
+            placeholder="Search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             aria-label="Search the table"
@@ -414,13 +432,13 @@ export function TableDrawer({
           )}
         </div>
 
-        <label className="drawer-check" title="Hide rows the filter chain removed">
+        <label className="drawer-check" title="Hides rows removed by filters">
           <input
             type="checkbox"
             checked={onlyVisible}
             onChange={(e) => setOnlyVisible(e.target.checked)}
           />
-          In view only
+          Filtered rows only
         </label>
 
         <select
@@ -429,7 +447,7 @@ export function TableDrawer({
           onChange={(e) => setGroupBy(e.target.value)}
           aria-label="Group rows by a column"
         >
-          <option value="">No grouping</option>
+          <option value="">Group by…</option>
           {table.columns.map((c) => (
             <option key={c.name}>{c.name}</option>
           ))}
@@ -454,7 +472,7 @@ export function TableDrawer({
           <button
             type="button"
             className="drawer-btn"
-            title="Take this table's column steps back off the filter chain"
+            title="Removes the filters on this table's columns"
             onClick={clearColumnFilters}
           >
             Clear filters
@@ -494,7 +512,6 @@ export function TableDrawer({
           className="drawer-btn"
           onClick={deleteMenu.toggle}
           aria-expanded={deleteMenu.open}
-          title="Delete rows by the side of the filter chain they fell on"
         >
           Delete rows
         </button>
@@ -510,7 +527,7 @@ export function TableDrawer({
             disabled={inViewCount === 0}
             onClick={() => deleteScope(true)}
           >
-            Rows in view
+            Delete rows in view
             <span className="drawer-tab-count">{inViewCount}</span>
           </button>
           <button
@@ -519,45 +536,31 @@ export function TableDrawer({
             disabled={inViewCount === table.rows.length}
             onClick={() => deleteScope(false)}
           >
-            Rows the filters removed
+            Delete filtered-out rows
             <span className="drawer-tab-count">{table.rows.length - inViewCount}</span>
           </button>
         </HeaderPanel>
 
-        <span className="drawer-count">{shownCount} rows</span>
+        {shownCount !== table.rows.length && (
+          <span className="drawer-count">
+            {formatNumber(shownCount)} of {formatNumber(table.rows.length)} rows
+          </span>
+        )}
 
         <button
           type="button"
           className="drawer-btn"
           onClick={downloadCsv}
-          title="Download these rows and columns as a CSV"
+          title="Exports the rows and columns shown"
         >
-          CSV
+          Export CSV
         </button>
 
-        {/* Undo covers every change to the document, not only the ones made
-            here, so the pair sits with the buttons that make them. */}
-        <div className="drawer-undo">
-          <button
-            type="button"
-            className="drawer-btn"
-            disabled={undoLabel === null}
-            onClick={onUndo}
-            title={undoLabel === null ? "Nothing to undo" : `Undo ${undoLabel}`}
-            aria-label={undoLabel === null ? "Nothing to undo" : `Undo ${undoLabel}`}
-          >
-            <span aria-hidden="true">↶</span>
-          </button>
-          <button
-            type="button"
-            className="drawer-btn"
-            disabled={redoLabel === null}
-            onClick={onRedo}
-            title={redoLabel === null ? "Nothing to redo" : `Redo ${redoLabel}`}
-            aria-label={redoLabel === null ? "Nothing to redo" : `Redo ${redoLabel}`}
-          >
-            <span aria-hidden="true">↷</span>
-          </button>
+        {/* The toolbar's pair again, for when this pane is over it or it is put
+            away. The stylesheet leaves it out otherwise. */}
+        <div className={toolbarHidden ? "drawer-undo needed" : "drawer-undo"}>
+          <HistoryButton way="Undo" label={undoLabel} onClick={onUndo} />
+          <HistoryButton way="Redo" label={redoLabel} onClick={onRedo} />
         </div>
 
         {/* One control for both directions the table can grow in. A row is a
@@ -568,7 +571,6 @@ export function TableDrawer({
           className="drawer-btn"
           onClick={addMenu.toggle}
           aria-expanded={addMenu.open}
-          title="Add a row or a column to this table"
         >
           Add
           <span className="drawer-caret" aria-hidden="true">
@@ -591,7 +593,7 @@ export function TableDrawer({
               onAddRow(target);
             }}
           >
-            {target === "nodes" ? "Row, as a new node" : "Row, as a new edge"}
+            {target === "nodes" ? "Add node" : "Add edge"}
           </button>
 
           <form

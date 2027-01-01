@@ -64,7 +64,7 @@ test("a backbone step says the two directions of a pair add up", () => {
 
 test("a backbone step with no weight says what is missing", () => {
   expect(textFor(["Year"], null)).toContain("Choose a weight column.");
-  expect(textFor([], null)).toContain("The edges have no number column to use as a weight.");
+  expect(textFor([], null)).toContain("the edges have no number column.");
   expect(textFor(["Trips"], "Trips")).not.toContain("can't tell them apart");
 });
 
@@ -169,7 +169,9 @@ test("a walk names the column it goes by once that is an end of the edges", () =
         />,
       ),
     );
-    const label = [...el.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Walk"));
+    const label = [...el.querySelectorAll("label")].find((l) =>
+      l.textContent?.startsWith("Follow"),
+    );
     const select = label?.querySelector("select");
     const found = select?.selectedOptions[0].textContent;
     act(() => root.unmount());

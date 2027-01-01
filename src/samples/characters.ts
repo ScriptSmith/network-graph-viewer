@@ -107,8 +107,7 @@ const nodes: [string, string, string, number, boolean][] = [
 export const CHARACTERS = sample({
   id: "characters",
   name: "Story cast",
-  blurb:
-    "Characters who share scenes in a fictional saga. Four households, dense inside and thin between: the shape community detection is meant to find.",
+  blurb: "Characters who share scenes. Four communities.",
   dataset: {
     fileName: "sample-story-cast",
     tables: [table("Scenes", edgeColumns, edges), table("Characters", nodeColumns, nodes)],

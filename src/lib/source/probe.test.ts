@@ -45,6 +45,6 @@ test("one enormous line is one row, not a division by zero", async () => {
 });
 
 test("a total is only stated when somebody counted to it", () => {
-  expect(clippedNotice({ read: 200_000, total: 3_000_000 })).toContain("200000 of 3000000");
-  expect(clippedNotice({ read: 200_000, total: null })).toContain("200000 of more than 200000");
+  expect(clippedNotice({ read: 200_000, total: 3_000_000 })).toContain("200,000 of 3,000,000");
+  expect(clippedNotice({ read: 200_000, total: null })).toContain("200,000 of more than 200,000");
 });

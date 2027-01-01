@@ -23,7 +23,15 @@ export interface HeaderPopover {
   anchor: HeaderAnchor | null;
   open: boolean;
   buttonRef: RefObject<HTMLButtonElement | null>;
-  toggle: () => void;
+  /** What gets the focus back when the panel goes with the focus inside it. */
+  homeRef: RefObject<HTMLElement | null>;
+  /**
+   * Whether a key opened the panel. It hangs off the end of the page, far from
+   * its button in the order of Tab, so then the focus has to be taken there.
+   */
+  byKeyRef: RefObject<boolean>;
+  /** For the button's `onClick`. A click that a key made counts no presses. */
+  toggle: (click: { detail: number }) => void;
   close: () => void;
   reanchor: () => void;
 }
@@ -32,9 +40,13 @@ export interface HeaderPopover {
 const MARGIN = 8;
 const GAP = 6;
 
-export function useHeaderPopover(width: number): HeaderPopover {
+export function useHeaderPopover(
+  width: number,
+  home?: RefObject<HTMLElement | null>,
+): HeaderPopover {
   const [anchor, setAnchor] = useState<HeaderAnchor | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const byKeyRef = useRef(false);
   // Stable, so the panel's listeners are not torn down and put back on every
   // frame the virtualizer re-renders the table under it.
   const close = useCallback(() => setAnchor(null), []);
@@ -62,10 +74,23 @@ export function useHeaderPopover(width: number): HeaderPopover {
     );
   }, [width]);
 
-  const toggle = useCallback(() => {
-    if (anchor !== null) close();
-    else reanchor();
-  }, [anchor, close, reanchor]);
+  const toggle = useCallback(
+    ({ detail }: { detail: number }) => {
+      byKeyRef.current = detail === 0;
+      if (anchor !== null) close();
+      else reanchor();
+    },
+    [anchor, close, reanchor],
+  );
 
-  return { anchor, open: anchor !== null, buttonRef, toggle, close, reanchor };
+  return {
+    anchor,
+    open: anchor !== null,
+    buttonRef,
+    homeRef: home ?? buttonRef,
+    byKeyRef,
+    toggle,
+    close,
+    reanchor,
+  };
 }

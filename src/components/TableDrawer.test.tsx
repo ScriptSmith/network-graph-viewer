@@ -36,6 +36,7 @@ function Harness() {
       visibleRows={new Set(doc.edges.rows)}
       visibleNodeIds={new Set()}
       selection={null}
+      group={new Set()}
       onSelect={() => {}}
       chain={[]}
       onChainChange={() => {}}
@@ -53,6 +54,7 @@ function Harness() {
       onRedo={redo}
       undoLabel={null}
       redoLabel={null}
+      toolbarHidden={false}
       gripProps={{} as ComponentProps<typeof TableDrawer>["gripProps"]}
     />
   );
@@ -112,7 +114,6 @@ test("grouping and hidden columns go by a column's name through a rename and its
 
 test("rows are deleted from the table that they were counted in, and no other", async () => {
   const kinds = () => history.doc!.edges.rows.map((row) => row.Kind);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   const item = (label: string) =>
     [...document.querySelectorAll("button")].find((el) => el.textContent?.startsWith(label))!;
   const open = () => go(() => item("Delete rows").click());
@@ -121,12 +122,10 @@ test("rows are deleted from the table that they were counted in, and no other", 
   await go(() => {
     const rows = ["new", "newer"].map((Kind) => ({ Source: "c", Target: "d", Kind, Note: "" }));
     history.edit("updating", (doc) => ({ ...doc, edges: { ...doc.edges, rows } }));
-    item("Rows in view").click();
+    item("Delete rows in view").click();
   });
-  expect(confirm).toHaveBeenLastCalledWith("Delete all 1 rows from this table?");
   expect(kinds()).toEqual(["new", "newer"]);
   await open();
-  await go(() => item("Rows in view").click());
+  await go(() => item("Delete rows in view").click());
   expect(kinds()).toEqual([]);
-  confirm.mockRestore();
 });

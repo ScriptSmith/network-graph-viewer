@@ -393,34 +393,6 @@ test("focus says where it is, for whoever is listening rather than looking", () 
   expect(live?.textContent).not.toMatch(/^a, /);
 });
 
-test("the decorative canvas is not in the tab order at all", () => {
-  const el = document.createElement("div");
-  document.body.append(el);
-  const base = buildBaseGraph(styleDoc);
-  act(() => {
-    createRoot(el).render(
-      <GraphCanvas
-        graph={applyStyle(base, styleDoc, DEFAULT_STYLE)}
-        base={base}
-        layout="force"
-        layoutParams={{}}
-        preventOverlap={false}
-        labelMode="none"
-        style={DEFAULT_STYLE}
-        colors={new Map()}
-        edgeColors={new Map()}
-        theme={GRAPH_THEMES.dark}
-        selection={null}
-        onSelect={() => {}}
-        ambient
-      />,
-    );
-  });
-  expect(circles(el).some((c) => c.getAttribute("tabindex") !== null)).toBe(false);
-  expect(el.querySelector("svg")?.getAttribute("role")).toBe("img");
-  expect(el.querySelector('[aria-live="polite"]')).toBeNull();
-});
-
 /**
  * Reduced motion. The layout still runs, because the layout is the answer; what
  * goes is watching it arrive, which is the decoration.

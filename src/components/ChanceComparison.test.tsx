@@ -92,34 +92,31 @@ const said = () => {
 
 test("each figure is shown with its range and where it stands", async () => {
   show();
-  await press("Compare with random graphs");
-  expect(button("Compare with random graphs")).toBeUndefined();
+  await press("Compare");
+  expect(button("Compare")).toBeUndefined();
   act(() => asked[0].watch.onProgress?.({ on: "Random graphs", share: 0.254 }));
   expect(said()).toContain("Random graphs: 25%");
   await answer(ANSWER);
-  expect(said()).toContain("Clustering0.778Random graphs: 0 to 0.4. Higher than in all 200.");
-  expect(said()).toContain(
-    "Degree assortativity-0.166Random graphs: -0.2 to 0.1. Inside the range.",
-  );
+  expect(said()).toContain("Clustering0.7780 to 0.4Higher than in all 200.");
+  // Inside the range there is nothing to add.
+  expect(said()).toContain("Degree assortativity-0.166-0.2 to 0.1Mean path length");
   expect(said()).toContain("Below the range: 2 of 200 are as low.");
-  expect(said()).toContain(
-    "Modularity, Louvain0.357Random graphs: 0.357 to 0.357. The same in all",
-  );
-  expect(said()).toMatch(/any one figure .* about 1 time in 20\. With 4 of them, .* more often/);
+  expect(said()).toContain("Modularity, Louvain0.3570.357 to 0.357The same in all");
+  expect(said()).toMatch(/any one figure .* about 1 time in 20, so among 4 of them/);
   expect(said()).not.toMatch(/weights|projection|estimate|left out/);
 });
 
 test("the answer stays while only cells change, and goes with the graph it was about", async () => {
   show();
-  await press("Compare with random graphs");
+  await press("Compare");
   await answer(ANSWER);
   show(graphOf("abx bc ca cd de ef fd"));
   expect(said()).toContain("Clustering0.778");
   show(graphOf("ab bc ca cd de ef"));
   expect(said()).not.toContain("Clustering");
-  expect(button("Compare with random graphs")).toBeDefined();
+  expect(button("Compare")).toBeDefined();
 
-  await press("Compare with random graphs");
+  await press("Compare");
   await answer(ANSWER);
   show({ ...graphOf("ab bc ca cd de ef"), resolutions: { louvain: 2, leiden: 1 } });
   expect(said()).not.toContain("Clustering");
@@ -129,7 +126,7 @@ test("a few edges inside a kind are said to be why the random graphs mix the two
   // Five guests at three events, and two of the guests know each other.
   const all = "ax bx cx dx ex ay by cy dy ey az";
   show(graphOf(`${all} ab`, true, "abcde"));
-  await press("Compare with random graphs");
+  await press("Compare");
   expect(asked[0].options.sides).toBeUndefined();
   await answer(ANSWER);
   const warned = () => host.querySelector(".warn")?.textContent;
@@ -137,17 +134,17 @@ test("a few edges inside a kind are said to be why the random graphs mix the two
     /^By "Kind", the nodes are of two kinds, and 1 of the 12 connections doesn't go from one to the other\./,
   );
   expect(warned()).toMatch(
-    /That can put clustering and modularity below their range and average path/,
+    /That can put clustering and modularity below their range and mean path/,
   );
 
   const help = () => host.querySelector("details")?.textContent;
-  expect(help()).toContain("only where every connection goes from one kind to the other");
+  expect(help()).toContain("only where every edge goes from one kind to the other");
 
   // Here it is the kind of z that is wrong, and nothing but that kind tells which
   // side of the smaller part is which.
   const parts = "ax bx cx dx ex ay by cy dy ey fz";
   show(graphOf(parts, true, "abcdefz"));
-  await press("Compare with random graphs");
+  await press("Compare");
   await answer(ANSWER);
   expect(warned()).toContain("1 of the 11 connections doesn't go from one to the other");
   show(graphOf(parts, true, "abcdef"));
@@ -158,15 +155,15 @@ test("a few edges inside a kind are said to be why the random graphs mix the two
 
   // With a direction, those keep to the two kinds as well.
   show(graphOf(`${all} ab`, false, "abcde"));
-  await press("Compare with random graphs");
+  await press("Compare");
   await answer(ANSWER);
   expect(warned()).toBeUndefined();
-  expect(help()).toContain("connections run both ways between those");
+  expect(help()).toContain("edges run both ways between those");
 });
 
 test("what can't be seen in the name of the kinds' column is shown", async () => {
   show(graphOf("ax bx cx dx ex ay by cy dy ey az ab", true, "abcde", "Ki\u202end"));
-  await press("Compare with random graphs");
+  await press("Compare");
   await answer(ANSWER);
   expect(host.querySelector(".warn")?.textContent).toMatch(
     /^By "Ki\\u202end", the nodes are of two kinds/,
@@ -175,18 +172,18 @@ test("what can't be seen in the name of the kinds' column is shown", async () =>
 
 test("a comparison ends when it is stopped, and when the graph changes under it", async () => {
   show();
-  await press("Compare with random graphs");
+  await press("Compare");
   await press("Stop");
   expect(asked[0].watch.signal?.aborted).toBe(true);
-  expect(button("Compare with random graphs")).toBeDefined();
+  expect(button("Compare")).toBeDefined();
   expect(host.querySelector(".warn")).toBeNull();
 
-  await press("Compare with random graphs");
+  await press("Compare");
   await act(async () => root.render(null));
   expect(asked[1].watch.signal?.aborted).toBe(true);
 
   show();
-  await press("Compare with random graphs");
+  await press("Compare");
   await act(async () => show(graphOf("ab bc")));
   expect(asked[2].watch.signal?.aborted).toBe(true);
   expect(button("Stop")).toBeUndefined();
@@ -195,7 +192,7 @@ test("a comparison ends when it is stopped, and when the graph changes under it"
 test("it says why there is no answer, or less of one", async () => {
   const star = graphOf("ax bx cx dx", true);
   show(star);
-  await press("Compare with random graphs");
+  await press("Compare");
   const rigid = compareWithChance(
     {
       ids: ["a", "b", "c", "d", "x"],
@@ -209,29 +206,29 @@ test("it says why there is no answer, or less of one", async () => {
   expect(said()).toContain("There is nothing to compare with.");
 
   show();
-  await press("Compare with random graphs");
+  await press("Compare");
   await answer({ graphs: 7, short: "time", figures: [] });
   expect(said()).toContain("only time for 7 random graphs, which is too few to say anything by");
 
   show(graphOf("ab bc cd da"));
-  await press("Compare with random graphs");
+  await press("Compare");
   await answer({ graphs: 2, short: "slow", figures: [] });
   expect(said()).toContain("By the time taken so far, probably not even half of the 20");
 
   show({ ...graphOf(RINGS), hasWeights: true, projected: true });
   show({ ...graphOf("ab bc ca cd"), hasWeights: true, projected: true });
-  await press("Compare with random graphs");
+  await press("Compare");
   await answer({ ...ANSWER, graphs: 40, short: "time", withoutPaths: true });
   expect(said()).toContain("There was time for 40 random graphs of 200.");
   expect(said()).toContain("Edge weights are left out");
-  expect(said()).toContain("Average path length is left out");
+  expect(said()).toContain("Mean path length is left out");
   expect(said()).toContain("In a projection");
 });
 
 test("the random graphs keep to two groups where the graph says who is in which", async () => {
   // Guests a, b and c, at the events x, y and z.
   show(graphOf("ax xb bx by yc cz", true));
-  await press("Compare with random graphs");
+  await press("Compare");
   expect([...(asked[0].options.sides ?? [])]).toEqual([0, 1, 0, 1, 0, 1]);
   await answer(ANSWER);
   expect(said()).toContain("in two groups that only connect to each other");
@@ -242,13 +239,13 @@ test("the random graphs keep to two groups where the graph says who is in which"
 
   // Two parts, and nothing to say how they go together.
   show(graphOf("ax bx cy", true));
-  await press("Compare with random graphs");
+  await press("Compare");
   expect(asked[1].options.sides).toBeUndefined();
   await answer(ANSWER);
   expect(said()).toMatch(
     /would be a guess here\. That can put clustering and modularity below their range/,
   );
-  expect(said()).toContain("and average path length above it. To settle it");
+  expect(said()).toContain("and mean path length above it. To settle it");
 
   show(graphOf("ax bx cy", true, "abc"));
   await press("Compare again");
@@ -263,12 +260,12 @@ test("the random graphs keep to two groups where the graph says who is in which"
   });
   for (const [left, that] of [
     [["avgPathLength"], "That can put clustering and modularity below their range. To settle it"],
-    [["clustering"], "That can put modularity below their range and average path length above it."],
+    [["clustering"], "That can put modularity below their range and mean path length above it."],
     [["clustering", "avgPathLength"], "That can put modularity below their range. To settle it"],
   ] as const) {
     show(graphOf("ax bx", true));
     show(graphOf("ax bx cy", true));
-    await press("Compare with random graphs");
+    await press("Compare");
     await answer(without(...left));
     expect(said()).toContain(that);
   }
@@ -276,7 +273,7 @@ test("the random graphs keep to two groups where the graph says who is in which"
   // Nothing to say of a graph with a ring of three, or with a direction.
   for (const other of [graphOf("ab bc ca", true), graphOf("ax bx by")]) {
     show(other);
-    await press("Compare with random graphs");
+    await press("Compare");
     expect(asked.at(-1)?.options.sides).toBeUndefined();
     await answer(ANSWER);
     expect(said()).not.toMatch(/two groups|two kinds/);

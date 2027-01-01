@@ -146,6 +146,13 @@ describe("commas", () => {
     expect(reading(["0,8", "0,75"], commas)).toEqual({ type: "text", cells: ["0,8", "0,75"] });
   });
 
+  test("amounts in two currencies don't add up, so their column stays text", () => {
+    const values = ["£5", "€6", "£7", "8"];
+    expect(reading(values, commas)).toEqual({ type: "text", cells: values });
+    expect(reading(["£1,000", "€2,000"], commas).type).toBe("text");
+    expect(reading(["£5", "50%", "£7"], commas).type).toBe("number");
+  });
+
   test("grouping is read once the column proves it is that", () => {
     expect(reading(["1,234.50", "1,000", "12"], commas).cells).toEqual([1234.5, 1000, 12]);
     expect(reading(["1,234,567", "1,000"], semicolons).cells).toEqual([1234567, 1000]);
@@ -192,6 +199,10 @@ describe("commas", () => {
 
   test("dollars and percentages come off, and only in delimited text", () => {
     expect(reading(["$1,234.50", "-$5", "$12"], commas).cells).toEqual([1234.5, -5, 12]);
+    expect(reading(["£1,888.95", "-£5", "£ 12"], commas).cells).toEqual([1888.95, -5, 12]);
+    expect(reading(["1.888,95 €", "5 €", "7,5€"], { delimiter: ";" }).cells).toEqual([
+      1888.95, 5, 7.5,
+    ]);
     expect(reading(["35%", "7 %", "12.5%"], commas).cells).toEqual([0.35, 0.07, 0.125]);
     expect(reading(["35%", "12.5%"])).toEqual({ type: "text", cells: ["35%", "12.5%"] });
   });

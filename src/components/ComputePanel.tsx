@@ -13,7 +13,7 @@ import {
 import type { MetricRun, RunWatch } from "../lib/metrics/runner";
 import { edgeStyleColumns } from "../lib/doc";
 import type { EditTarget } from "../lib/edit";
-import { formatMetric, listed } from "../lib/format";
+import { counted, formatMetric, listed } from "../lib/format";
 import { useRun } from "../useRun";
 import { Message } from "./Message";
 import { RunStatus } from "./RunStatus";
@@ -64,8 +64,6 @@ function expectedWait(
 interface LastRun {
   nodeColumns: string[];
   edgeColumns: string[];
-  elapsedMs: number;
-  offMainThread: boolean;
   summary: MetricRunResult["summary"];
 }
 
@@ -136,12 +134,10 @@ export function ComputePanel({
         setStopped(true);
         return;
       }
-      const { result, elapsedMs, offMainThread } = made;
+      const { result } = made;
       setLastRun({
         nodeColumns: result.nodeColumns.map((c) => c.name),
         edgeColumns: result.edgeColumns.map((c) => c.name),
-        elapsedMs,
-        offMainThread,
         summary: result.summary,
       });
       // Land the user on whichever table now holds the most new columns.
@@ -155,13 +151,10 @@ export function ComputePanel({
 
   return (
     <div className="compute-panel">
-      <p className="note">
-        Computed over the {nodeCount} nodes and {edgeCount} edges currently in view. Results become
-        columns on the Nodes and Edges tables, ready to colour, size, filter, sort and export by.
-      </p>
+      <p className="note">Uses the nodes and edges in view.</p>
 
       <fieldset className="check-list">
-        <legend className="field-label">Measures</legend>
+        <legend className="visually-hidden">Measures</legend>
         {offered.map((metric) => (
           <label key={metric.id} className="check-item metric-item" title={metric.blurb}>
             <input
@@ -170,7 +163,9 @@ export function ComputePanel({
               onChange={() => toggle(metric.id)}
             />
             <span className="check-name">{metric.name}</span>
-            {metric.cost === "heavy" && <span className="check-count">slow</span>}
+            {metric.cost === "heavy" && nodeCount > SAMPLE_LIMIT && (
+              <span className="check-count">slow</span>
+            )}
           </label>
         ))}
       </fieldset>
@@ -183,7 +178,7 @@ export function ComputePanel({
             value={options.weightColumn ?? ""}
             onChange={(e) => setOptions((o) => ({ ...o, weightColumn: e.target.value || null }))}
           >
-            <option value="">None (every edge counts once)</option>
+            <option value="">Unweighted</option>
             {weightColumns.map((c) => (
               <option key={c.name} value={c.name}>
                 {c.name}
@@ -245,7 +240,7 @@ export function ComputePanel({
 
       {(selected.includes("louvain") || selected.includes("leiden")) && (
         <label className="field">
-          <span className="field-label">Community resolution {options.resolution.toFixed(1)}</span>
+          <span className="field-label">Resolution {options.resolution.toFixed(1)}</span>
           <input
             type="range"
             className="range"
@@ -260,7 +255,7 @@ export function ComputePanel({
       {selected.includes("louvain") && (
         <label
           className="check-item"
-          title="Any single run is one local optimum. This runs several more under shuffled orders and writes how often each node stayed put, 0 to 1."
+          title="Repeats the run in shuffled order and records how often each node keeps its community (0 to 1)"
         >
           <input
             type="checkbox"
@@ -269,14 +264,13 @@ export function ComputePanel({
               setOptions((o) => ({ ...o, louvainStability: e.target.checked || undefined }))
             }
           />
-          <span className="check-name">Estimate modularity stability (slower)</span>
+          <span className="check-name">Community stability</span>
         </label>
       )}
 
       {heavySelected && nodeCount > SAMPLE_LIMIT && (
-        <p className="warn">
-          On {nodeCount} nodes, betweenness and closeness are estimated from a sample of{" "}
-          {SAMPLE_LIMIT}.
+        <p className="note">
+          Betweenness and closeness will be estimated from {SAMPLE_LIMIT} sampled nodes.
           {selected.includes("closeness") && " Harmonic closeness is worked out from every node."}
           {wait !== null && ` Expect to wait about ${wait}, depending on your computer.`}
         </p>
@@ -313,10 +307,6 @@ export function ComputePanel({
 
       {lastRun && !error && !stopped && (
         <div className="compute-result">
-          <p className="note">
-            Done in {Math.round(lastRun.elapsedMs)}ms
-            {lastRun.offMainThread ? "" : " on the main thread"}.
-          </p>
           {lastRun.summary.communities?.map(({ method, count, modularity }, _, all) => (
             <div key={method} className="metric-rows">
               <div className="metric-row">
@@ -351,7 +341,6 @@ export function ComputePanel({
               off.
             </p>
           )}
-          {/* Saying "18 columns" is useless without saying where they went. */}
           {(
             [
               ["nodes", lastRun.nodeColumns],
@@ -365,13 +354,10 @@ export function ComputePanel({
                 type="button"
                 className="compute-written"
                 onClick={() => onShowColumns(target)}
-                title={`Open the ${target === "nodes" ? "Nodes" : "Edges"} table`}
+                title={listed(columns)}
               >
-                <span className="compute-written-head">
-                  {columns.length} new {target === "nodes" ? "node" : "edge"}{" "}
-                  {columns.length === 1 ? "column" : "columns"} →
-                </span>
-                <span className="compute-columns">{columns.join(" · ")}</span>
+                Added {counted(columns.length, "column")} to{" "}
+                {target === "nodes" ? "Nodes" : "Edges"}
               </button>
             ))}
         </div>

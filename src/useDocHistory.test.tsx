@@ -6,7 +6,7 @@
  * the overlay along with the document, and an "update data" step swaps the
  * document for one that comes with an overlay of its own.
  */
-import { afterEach, expect, test } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { GraphDoc, Row, Table } from "./types";
@@ -17,6 +17,7 @@ import { applyChain, type FilterStep } from "./lib/filter";
 import { compoundKey } from "./lib/cells";
 import { EMPTY_OVERLAY } from "./lib/overlay";
 import { parsePastedText } from "./lib/parse";
+import type { Setup } from "./lib/setup";
 import { MIN_DEPTH, ROW_BUDGET, useDocHistory, type DocHistory } from "./useDocHistory";
 
 let root: Root | null = null;
@@ -89,6 +90,7 @@ test("a yes to pictures ends with other rows and with what a script made, for go
   const steps = [
     () => probe.current().edit("updating", docOf, { overlay: EMPTY_OVERLAY }),
     () => probe.current().edit("a script", (d) => ({ ...d }), { scripted: true }),
+    () => probe.current().edit("the attributes", (d) => ({ ...d }), { brought: true }),
   ];
   for (const step of steps) {
     act(() => probe.current().reset(doc));
@@ -267,4 +269,66 @@ test("a filter on values follows a column that is read again, and back", async (
   );
   expect(kept()).toMatchObject({ op: { selected: ["1.50", "1.5", "gone"] } });
   expect(inside()).toBe(2);
+});
+
+describe("a filter or a style", () => {
+  const spacing = (value: number) => (setup: Setup) => ({
+    ...setup,
+    style: { ...setup.style, spacing: value },
+  });
+  const arrows = (setup: Setup) => ({
+    ...setup,
+    style: { ...setup.style, arrows: !setup.style.arrows },
+  });
+  const pin = (id: string) => (setup: Setup) => ({ ...setup, pinned: [...setup.pinned, id] });
+  const opened = async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const probe = mount();
+    const doc = buildDoc("x", (await parsePastedText(STOPS)).tables[0]);
+    act(() => probe.current().reset(doc));
+    return probe;
+  };
+  const wait = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  test("is one step however far a slider is dragged, and pins stay as they are", async () => {
+    const probe = await opened();
+    const start = probe.current().setup;
+    for (const value of [1.1, 1.2, 1.3]) {
+      act(() => probe.current().choose(spacing(value)));
+      wait(100);
+    }
+    act(() => probe.current().changeSetup(pin("mon")));
+    act(() => probe.current().choose(spacing(1.4)));
+    wait(2000);
+    act(() => probe.current().choose(spacing(1.5)));
+    expect(probe.current().undoLabel).toBe("the spacing");
+    act(() => probe.current().undo());
+    expect(probe.current().setup.style.spacing).toBe(1.4);
+    act(() => probe.current().undo());
+    expect(probe.current().setup.style).toEqual(start.style);
+    expect(probe.current().setup.pinned).toEqual(["mon"]);
+    expect(probe.current().undoLabel).toBeNull();
+    act(() => probe.current().redo());
+    expect(probe.current().setup.style.spacing).toBe(1.4);
+  });
+
+  test("that is back where it was in the same move leaves no step", async () => {
+    const probe = await opened();
+    act(() => probe.current().choose(arrows));
+    act(() => probe.current().choose(arrows));
+    expect(probe.current().undoLabel).toBeNull();
+    act(() => probe.current().choose((setup) => ({ ...setup, style: { ...setup.style } })));
+    expect(probe.current().undoLabel).toBeNull();
+  });
+
+  test("chosen after an undo leaves nothing to redo", async () => {
+    const probe = await opened();
+    act(() => probe.current().choose(spacing(1.1)));
+    act(() => probe.current().undo());
+    expect(probe.current().redoLabel).toBe("the spacing");
+    act(() => probe.current().choose(arrows));
+    expect(probe.current().redoLabel).toBeNull();
+    expect(probe.current().undoLabel).toBe("the arrows");
+  });
 });

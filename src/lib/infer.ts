@@ -39,6 +39,9 @@ import type { CellValue, ColumnType } from "../types";
  * then 1.234 is over a thousand. Without one to say so, 1.234 beside 0,8
  * contradicts it: reading it wrong either way is out by a thousand times.
  *
+ * An amount of money is the number beside its sign. A column with the signs of
+ * two currencies stays text, since its numbers don't add up to anything.
+ *
  * `infer_column_type` in the notebook package is the same rule without the
  * commas, and python/tests/fixtures/column_types.json holds the two together.
  */
@@ -56,8 +59,11 @@ export const DECIMAL_COMMA = /^[-+]?\d+,\d+$/;
 export const DOT_GROUPED = /^[-+]?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/;
 export const GROUPED = /^[-+]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/;
 
-/** A dollar sign or a percent sign, which copied cells carry with them. */
-const UNIT = /^([-+]?)\$(?=[\d.])|(?<=\d) ?%$/g;
+/** The signs of the currencies, which copied cells carry with them, as they do a percent sign. */
+export const CURRENCIES = ["$", "£", "€", "¥"];
+const SIGNS = CURRENCIES.join("");
+const UNIT = new RegExp(`^([-+]?)[${SIGNS}] ?(?=[\\d.])|(?<=\\d) ?[%${SIGNS}]$`, "g");
+const SIGN = new RegExp(`[${SIGNS}]`);
 
 /** Column names that say the values are identifiers: id, Node, user_id, userId. */
 const ID_NAME = /(?:^|[^A-Za-z])(?:id|key|code|node|name|label)$/i;
@@ -108,6 +114,8 @@ export interface ColumnTally {
   /** And a dot, where 1.234 on its own leaves that open. */
   dotsGroup: boolean;
   dotsUnclear: boolean;
+  /** Its amounts are in more than one currency. */
+  mixed: boolean;
 }
 
 /** What the marks inside a number column's numbers are, where they are not plain. */
@@ -134,6 +142,9 @@ const readBoolean = (value: CellValue): CellValue => {
 /** Text without the unit that copied cells carry, which only delimited text has. */
 const bareText = (text: string, delimiter: string | undefined): string =>
   delimiter === undefined ? text : text.replace(UNIT, "$1");
+
+const isMarked = (digits: string): boolean =>
+  DOT_GROUPED.test(digits) || GROUPED.test(digits) || DECIMAL_COMMA.test(digits);
 
 /** Digits as JavaScript writes them, given what the marks in them are. */
 function plainDigits(digits: string, { comma, dotsGroup }: NumberMarks): string {
@@ -183,6 +194,8 @@ function tallyColumn(
   let dotsGroup = false;
   let dotsUnclear = false;
   let longDots = 0;
+  let currency: string | null = null;
+  let mixed = false;
   const seeDot = (digits: string): void => {
     if (DOT_GROUPED.test(digits)) dotsUnclear = true;
     else if (digits.includes(".")) grouping = true;
@@ -216,7 +229,13 @@ function tallyColumn(
       continue;
     }
     const digits = bare(text);
-    if (digits !== text && Number.isFinite(Number(digits))) {
+    const isNumber = digits !== text && Number.isFinite(Number(digits));
+    if (digits !== text && (isNumber || isMarked(digits))) {
+      const sign = SIGN.exec(text)?.[0] ?? null;
+      if (sign !== null && currency !== null && sign !== currency) mixed = true;
+      currency ??= sign;
+    }
+    if (isNumber) {
       numbers++;
       seeDot(digits);
       continue;
@@ -248,6 +267,7 @@ function tallyColumn(
     grouping,
     dotsGroup,
     dotsUnclear,
+    mixed,
   };
 }
 
@@ -267,7 +287,7 @@ export function settleColumn(tally: ColumnTally, context: ColumnContext = {}): C
   if (filled === 0) return TEXT;
   if (booleans === filled) return { type: "bool", read: readBoolean };
   if (id) return exact === filled ? { type: "number", read: readMarked({}) } : TEXT;
-  if (code) return TEXT;
+  if (code || tally.mixed) return TEXT;
 
   const marks = context.marks ?? settleMarks(tally, delimiter);
   let readable = numbers;

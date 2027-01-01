@@ -14,4 +14,4 @@ export const DEFAULT_MEMORY_BYTES = 64 * 1024 * 1024;
 export const GRACE_MS = 2000;
 
 export const ranTooLong = (deadlineMs: number): string =>
-  `The script ran longer than ${deadlineMs / 1000}s and was stopped.`;
+  `The script was stopped after ${deadlineMs / 1000} seconds.`;

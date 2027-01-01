@@ -10,6 +10,7 @@ import {
   curveFn,
   markColor,
   mergedWidthText,
+  styleGroups,
   weightScale,
 } from "./graph";
 import { applyChain, type FilterStep } from "./filter";
@@ -600,4 +601,18 @@ describe("at the scale the readers actually allow", () => {
     const width = weightScale(graph.links);
     expect(graph.links.every((l) => isFinite(width(l)))).toBe(true);
   });
+});
+
+test("the groups found without styling are those that styling finds", () => {
+  const base = buildBaseGraph(doc);
+  for (const nodeColor of [
+    "none",
+    "column:Department",
+    "column:Meetings per month",
+    "metric:degree",
+  ]) {
+    const style: GraphStyle = { ...DEFAULT_STYLE, nodeColor, edgeColor: "column:Department" };
+    const { groups, edgeGroups } = applyStyle(base, doc, style);
+    expect(styleGroups(base, doc, style)).toEqual({ groups, edgeGroups });
+  }
 });

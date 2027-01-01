@@ -120,7 +120,7 @@ test("opens with the graph alone, and every closed panel names itself", async ()
   const labels = [...(el.shadowRoot?.querySelectorAll(".panel-toggle-label") ?? [])].map(
     (n) => n.textContent,
   );
-  expect(labels).toEqual(["Graph", "Data", "Info"]);
+  expect(labels).toEqual(["Settings", "Table", "Details"]);
 });
 
 test("panels named by the host start open", async () => {
@@ -175,18 +175,22 @@ test("drops the product title and the file step, which are the host's job", asyn
   });
 
   const text = el.shadowRoot?.textContent ?? "";
-  expect(text).not.toContain("Data in, network out.");
-  expect(text).not.toContain("Choose a file");
+  expect(text).not.toContain("Network Graph Viewer");
+  expect(text).not.toContain("Open file");
   // The promise is about a file the reader dropped. There was no file: the
   // data came out of their own kernel, so the sentence answers nothing.
-  expect(text).not.toContain("never uploaded");
-  // The steps that remain renumber, rather than starting at two.
-  const steps = [...(el.shadowRoot?.querySelectorAll(".step-no") ?? [])].map((n) => n.textContent);
-  expect(steps[0]).toBe("1");
-  expect(steps).toHaveLength(6);
-  // A divider goes between two sections; with no title above the first one it
-  // would be a line across the top of the panel.
-  expect(el.shadowRoot?.querySelector(".sidebar")?.className).toContain("sidebar-embedded");
+  expect(text).not.toContain("not uploaded");
+  expect(text).not.toContain("Add node attributes");
+  expect(el.shadowRoot?.querySelector("input[type=file]")).toBeNull();
+  const tabs = [...(el.shadowRoot?.querySelectorAll(".sidebar [role=tab]") ?? [])];
+  expect(tabs.map((n) => n.textContent)).toEqual([
+    "Data",
+    "Filters",
+    "Style",
+    "Layout",
+    "Measures",
+    "Export",
+  ]);
 });
 
 test("a closed tab names its panel beside the arrow, not in place of it", async () => {
@@ -196,9 +200,9 @@ test("a closed tab names its panel beside the arrow, not in place of it", async 
   });
 
   for (const [selector, name] of [
-    [".sidebar-toggle", "Graph"],
-    [".drawer-toggle", "Data"],
-    [".stats-toggle", "Info"],
+    [".sidebar-toggle", "Settings"],
+    [".drawer-toggle", "Table"],
+    [".stats-toggle", "Details"],
   ] as const) {
     const tab = el.shadowRoot?.querySelector(selector);
     expect(tab?.querySelector(".panel-toggle-arrow")).not.toBeNull();
@@ -277,7 +281,7 @@ async function cell(model: ReturnType<typeof kernel>["model"]) {
     layout: () => root.querySelector(".radio-item:has(input:checked) .radio-name")?.textContent,
     async renameColumn(from: string, to: string) {
       await press(() => root.querySelector<HTMLElement>(".drawer [role=tab]")!);
-      await press(() => button(`Edit the ${from} column`));
+      await press(() => button(`Options for ${from}`));
       await press(() => button("Rename column…"));
       await act(async () => {
         const input = root.querySelector<HTMLInputElement>(".dt-col-pop .cm-input")!;
@@ -316,8 +320,8 @@ test("a notebook hears how the graph is shown, and of the tables only when they 
 
   await press(() => button("Add filter"));
   await press(() =>
-    [...root.querySelectorAll<HTMLElement>(".chain-kind")].find(
-      (el) => el.querySelector("strong")?.textContent === "Reciprocated only",
+    [...root.querySelectorAll<HTMLElement>(".chain-kind")].find((el) =>
+      el.textContent?.startsWith("Reciprocated"),
     )!,
   );
   expect(await parts()).toEqual([["_view"]]);
@@ -446,7 +450,9 @@ test("a view that is opened again shows the graph as it was left, and that is no
     )!;
     ben.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
-  await vi.waitFor(async () => expect((await sent(), state.positions)).toBeTruthy());
+  await vi.waitFor(async () =>
+    expect(Object.keys((await sent(), state.positions ?? {}) as object)).toHaveLength(3),
+  );
   const left = JSON.parse(JSON.stringify(state));
   expect(left).toMatchObject({ selected_node: "ben", _view: { layout: "circle" } });
 

@@ -6,33 +6,29 @@ import { RENDERERS, type RendererId } from "../render";
 import { listen, useRootNode } from "../RootContext";
 
 const THEME_LABELS: Record<ThemePreference, string> = {
-  auto: "Auto",
+  auto: "System",
   light: "Light",
   dark: "Dark",
 };
 
 const MOTION_LABELS: Record<MotionPreference, string> = {
-  auto: "Auto",
+  auto: "System",
   full: "Full",
   reduced: "Reduced",
 };
 
-const MOTION_HINTS: Record<MotionPreference, string> = {
-  auto: "Follow the system's motion setting",
-  full: "Animate even where the system asks for less",
-  reduced: "Layouts settle instantly and the view jumps rather than eases",
-};
+const MOTION_HINTS: Partial<Record<MotionPreference, string>> = { reduced: "No animation" };
 
-const OVERLAY_ITEMS: { key: Overlay; name: string; hint: string }[] = [
-  { key: "legend", name: "Legend", hint: "The color key in the bottom left" },
-  { key: "toolbar", name: "These controls", hint: "The buttons in the top left" },
-  { key: "timeline", name: "Timeline", hint: "The time strip along the bottom" },
+const OVERLAY_ITEMS: { key: Overlay; name: string }[] = [
+  { key: "legend", name: "Legend" },
+  { key: "toolbar", name: "Toolbar" },
+  { key: "timeline", name: "Timeline" },
 ];
 
-const PANEL_ITEMS: Record<Panel, { name: string; hint: string }> = {
-  sidebar: { name: "Graph", hint: "The steps down the left" },
-  table: { name: "Data", hint: "The pane along the bottom" },
-  stats: { name: "Info", hint: "The panel on the right" },
+const PANEL_NAMES: Record<Panel, string> = {
+  sidebar: "Settings",
+  table: "Table",
+  stats: "Details",
 };
 
 type Props = {
@@ -42,6 +38,8 @@ type Props = {
   legendAvailable: boolean;
   /** False when no column reads as a time axis, so there is nothing to strip. */
   timelineAvailable: boolean;
+  /** It is only there once asked for, or once a filter goes by time. */
+  timelineShown: boolean;
   /** Where the controls are parked, so the menu opens into the stage, not out of it. */
   corner: Corner;
   theme: ThemePreference;
@@ -72,6 +70,7 @@ export function ViewMenu({
   collapsed,
   legendAvailable,
   timelineAvailable,
+  timelineShown,
   corner,
   theme,
   onThemeChange,
@@ -122,27 +121,26 @@ export function ViewMenu({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls={open ? "view-menu" : undefined}
-        title="Choose what is shown around the graph"
       >
         View
       </button>
 
       {open && (
         <div className={`view-menu from-${corner}`} id="view-menu" data-no-drag="">
-          <p className="view-menu-title">Over the graph</p>
+          <p className="view-menu-title">Canvas</p>
           {OVERLAY_ITEMS.map((item) => {
             const unavailable =
               (item.key === "legend" && !legendAvailable) ||
               (item.key === "timeline" && !timelineAvailable);
             const why =
               item.key === "legend"
-                ? "The current styling has no legend"
-                : "No time or number column to run a timeline along";
+                ? "Nothing is coloured by a column"
+                : "Needs a date or number column";
             return (
-              <label key={item.key} className="check-item" title={unavailable ? why : item.hint}>
+              <label key={item.key} className="check-item" title={unavailable ? why : undefined}>
                 <input
                   type="checkbox"
-                  checked={!hidden.has(item.key)}
+                  checked={item.key === "timeline" ? timelineShown : !hidden.has(item.key)}
                   disabled={unavailable}
                   onChange={(e) => onSetOverlayVisible(item.key, e.target.checked)}
                 />
@@ -153,13 +151,13 @@ export function ViewMenu({
 
           <p className="view-menu-title">Panels</p>
           {PANELS.map((key) => (
-            <label key={key} className="check-item" title={PANEL_ITEMS[key].hint}>
+            <label key={key} className="check-item">
               <input
                 type="checkbox"
                 checked={!collapsed.has(key)}
                 onChange={(e) => onSetPanelOpen(key, e.target.checked)}
               />
-              <span className="check-name">{PANEL_ITEMS[key].name}</span>
+              <span className="check-name">{PANEL_NAMES[key]}</span>
             </label>
           ))}
 
@@ -172,9 +170,6 @@ export function ViewMenu({
                 className={option === theme ? "choice-btn active" : "choice-btn"}
                 aria-pressed={option === theme}
                 onClick={() => onThemeChange(option)}
-                title={
-                  option === "auto" ? "Follow whatever is around the graph" : `Always ${option}`
-                }
               >
                 {THEME_LABELS[option]}
               </button>
@@ -223,7 +218,7 @@ export function ViewMenu({
             className="view-menu-all"
             onClick={() => (anyHidden ? onShowAll() : onHideAll())}
           >
-            <span>{anyHidden ? "Show everything" : "Hide everything"}</span>
+            <span>{anyHidden ? "Show interface" : "Hide interface"}</span>
             <span className="view-menu-key">H</span>
           </button>
           <button

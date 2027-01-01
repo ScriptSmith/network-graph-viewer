@@ -113,7 +113,7 @@ export function clippedNotice({
   total,
 }: NonNullable<MaterializeResult["truncated"]>): string {
   const whole = total === null ? `more than ${formatNumber(read)}` : formatNumber(total);
-  return `Loaded ${formatNumber(read)} of ${whole} rows; the rest is past the working-set budget.`;
+  return `Loaded ${formatNumber(read)} of ${whole} rows, the most that can be open at once.`;
 }
 
 /** How a source names itself in a workspace, so it can be found again. */

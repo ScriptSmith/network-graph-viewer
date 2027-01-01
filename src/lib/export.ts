@@ -37,7 +37,13 @@ export function contentBounds(nodes: GraphNode[], pad = 70): ExportBox {
  * rect is a faithful copy. The surface is passed rather than read from the
  * theme module, since which one is in force is the canvas's to know.
  */
-export function buildSvgDocument(svg: SVGSVGElement, box: ExportBox, surface: string): string {
+export function buildSvgDocument(
+  svg: SVGSVGElement,
+  box: ExportBox,
+  /** Null for none, which leaves whatever the picture is put on showing. */
+  surface: string | null,
+  legend: SVGGElement | null = null,
+): string {
   const clone = svg.cloneNode(true) as SVGSVGElement;
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   clone.setAttribute("width", String(Math.round(box.width)));
@@ -52,13 +58,16 @@ export function buildSvgDocument(svg: SVGSVGElement, box: ExportBox, surface: st
   // The invisible pointer-target layer has no business in a static file.
   clone.querySelector("[data-hits]")?.remove();
 
-  const background = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  background.setAttribute("x", String(box.x));
-  background.setAttribute("y", String(box.y));
-  background.setAttribute("width", String(box.width));
-  background.setAttribute("height", String(box.height));
-  background.setAttribute("fill", surface);
-  clone.insertBefore(background, clone.firstChild);
+  if (surface !== null) {
+    const background = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    background.setAttribute("x", String(box.x));
+    background.setAttribute("y", String(box.y));
+    background.setAttribute("width", String(box.width));
+    background.setAttribute("height", String(box.height));
+    background.setAttribute("fill", surface);
+    clone.insertBefore(background, clone.firstChild);
+  }
+  if (legend !== null) clone.append(legend);
 
   return serializeNode(clone);
 }

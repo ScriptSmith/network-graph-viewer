@@ -16,10 +16,11 @@ import {
   type FilterStep,
 } from "../lib/filter";
 import { edgeStyleColumns, findColumn, presentWeights } from "../lib/doc";
+import { counted } from "../lib/format";
 import { computeBins } from "../lib/histogram";
 import { timesIn } from "../lib/parse";
 import { distinctsOf, timeBinsOf } from "../lib/stats";
-import { formatTime, timeColumns } from "../lib/timeline";
+import { asDateField, fromDateField, timeColumns } from "../lib/timeline";
 import { ColumnCondition } from "./ColumnCondition";
 import { Histogram } from "./Histogram";
 import { WeightMergeSelect } from "./WeightMergeSelect";
@@ -181,12 +182,6 @@ export function FilterChain({
 
   return (
     <div className="chain">
-      {chain.length === 0 && (
-        <p className="note">
-          No filters. Steps apply in order, each one narrowing what the next one sees.
-        </p>
-      )}
-
       <ol className="chain-list">
         {chain.map((step, index) => {
           const result = resultFor.get(step.id);
@@ -201,8 +196,19 @@ export function FilterChain({
                   aria-label={`Enable ${describe(step)}`}
                 />
                 <span className="chain-name">{describe(step)}</span>
+                <button
+                  type="button"
+                  className="chain-remove"
+                  onClick={() => remove(step.id)}
+                  aria-label={`Remove ${describe(step)}`}
+                  title="Remove"
+                >
+                  ×
+                </button>
+              </div>
+              <div className="chain-sub">
                 <span className="chain-count">
-                  {result ? `${result.nodes}n · ${result.links}e` : ""}
+                  {result && `${counted(result.nodes, "node")}, ${counted(result.links, "edge")}`}
                 </span>
                 <span className="chain-actions">
                   <button
@@ -213,9 +219,9 @@ export function FilterChain({
                       update(step.id, { invert: step.invert === true ? undefined : true })
                     }
                     aria-label={`Invert ${describe(step)}`}
-                    title="Keep what this step would drop"
+                    title="Keep what this filter removes"
                   >
-                    not
+                    Invert
                   </button>
                   <button
                     type="button"
@@ -224,23 +230,19 @@ export function FilterChain({
                     onClick={() => (saved ? forgetSaved(describeStep(step)) : saveStep(step))}
                     aria-label={
                       saved
-                        ? `Forget the saved step ${describeStep(step)}`
-                        : `Save ${describeStep(step)} for reuse`
+                        ? `Remove ${describeStep(step)} from saved filters`
+                        : `Save ${describeStep(step)}`
                     }
-                    title={
-                      saved
-                        ? "Saved for reuse; click to forget it"
-                        : "Save this step for reuse on any document"
-                    }
+                    title={saved ? "Remove from saved filters" : "Save for other graphs"}
                   >
-                    {saved ? "★" : "☆"}
+                    {saved ? "Saved" : "Save"}
                   </button>
                   <button
                     type="button"
                     onClick={() => move(index, -1)}
                     disabled={index === 0}
-                    aria-label="Move step earlier"
-                    title="Move earlier"
+                    aria-label={`Move ${describe(step)} up`}
+                    title="Move up. Filters apply from top to bottom."
                   >
                     ↑
                   </button>
@@ -248,18 +250,10 @@ export function FilterChain({
                     type="button"
                     onClick={() => move(index, 1)}
                     disabled={index === chain.length - 1}
-                    aria-label="Move step later"
-                    title="Move later"
+                    aria-label={`Move ${describe(step)} down`}
+                    title="Move down. Filters apply from top to bottom."
                   >
                     ↓
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => remove(step.id)}
-                    aria-label="Remove step"
-                    title="Remove"
-                  >
-                    ×
                   </button>
                 </span>
               </div>
@@ -281,28 +275,29 @@ export function FilterChain({
       {adding ? (
         <div className="chain-add">
           {kinds.map((k) => (
-            <button key={k.kind} type="button" className="chain-kind" onClick={() => add(k.kind)}>
-              <strong>{k.name}</strong>
-              <span>{k.blurb}</span>
+            <button
+              key={k.kind}
+              type="button"
+              className="chain-kind"
+              onClick={() => add(k.kind)}
+              title={k.blurb}
+            >
+              {k.name}
             </button>
           ))}
           {savedSteps.length > 0 && (
             <>
-              <p className="field-label chain-saved-head">Saved steps</p>
+              <p className="field-label chain-saved-head">Saved filters</p>
               {savedSteps.map((entry) => (
                 <div key={entry.name} className="chain-saved-row">
-                  <button
-                    type="button"
-                    className="chain-kind"
-                    onClick={() => addSaved(entry)}
-                    title="Add this saved step to the chain"
-                  >
-                    <strong>{entry.name}</strong>
+                  <button type="button" className="chain-kind" onClick={() => addSaved(entry)}>
+                    {entry.name}
                   </button>
                   <button
                     type="button"
                     className="chain-saved-forget"
-                    aria-label={`Forget the saved step ${entry.name}`}
+                    aria-label={`Remove ${entry.name} from saved filters`}
+                    title="Remove from saved filters"
                     onClick={() => forgetSaved(entry.name)}
                   >
                     ×
@@ -322,7 +317,7 @@ export function FilterChain({
           </button>
           {chain.length > 0 && (
             <button type="button" className="btn btn-quiet" onClick={() => onChange([])}>
-              Clear all
+              Remove all
             </button>
           )}
         </div>
@@ -379,7 +374,7 @@ function StepBody({
       return (
         <div className="chain-body">
           <label className="field">
-            <span className="field-label">Keep the {step.k}-core and denser</span>
+            <span className="field-label">k at least {step.k}</span>
             <input
               type="range"
               className="range"
@@ -397,7 +392,7 @@ function StepBody({
       return (
         <div className="chain-body">
           <label className="field">
-            <span className="field-label">Keep the {step.count} largest</span>
+            <span className="field-label">Components to keep: {step.count}</span>
             <input
               type="range"
               className="range"
@@ -417,9 +412,7 @@ function StepBody({
           <EgoCentres step={step} selectedId={selectedId} labels={labels} onChange={onChange} />
           <div className="chain-body-row">
             <label className="field">
-              <span className="field-label">
-                {step.depth === 0 ? "Centres only" : `Depth ${step.depth}`}
-              </span>
+              <span className="field-label">Hops: {step.depth}</span>
               <input
                 type="range"
                 className="range"
@@ -436,9 +429,9 @@ function StepBody({
                 value={step.direction}
                 onChange={(e) => onChange({ direction: e.target.value as "any" | "out" | "in" })}
               >
-                <option value="any">Either direction</option>
-                <option value="out">Follow arrows out</option>
-                <option value="in">Follow arrows in</option>
+                <option value="any">Any direction</option>
+                <option value="out">Outgoing</option>
+                <option value="in">Incoming</option>
               </select>
             )}
           </div>
@@ -449,21 +442,17 @@ function StepBody({
               checked={step.walkedOnly === true}
               onChange={(e) => onChange({ walkedOnly: e.target.checked ? true : undefined })}
             />
-            <span className="check-name">Only the edges walked</span>
+            <span className="check-name">Only traversed edges</span>
           </label>
         </div>
       );
 
     case "mutual":
-      return (
+      return doc.undirected ? (
         <div className="chain-body">
-          <p className="note">
-            {doc.undirected
-              ? "The edges of this graph have no reverse, so this keeps them all."
-              : "Keeps only edges whose reverse edge also exists."}
-          </p>
+          <p className="note">This graph is undirected, so this keeps every edge.</p>
         </div>
-      );
+      ) : null;
 
     case "backbone":
       return <BackboneStep doc={doc} step={step} onChange={onChange} />;
@@ -546,32 +535,37 @@ function TimewindowStep({
       )}
       <div className="filter-range">
         <input
-          type="number"
-          value={step.min ?? ""}
+          type={dates ? "date" : "number"}
+          value={dates ? asDateField(step.min) : (step.min ?? "")}
           placeholder="min"
-          onChange={(e) => onChange({ min: numberOrNull(e.target.value) })}
+          onChange={(e) =>
+            onChange({
+              min: dates ? fromDateField(e.target.value, "start") : numberOrNull(e.target.value),
+            })
+          }
           aria-label={`Window start over ${step.column}`}
         />
         <span>to</span>
         <input
-          type="number"
-          value={step.max ?? ""}
+          type={dates ? "date" : "number"}
+          value={dates ? asDateField(step.max) : (step.max ?? "")}
           placeholder="max"
-          onChange={(e) => onChange({ max: numberOrNull(e.target.value) })}
+          onChange={(e) =>
+            onChange({
+              max: dates ? fromDateField(e.target.value, "end") : numberOrNull(e.target.value),
+            })
+          }
           aria-label={`Window end over ${step.column}`}
         />
       </div>
-      {dates && (step.min !== null || step.max !== null) && bins && (
-        <p className="note">
-          {formatTime(step.min ?? bins.min, true)} to {formatTime(step.max ?? bins.max, true)}.
-          Bounds are epoch milliseconds; the brackets above are the easier way to set them.
-        </p>
-      )}
     </div>
   );
 }
 
 const MAX_SEED_MATCHES = 8;
+
+/** Centres listed before the rest are counted: a selection can have thousands. */
+const CHIPS = 24;
 
 /**
  * The ego step's centres: the chips already chosen, and the way to add more.
@@ -650,7 +644,7 @@ function EgoCentres({
   return (
     <>
       <div className="chain-centres">
-        {step.centers.map((centre) => (
+        {step.centers.slice(0, CHIPS).map((centre) => (
           <button
             key={centre}
             type="button"
@@ -661,7 +655,9 @@ function EgoCentres({
             {labels.get(centre) ?? centre} ×
           </button>
         ))}
-        {step.centers.length === 0 && <span className="note">No centre chosen.</span>}
+        {step.centers.length > CHIPS && (
+          <span className="note">and {(step.centers.length - CHIPS).toLocaleString()} more</span>
+        )}
       </div>
       <div className="chain-seed">
         <input
@@ -778,7 +774,7 @@ function EgoWhere({
   return (
     <>
       <label className="field">
-        <span className="field-label">Walk edges where</span>
+        <span className="field-label">Follow edges where</span>
         <select
           className="control"
           value={where?.column ?? ""}
@@ -847,9 +843,9 @@ function DegreeStep({
           value={step.mode}
           onChange={(e) => onChange({ mode: e.target.value as "all" | "in" | "out" })}
         >
-          <option value="all">All connections</option>
-          <option value="in">Incoming only</option>
-          <option value="out">Outgoing only</option>
+          <option value="all">In and out</option>
+          <option value="in">In-degree</option>
+          <option value="out">Out-degree</option>
         </select>
       )}
       {bins && (
@@ -983,11 +979,7 @@ function BackboneStep({
   }, [doc, weightColumn]);
   return (
     <div className="chain-body">
-      <p className="note">
-        Keeps edges that carry more weight than their endpoints' other edges can explain. Lower α is
-        stricter.
-      </p>
-      <label className="field">
+      <label className="field" title="Lower values keep fewer edges">
         <span className="field-label">α ≤ {step.alpha.toFixed(2)}</span>
         <input
           type="range"
@@ -1025,9 +1017,8 @@ function BackboneStep({
       {weightColumn === null && (
         <p className="warn">
           {weightColumns.length > 0
-            ? "Choose a weight column."
-            : "The edges have no number column to use as a weight."}{" "}
-          While every edge counts the same, this step can't tell them apart.
+            ? "Choose a weight column. Without one this keeps every edge."
+            : "Needs a weight, and the edges have no number column."}
         </p>
       )}
     </div>

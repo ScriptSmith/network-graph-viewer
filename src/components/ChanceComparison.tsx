@@ -24,7 +24,7 @@ const NAMES: Record<ChanceFigureId, string> = {
   clustering: "Clustering",
   reciprocity: "Reciprocity",
   assortativity: "Degree assortativity",
-  avgPathLength: "Avg path length",
+  avgPathLength: "Mean path length",
   louvain: "Modularity, Louvain",
   leiden: "Modularity, Leiden",
 };
@@ -46,7 +46,7 @@ function verdict(figure: ChanceFigure, graphs: number): string {
         ? `Lower than in all ${graphs}.`
         : `Below the range: ${asLow} of ${graphs} are as low.`;
     case "inside":
-      return "Inside the range.";
+      return "";
   }
 }
 
@@ -54,7 +54,7 @@ function verdict(figure: ChanceFigure, graphs: number): string {
 function mixed(figures: ChanceFigure[]): string {
   const has = (id: ChanceFigureId) => figures.some((figure) => figure.id === id);
   const low = has("clustering") ? "clustering and modularity" : "modularity";
-  const high = has("avgPathLength") ? " and average path length above it" : "";
+  const high = has("avgPathLength") ? " and mean path length above it" : "";
   return ` That can put ${low} below their range${high}.`;
 }
 
@@ -144,16 +144,13 @@ export function ChanceComparison({
 
   return (
     <section className="insp-section" aria-label="Comparison with random graphs">
-      <h4>Compared with chance</h4>
+      <h4>Random graph comparison</h4>
       {running ? (
         <RunStatus what="Making random graphs" progress={progress} onStop={stop} />
       ) : (
         result === null && (
           <div className="chance-part">
-            <p className="note">
-              Random graphs in which every node keeps its number of connections
-              {directed && ", in and out,"} show which figures those numbers account for.
-            </p>
+            <p className="note">Against random graphs with the same degrees.</p>
             <div className="btn-row">
               <button
                 type="button"
@@ -161,7 +158,7 @@ export function ChanceComparison({
                 disabled={base.links.length === 0}
                 onClick={() => void compare()}
               >
-                Compare with random graphs
+                Compare
               </button>
             </div>
           </div>
@@ -186,48 +183,20 @@ export function ChanceComparison({
         </div>
       )}
       <details className="metric-help">
-        <summary>How does this work?</summary>
-        <dl>
-          <div>
-            <dt>The random graphs</dt>
-            <dd>
-              Pairs of connections swap their ends, over and over, until it is down to chance who is
-              connected to whom.{" "}
-              {directed
-                ? "How many come in and go out of each node stays the same"
-                : "How many each node has stays the same"}
-              , and no connection is made twice. Those that these numbers leave no choice about are
-              in every one of the graphs. Up to {CHANCE_GRAPHS} graphs are made, in at most{" "}
-              {CHANCE_SECONDS} seconds. The same graph gets the same ones every time.
-            </dd>
-          </div>
-          <div>
-            <dt>The range</dt>
-            <dd>
-              What the middle 95% of the random graphs have. A figure outside it is more, or less,
-              than the number of connections of each node accounts for. It doesn&apos;t say why.
-            </dd>
-          </div>
-          <div>
-            <dt>Modularity</dt>
-            <dd>
-              The share of connections that stay inside communities, less the share that would by
-              chance. A graph with no real communities still scores well above 0, because the
-              methods look for the grouping that scores best. So they look again in every random
-              graph.
-            </dd>
-          </div>
-          <div>
-            <dt>What is left out</dt>
-            <dd>
-              Density and the degrees, which are the same in every one of these graphs, and edge
-              weights: every connection counts once.
-              {directed
-                ? " If the nodes are of two kinds and connections run both ways between those, the random graphs don't keep the two apart."
-                : " If the nodes are of two kinds, the random graphs keep the two apart only where every connection goes from one kind to the other. A few that don't can be enough to put clustering and modularity below their range and average path length above it."}
-            </dd>
-          </div>
-        </dl>
+        <summary>Method</summary>
+        <p className="note">
+          Up to {CHANCE_GRAPHS} graphs in at most {CHANCE_SECONDS} seconds, made by swapping the
+          ends of pairs of edges. Every node keeps its{" "}
+          {directed ? "in-degree and out-degree" : "degree"}, no edge is doubled, and the same graph
+          always gets the same ones. The range is the middle 95% of them. Communities are looked for
+          again in each one, since a graph without any still scores above 0. Every edge counts once,
+          whatever its weight.
+        </p>
+        <p className="note">
+          {directed
+            ? "If the nodes are of two kinds and edges run both ways between those, the random graphs don't keep the two apart."
+            : "If the nodes are of two kinds, the random graphs keep the two apart only where every edge goes from one kind to the other. A few that don't can be enough to put clustering and modularity below their range and mean path length above it."}
+        </p>
       </details>
     </section>
   );
@@ -277,26 +246,32 @@ function Outcome({
   return (
     <div className="chance-part chance-outcome">
       <div className="metric-rows">
+        <div className="metric-row chance-head">
+          <span className="metric-name">Figure</span>
+          <span className="metric-value">This graph</span>
+          <span className="metric-value chance-range">Random, 95%</span>
+        </div>
         {figures.map((figure) => (
           <div key={figure.id} className="chance-row">
             <div className="metric-row">
               <span className="metric-name">{nameOf(figure.id)}</span>
               <span className="metric-value">{digits(figure.real)}</span>
+              <span className="metric-value chance-range">
+                {digits(figure.low)} to {digits(figure.high)}
+              </span>
             </div>
-            <p className="note">
-              Random graphs: {digits(figure.low)} to {digits(figure.high)}.{" "}
-              <strong className={standing(figure) === "inside" ? undefined : "chance-apart"}>
+            {verdict(figure, graphs) !== "" && (
+              <p className={standing(figure) === "inside" ? "note" : "note chance-apart"}>
                 {verdict(figure, graphs)}
-              </strong>
-            </p>
+              </p>
+            )}
           </div>
         ))}
       </div>
       <p className="note">
         {short === "time" && `There was time for ${graphs} random graphs of ${CHANCE_GRAPHS}. `}
-        By luck alone, any one figure is outside its range about 1 time in {oneIn(graphs)}. With{" "}
-        {figures.length} of them, that happens to one or another more often, so one that is just
-        outside may mean nothing.
+        By chance alone, any one figure is outside its range about 1 time in {oneIn(graphs)}, so
+        among {figures.length} of them one just outside may mean nothing.
       </p>
       {groups === "kept" && (
         <p className="note">
@@ -325,18 +300,15 @@ function Outcome({
           again.
         </p>
       )}
-      {hasWeights && (
-        <p className="note">Edge weights are left out: every connection counts once.</p>
-      )}
+      {hasWeights && <p className="note">Edge weights are left out: every edge counts once.</p>}
       {withoutPaths && (
         <p className="note">
-          Average path length is left out, as it would take most of the time on a graph this large.
+          Mean path length is left out, as it would take most of the time on a graph this large.
         </p>
       )}
       {sampled && !withoutPaths && (
         <p className="note">
-          Average path length is an estimate from {SAMPLE_LIMIT} nodes, here and in the random
-          graphs.
+          Mean path length is an estimate from {SAMPLE_LIMIT} nodes, here and in the random graphs.
         </p>
       )}
       {projected && (

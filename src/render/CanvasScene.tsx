@@ -18,7 +18,7 @@ import { drag } from "d3-drag";
 import "d3-transition";
 import type { GraphLink, GraphNode } from "../types";
 import type { ExportBox } from "../lib/export";
-import { linkGeometry } from "./appearance";
+import { isAdding, linkGeometry } from "./appearance";
 import { paintScene } from "./paint";
 import type { RendererHandle, SharedScene } from "./types";
 
@@ -245,16 +245,19 @@ export function CanvasScene({ shared, ref }: CanvasSceneProps) {
       const w = worldPoint(event);
       const node = pickNode(w.x, w.y);
       if (node) {
-        shared.callbacks.onSelect({ kind: "node", id: node.id });
+        shared.callbacks.onSelect({ kind: "node", id: node.id }, isAdding(event));
         return;
       }
       const link = pickLink(w.x, w.y);
       if (link) {
-        shared.callbacks.onSelect({
-          kind: "edge",
-          source: (link.source as GraphNode).id,
-          target: (link.target as GraphNode).id,
-        });
+        shared.callbacks.onSelect(
+          {
+            kind: "edge",
+            source: (link.source as GraphNode).id,
+            target: (link.target as GraphNode).id,
+          },
+          isAdding(event),
+        );
         return;
       }
       shared.callbacks.onBackgroundClick();

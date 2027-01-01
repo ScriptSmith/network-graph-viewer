@@ -3647,7 +3647,9 @@ export default function App({
       // the keys are ours now.
       tabIndex={-1}
       onPointerDown={() => {
-        if (appRef.current && !appRef.current.contains(activeWithin(root))) appRef.current.focus();
+        // Scrolled to, an app that is partly in view would move from under the press.
+        if (appRef.current && !appRef.current.contains(activeWithin(root)))
+          appRef.current.focus({ preventScroll: true });
       }}
       // `app-empty` is the onboarding showing rather than a graph. It is the
       // whole window, and the tabs that would open panels with nothing in them

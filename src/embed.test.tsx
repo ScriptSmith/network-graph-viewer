@@ -317,8 +317,12 @@ test("the app takes focus on a click, so the shortcuts have somewhere to land", 
 
   // Nothing inside is focusable until a control is clicked, so without this a
   // click on the graph leaves focus with the notebook and H and P go to it.
-  const app = el.shadowRoot?.querySelector<HTMLElement>(".app");
-  expect(app?.tabIndex).toBe(-1);
+  const app = el.shadowRoot!.querySelector<HTMLElement>(".app")!;
+  const focus = vi.spyOn(app, "focus");
+  await press(app.querySelector(".graph-svg")!);
+  expect(el.shadowRoot!.activeElement).toBe(app);
+  // Or the notebook would scroll to it between the press and the click.
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
 });
 
 test("drops the product title and the file step, which are the host's job", async () => {

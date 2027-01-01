@@ -681,16 +681,20 @@ export default function App({
   const stats = usePanelSize({ ...STATS_SIZE, remember });
   const resizing = sidebar.resizing || drawer.resizing || stats.resizing;
   const toolbarDrag = useCornerDrag(toolbarCorner, setToolbarCorner);
-  // On a touch screen it can take two rows, and what goes under it has to know.
+  // On a touch screen it can take two rows, and what goes under it has to know,
+  // as does a menu that has only the rest of the stage to open in.
   const { ref: toolbarRef } = toolbarDrag;
   const placeToolbar = useCallback(
     (toolbar: HTMLDivElement) => {
       toolbarRef.current = toolbar;
-      const stage = toolbar.parentElement;
-      const observer = new ResizeObserver(() =>
-        stage?.style.setProperty("--toolbar-height", `${toolbar.offsetHeight}px`),
-      );
+      const stage = toolbar.parentElement!;
+      const observer = new ResizeObserver(() => {
+        const height = toolbar.offsetHeight;
+        stage.style.setProperty("--toolbar-height", `${height}px`);
+        stage.style.setProperty("--toolbar-rest", `${stage.clientHeight - height}px`);
+      });
       observer.observe(toolbar);
+      observer.observe(stage);
       return () => {
         observer.disconnect();
         toolbarRef.current = null;

@@ -2610,12 +2610,6 @@ select.drawer-select {
   .legend.stacked.at-bottom-right {
     bottom: calc(var(--toolbar-height, 45px) + 44px);
   }
-
-  .app input,
-  .app select,
-  .app textarea {
-    font-size: max(16px, 1em);
-  }
 }
 
 /* ---- Filters ---- */
@@ -4780,4 +4774,147 @@ input.swatch::-moz-color-swatch {
 
 .kiosk-card-list {
   opacity: 0.75;
+}
+
+/* ---- Touch ---- */
+
+/* Last, so that on equal specificity it wins over the components' own rules. */
+@media (pointer: coarse) {
+  /* Under 16px, a phone zooms the page to a field that gets focus. What
+     the table opens is hung outside the app. */
+  :is(.app, .dt-col-pop, .dt-filter-pop, .drawer-menu) :is(input, select, textarea) {
+    font-size: max(16px, 1em);
+  }
+
+  /* A finger needs about 40px. */
+  .btn,
+  .drawer-btn,
+  .drawer-tab,
+  .drawer-menu-item,
+  .drawer-menu-form button,
+  .choice-btn,
+  .view-menu-all,
+  .check-item,
+  .radio-item,
+  .sample-link,
+  .script-mode,
+  .chain-kind,
+  .insp-pin,
+  .cm-list button,
+  .cm-check,
+  .cm-apply {
+    min-height: 40px;
+  }
+
+  /* Taller for it, so the menu takes what the toolbar leaves and scrolls. Its
+     button can be anywhere in two rows, so it opens against the toolbar. */
+  .view-menu-wrap {
+    position: static;
+  }
+
+  .toolbar .view-menu {
+    left: 0;
+    right: 0;
+    min-width: 0;
+    max-height: calc(var(--toolbar-rest, 62dvh) - 44px);
+    overflow-y: auto;
+  }
+
+  .insp-close,
+  .cm-back,
+  .chain-remove,
+  .chain-actions button,
+  .hop-stepper button,
+  .drawer-search-clear {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .app summary {
+    padding-block: 11px;
+  }
+
+  .filter-links button {
+    padding: 10px 4px;
+  }
+
+  .range {
+    height: 32px;
+  }
+
+  :is(.app, .dt-col-pop, .dt-filter-pop, .drawer-menu) input:is([type="checkbox"], [type="radio"]) {
+    width: 18px;
+    height: 18px;
+  }
+
+  .dialog .check-item {
+    align-items: center;
+  }
+
+  .app .chain-head input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+  }
+
+  /* On the corner of what it closes, where a larger one would be in the way. */
+  .overlay-x {
+    width: 24px;
+    height: 24px;
+    opacity: 1;
+  }
+
+  .overlay-x::after {
+    content: "";
+    position: absolute;
+    inset: -12px -12px -4px -4px;
+  }
+
+  /* A double tap opens a cell, where Safari would otherwise zoom in on it. */
+  .dt-table {
+    touch-action: manipulation;
+  }
+
+  /* As high as the row, which has a fixed height, and as wide as the gutter
+     lets the two of them be. Without hovering they are always shown. */
+  .dt-gutter .dt-pick,
+  .dt-gutter .dt-delete {
+    width: 22px;
+    padding: 6px 0;
+    opacity: 0.6;
+  }
+
+  .dt-pick-cell {
+    padding: 4px 8px;
+    margin-block: -4px;
+  }
+
+  .dt-funnel,
+  .dt-more {
+    padding: 8px 9px;
+    opacity: 0.7;
+  }
+
+  /* A tap leaves the last thing tapped hovered, and so lit. */
+  .panel-toggle:hover:not(:active) {
+    background: var(--raised);
+    border-color: var(--hairline-strong);
+    color: var(--ink);
+  }
+
+  .panel-toggle:hover:not(:active) .panel-toggle-label {
+    color: var(--ink-3);
+  }
+
+  /* At that size two dates don't fit beside each other. */
+  .filter-range:has(input[type="date"]) {
+    flex-wrap: wrap;
+  }
+
+  .filter-range input[type="date"] {
+    flex: 1;
+  }
+
+  .filter-range input[type="date"]:first-child {
+    flex-basis: 100%;
+  }
 }

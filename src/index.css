@@ -1065,41 +1065,20 @@ select.drawer-select {
 }
 
 .view-menu-wrap {
-  position: relative;
   display: flex;
 }
 
-/* Opens back into the stage rather than off it, whichever corner the controls
-   have been dragged to. */
+/* Placed against the window, as the table's menus are. The stage is often too
+   low for it, in a cell or over an open table, and would cut it off. */
 .view-menu {
-  position: absolute;
-  z-index: 4;
-  min-width: 254px;
+  position: fixed;
+  z-index: 40;
+  overflow-y: auto;
   padding: 6px;
   background: var(--raised);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius);
   box-shadow: 0 12px 30px var(--shadow);
-}
-
-.view-menu.from-top-left,
-.view-menu.from-top-right {
-  top: calc(100% + 9px);
-}
-
-.view-menu.from-bottom-left,
-.view-menu.from-bottom-right {
-  bottom: calc(100% + 9px);
-}
-
-.view-menu.from-top-left,
-.view-menu.from-bottom-left {
-  left: 0;
-}
-
-.view-menu.from-top-right,
-.view-menu.from-bottom-right {
-  right: 0;
 }
 
 .view-menu-title {
@@ -2465,33 +2444,6 @@ select.drawer-select {
 
   .node-search-input {
     width: 100%;
-  }
-
-  /* And with the strip that wide, a menu hanging off one of its buttons has
-     nowhere to go sideways: it opens against the strip instead of the button,
-     and scrolls rather than running off the bottom. */
-  .view-menu-wrap {
-    position: static;
-  }
-
-  .view-menu.from-top-left,
-  .view-menu.from-top-right,
-  .view-menu.from-bottom-left,
-  .view-menu.from-bottom-right {
-    left: 0;
-    right: 0;
-    min-width: 0;
-    max-height: 62dvh;
-    overflow-y: auto;
-  }
-
-  /* Wide enough now to reach the edge tabs, so it has to come over them. It
-     cannot be lifted on its own: the strip blurs what is behind it, which
-     makes it a stacking context, and nothing inside one gets out of it. So the
-     strip rises instead, and only while the menu is open and the graph is what
-     is on screen, or it would ride over a sheet that has taken the window. */
-  .app.app-sidebar-collapsed.app-stats-collapsed .toolbar:has(.view-menu) {
-    z-index: 7;
   }
 }
 
@@ -4806,20 +4758,6 @@ input.swatch::-moz-color-swatch {
     min-height: 40px;
   }
 
-  /* Taller for it, so the menu takes what the toolbar leaves and scrolls. Its
-     button can be anywhere in two rows, so it opens against the toolbar. */
-  .view-menu-wrap {
-    position: static;
-  }
-
-  .toolbar .view-menu {
-    left: 0;
-    right: 0;
-    min-width: 0;
-    max-height: calc(var(--toolbar-rest, 62dvh) - 44px);
-    overflow-y: auto;
-  }
-
   .insp-close,
   .cm-back,
   .chain-remove,
@@ -4842,7 +4780,8 @@ input.swatch::-moz-color-swatch {
     height: 32px;
   }
 
-  :is(.app, .dt-col-pop, .dt-filter-pop, .drawer-menu) input:is([type="checkbox"], [type="radio"]) {
+  :is(.app, .dt-col-pop, .dt-filter-pop, .drawer-menu, .view-menu)
+    input:is([type="checkbox"], [type="radio"]) {
     width: 18px;
     height: 18px;
   }

@@ -48,6 +48,8 @@ export function useCornerDrag(
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if (e.target instanceof Element && e.target.closest("[data-no-drag]")) return;
+    // A menu that hangs off the page is only in the strip as far as React knows.
+    if (!e.currentTarget.contains(e.target as Node)) return;
     const origin = { x: e.clientX, y: e.clientY };
     draggedRef.current = false;
 

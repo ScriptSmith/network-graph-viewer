@@ -495,7 +495,7 @@ test("a window in time and a layout's weight still name their column once it is 
   expect(strip()).toBeNull();
   await press("View");
   await act(async () =>
-    only(host.querySelectorAll<HTMLElement>(".view-menu label"), "Timeline").click(),
+    only(document.querySelectorAll<HTMLElement>(".view-menu label"), "Timeline").click(),
   );
   await press("View");
   const time = () => [
@@ -778,7 +778,7 @@ test.each(["SVG", "Canvas", "WebGL"])(
     await open(csv([...ROWS, "ana,cat,5,home"]));
     const stood = placesOf(marks());
     await press("View");
-    await press(renderer, host.querySelector("[aria-label=Renderer]")!);
+    await press(renderer, document.querySelector("[aria-label=Renderer]")!);
     await wait(20);
 
     const image = () => host.querySelector("dialog")!;
@@ -1499,14 +1499,22 @@ describe("on a phone", () => {
     await open(csv());
     expect(sheets()).toEqual([]);
     await press("View");
-    const offered = [...host.querySelectorAll(".view-menu-all span:first-child")].map(words);
+    const offered = [...document.querySelectorAll(".view-menu-all span:first-child")].map(words);
     expect(offered).toEqual(["Hide interface"]);
-    expect(host.querySelector(".view-menu-key")).toBeNull();
-    await act(async () => host.querySelector<HTMLElement>(".view-menu-all")!.click());
+    expect(document.querySelector(".view-menu-key")).toBeNull();
+    await act(async () => document.querySelector<HTMLElement>(".view-menu-all")!.click());
     expect(host.querySelector(".toolbar")).toBeNull();
     await press("Show interface");
     expect(host.querySelector(".toolbar")).not.toBeNull();
     expect(sheets()).toEqual([]);
+    await press("View");
+    await act(async () =>
+      only(document.querySelectorAll<HTMLElement>(".view-menu label"), "Table").click(),
+    );
+    // The menu would lie on top of the panel, which fills the window.
+    expect(sheets()).toEqual(["Hide the table"]);
+    expect(document.querySelector(".view-menu")).toBeNull();
+    await press("Hide the table");
 
     const key = (name: string) =>
       act(async () => {

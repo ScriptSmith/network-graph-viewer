@@ -393,20 +393,26 @@ test("a press anywhere on the host's page puts a menu away", async () => {
   }
 });
 
-test("a menu of the table is drawn above the host's page, which could cut it off", async () => {
+test("a menu is drawn above the host's page, which could cut it off", async () => {
   const shown: Element[] = [];
   HTMLElement.prototype.showPopover = function () {
     expect(this.isConnected).toBe(true);
     shown.push(this);
   };
   try {
-    const el = host();
-    const root = await withMenu(el, "Columns");
-    const layer = root.querySelector(".drawer-menu")!.parentElement!;
-    expect(layer.getAttribute("popover")).toBe("manual");
-    expect(shown).toContain(layer);
-    await press(document.body);
-    expect(layer.isConnected).toBe(false);
+    for (const [name, menu] of [
+      ["View", ".view-menu"],
+      ["Columns", ".drawer-menu"],
+    ] as const) {
+      const root = await withMenu(host(), name);
+      const layer = root.querySelector(menu)!.parentElement!;
+      expect(layer.getAttribute("popover")).toBe("manual");
+      // On top of whatever else is there, and gone when it is closed.
+      expect(shown.at(-1)).toBe(layer);
+      await press(document.body);
+      expect(layer.isConnected).toBe(false);
+      expect(root.querySelector("[popover]")).toBeNull();
+    }
   } finally {
     delete (HTMLElement.prototype as Partial<HTMLElement>).showPopover;
   }

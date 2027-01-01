@@ -241,7 +241,7 @@ test.each([
   await host.post({ type: "load", workspace: fixture });
   const view = [...el.querySelectorAll("button")].find((b) => b.textContent === "View");
   await act(async () => view!.click());
-  const names = (of: string) => [...el.querySelectorAll(of)].map((e) => e.textContent);
+  const names = (of: string) => [...document.querySelectorAll(of)].map((e) => e.textContent);
   expect(names(".view-menu .check-name")).toEqual(offered);
   // The shortcuts are only listened for at the last step.
   expect(names(".view-menu-key")).toEqual(step === "app" ? ["H", "P"] : []);
@@ -249,7 +249,7 @@ test.each([
   expect(find).toBe(step === "app" ? "Find node (/)" : "Find node");
 
   // With everything there is on the screen, the menu offers to put it away.
-  for (const box of el.querySelectorAll<HTMLInputElement>(".view-menu input")) {
+  for (const box of document.querySelectorAll<HTMLInputElement>(".view-menu input")) {
     if (!box.checked && !box.disabled) await act(async () => box.click());
   }
   expect(names(".view-menu-all span:first-child")).toEqual(["Hide interface", "Hide panels"]);

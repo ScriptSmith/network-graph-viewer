@@ -447,6 +447,29 @@ test("a menu is drawn above the host's page, which could cut it off", async () =
   }
 });
 
+test("the View menu goes along with its button, and the toolbar not with the menu", async () => {
+  const root = await withMenu(host(), "View");
+  const menu = root.querySelector<HTMLElement>(".view-menu")!;
+  const button = [...root.querySelectorAll("button")].find((b) => b.textContent === "View")!;
+  // Settings opens beside the graph, which moves the toolbar over.
+  button.getBoundingClientRect = () => new DOMRect(428, 20, 50, 30);
+  const settings = [...menu.querySelectorAll("label")].find((l) => l.textContent === "Settings")!;
+  await act(async () => settings.click());
+  expect(menu.style.left).toBe("428px");
+
+  const toolbar = root.querySelector(".toolbar")!;
+  const drag = (from: Element) =>
+    act(async () => {
+      from.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, composed: true }));
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 90 }));
+    });
+  await drag(menu.querySelector(".view-menu-title")!);
+  expect(toolbar.className).not.toContain("dragging");
+  await drag(toolbar);
+  expect(toolbar.className).toContain("dragging");
+  await act(async () => void window.dispatchEvent(new MouseEvent("pointerup")));
+});
+
 test("a hint is drawn above the menu that it is about, and leaves nothing behind", async () => {
   const shown: Element[] = [];
   HTMLElement.prototype.showPopover = function () {

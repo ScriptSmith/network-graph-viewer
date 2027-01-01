@@ -849,11 +849,15 @@ select.drawer-select {
 
 /* One surface holding the buttons, so the × in its corner reads as the whole
    strip's rather than the last button's. */
+/* Beside an open panel there may be too little of the graph left for one row. The app
+   writes down how high the rows are, for what stands clear of them. */
 .toolbar {
   position: absolute;
+  max-width: calc(100% - 28px);
   cursor: grab;
   touch-action: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 2px;
   padding: 3px;
@@ -1260,12 +1264,12 @@ select.drawer-select {
 /* Sharing a corner with the controls, the legend is the one that steps aside. */
 .legend.stacked.at-top-left,
 .legend.stacked.at-top-right {
-  top: 62px;
+  top: calc(var(--toolbar-height, 39px) + 23px);
 }
 
 .legend.stacked.at-bottom-left,
 .legend.stacked.at-bottom-right {
-  bottom: 80px;
+  bottom: calc(var(--toolbar-height, 39px) + 41px);
 }
 
 .legend.dragging {
@@ -2060,7 +2064,7 @@ select.drawer-select {
 /* Under the toolbar where that is up there, so neither covers the other. It can
    be dragged between the corners and put away entirely. */
 .stage:has(.toolbar.at-top-left, .toolbar.at-top-right) .toast-stack {
-  top: 64px;
+  top: calc(var(--toolbar-height, 39px) + 25px);
 }
 
 /* The one question that has something to read before it is answered. */
@@ -2525,13 +2529,6 @@ select.drawer-select {
     opacity: 0.7;
   }
 
-  /* One button more than with a mouse, which a phone has no room for in one
-     row. The app writes down how high that makes it. */
-  .toolbar {
-    flex-wrap: wrap;
-    max-width: calc(100% - 28px);
-  }
-
   .toolbar .tool-sep {
     display: none;
   }
@@ -2547,17 +2544,6 @@ select.drawer-select {
   .toolbar .tool-btn[aria-pressed="true"] {
     background: var(--accent);
     color: var(--on-accent);
-  }
-
-  .stage:has(.toolbar.at-top-left, .toolbar.at-top-right) .toast-stack,
-  .legend.stacked.at-top-left,
-  .legend.stacked.at-top-right {
-    top: calc(var(--toolbar-height, 45px) + 26px);
-  }
-
-  .legend.stacked.at-bottom-left,
-  .legend.stacked.at-bottom-right {
-    bottom: calc(var(--toolbar-height, 45px) + 44px);
   }
 }
 

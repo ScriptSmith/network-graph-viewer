@@ -684,7 +684,7 @@ export default function App({
   const stats = usePanelSize({ ...STATS_SIZE, remember });
   const resizing = sidebar.resizing || drawer.resizing || stats.resizing;
   const toolbarDrag = useCornerDrag(toolbarCorner, setToolbarCorner);
-  // On a touch screen it can take two rows, and what goes under it has to know.
+  // Without the width for it, it takes more than one row, and what goes under it has to know.
   const { ref: toolbarRef } = toolbarDrag;
   const placeToolbar = useCallback(
     (toolbar: HTMLDivElement) => {

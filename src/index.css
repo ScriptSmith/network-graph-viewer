@@ -114,6 +114,12 @@ textarea {
   outline-offset: 2px;
 }
 
+/* No control, and only the place that Tab goes on from (`keepFocus.ts`). */
+.app:focus,
+[data-holds-focus] {
+  outline: none;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

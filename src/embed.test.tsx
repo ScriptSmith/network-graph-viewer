@@ -367,29 +367,43 @@ test("a closed tab names its panel beside the arrow, not in place of it", async 
   }
 });
 
-test("the app takes the focus back from a button that goes away with its click", async () => {
+test("the focus stays where it was when a click takes away its button", async () => {
   const el = host();
   await act(async () => {
     mount(el, { workspace: fixture });
   });
   const root = el.shadowRoot!;
-  const app = root.querySelector<HTMLElement>(".app")!;
   const named = (name: string) =>
     [...root.querySelectorAll("button")].find((b) => b.textContent === name)!;
   const click = async (button: HTMLElement) => {
     button.focus();
     await act(async () => button.click());
   };
-  await click(named("Filters"));
-  expect(root.activeElement).toBe(named("Filters"));
+  const holds = (selector: string) =>
+    vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector(selector)));
+
+  const tab = named("Filters");
+  await click(tab);
+  expect(root.activeElement).toBe(tab);
   await click(named("Add filter"));
+  // Tab goes from here to the first kind of filter.
+  await holds(".chain-add");
   await click(named("Degree"));
-  await vi.waitFor(() => expect(root.activeElement).toBe(app));
+  await holds(".chain .btn-row");
+
+  // It is given what it takes for as long as it has the focus.
+  const row = root.querySelector(".chain .btn-row")!;
+  row.dispatchEvent(new FocusEvent("blur"));
+  expect(row.getAttribute("tabindex")).toBe("-1");
+  tab.focus();
+  expect(row.hasAttribute("tabindex")).toBe(false);
+  expect(root.querySelectorAll("[data-holds-focus]")).toHaveLength(0);
 
   const undo = root.querySelector<HTMLButtonElement>(".toolbar [aria-label^=Undo]")!;
   await click(undo);
   expect(undo.disabled).toBe(true);
-  await vi.waitFor(() => expect(root.activeElement).toBe(app));
+  await vi.waitFor(() => expect(root.activeElement).toBe(undo.parentElement));
+  expect(undo.hasAttribute("tabindex")).toBe(false);
 });
 
 /** The app of `el` with its table open, and its View menu or that of the columns. */

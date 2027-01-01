@@ -394,7 +394,7 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   the cell for two Ds typed in a field. `data-lm-suppress-shortcuts`, which
   `widget.ts` puts on its element, turns them off, and Ctrl+S is passed on by hand.
   The app's own keys are only heard while the focus is in it, so a click that takes
-  away its button has to leave the focus there (`keepFocus` in `App.tsx`).
+  away its button has to leave the focus there (`keepFocus.ts`).
 - What the browser reports to the notebook is never sent out again, or the two
   ends answer each other forever. `_opened` and `_reported` number the
   workspaces, so a late report on an earlier one is dropped. A new one has to be

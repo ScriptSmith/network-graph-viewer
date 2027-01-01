@@ -2481,10 +2481,6 @@ select.drawer-select {
   }
 }
 
-/* Without a cursor there is no hovering to find a small control with, and a
-   field under 16px is one iOS zooms the whole page into the moment it takes
-   focus. Written through the app's own root because every control here carries
-   a class, and a rule naming only the element loses to all of them. */
 /* A warning to read before a press, which a mouse gets from the `title` by
    being where the press would be. */
 .touch-only {
@@ -2508,6 +2504,7 @@ select.drawer-select {
   pointer-events: none;
 }
 
+/* Without a cursor there is no hovering to find a small control with. */
 @media (pointer: coarse) {
   .touch-only {
     display: block;

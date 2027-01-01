@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import type { Overlay, Panel } from "../types";
 import { THEME_PREFERENCES, type ThemePreference } from "../lib/hostTheme";
 import { MOTION_PREFERENCES, type MotionPreference } from "../useReducedMotion";
@@ -41,6 +41,8 @@ type Props = {
   panels: readonly Panel[];
   /** Whether the last two have a key each, to be named beside them. */
   hasKeys: boolean;
+  /** Whether the toolbar is being dragged, which this button can begin too. */
+  dragging: boolean;
   hidden: ReadonlySet<Overlay>;
   collapsed: ReadonlySet<Panel>;
   /** False when the current styling produces nothing to put in a legend. */
@@ -75,6 +77,7 @@ type Props = {
 export function ViewMenu({
   panels,
   hasKeys,
+  dragging,
   hidden,
   collapsed,
   legendAvailable,
@@ -105,6 +108,11 @@ export function ViewMenu({
   useLayoutEffect(() => {
     if (open) reanchor();
   }, [open, collapsed, reanchor]);
+
+  // As with a press on the rest of the toolbar. The menu is not in it, and would stay.
+  useEffect(() => {
+    if (dragging) close();
+  }, [dragging, close]);
 
   return (
     <div

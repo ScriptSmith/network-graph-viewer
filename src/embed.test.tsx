@@ -479,8 +479,10 @@ test("the View menu goes along with its button, and the toolbar not with the men
     });
   await drag(menu.querySelector(".view-menu-title")!);
   expect(toolbar.className).not.toContain("dragging");
-  await drag(toolbar);
+  expect(menu.isConnected).toBe(true);
+  await drag(button);
   expect(toolbar.className).toContain("dragging");
+  expect(menu.isConnected).toBe(false);
   await act(async () => void window.dispatchEvent(new MouseEvent("pointerup")));
 });
 

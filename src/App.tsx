@@ -3975,6 +3975,7 @@ export default function App({
                   <ViewMenu
                     panels={kioskAllows(kiosk, "app") ? PANELS : KIOSK_READ_PANELS}
                     hasKeys={hasKeys}
+                    dragging={toolbarDrag.dragging}
                     hidden={hiddenOverlays}
                     collapsed={collapsed}
                     legendAvailable={showLegend}

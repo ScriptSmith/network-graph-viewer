@@ -85,6 +85,13 @@ const NO_SHORTCUTS = "data-lm-suppress-shortcuts";
 const isSave = (e: KeyboardEvent) =>
   (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s";
 
+/**
+ * Less than on a page. Cells are often narrower than a window is, and a click on a
+ * node brings out the details, which should not cover the graph while there is room
+ * for both.
+ */
+const NARROW = 640;
+
 export default {
   render({ model, el }: RenderContext) {
     let handle: EmbedHandle | null = null;
@@ -146,6 +153,7 @@ export default {
         workspace: lastSeen(str(model.get("workspace")), own),
         selected: str(own.selected_node),
         height: str(model.get("height")),
+        narrow: NARROW,
         panels: list(model.get("panels")),
         theme: str(model.get("theme")) as never,
         renderer: str(model.get("renderer")) as never,

@@ -10,7 +10,8 @@ import { isDeepStrictEqual } from "node:util";
 import { beforeAll, expect, test, vi } from "vitest";
 import { act } from "react";
 import fixture from "../python/tests/fixtures/workspace.json?raw";
-import { mount } from "./embed";
+import styles from "./index.css?raw";
+import { mount, sizedByMount } from "./embed";
 import { parseWorkspace } from "./lib/io";
 import type { GraphNode } from "./types";
 import widget from "./widget";
@@ -101,6 +102,58 @@ test("sizes itself to the host rather than to the viewport", async () => {
   const container = el.shadowRoot?.firstElementChild?.nextElementSibling as HTMLElement;
   expect(container.style.height).toBe("420px");
   expect(container.style.getPropertyValue("--app-height")).toBe("100%");
+});
+
+/** What `css` asks of the size of something, and of what. */
+const sizesAsked = (css: string) =>
+  [...css.matchAll(/@(?:media|container)[^{]*\b(?:width|height)\b[^{]*(?={)/g)].map((m) =>
+    m[0].trim(),
+  );
+
+test("the stylesheet goes by the size of the mount and not of the window", () => {
+  const inWindow = sizesAsked(styles);
+  expect(inWindow).toContain("@media (max-width: 900px)");
+  const inMount = sizesAsked(sizedByMount(styles));
+  expect(inMount).toEqual(inWindow.map((rule) => rule.replace("@media", "@container app")));
+  expect(sizedByMount(styles)).not.toMatch(/\ddvh/);
+
+  const narrower = sizesAsked(sizedByMount(styles, 640)).join();
+  expect(narrower).toContain("(max-width: 640px)");
+  expect(narrower).toContain("(min-width: 641px)");
+  expect(narrower).not.toMatch(/90[01]px/);
+  // As the build writes them.
+  const built = "@media (width<=900px){a{b:c}}@media (pointer:coarse){a{b:c}}";
+  expect(sizedByMount(built, 640)).toBe(
+    "@container app (width<=640px){a{b:c}}@media (pointer:coarse){a{b:c}}",
+  );
+});
+
+test("the stylesheet asks for a size on its own, since a container knows nothing else", () => {
+  // With `(pointer: coarse)` in the same query, no rule in it would hold in a mount.
+  for (const rule of sizesAsked(styles))
+    expect(rule).toMatch(
+      /^@media \((min|max)-(width|height): \d+px\)( and \((min|max)-(width|height): \d+px\))*$/,
+    );
+});
+
+/** What is mounted in `el`, and the stylesheet that goes with it. */
+const mounted = (el: HTMLElement) => ({
+  css: el.shadowRoot!.querySelector("style")!.textContent!,
+  container: el.shadowRoot!.querySelector<HTMLElement>(".app")!.parentElement!,
+});
+
+test("a mount is what its stylesheet asks for a size", async () => {
+  const el = host();
+  await act(async () => {
+    mount(el);
+  });
+
+  const { css, container } = mounted(el);
+  // jsdom knows no containers, and only keeps what it was told.
+  expect(container.style.container).toBe("app / size");
+  expect(sizesAsked(css).length).toBe(sizesAsked(styles).length);
+  for (const rule of sizesAsked(css)) expect(rule).toMatch(/^@container app /);
+  expect(sizesAsked(css).join()).toMatch(/width(: |<=)900px/);
 });
 
 test("opens with the graph alone, and every closed panel names itself", async () => {
@@ -385,6 +438,16 @@ test("Jupyter takes no key pressed in the widget for a shortcut, but for saving"
 
   await act(async () => close());
   expect(el.hasAttribute("data-lm-suppress-shortcuts")).toBe(false);
+});
+
+test("the panels of a widget cover the graph in a narrower cell than on a page", async () => {
+  const el = host();
+  await act(async () => {
+    widget.render({ model: kernel({ workspace: fixture }).model, el });
+  });
+  const asked = sizesAsked(mounted(el).css).join();
+  expect(asked).toMatch(/width(: |<=)640px/);
+  expect(asked).not.toMatch(/90[01]px/);
 });
 
 test("a notebook hears how the graph is shown, and of the tables only when they change", async () => {

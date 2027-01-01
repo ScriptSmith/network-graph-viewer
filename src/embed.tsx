@@ -22,6 +22,7 @@ import { RootContext } from "./RootContext";
 import { parseWorkspace, type Position, type Workspace } from "./lib/io";
 import { isThemePreference, type ThemePreference } from "./lib/hostTheme";
 import { isRendererId, type RendererId } from "./render";
+import { NARROW } from "./narrow";
 import { PANELS, type Panel } from "./types";
 
 export interface EmbedOptions {
@@ -29,6 +30,11 @@ export interface EmbedOptions {
   workspace?: string;
   /** How tall to make the mount. Any CSS length; the default suits a cell. */
   height?: string;
+  /**
+   * Up to how wide a mount, in pixels, a panel fills all of it rather than standing
+   * beside the graph. As on a page by default.
+   */
+  narrow?: number;
   /**
    * Which panels start open. None of them by default: a cell is not a window,
    * and the graph is what the cell is for. The stage's edge tabs put any of
@@ -67,6 +73,25 @@ export interface EmbedHandle {
 const DEFAULT_HEIGHT = "700px";
 
 /**
+ * The stylesheet, going by the size of the mount wherever it asks for that of the
+ * window. A cell can be a narrow or a low one in a window that is neither. In a low
+ * one the table may take more of the height than in a low window, or a cell of 300
+ * pixels would show a single row of it.
+ */
+export function sizedByMount(styles: string, narrow = NARROW): string {
+  return styles
+    .replace(
+      /@media([^{]*\b(?:width|height)\b[^{]*)\{/g,
+      (_, size: string) =>
+        `@container app${size
+          .replace(`${NARROW}px`, `${narrow}px`)
+          .replace(`${NARROW + 1}px`, `${narrow + 1}px`)}{`,
+    )
+    .replace("40dvh", "60cqh")
+    .replace(/(\d)dvh\b/g, "$1cqh");
+}
+
+/**
  * A host's workspace text, or the reason it could not be read. Thrown out of
  * `mount` this would leave the cell holding nothing at all, with the reason
  * only in the browser console, which is not where the person who called
@@ -88,12 +113,13 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
   shadow.replaceChildren();
 
   const style = document.createElement("style");
-  style.textContent = css;
+  style.textContent = sizedByMount(css, options.narrow);
 
   const container = document.createElement("div");
   // The app sizes itself to the viewport as a page and to this as an embed.
   container.style.height = options.height ?? DEFAULT_HEIGHT;
   container.style.setProperty("--app-height", "100%");
+  container.style.container = "app / size";
 
   shadow.append(style, container);
 

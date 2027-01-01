@@ -793,8 +793,11 @@ test("a graph that arrives out of sight is fitted once it is seen", async () => 
   }
   expect(Math.abs(onStage("ana").x - onStage("fay").x)).toBeGreaterThan(200);
 
-  // And is then left as it is when it goes out of sight and comes back.
+  // And a view that the reader chose is left when it goes out of sight and comes back.
+  const fitted = camera();
+  await find("cat");
   const view = camera();
+  expect(view).not.toBe(fitted);
   shown = false;
   await resized();
   shown = true;

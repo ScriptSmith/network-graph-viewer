@@ -412,6 +412,32 @@ test("a menu of the table is drawn above the host's page, which could cut it off
   }
 });
 
+test("a hint is drawn above the menu that it is about, and leaves nothing behind", async () => {
+  const shown: Element[] = [];
+  HTMLElement.prototype.showPopover = function () {
+    shown.push(this);
+  };
+  try {
+    const root = await withMenu(host(), "Columns");
+    const held = root.querySelector<HTMLElement>(".drawer-menu label")!;
+    held.title = "How many there are";
+    const touch = (type: string) =>
+      act(async () => {
+        const init = { bubbles: true, composed: true, cancelable: true, isPrimary: true };
+        held.dispatchEvent(new PointerEvent(type, { ...init, pointerType: "touch" }));
+      });
+    await touch("pointerdown");
+    await touch("contextmenu");
+    const hint = root.querySelector(".hold-hint")!;
+    expect(hint.textContent).toBe("How many there are");
+    expect(shown.at(-1)).toBe(hint.parentElement);
+    await press(document.body);
+    expect(root.querySelector("[popover]")).toBeNull();
+  } finally {
+    delete (HTMLElement.prototype as Partial<HTMLElement>).showPopover;
+  }
+});
+
 /**
  * The notebook's end of the widget, with each message that its views send it.
  * What goes into a message is what ipywidgets would put there: the values that

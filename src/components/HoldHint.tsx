@@ -51,7 +51,6 @@ function beside(element: Element): CSSProperties {
  */
 export function HoldHint() {
   const root = useRootNode();
-  const portalTarget = usePortalTarget();
   const [hint, setHint] = useState<Hint | null>(null);
 
   useEffect(() => {
@@ -138,11 +137,15 @@ export function HoldHint() {
     };
   }, [root]);
 
-  if (hint === null) return null;
+  return hint && <Shown {...hint} />;
+}
+
+/** Only there while there is something to read, so that it comes on top of an open menu. */
+function Shown({ text, style }: Hint) {
   return createPortal(
-    <div className="hold-hint" style={hint.style} aria-hidden="true">
-      {hint.text}
+    <div className="hold-hint" style={style} aria-hidden="true">
+      {text}
     </div>,
-    portalTarget,
+    usePortalTarget(),
   );
 }

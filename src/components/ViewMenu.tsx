@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { PANELS, type Corner, type Overlay, type Panel } from "../types";
+import type { Corner, Overlay, Panel } from "../types";
 import { THEME_PREFERENCES, type ThemePreference } from "../lib/hostTheme";
 import { MOTION_PREFERENCES, type MotionPreference } from "../useReducedMotion";
 import { RENDERERS, type RendererId } from "../render";
@@ -32,6 +32,8 @@ const PANEL_NAMES: Record<Panel, string> = {
 };
 
 type Props = {
+  /** The panels that there are, which in a kiosk may not be all of them. */
+  panels: readonly Panel[];
   hidden: ReadonlySet<Overlay>;
   collapsed: ReadonlySet<Panel>;
   /** False when the current styling produces nothing to put in a legend. */
@@ -66,6 +68,7 @@ type Props = {
  * which is why the faint restore button exists.
  */
 export function ViewMenu({
+  panels,
   hidden,
   collapsed,
   legendAvailable,
@@ -90,8 +93,8 @@ export function ViewMenu({
   const root = useRootNode();
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const anyHidden = hidden.size > 0 || collapsed.size > 0;
-  const panelsHidden = collapsed.size === PANELS.length;
+  const anyHidden = hidden.size > 0 || panels.some((panel) => collapsed.has(panel));
+  const panelsHidden = panels.every((panel) => collapsed.has(panel));
 
   useEffect(() => {
     if (!open) return;
@@ -150,7 +153,7 @@ export function ViewMenu({
           })}
 
           <p className="view-menu-title">Panels</p>
-          {PANELS.map((key) => (
+          {panels.map((key) => (
             <label key={key} className="check-item">
               <input
                 type="checkbox"

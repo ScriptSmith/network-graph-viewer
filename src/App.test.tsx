@@ -210,6 +210,25 @@ test.each(["panels", "app"])(
   },
 );
 
+test.each([
+  ["panels", ["Legend", "Toolbar", "Timeline", "Details"]],
+  ["app", ["Legend", "Toolbar", "Timeline", "Settings", "Table", "Details"]],
+])("the View menu of a kiosk at %s has the panels of that step", async (step, offered) => {
+  const host = hostPage();
+  const el = await openAt(`/?kiosk=${step}`);
+  await host.post({ type: "load", workspace: fixture });
+  const view = [...el.querySelectorAll("button")].find((b) => b.textContent === "View");
+  await act(async () => view!.click());
+  const names = (of: string) => [...el.querySelectorAll(of)].map((e) => e.textContent);
+  expect(names(".view-menu .check-name")).toEqual(offered);
+
+  // With everything there is on the screen, the menu offers to put it away.
+  for (const box of el.querySelectorAll<HTMLInputElement>(".view-menu input")) {
+    if (!box.checked && !box.disabled) await act(async () => box.click());
+  }
+  expect(names(".view-menu-all span:first-child")).toEqual(["Hide interface", "Hide panels"]);
+});
+
 test("a graph the kiosk's own address cannot open is reported too", async () => {
   const host = hostPage();
   await openAt("/?kiosk=display#data=broken");

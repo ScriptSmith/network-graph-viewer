@@ -347,6 +347,7 @@ function lighterRenderer(marks: number, renderer: RendererId, webgl: boolean): R
 const KIOSK_PANELS: ReadonlySet<Panel> = new Set(PANELS);
 /** The panels a kiosk at the "panels" step keeps shut: the ones that edit. */
 const KIOSK_EDIT_PANELS: readonly Panel[] = ["sidebar", "table"];
+const KIOSK_READ_PANELS = PANELS.filter((panel) => !KIOSK_EDIT_PANELS.includes(panel));
 const KIOSK_OVERLAYS: ReadonlySet<Overlay> = new Set(OVERLAYS);
 
 /**
@@ -3892,6 +3893,7 @@ export default function App({
                     </>
                   )}
                   <ViewMenu
+                    panels={kioskAllows(kiosk, "app") ? PANELS : KIOSK_READ_PANELS}
                     hidden={hiddenOverlays}
                     collapsed={collapsed}
                     legendAvailable={showLegend}

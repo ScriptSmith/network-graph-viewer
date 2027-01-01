@@ -367,6 +367,31 @@ test("a closed tab names its panel beside the arrow, not in place of it", async 
   }
 });
 
+test("the app takes the focus back from a button that goes away with its click", async () => {
+  const el = host();
+  await act(async () => {
+    mount(el, { workspace: fixture });
+  });
+  const root = el.shadowRoot!;
+  const app = root.querySelector<HTMLElement>(".app")!;
+  const named = (name: string) =>
+    [...root.querySelectorAll("button")].find((b) => b.textContent === name)!;
+  const click = async (button: HTMLElement) => {
+    button.focus();
+    await act(async () => button.click());
+  };
+  await click(named("Filters"));
+  expect(root.activeElement).toBe(named("Filters"));
+  await click(named("Add filter"));
+  await click(named("Degree"));
+  await vi.waitFor(() => expect(root.activeElement).toBe(app));
+
+  const undo = root.querySelector<HTMLButtonElement>(".toolbar [aria-label^=Undo]")!;
+  await click(undo);
+  expect(undo.disabled).toBe(true);
+  await vi.waitFor(() => expect(root.activeElement).toBe(app));
+});
+
 /** The app of `el` with its table open, and its View menu or that of the columns. */
 async function withMenu(el: HTMLElement, name: "View" | "Columns") {
   await act(async () => {

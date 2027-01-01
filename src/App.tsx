@@ -702,6 +702,7 @@ export default function App({
     [toolbarRef],
   );
 
+  const isEmbedded = embed !== undefined;
   const appRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<GraphCanvasHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -1993,7 +1994,6 @@ export default function App({
 
   // A notebook's cell can be told to open both without the room for them, or
   // lose it while they are open. Then Details closes, as the second of them.
-  const isEmbedded = embed !== undefined;
   useEffect(() => {
     const app = appRef.current;
     if (!isEmbedded || app === null) return;
@@ -3639,6 +3639,21 @@ export default function App({
   const tableCollapsed = collapsed.has("table");
   const statsCollapsed = collapsed.has("stats") || graph === null || doc === null;
 
+  /**
+   * Embedded, the keys are only heard while the focus is in here. The button that
+   * had it can be gone after a click, or switched off as the last undo is, and then
+   * it is on the host's page or on something that hears no keys.
+   */
+  const keepFocus = () => {
+    const look = () => {
+      const isLost = (document.activeElement ?? document.body) === document.body;
+      if (isLost || activeWithin(root)?.matches(":disabled"))
+        appRef.current?.focus({ preventScroll: true });
+    };
+    // A browser takes the focus from what is switched off when it next draws.
+    requestAnimationFrame(() => window.setTimeout(look));
+  };
+
   return (
     <div
       ref={appRef}
@@ -3651,6 +3666,7 @@ export default function App({
         if (appRef.current && !appRef.current.contains(activeWithin(root)))
           appRef.current.focus({ preventScroll: true });
       }}
+      onClick={isEmbedded ? keepFocus : undefined}
       // `app-empty` is the onboarding showing rather than a graph. It is the
       // whole window, and the tabs that would open panels with nothing in them
       // yet go away with it.

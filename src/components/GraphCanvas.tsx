@@ -595,6 +595,8 @@ export function GraphCanvas({
   const focusedIdRef = useRef<string | null>(null);
   /** Whether it has the keyboard now, or only had it last. */
   const hasKeyboardRef = useRef(false);
+  /** The node whose tooltip focus or a tap put up, and not the pointer being on it. */
+  const cardRef = useRef<string | null>(null);
   const liveRegionRef = useRef<HTMLDivElement>(null);
   // As a ref, the way the other live values are: handlers installed once read
   // it when they run, and a re-render in between is neither needed nor wanted.
@@ -1019,6 +1021,7 @@ export function GraphCanvas({
     if (!datum || !anchor) return;
     if (anchor instanceof Element) showTooltipOn(anchor, nodeTooltip(datum));
     else showTooltipAt(anchor.x, anchor.y + 4, nodeTooltip(datum));
+    cardRef.current = id;
   };
   const showCardRef = useRef(showCard);
   showCardRef.current = showCard;
@@ -1171,6 +1174,7 @@ export function GraphCanvas({
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
     showTooltipAt(event.clientX - rect.left, event.clientY - rect.top, html);
+    cardRef.current = null;
   };
   const showTooltipRef = useRef(showTooltip);
   showTooltipRef.current = showTooltip;
@@ -1191,6 +1195,7 @@ export function GraphCanvas({
   const hideTooltip = () => {
     const tip = tooltipRef.current;
     if (tip) tip.style.display = "none";
+    cardRef.current = null;
   };
   const hideTooltipRef = useRef(hideTooltip);
   hideTooltipRef.current = hideTooltip;
@@ -1361,7 +1366,10 @@ export function GraphCanvas({
       adjacency.set(ids[v], set);
     }
     adjacencyRef.current = adjacency;
-    hoverNodeRef.current = null;
+    // Nothing is hovered any more, so the pointer has nothing to leave that would
+    // take its tooltip away.
+    if (cardRef.current === null || !byId.has(cardRef.current)) hideTooltip();
+    hoverNodeRef.current = hasKeyboardRef.current ? cardRef.current : null;
 
     // The two keyboard orderings. Most connected first in both, because that is
     // the order someone reading a network wants to meet it in, and because it

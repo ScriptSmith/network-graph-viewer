@@ -254,6 +254,18 @@ test("while a tap each selects several, the last one is named under WebGL alone"
   expect(name()).toBeNull();
   await tap(2);
   expect(name()).toContain("c");
+  // It is still the only name there when a filter is undone, if the node is there.
+  const change = (rows: typeof table.rows) => {
+    const other = buildBaseGraph(buildDoc("other", { ...table, rows }));
+    const props = { base: other, graph: applyStyle(other, doc, style) };
+    return show("webgl", { ...props, selectSeveral: true });
+  };
+  await change(table.rows.slice(0, 2));
+  expect(name()).toContain("c");
+  await change(table.rows.slice(0, 1));
+  expect(name()).toBeNull();
+  await show("webgl", { selectSeveral: true });
+  await tap(2);
   await show("webgl", { selectSeveral: false });
   expect(name()).toBeNull();
   // The panel opens for it, and says more than the card.

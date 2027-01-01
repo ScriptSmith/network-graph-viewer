@@ -135,6 +135,9 @@ The app inside something else:
 - `python/` - the notebook package. `workspace.py` builds the same `.ngv.json` a
   dropped file would hold, and `widget.py` is the traitlets around it.
 
+What a user reads is `README.md` in brief, `docs/guide.md` for everything in the
+app and `docs/kiosk.md` for pages that embed it.
+
 Tests sit beside what they test. `App.whole.test.tsx` works the app through its
 real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 
@@ -374,7 +377,7 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   renderer by the graph's size, without asking, unless its address names one.
 - A kiosk writes nothing to the browser's storage and reads nothing from it, a
   gist token included. Anything new that is remembered has to check `kiosk` too.
-- The protocol is written down in `hostBridge.ts` and in `README.md`. Change
+- The protocol is written down in `hostBridge.ts` and in `docs/kiosk.md`. Change
   both.
 - What the browser reports to the notebook is never sent out again, or the two
   ends answer each other forever. `_opened` and `_reported` number the

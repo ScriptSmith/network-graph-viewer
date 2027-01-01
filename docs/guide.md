@@ -22,6 +22,8 @@ The settings on the left have six tabs: Data, Filters, Style, Layout, Measures a
 
 The toolbar on the graph has a box to find a node, "Fit", "Re-run layout", undo and redo, and the View menu. That menu shows and hides the panels, the legend and the timeline, and sets the theme, the amount of motion and the [renderer](#renderers).
 
+Point at a control to read more about it, or hold a finger on it if you have a touch screen.
+
 Undo takes back edits to the table, filters and style changes. If you open another graph while this one has unsaved work, "Reopen" brings it back.
 
 ## Opening a graph
@@ -119,6 +121,8 @@ Click a node or an edge to see its details. For a node, the details panel also h
 - "Pin" keeps the node in place when the layout moves the others.
 
 To select several nodes, hold Shift and click them, or hold Shift and drag a rectangle around them. The details panel says how many edges are between them, and can show only those nodes, hide them, or pin them.
+
+On a touch screen, turn on "Select several" in the toolbar and tap nodes to add them or take them out. Then open Details to show only those, hide them or pin them.
 
 With nothing selected, the panel describes the nodes and edges in view: density, diameter, mean path length, clustering, reciprocity and others, each explained in a tooltip. "Assortativity" says whether nodes connect to others like themselves, by any column. "Top nodes" ranks them.
 

@@ -477,20 +477,36 @@ test("a hint is drawn above the menu that it is about, and leaves nothing behind
   };
   try {
     const root = await withMenu(host(), "Columns");
-    const held = root.querySelector<HTMLElement>(".drawer-menu label")!;
+    let held = root.querySelector<HTMLElement>(".drawer-menu label")!;
     held.title = "How many there are";
     const touch = (type: string) =>
       act(async () => {
         const init = { bubbles: true, composed: true, cancelable: true, isPrimary: true };
         held.dispatchEvent(new PointerEvent(type, { ...init, pointerType: "touch" }));
       });
-    await touch("pointerdown");
-    await touch("contextmenu");
-    const hint = root.querySelector(".hold-hint")!;
+    const hold = async () => {
+      await touch("pointerdown");
+      await touch("contextmenu");
+      return root.querySelector(".hold-hint");
+    };
+    const hint = (await hold())!;
     expect(hint.textContent).toBe("How many there are");
     expect(shown.at(-1)).toBe(hint.parentElement);
     await press(document.body);
     expect(root.querySelector("[popover]")).toBeNull();
+
+    // The page moves the app away from under it.
+    held = root.querySelector<HTMLElement>(".toolbar button[title]")!;
+    expect(await hold()).not.toBeNull();
+    await act(async () => void document.body.dispatchEvent(new Event("scroll")));
+    expect(root.querySelector(".hold-hint")).toBeNull();
+
+    // What the page says of its own things is not the app's to show.
+    held = host();
+    held.title = "Something of the page's";
+    await touch("pointerdown");
+    await act(() => new Promise((done) => setTimeout(done, 600)));
+    expect(root.querySelector(".hold-hint")).toBeNull();
   } finally {
     delete (HTMLElement.prototype as Partial<HTMLElement>).showPopover;
   }

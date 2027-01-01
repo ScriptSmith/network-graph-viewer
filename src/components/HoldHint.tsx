@@ -80,6 +80,8 @@ export function HoldHint() {
         (event) => {
           drop();
           shown = false;
+          // One beside an embedded app is only heard for what it puts away.
+          if (!event.composedPath().includes(root)) return;
           if (event.pointerType !== "touch" || !event.isPrimary) return;
           held = titled(event.target);
           from = { x: event.clientX, y: event.clientY };
@@ -131,8 +133,11 @@ export function HoldHint() {
         capture,
       ),
     ];
+    // The page around an embedded app scrolls it too, and isn't heard in its root.
+    window.addEventListener("scroll", drop, true);
     return () => {
       window.clearTimeout(timer);
+      window.removeEventListener("scroll", drop, true);
       for (const off of offs) off();
     };
   }, [root]);

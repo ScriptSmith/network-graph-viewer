@@ -92,6 +92,47 @@ const isSave = (e: KeyboardEvent) =>
  */
 const NARROW = 640;
 
+/** How long the wheel rests, in milliseconds, before it can mean something else. */
+const WHEEL_REST = 400;
+
+/**
+ * Let whoever scrolls the notebook go on past the graph, which takes the wheel to
+ * zoom. What a turn of the wheel began on has all of it until it rests. One that
+ * began in the widget is the notebook's after all if the notebook scrolls and the
+ * graph didn't take it: a panel was at its end, or the notebook had scrolled the
+ * widget under the pointer before the first of it was heard of here. That first one
+ * can't be cancelled. With Ctrl it is always the graph's, or the browser would zoom
+ * the whole page.
+ */
+function letScrollPass(el: HTMLElement): () => void {
+  const page = el.ownerDocument;
+  let first: WheelEvent | null = null;
+  let last = -Infinity;
+  let isOurs = true;
+  const onWheel = (e: WheelEvent) => {
+    if (e.timeStamp - last > WHEEL_REST) {
+      first = e;
+      isOurs = e.composedPath().includes(el);
+    }
+    last = e.timeStamp;
+  };
+  const onScroll = (e: Event) => {
+    if (!first?.defaultPrevented && (e.target as Node).contains(el)) isOurs = false;
+  };
+  const onMount = (e: WheelEvent) => {
+    if (e.ctrlKey || (isOurs && (e !== first || e.cancelable))) return;
+    e.stopPropagation();
+  };
+  page.addEventListener("wheel", onWheel, { capture: true, passive: true });
+  page.addEventListener("scroll", onScroll, true);
+  el.addEventListener("wheel", onMount, { capture: true, passive: true });
+  return () => {
+    page.removeEventListener("wheel", onWheel, true);
+    page.removeEventListener("scroll", onScroll, true);
+    el.removeEventListener("wheel", onMount, true);
+  };
+}
+
 export default {
   render({ model, el }: RenderContext) {
     let handle: EmbedHandle | null = null;
@@ -111,6 +152,7 @@ export default {
     };
     el.setAttribute(NO_SHORTCUTS, "true");
     el.addEventListener("keydown", passSave, true);
+    const stopLettingPass = letScrollPass(el);
 
     const open = () => {
       handle?.destroy();
@@ -189,6 +231,7 @@ export default {
       for (const event of TOUCHES) el.removeEventListener(event, touch, true);
       el.removeEventListener("keydown", passSave, true);
       el.removeAttribute(NO_SHORTCUTS);
+      stopLettingPass();
       handle?.destroy();
     };
   },

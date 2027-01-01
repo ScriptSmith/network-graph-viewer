@@ -450,6 +450,76 @@ test("the panels of a widget cover the graph in a narrower cell than on a page",
   expect(asked).not.toMatch(/90[01]px/);
 });
 
+/** Turns of the wheel, by what is under the pointer, and which of them `graph` hears. */
+function wheel(graph: Element) {
+  const heard = vi.fn((e: Event) => e.preventDefault());
+  graph.addEventListener("wheel", heard);
+  let now = 1000;
+  return (on: Element, after: number, init: WheelEventInit = {}) => {
+    now += after;
+    const event = new WheelEvent("wheel", {
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+      ...init,
+    });
+    Object.defineProperty(event, "timeStamp", { value: now });
+    heard.mockClear();
+    on.dispatchEvent(event);
+    return heard.mock.calls.length === 1;
+  };
+}
+
+test("scrolling the notebook goes on past the graph, which zooms after a rest", async () => {
+  const notebook = document.createElement("div");
+  const el = document.createElement("div");
+  notebook.append(el);
+  document.body.append(notebook);
+  await act(async () => {
+    widget.render({ model: kernel({ workspace: fixture }).model, el });
+  });
+  const graph = el.shadowRoot!.querySelector(".graph-svg")!;
+  const panel = el.shadowRoot!.querySelector(".sidebar")!;
+  const turn = wheel(graph);
+  const scroll = () => notebook.dispatchEvent(new Event("scroll"));
+  /** As a browser sends them where nobody would cancel them. */
+  const done = { cancelable: false };
+
+  turn(notebook, 0);
+  expect(turn(graph, 100)).toBe(false);
+  expect(turn(graph, 300)).toBe(false);
+  // Or the browser would zoom the whole page.
+  expect(turn(graph, 100, { ctrlKey: true })).toBe(true);
+  expect(turn(graph, 100)).toBe(false);
+  expect(turn(graph, 500)).toBe(true);
+  // What moves the notebook while the graph has the wheel is something else.
+  scroll();
+  expect(turn(graph, 100)).toBe(true);
+
+  // From a panel to the graph, and from one that was at its end.
+  turn(panel, 500, done);
+  expect(turn(graph, 100)).toBe(true);
+  turn(panel, 500, done);
+  scroll();
+  expect(turn(graph, 100)).toBe(false);
+
+  // The notebook had scrolled already when this one came.
+  expect(turn(graph, 500, done)).toBe(false);
+  scroll();
+  expect(turn(graph, 100)).toBe(false);
+  expect(turn(graph, 500)).toBe(true);
+});
+
+test("an app that has the page to itself takes every turn of the wheel over its graph", async () => {
+  const el = host();
+  await act(async () => {
+    mount(el, { workspace: fixture });
+  });
+  const turn = wheel(el.shadowRoot!.querySelector(".graph-svg")!);
+  turn(document.body, 0);
+  expect(turn(el.shadowRoot!.querySelector(".graph-svg")!, 100)).toBe(true);
+});
+
 test("a notebook hears how the graph is shown, and of the tables only when they change", async () => {
   const state: Record<string, unknown> = {
     workspace: fixture,

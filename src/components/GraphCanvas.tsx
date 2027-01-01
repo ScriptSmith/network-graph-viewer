@@ -706,7 +706,7 @@ export function GraphCanvas({
         if (!l && changed) hideTooltipRef.current();
       },
       onNodeKeyDown: (event, d) => onNodeKeyDownRef.current(event, d),
-      onNodeFocus: (d) => focusNodeRef.current(d.id, { move: false }),
+      onNodeFocus: (d, pressed) => focusNodeRef.current(d.id, { move: false, pressed }),
       onNodeBlur: () => {
         hasKeyboardRef.current = false;
         hoverNodeRef.current = null;
@@ -1031,7 +1031,10 @@ export function GraphCanvas({
    * and the view all follow from here, so nothing can drift out of step with
    * what is actually focused.
    */
-  const focusNode = (id: string | null, options: { move?: boolean } = {}): void => {
+  const focusNode = (
+    id: string | null,
+    options: { move?: boolean; pressed?: boolean } = {},
+  ): void => {
     const r = rendererRef.current;
     if (!r) return;
     focusedIdRef.current = id;
@@ -1047,7 +1050,7 @@ export function GraphCanvas({
     if (!datum) return;
     hoverNodeRef.current = id;
     restyle();
-    revealNode(datum);
+    if (!options.pressed) revealNode(datum);
     showCard(datum.id);
     announce(describeNode(datum));
   };

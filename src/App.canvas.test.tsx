@@ -805,6 +805,24 @@ test("a graph that arrives out of sight is fitted once it is seen", async () => 
   expect(camera()).toBe(view);
 });
 
+test("a node at the edge comes into view for the keyboard, and not under a press", async () => {
+  measured();
+  await openArranged();
+  await find("dan");
+  const view = camera();
+  expect(onStage("ana").x).toBeLessThan(70);
+  // A browser lets a press give it the focus without a tabindex, which jsdom doesn't.
+  const mark = markOf("ana");
+  const focused = async (byKey: boolean) => {
+    vi.spyOn(mark, "matches").mockReturnValue(byKey);
+    await go(() => mark.dispatchEvent(new FocusEvent("focus")));
+  };
+  await focused(false);
+  expect(camera()).toBe(view);
+  await focused(true);
+  expect(onStage("ana").x).toBeCloseTo(300);
+});
+
 test("selecting leaves the view as it is, whether or not that opens the panel", async () => {
   measured();
   await openArranged();

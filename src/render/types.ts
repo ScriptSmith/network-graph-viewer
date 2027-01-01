@@ -86,7 +86,8 @@ export interface RendererCallbacks {
   onHoverNode(d: GraphNode | null, event: MouseEvent | null): void;
   onHoverLink(l: GraphLink | null, event: MouseEvent | null): void;
   onNodeKeyDown(event: KeyboardEvent, d: GraphNode): void;
-  onNodeFocus(d: GraphNode): void;
+  /** `pressed` is a press that gave it the focus, and that the node has to stay under. */
+  onNodeFocus(d: GraphNode, pressed?: boolean): void;
   onNodeBlur(): void;
   onDragStart(d: GraphNode): void;
   onDragMove(d: GraphNode, x: number, y: number): void;

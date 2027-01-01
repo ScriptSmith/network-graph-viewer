@@ -1611,6 +1611,17 @@ describe("on a phone", () => {
     expect(ringed()).toEqual(["ben"]);
   });
 
+  test("the button lights the rest of the graph, and Enter adds a node as a tap does", async () => {
+    await open(csv());
+    await click("ana");
+    expect(mark("cat").getAttribute("opacity")).not.toBe("1");
+    await press("Select several");
+    expect(mark("cat").getAttribute("opacity")).toBe("1");
+    await act(async () => mark("dan").focus());
+    await enter(mark("dan"));
+    expect(ringed()).toEqual(["ana", "dan"]);
+  });
+
   test("a path goes to the node that is found, also with the button on", async () => {
     await open(csv());
     await click("ana");
@@ -1620,6 +1631,19 @@ describe("on a phone", () => {
     expect(words(host.querySelector(".info-zone"))).toContain("Path");
     expect(panel()).toBeNull();
     expect(several()).toBe("true");
+  });
+
+  test("a finger held on a button is told what it does", async () => {
+    await open(csv());
+    const fit = button("Fit");
+    const touch = (name: string) =>
+      act(async () => {
+        const init = { bubbles: true, cancelable: true, isPrimary: true, pointerType: "touch" };
+        fit.dispatchEvent(new PointerEvent(name, init));
+      });
+    await touch("pointerdown");
+    await touch("contextmenu");
+    expect(words(document.querySelector(".hold-hint"))).toBe(fit.title);
   });
 
   test("another graph opens with the button off, and so does one with the toolbar away", async () => {

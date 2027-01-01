@@ -3,7 +3,7 @@ import { WORKING_SET_LIMIT } from "../lib/source";
 import type { DataSource, EdgeSelection, NeighborhoodCounts, SourceSchema } from "../lib/source";
 import type { SavedSource } from "../lib/io";
 import { compoundKey } from "../lib/cells";
-import { formatNumber } from "../lib/format";
+import { counted, formatNumber } from "../lib/format";
 import { splitSeedList, whereWalks } from "../lib/filter";
 import { Message } from "./Message";
 import { UrlLoad } from "./UrlLoad";
@@ -272,19 +272,18 @@ export function SourceCard({
       <header className="source-head">
         <strong className="source-name">{name}</strong>
         <span className="source-meta">
-          {formatNumber(table?.rowCount ?? 0)} edge rows
+          {formatNumber(table?.rowCount ?? 0)} rows
           {nodes !== null && (
             <>
-              {" · "}
-              {nodes.approximate ? "~" : ""}
+              , {nodes.approximate ? "about " : ""}
               {formatNumber(nodes.value)} nodes
             </>
           )}
           {nodes === null && (
             <>
-              {" · "}
+              {" "}
               <button type="button" className="btn-link" onClick={countNodes} disabled={nodesBusy}>
-                {nodesBusy ? "counting nodes…" : "count nodes"}
+                {nodesBusy ? "Counting nodes…" : "Count nodes"}
               </button>
             </>
           )}
@@ -292,8 +291,8 @@ export function SourceCard({
       </header>
       <p className="note">
         {mode === "open"
-          ? `${(table?.rowCount ?? 0) > WORKING_SET_LIMIT ? "Too large to open whole. " : ""}Choose what to bring in; the rest stays in the file.`
-          : "The graph is a piece of this file. Widen the selection to go back for more."}
+          ? `${(table?.rowCount ?? 0) > WORKING_SET_LIMIT ? "Too large to open in full. " : ""}Choose which rows to load.`
+          : "Showing part of this file."}
       </p>
       {schema.notes?.map((note) => (
         <p key={note} className="warn">
@@ -304,7 +303,7 @@ export function SourceCard({
       {mode === "open" && (
         <div className="source-row">
           <label className="field">
-            <span className="field-label">Source column</span>
+            <span className="field-label">Source</span>
             <select
               className="control"
               value={selection.source}
@@ -316,7 +315,7 @@ export function SourceCard({
             </select>
           </label>
           <label className="field">
-            <span className="field-label">Target column</span>
+            <span className="field-label">Target</span>
             <select
               className="control"
               value={selection.target}
@@ -345,8 +344,8 @@ export function SourceCard({
         {selection.seeds.length === 0 && (
           <span className="note">
             {mode === "open"
-              ? "No node chosen; the first rows of the file will be read."
-              : "No node chosen; the first rows of the file are what is shown."}
+              ? `No start node: the first ${formatNumber(selection.edgeLimit)} rows will load.`
+              : `No start node: the first ${formatNumber(selection.edgeLimit)} rows.`}
           </span>
         )}
       </div>
@@ -354,12 +353,15 @@ export function SourceCard({
       <input
         type="text"
         className="control"
-        placeholder="Find a node, or paste a list"
+        placeholder="Start node, or paste a list"
         aria-label="Find a node to start from"
         value={query}
         onChange={(e) => {
           setPasteNote(null);
           setQuery(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !searching && hits.length > 0) addSeed(hits[0]);
         }}
         onPaste={onSeedPaste}
       />
@@ -392,7 +394,7 @@ export function SourceCard({
       <div className="source-row">
         <label className="field">
           <span className="field-label">
-            {selection.depth === 0 ? "Chosen nodes only" : `Depth ${selection.depth}`}
+            {selection.depth === 0 ? "Chosen nodes only" : `Hops: ${selection.depth}`}
           </span>
           <input
             type="range"
@@ -412,9 +414,9 @@ export function SourceCard({
               value={selection.direction}
               onChange={(e) => update({ direction: e.target.value as "any" | "out" | "in" })}
             >
-              <option value="any">Either direction</option>
-              <option value="out">Follow arrows out</option>
-              <option value="in">Follow arrows in</option>
+              <option value="any">Any direction</option>
+              <option value="out">Outgoing</option>
+              <option value="in">Incoming</option>
             </select>
           </label>
         )}
@@ -423,7 +425,7 @@ export function SourceCard({
       {/* The walk constraint, in the same two forms the ego step reads. Only
           text columns: walking "along the values of a weight" means nothing. */}
       <label className="field">
-        <span className="field-label">Walk edges where</span>
+        <span className="field-label">Follow edges where</span>
         <select
           className="control"
           value={selection.where?.column ?? ""}
@@ -462,19 +464,18 @@ export function SourceCard({
 
       <div className="source-meter">
         <button type="button" className="btn btn-quiet" onClick={recount} disabled={counting}>
-          {counting ? "Counting…" : "Count what this brings in"}
+          {counting ? "Counting…" : "Count rows"}
         </button>
         {counts !== null && (
           <p className={overBudget ? "warn" : "note"}>
-            {overBudget && "At least "}
-            {formatNumber(counts.nodes)} nodes · {formatNumber(counts.edges)} edges
-            {overBudget &&
-              ` · more than the ${formatNumber(selection.edgeLimit)} row budget, so it will be cut`}
+            {overBudget
+              ? `Over the limit. Only the first ${formatNumber(selection.edgeLimit)} rows will load (at least ${formatNumber(counts.nodes)} nodes).`
+              : `${formatNumber(counts.nodes)} nodes, ${formatNumber(counts.edges)} edges`}
           </p>
         )}
         {counts !== null && counts.hops.length > 1 && (
           <p className="note">
-            {counts.hops.map((h) => `${h.depth}: ${formatNumber(h.nodes)}`).join(" · ")}
+            By hop: {counts.hops.map((h) => `${formatNumber(h.nodes)} at ${h.depth}`).join(", ")}
           </p>
         )}
       </div>
@@ -492,7 +493,7 @@ export function SourceCard({
 
       <div className="source-actions">
         <button type="button" className="btn btn-primary" onClick={onLoad} disabled={loading}>
-          {loading ? "Loading…" : mode === "open" ? "Load" : "Reload"}
+          {loading ? "Loading…" : mode === "open" ? "Load" : "Load selection"}
         </button>
         {(loading || onCancel !== undefined) && (
           <button type="button" className="btn btn-quiet" onClick={loading ? onStop : onCancel}>
@@ -534,11 +535,11 @@ export function DetachedSourceCard({
     selection.seeds.length === 0
       ? "from the top of the file"
       : `from ${selection.seeds.length} ${selection.seeds.length === 1 ? "node" : "nodes"}`,
-    selection.depth === 0 ? "the chosen nodes only" : `depth ${selection.depth}`,
+    selection.depth === 0 ? "the chosen nodes only" : `${counted(selection.depth, "hop")} away`,
     ...(selection.direction === "any"
       ? []
-      : [selection.direction === "out" ? "following arrows out" : "following arrows in"]),
-    ...(selection.where !== undefined ? [`walking by ${selection.where.column}`] : []),
+      : [selection.direction === "out" ? "outgoing edges" : "incoming edges"]),
+    ...(selection.where !== undefined ? [`edges by ${selection.where.column}`] : []),
   ].join(", ");
 
   return (
@@ -547,13 +548,11 @@ export function DetachedSourceCard({
         <strong className="source-name">{name}</strong>
       </header>
       <p className="note">
-        This workspace was carved out of a larger source: {recipe}. Reconnect it to widen the
-        selection or expand from its nodes.
+        This workspace is part of a larger file: {recipe}. Reconnect the file to load more of it.
       </p>
       {ref.kind === "url" && (
         <p className="note">
-          Anything after a ? in the link was left out when it was saved, so paste the whole link if
-          it had one.
+          Anything after a ? in the address was not saved. Paste the whole address if it had one.
         </p>
       )}
       {error !== null && (
@@ -579,7 +578,7 @@ export function DetachedSourceCard({
             disabled={busy}
             onClick={() => fileInput.current?.click()}
           >
-            {busy ? "Reconnecting…" : "Offer the file again"}
+            {busy ? "Reconnecting…" : "Choose the file"}
           </button>
         </div>
       ) : (

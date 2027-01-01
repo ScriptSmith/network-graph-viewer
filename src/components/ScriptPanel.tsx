@@ -20,7 +20,7 @@ const EXAMPLES: Record<ScriptMode, { column: string; code: string }> = {
   node: {
     column: "Root degree",
     code: `// graph = { nodes, edges, neighbors, directed }
-// Return { nodeId: number } — it becomes a column.
+// Return { nodeId: number }
 const out = {};
 for (const node of graph.nodes) {
   out[node.id] = Math.sqrt(graph.neighbors[node.id].length);
@@ -29,7 +29,7 @@ return out;`,
   },
   edge: {
     column: "Endpoint gap",
-    code: `// Return { "source->target": number } — it becomes an edge column.
+    code: `// Return { "source->target": number }
 const degree = {};
 for (const node of graph.nodes) degree[node.id] = graph.neighbors[node.id].length;
 
@@ -41,8 +41,8 @@ return out;`,
   },
   layout: {
     column: "",
-    code: `// Return { nodeId: { x, y } } — it becomes the layout.
-// This one is a spiral ordered by degree.
+    code: `// Return { nodeId: { x, y } }
+// Example: a spiral ordered by degree
 const sorted = [...graph.nodes].sort((a, b) => b.degree - a.degree);
 const out = {};
 sorted.forEach((node, i) => {
@@ -137,7 +137,7 @@ export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
             type="text"
             value={column}
             onChange={(e) => setColumn(e.target.value)}
-            placeholder="My metric"
+            placeholder="Column name"
           />
         </label>
       )}
@@ -148,18 +148,11 @@ export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
           className="btn btn-primary"
           disabled={running || (mode !== "layout" && column.trim() === "")}
           onClick={() => void run()}
+          title="Limits: 3 seconds, 64 MB, no network access. Random numbers are seeded."
         >
           {running ? "Running…" : "Run script"}
         </button>
       </div>
-
-      <p className="note script-limits">3s deadline · 64 MB · no network · seeded randomness</p>
-      {mode !== "layout" && (
-        <p className="note">
-          The code is kept with the graph, for "Update data" to run it again. It also goes into
-          workspaces, links, gists and HTML pages.
-        </p>
-      )}
 
       {error && (
         <p className="warn script-error">
@@ -172,6 +165,13 @@ export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
         </p>
       )}
 
+      {mode !== "layout" && (
+        <p className="note">
+          The script is saved with the graph and included in anything you share. &quot;Update
+          data&quot; runs it again.
+        </p>
+      )}
+
       <details className="script-saved">
         <summary>Saved scripts ({Object.keys(saved).length})</summary>
         <div className="script-save-row">
@@ -179,7 +179,8 @@ export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
             className="control"
             type="text"
             value={saveName}
-            placeholder="name"
+            placeholder="Script name"
+            aria-label="Script name"
             onChange={(e) => setSaveName(e.target.value)}
           />
           <button
@@ -202,7 +203,7 @@ export function ScriptPanel({ onRun, remember }: ScriptPanelProps) {
             <button
               type="button"
               className="script-forget"
-              aria-label={`Forget ${name}`}
+              aria-label={`Delete ${name}`}
               onClick={() =>
                 setSaved((s) => {
                   const next = { ...s };

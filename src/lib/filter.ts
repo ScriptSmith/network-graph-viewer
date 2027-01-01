@@ -163,20 +163,21 @@ function describeSpec(step: FilterStep, label?: (id: string) => string): string 
     case "kcore":
       return `${step.k}-core`;
     case "component":
-      return step.count === 1 ? "Giant component" : `${step.count} largest components`;
+      return step.count === 1 ? "Largest component" : `${step.count} largest components`;
     case "ego": {
+      if (step.centers.length === 0) return "Neighbourhood of a node";
       const from =
         step.centers.length === 1
           ? (label?.(step.centers[0]) ?? step.centers[0])
           : `${step.centers.length} nodes`;
-      // Depth 0 is not "0 steps from" anything; it is the centres themselves.
+      // Depth 0 is not "0 hops from" anything; it is the centres themselves.
       const reach =
         step.depth === 0
           ? step.centers.length === 1
             ? from
             : `${from} only`
-          : `${step.depth} step${step.depth === 1 ? "" : "s"} from ${from}`;
-      const walked = step.walkedOnly === true ? ", walked only" : "";
+          : `${step.depth} hop${step.depth === 1 ? "" : "s"} from ${from}`;
+      const walked = step.walkedOnly === true ? ", traversed edges only" : "";
       return step.where === undefined
         ? `${reach}${walked}`
         : `${reach} via ${step.where.column}${walked}`;
@@ -184,32 +185,32 @@ function describeSpec(step: FilterStep, label?: (id: string) => string): string 
     case "mutual":
       return "Reciprocated edges";
     case "backbone":
-      return `Backbone (α ≤ ${step.alpha})`;
+      return `Disparity backbone (α ≤ ${step.alpha})`;
     case "timewindow":
-      return `${step.column} window`;
+      return `${step.column} range`;
   }
 }
 
 export const FILTER_KINDS: { kind: FilterSpec["kind"]; name: string; blurb: string }[] = [
-  { kind: "column", name: "Column value", blurb: "Match a column on the edges or the nodes." },
-  { kind: "degree", name: "Degree range", blurb: "Keep nodes by how many connections they have." },
-  { kind: "kcore", name: "k-core", blurb: "Peel away everything below a density threshold." },
+  { kind: "column", name: "Column value", blurb: "Any column of the edges or the nodes" },
+  { kind: "degree", name: "Degree", blurb: "Nodes by their number of edges" },
+  { kind: "kcore", name: "k-core", blurb: "Nodes with at least k edges to others that are kept" },
   {
     kind: "component",
     name: "Largest components",
-    blurb: "Keep the biggest islands, drop the rest.",
+    blurb: "The largest groups of connected nodes",
   },
-  { kind: "ego", name: "Ego network", blurb: "Everything within N steps of chosen nodes." },
-  { kind: "mutual", name: "Reciprocated only", blurb: "Keep edges whose reverse also exists." },
+  { kind: "ego", name: "Neighbourhood of a node", blurb: "Nodes within some hops of those chosen" },
+  { kind: "mutual", name: "Reciprocated edges", blurb: "Edges whose reverse also exists" },
   {
     kind: "backbone",
     name: "Disparity backbone",
-    blurb: "Keep only statistically significant edges.",
+    blurb: "Edges that are heavy for the nodes they join. Needs a weight.",
   },
   {
     kind: "timewindow",
-    name: "Time window",
-    blurb: "Keep rows inside a window over a time or number column.",
+    name: "Date or number range",
+    blurb: "Rows between two dates or numbers, as on the timeline",
   },
 ];
 
@@ -679,6 +680,8 @@ function applyStep(
     }
 
     case "ego": {
+      // Waiting for a node to be chosen, it leaves everything as it was.
+      if (step.centers.length === 0) return { rows, keepNodes };
       const reach = reachable(graph, step);
       const keep = intersect(keepNodes, reach.nodes);
       // Inverted, the step is everything *outside* the neighbourhood, where

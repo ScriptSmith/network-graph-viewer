@@ -16,8 +16,9 @@
  *
  * Known divergences, all deliberate: no in-graph labels, no per-node images,
  * reciprocal-pair arcs draw straight, an arrowhead takes its edge's own
- * colour, an edge is as wide on screen at any zoom, and the pin's dashed ring
- * has no GPU equivalent. The tooltip, the legend, the keyboard and the exports
+ * colour, an edge is as wide on screen at any zoom (and gets fainter as the view
+ * goes out, in place of thinner), and the pin's dashed ring has no GPU
+ * equivalent. The tooltip, the legend, the keyboard and the exports
  * behave the same as everywhere else.
  *
  * cosmos.gl is imported dynamically: the page build serves it as a chunk
@@ -31,8 +32,8 @@ import type { Graph as CosmosGraph } from "@cosmos.gl/graph";
 import type { GraphNode } from "../types";
 import type { LayoutId } from "../lib/layouts";
 import type { ExportBox } from "../lib/export";
-import { linkPaint, nodeOpacity, nodePicked, nodeTint } from "./appearance";
-import type { RendererHandle, SharedScene } from "./types";
+import { isAdding, linkPaint, nodeOpacity, nodePicked, nodeTint, zoomFade } from "./appearance";
+import type { RendererHandle, SharedScene, ViewState } from "./types";
 
 /**
  * cosmos positions live in [0, spaceSize] with y up and are clamped to it by
@@ -48,6 +49,10 @@ const HALF = SPACE / 2;
 const SPACE_HEADROOM = 0.5;
 /** cosmos's own equilibrium spacing, in space units per node of a settled run. */
 const GPU_NODE_SPACING = 10;
+/** How far the edges' fade moves before they are painted again, as a ratio. */
+const FADE_STEP = 1.12;
+/** The least a node measures on screen, in pixels. Any smaller and it is lost. */
+const MIN_NODE_SIZE = 2;
 
 interface SpaceMap {
   cx: number;
@@ -98,6 +103,7 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
   const queueRef = useRef<(() => void)[]>([]);
   const failedRef = useRef(false);
   const mapRef = useRef<SpaceMap>({ cx: 0, cy: 0, scale: 1 });
+  const fadeRef = useRef(1);
 
   const toSpaceX = (x: number) => HALF + (x - mapRef.current.cx) * mapRef.current.scale;
   const toSpaceY = (y: number) => HALF - (y - mapRef.current.cy) * mapRef.current.scale;
@@ -232,6 +238,47 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
     return out;
   };
 
+  const fadeNow = (graph: CosmosGraph) => zoomFade(graph.getZoomLevel() * mapRef.current.scale);
+
+  const paintLinks = (graph: CosmosGraph, view: ViewState) => {
+    const { links } = shared.scene;
+    const fade = fadeNow(graph);
+    fadeRef.current = fade;
+    const colors = new Float32Array(links.length * 4);
+    const widths = new Float32Array(links.length);
+    for (let i = 0; i < links.length; i++) {
+      const paint = linkPaint(links[i], view);
+      pushRgba(colors, i * 4, paint.stroke, paint.lit ? paint.opacity : paint.opacity * fade);
+      widths[i] = paint.width;
+    }
+    graph.setLinkColors(colors);
+    graph.setLinkWidths(widths);
+  };
+
+  // Point sizes are space units and ride the same scale the positions do, so a
+  // remapped layout keeps its proportions. Link widths are screen pixels to
+  // cosmos and pass through untouched: an edge here keeps its weight readable
+  // at any zoom rather than scaling with it.
+  const sizePoints = (graph: CosmosGraph) => {
+    const { nodes } = shared.scene;
+    const least = MIN_NODE_SIZE / graph.getZoomLevel();
+    const sizes = new Float32Array(nodes.length);
+    for (let i = 0; i < nodes.length; i++) {
+      sizes[i] = Math.max(least, nodes[i].radius * 2 * mapRef.current.scale);
+    }
+    graph.setPointSizes(sizes);
+  };
+
+  const followZoom = () => {
+    const graph = graphRef.current;
+    if (!graph || !openRef.current) return;
+    const moved = fadeNow(graph) / fadeRef.current;
+    if (moved < FADE_STEP && moved > 1 / FADE_STEP) return;
+    paintLinks(graph, shared.view());
+    sizePoints(graph);
+    graph.render(undefined, 0);
+  };
+
   const restyle = () =>
     run(() => {
       const graph = graphRef.current;
@@ -239,31 +286,16 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
       const view = shared.view();
       const { nodes, links } = shared.scene;
 
-      // Point sizes are space units and ride the same scale the positions do,
-      // so a remapped layout keeps its proportions. Link widths are screen
-      // pixels to cosmos and pass through untouched: an edge here keeps its
-      // weight readable at any zoom rather than scaling with it.
-      const scale = mapRef.current.scale;
       const pointColors = new Float32Array(nodes.length * 4);
-      const pointSizes = new Float32Array(nodes.length);
       const picked: number[] = [];
       for (let i = 0; i < nodes.length; i++) {
         pushRgba(pointColors, i * 4, nodeTint(nodes[i], view), nodeOpacity(nodes[i], view));
-        pointSizes[i] = nodes[i].radius * 2 * scale;
         if (nodePicked(nodes[i], view)) picked.push(i);
       }
       graph.setPointColors(pointColors);
-      graph.setPointSizes(pointSizes);
+      sizePoints(graph);
 
-      const linkColors = new Float32Array(links.length * 4);
-      const linkWidths = new Float32Array(links.length);
-      for (let i = 0; i < links.length; i++) {
-        const paint = linkPaint(links[i], view);
-        pushRgba(linkColors, i * 4, paint.stroke, paint.opacity);
-        linkWidths[i] = paint.width;
-      }
-      graph.setLinkColors(linkColors);
-      graph.setLinkWidths(linkWidths);
+      paintLinks(graph, view);
       graph.setLinkArrows(links.map(() => view.arrows));
 
       const focused =
@@ -343,7 +375,7 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
           onClick: (index, _position, event) => {
             if (index !== undefined) {
               const node = shared.scene.nodes[index];
-              if (node) shared.callbacks.onSelect({ kind: "node", id: node.id });
+              if (node) shared.callbacks.onSelect({ kind: "node", id: node.id }, isAdding(event));
               return;
             }
             const link =
@@ -351,11 +383,14 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
                 ? undefined
                 : shared.scene.links[hoveredLinkRef.current];
             if (link) {
-              shared.callbacks.onSelect({
-                kind: "edge",
-                source: (link.source as GraphNode).id,
-                target: (link.target as GraphNode).id,
-              });
+              shared.callbacks.onSelect(
+                {
+                  kind: "edge",
+                  source: (link.source as GraphNode).id,
+                  target: (link.target as GraphNode).id,
+                },
+                isAdding(event),
+              );
               return;
             }
             lastPointerRef.current = event;
@@ -391,6 +426,7 @@ export function WebglScene({ shared, onFailed, ref }: WebglSceneProps) {
               fitOnSettleRef.current = false;
               shared.callbacks.onUserCamera();
             }
+            followZoom();
           },
           onSimulationTick: () => {
             // While the run is on its way to settling, the camera follows so

@@ -35,7 +35,7 @@ import {
   selectedNode,
   styleColumn,
 } from "./types";
-import { SAMPLE_DATASET, SAMPLES, type SampleNetwork } from "./samples";
+import { SAMPLES, type SampleNetwork } from "./samples";
 import { ACCEPTED_EXTENSIONS, parseFile, guessStyle, readText } from "./lib/parse";
 import { connections, counted, listed } from "./lib/format";
 import { clippedNotice, probeFile, SOURCE_EXTENSIONS, walkFor } from "./lib/source";
@@ -110,7 +110,7 @@ import { filterWords } from "./lib/methods";
 import { columnsGone, givenTheSame, makeRun, makeRunsAgain } from "./lib/replay";
 import { withRun, type SavedRun, type ScriptRecipe } from "./lib/runs";
 import { deleteColumn, inOrderOf, renameColumn } from "./lib/bulk";
-import { applyStyle, buildBaseGraph, hasLegend } from "./lib/graph";
+import { applyStyle, buildBaseGraph, hasLegend, styleGroups } from "./lib/graph";
 import { imageSource, isRemoteSource } from "./lib/images";
 import { applyChain, findValueStep, newStepId, type EgoWhere, type FilterStep } from "./lib/filter";
 import {
@@ -176,23 +176,20 @@ import { Message } from "./components/Message";
 import { PictureQuestion } from "./components/PictureQuestion";
 import { ScriptQuestion } from "./components/ScriptQuestion";
 import { Sidebar } from "./components/Sidebar";
+import type { SidebarTab } from "./lib/sidebarTabs";
+import { AttributeJoin, type JoinedAttributes } from "./components/AttributeJoin";
 import { SampleList } from "./components/SampleList";
+import { ImageExport, type ImageChoices, type ImageFormat } from "./components/ImageExport";
+import { legendContent } from "./lib/legend";
+import { HistoryButton } from "./components/HistoryButton";
 import { GistLoad } from "./components/GistLoad";
 import { UrlLoad } from "./components/UrlLoad";
 import { StatsPanel } from "./components/StatsPanel";
 import { TableDrawer } from "./components/TableDrawer";
 import { Legend } from "./components/Legend";
 import { ViewMenu } from "./components/ViewMenu";
-import iconUrl from "../docs/icon.svg";
 import { kioskAllows, readKiosk, type KioskOptions } from "./lib/kiosk";
 import { parseHostCommand, sendReady, sendToHost, type HostCommand } from "./lib/hostBridge";
-
-const AMBIENT_TABLE = SAMPLE_DATASET.tables[0];
-const AMBIENT_DOC = buildDoc(SAMPLE_DATASET.fileName, AMBIENT_TABLE);
-const AMBIENT_STYLE: GraphStyle = guessStyle(AMBIENT_TABLE, AMBIENT_DOC.mapping);
-const AMBIENT_BASE = buildBaseGraph(AMBIENT_DOC);
-const AMBIENT_GRAPH = applyStyle(AMBIENT_BASE, AMBIENT_DOC, AMBIENT_STYLE);
-const AMBIENT_COLORS = groupColorMap(AMBIENT_GRAPH.groups);
 
 const SIDEBAR_SIZE: Omit<PanelSizeOptions, "remember"> = {
   storageKey: "ngv:sidebar-width",
@@ -220,6 +217,18 @@ const STATS_SIZE: Omit<PanelSizeOptions, "remember"> = {
   // width off the graph, so it yields first on a small window.
   max: () => Math.max(280, Math.min(680, window.innerWidth - 480)),
 };
+
+/** How many rows a table has, in words, if that is more than can be held at once. */
+async function rowsOverLimit(file: File): Promise<string | null> {
+  const lowered = file.name.toLowerCase();
+  if (!SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext))) return null;
+  const { rows, exact, overLimit } = await probeFile(file);
+  return overLimit ? `${exact ? "" : "about "}${rows.toLocaleString()}` : null;
+}
+
+/** How wide the tabs beside the sidebar's settings are, with their names and without. */
+const TABS_WIDTH = { full: 106, compact: 44 };
+const TAB_SIZES = Object.keys(TABS_WIDTH) as (keyof typeof TABS_WIDTH)[];
 
 /** Names a URL source, so a link the app wrote is not read straight back in. */
 function sourceKey(source: UrlSource): string {
@@ -313,6 +322,15 @@ const drawnOff = (style: GraphStyle, was: Mapping, now: Mapping): Map<string, st
   return said;
 };
 
+/** The host that an image on the web comes from, as the question about it names it. */
+function hostOf(address: string): string {
+  try {
+    return new URL(address).host;
+  } catch {
+    return address;
+  }
+}
+
 /** A notice without one of the things it says, or null once that was all. */
 const unsaid = (notice: string | null, said: string): string | null =>
   notice?.replace(said, "").trim() || null;
@@ -343,6 +361,13 @@ function defaultCollapsed(): Set<Panel> {
 }
 
 /** One part of the setup as a state of its own, to set the way React's are. */
+/** Whether an element takes typed text, and has the browser's undo for it. */
+const isTyping = (target: EventTarget | null): boolean =>
+  target instanceof Element &&
+  target.closest(
+    "textarea, [contenteditable], input:not([type=range], [type=checkbox], [type=radio], [type=color], [type=file])",
+  ) !== null;
+
 function useSetupPart<K extends keyof Setup>(
   change: (update: (setup: Setup) => Setup) => void,
   key: K,
@@ -462,6 +487,7 @@ export default function App({
     overlay,
     setup,
     changeSetup,
+    choose,
     tables,
     renames,
     imagesAllowed: allowRemoteImages,
@@ -470,6 +496,8 @@ export default function App({
     canUndoProjection,
     edit: editDoc,
     reset: resetDoc,
+    reopen: reopenDoc,
+    forgetClosed,
     undo,
     redo,
     undoLabel,
@@ -495,10 +523,10 @@ export default function App({
     nodeTableIndex,
     source,
   } = setup;
-  const setStyle = useSetupPart(changeSetup, "style");
-  const setChain = useSetupPart(changeSetup, "chain");
+  const setStyle = useSetupPart(choose, "style");
+  const setChain = useSetupPart(choose, "chain");
   const setParamsByLayout = useSetupPart(changeSetup, "paramsByLayout");
-  const setShowIsolated = useSetupPart(changeSetup, "showIsolated");
+  const setShowIsolated = useSetupPart(choose, "showIsolated");
   const setPinned = useSetupPart(changeSetup, "pinned");
   const pinned = useMemo<ReadonlySet<string>>(() => new Set(pinnedIds), [pinnedIds]);
   const [layout, setLayout] = useState<LayoutId>(kiosk?.layout ?? "force");
@@ -509,6 +537,9 @@ export default function App({
   // One selection covers both marks: a node, or an edge between two of them.
   const [selection, setSelection] = useState<GraphSelection | null>(null);
   const selectedId = selectedNode(selection);
+  // Several nodes at once, which are no selection of the other kind: what is
+  // asked about one node or edge has no answer for these.
+  const [group, setGroup] = useState<readonly string[]>([]);
   // Path tracing: armed with an origin, resolved by the next node picked.
   // The result is kept as a fact beside the paint, so the info panel can say
   // what the route is and the reader can walk it.
@@ -524,7 +555,6 @@ export default function App({
     /** Which route is lit. */
     routeIndex: number;
     /** Hops of the lit route that run along the arrows. */
-    forward: number;
   } | null>(null);
   // A step can give nodes other names, and whatever goes by a node's id goes
   // along. Done while rendering, so that nothing is drawn under an old one.
@@ -544,6 +574,7 @@ export default function App({
       setSelection(next);
     }
     setPathFrom((held) => held && now(held));
+    if (renames.size > 0) setGroup((held) => [...new Set(held.map(now))]);
     setPathResult(
       (held) =>
         held && {
@@ -612,6 +643,9 @@ export default function App({
   const [toolbarCorner, setToolbarCorner] = useState<Corner>("top-left");
   const [legendCorner, setLegendCorner] = useState<Corner>("bottom-left");
   const [timelineCorner, setTimelineCorner] = useState<Corner>("bottom-right");
+  // With no column to run along, the timeline takes room and says nothing, so it
+  // waits to be asked for. A kiosk shows what there is to use.
+  const [timelineWanted, setTimelineWanted] = useState(kiosk !== null);
   // Panels are only ever hidden with CSS, never unmounted, so a collapse does
   // not throw away a half-written script, an unsaved gist token, or the search
   // and grouping set up over the table.
@@ -627,7 +661,15 @@ export default function App({
   }, [kiosk, collapsedState]);
   // A kiosk keeps nothing a visitor did, for the next one or for the page.
   const remember = kiosk === null;
-  const sidebar = usePanelSize({ ...SIDEBAR_SIZE, remember });
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("data");
+  const [tabSize, setTabSize] = usePreference({
+    key: "ngv:sidebar-tabs",
+    fallback: "full",
+    isValid: (value): value is keyof typeof TABS_WIDTH =>
+      (TAB_SIZES as readonly unknown[]).includes(value),
+    remember: !embed && remember,
+  });
+  const sidebar = usePanelSize({ ...SIDEBAR_SIZE, remember, beside: TABS_WIDTH[tabSize] });
   const drawer = usePanelSize({ ...DRAWER_SIZE, remember });
   const stats = usePanelSize({ ...STATS_SIZE, remember });
   const resizing = sidebar.resizing || drawer.resizing || stats.resizing;
@@ -638,6 +680,30 @@ export default function App({
   // Positions handed to the canvas on its next rebuild: the layout an imported
   // file arrived with.
   const seedPositionsRef = useRef<Map<string, Position> | null>(null);
+  /**
+   * The work in the graph, as it is and as it was last opened or saved. Trying a
+   * layout is not work: it is one click to have again.
+   */
+  const workRef = useRef<{ now: unknown[]; saved: unknown[] | null; arrival: number }>({
+    now: [],
+    saved: [],
+    arrival: -1,
+  });
+  const hasWork = useCallback(() => {
+    const { now, saved } = workRef.current;
+    return docRef.current !== null && (saved === null || now.some((part, i) => part !== saved[i]));
+  }, []);
+  // A host that opens another graph in a kiosk or a notebook means to.
+  const canReopen = kiosk === null && embed === undefined;
+  /** The graph that made way for this one with work in it, which can be had back. */
+  const [closed, setClosed] = useState<{
+    name: string;
+    layout: LayoutId;
+    preventOverlap: boolean;
+    positions?: Map<string, Position>;
+  } | null>(null);
+  const reopenedRef = useRef(false);
+  const arrangedRef = useRef({ layout, preventOverlap });
   /** Goes up whenever a document arrives or is cleared, and not for an edit. */
   const [arrivals, setArrivals] = useState(0);
   /** The same, for work that began under one document and ends under another. */
@@ -695,9 +761,23 @@ export default function App({
   // land on the map here, once, so the legend, the bars and the details panel
   // all answer with the same swatch the marks are wearing.
   const palette = useMemo(() => resolvePalette(style), [style]);
+  // Which color is whose is settled by the graph before its filters, or a group
+  // would change color whenever a filter changed the order of their sizes.
+  const isFiltered = effectiveChain.some((step) => step.enabled);
+  const { nodeColor: shownNodeColor, edgeColor: shownEdgeColor } = shown.style;
+  const wholeGroups = useMemo(
+    () =>
+      doc && isFiltered
+        ? styleGroups(buildBaseGraph(doc, { showIsolated }), doc, {
+            nodeColor: shownNodeColor,
+            edgeColor: shownEdgeColor,
+          })
+        : null,
+    [doc, isFiltered, showIsolated, shownNodeColor, shownEdgeColor],
+  );
   const colors = useMemo(() => {
     if (!graph) return new Map<string, string>();
-    const map = groupColorMap(graph.groups, palette.categorical);
+    const map = groupColorMap(graph.groups, palette.categorical, wholeGroups?.groups);
     const typeStyles = shown.style.typeStyles;
     if (typeStyles && styleColumn(shown.style.nodeColor) === typeStyles.column) {
       for (const [value, override] of Object.entries(typeStyles.styles)) {
@@ -705,10 +785,10 @@ export default function App({
       }
     }
     return map;
-  }, [graph, palette, shown.style.typeStyles, shown.style.nodeColor]);
+  }, [graph, palette, wholeGroups, shown.style.typeStyles, shown.style.nodeColor]);
   const edgeColors = useMemo(() => {
     if (!graph) return new Map<string, string>();
-    const map = groupColorMap(graph.edgeGroups, palette.categorical);
+    const map = groupColorMap(graph.edgeGroups, palette.categorical, wholeGroups?.edgeGroups);
     const types = style.edgeTypeStyles;
     if (types && styleColumn(style.edgeColor) === types.column) {
       for (const [value, override] of Object.entries(types.styles)) {
@@ -716,7 +796,7 @@ export default function App({
       }
     }
     return map;
-  }, [graph, palette, style.edgeTypeStyles, style.edgeColor]);
+  }, [graph, palette, wholeGroups, style.edgeTypeStyles, style.edgeColor]);
 
   // What the address bar last pointed at, so a link this app wrote is not
   // mistaken for one the user just pasted in.
@@ -1014,10 +1094,21 @@ export default function App({
   /**
    * One document is making way for another, or for nothing. Only the positions
    * that came with the new one go to the canvas, and a script placed the nodes
-   * of the old one.
+   * of the old one. The answer says whether the old one has work in it that was
+   * saved nowhere, and so is to be kept for `handleReopen`.
    */
   const beginLoad = useCallback(
     (positions?: Map<string, Position>) => {
+      const keep = canReopen && hasWork();
+      setClosed(
+        keep
+          ? {
+              ...arrangedRef.current,
+              name: docRef.current?.name ?? "",
+              positions: canvasRef.current?.positions(),
+            }
+          : null,
+      );
       seedPositionsRef.current = positions ?? null;
       setScriptedTargets(null);
       setLayout((current) => (current === "script" ? "force" : current));
@@ -1026,8 +1117,9 @@ export default function App({
       stopRows();
       scriptsAgreedRef.current = new Set();
       scriptsCameRef.current = NO_SCRIPTS;
+      return { keep };
     },
-    [releaseExports, stopRows],
+    [canReopen, hasWork, releaseExports, stopRows],
   );
 
   /**
@@ -1066,8 +1158,7 @@ export default function App({
       // A document built from tables in hand is not the working set of any
       // source: whatever engine was open belonged to what it replaces.
       releaseSource();
-      beginLoad();
-      resetDoc(next);
+      resetDoc(next, undefined, beginLoad());
       changeSetup((s) => ({
         ...s,
         ...from,
@@ -1079,6 +1170,7 @@ export default function App({
         source: null,
       }));
       setSelection(null);
+      setGroup([]);
       setError(null);
       setNotice(null);
     },
@@ -1102,8 +1194,7 @@ export default function App({
       // file (or URL) again. Not embedded, where no engine can exist.
       const saved = embedded ? null : (workspace?.source ?? null);
       if (live === null) restoreSource(saved);
-      beginLoad(positions);
-      resetDoc(next, workspace && overlayOf(workspace));
+      resetDoc(next, workspace && overlayOf(workspace), beginLoad(positions));
       changeSetup((s) => ({
         style: workspace?.style ?? {
           ...guessStyle(next.edges, next.mapping, next.nodes),
@@ -1126,6 +1217,7 @@ export default function App({
         setPreventOverlap(workspace.preventOverlap);
       }
       setSelection(null);
+      setGroup([]);
       setError(null);
       // Where no other rows can be brought in, no script is run either.
       const scripts = scriptsAmong(workspace?.computed ?? []);
@@ -1176,12 +1268,30 @@ export default function App({
     [adoptDoc, revealGraph],
   );
 
+  /** Put the graph that was last closed back on stage, in place of this one. */
+  const handleReopen = useCallback(() => {
+    if (closed === null) return;
+    forgetUrlSource();
+    releaseSource();
+    makeRequest().comesThrough();
+    reopenedRef.current = true;
+    reopenDoc(beginLoad(closed.positions));
+    setLayout(closed.layout === "script" ? "force" : closed.layout);
+    setPreventOverlap(closed.preventOverlap);
+    setSelection(null);
+    setGroup([]);
+    setError(null);
+    setNotice(null);
+    revealGraph();
+  }, [closed, makeRequest, beginLoad, reopenDoc, forgetUrlSource, releaseSource, revealGraph]);
+
   /**
    * A source card that lives in the sidebar needs the sidebar on screen: with
    * a graph on stage a dropped file would otherwise start an engine and show
    * nothing at all.
    */
   const revealSidebar = useCallback(() => {
+    setSidebarTab("data");
     setCollapsed((current) => {
       if (!current.has("sidebar")) return current;
       const next = new Set(current);
@@ -1257,9 +1367,7 @@ export default function App({
     // The load just promoted its own engine to live; that is the one arrival
     // that must not release what it brought.
     adoptImported(result, { keepSource: true });
-    if (result.truncated) {
-      setNotice(clippedNotice(result.truncated));
-    }
+    if (result.truncated) setNotice(clippedNotice(result.truncated));
   }, [makeRequest, adoptImported, loadSource]);
 
   /**
@@ -1372,7 +1480,8 @@ export default function App({
           ...sayDrawnOff(style, doc.mapping, final.mapping),
           ...columnsGone(doc, final, computedRuns, again.lost),
         ];
-        if (notices.length > 0) setNotice(notices.join(" "));
+        // What was said of the rows before these no longer holds.
+        setNotice(notices.length > 0 ? notices.join(" ") : null);
       } catch (e) {
         if (signal.aborted) return;
         done();
@@ -1488,13 +1597,11 @@ export default function App({
         let incoming: GraphDoc;
         let fileNotice: string | undefined;
         const lowered = file.name.toLowerCase();
-        if (SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-          const { rows, exact, overLimit } = await probeFile(file);
-          if (overLimit) {
-            throw new Error(
-              `${file.name} has ${exact ? "" : "about "}${rows.toLocaleString()} rows, which is too many to put under this graph. Open it instead and choose the part to load.`,
-            );
-          }
+        const tooMany = await rowsOverLimit(file);
+        if (tooMany !== null) {
+          throw new Error(
+            `${file.name} has ${tooMany} rows, which is too many to put under this graph. Open it instead and choose the part to load.`,
+          );
         }
         if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
           const imported = await parseText(await readText(file), file.name);
@@ -1631,9 +1738,10 @@ export default function App({
           }),
         });
         setSelection(null);
+        setGroup([]);
 
         const parts = [
-          `Updated the data from "${file.name}": ${counted(final.edges.rows.length, "edge row")}, ${counted(final.nodes.rows.length, "node")}.`,
+          `Updated the data from "${file.name}": ${counted(final.edges.rows.length, "row")}, ${counted(final.nodes.rows.length, "node")}.`,
         ];
         if (report) {
           const kept: string[] = [
@@ -1660,20 +1768,16 @@ export default function App({
         );
         if (droppedSteps > 0 || changedChannels > 0) {
           const what: string[] = [];
-          if (droppedSteps > 0) {
-            what.push(`${droppedSteps} filter ${droppedSteps === 1 ? "step" : "steps"}`);
-          }
-          if (changedChannels > 0) {
-            what.push(`${changedChannels} style ${changedChannels === 1 ? "channel" : "channels"}`);
-          }
-          parts.push(`${what.join(" and ")} referenced columns not in this file.`);
+          if (droppedSteps > 0) what.push(counted(droppedSteps, "filter"));
+          if (changedChannels > 0) what.push(counted(changedChannels, "style setting"));
+          parts.push(`Removed ${what.join(" and ")} whose columns are not in this file.`);
         }
         if (incomingDataset === null && incoming.undirected !== doc.undirected) {
           const [file, here] = doc.undirected
             ? ["directed", "undirected"]
             : ["undirected", "directed"];
           parts.push(
-            `The file opens as ${file}, and the graph stays ${here} as it was. "Edges have a direction" changes that.`,
+            `The file is ${file}, and the graph stays ${here}. To change that, use "Directed" under Columns.`,
           );
         }
         if (fileNotice !== undefined) parts.push(fileNotice);
@@ -1684,7 +1788,7 @@ export default function App({
         }
         if (lostNodeSheet !== null) {
           parts.push(
-            `No sheet named "${lostNodeSheet}" in this file; node attributes were derived from the edges instead.`,
+            `No sheet named "${lostNodeSheet}" in this file, so the nodes come from the edges.`,
           );
         }
         setNotice(parts.join(" "));
@@ -1711,6 +1815,52 @@ export default function App({
       refuseProjected,
       sayDrawnOff,
     ],
+  );
+
+  /** A table of node attributes that was read, until the user says how it goes in. */
+  const [attributeFile, setAttributeFile] = useState<{ file: Dataset; arrivals: number } | null>(
+    null,
+  );
+  const handleAttributeFile = useCallback(
+    async (file: File) => {
+      if (kiosk) return;
+      const { signal, done } = bringRows(`Reading "${file.name}".`);
+      try {
+        const tooMany = await rowsOverLimit(file);
+        if (tooMany !== null) {
+          throw new Error(
+            `"${file.name}" has ${tooMany} rows, which is too many to add as node attributes.`,
+          );
+        }
+        const read = await parseFile(file);
+        if (signal.aborted) return;
+        done();
+        if (arrivalsRef.current === arrivals) setAttributeFile({ file: read, arrivals });
+      } catch (e) {
+        if (signal.aborted) return;
+        done();
+        setError(e instanceof Error ? e.message : "Could not read that file.");
+      }
+    },
+    [kiosk, bringRows, arrivals],
+  );
+  const handleAddAttributes = useCallback(
+    ({ about, next, columns, nodes, added }: JoinedAttributes) => {
+      if (attributeFile === null || docRef.current !== about) return;
+      const { fileName } = attributeFile.file;
+      editDoc("the node attributes", () => next, {
+        brought: true,
+        setup: (s) => (added > 0 ? { ...s, showIsolated: true } : s),
+      });
+      setAttributeFile(null);
+      setTableTab("nodes");
+      const said = [
+        ...(columns > 0 ? [`${counted(columns, "column")} to ${counted(nodes, "node")}`] : []),
+        ...(added > 0 ? [counted(added, "new node")] : []),
+      ];
+      setNotice(`Added ${said.join(" and ")} from "${fileName}".`);
+    },
+    [attributeFile, editDoc],
   );
 
   // Cells copied in Excel or Google Sheets arrive as tab-separated text, so
@@ -1754,6 +1904,7 @@ export default function App({
   }, [makeRequest, adoptDataset, adoptImported, handleFile, forgetUrlSource, root, kiosk]);
 
   const setOverlayVisible = useCallback((key: Overlay, visible: boolean) => {
+    if (key === "timeline") setTimelineWanted(visible);
     setHiddenOverlays((current) => {
       const next = new Set(current);
       if (visible) next.delete(key);
@@ -1814,17 +1965,6 @@ export default function App({
     [graph],
   );
 
-  /** How many of a route's hops run along the arrows. */
-  const hopsAlong = useCallback(
-    (route: string[]): number => {
-      const present = new Set(
-        (base?.links ?? []).map((l) => edgeKey(endpointId(l.source), endpointId(l.target))),
-      );
-      return route.filter((id, i) => i > 0 && present.has(edgeKey(route[i - 1], id))).length;
-    },
-    [base],
-  );
-
   /** The marks of the route that is lit. */
   const pathHighlight = useMemo<PathHighlight | null>(() => {
     const route = pathResult?.routes[pathResult.routeIndex];
@@ -1854,32 +1994,30 @@ export default function App({
         limit: ROUTE_LIMIT,
       });
       if (info === null) {
-        setPathResult({ from, to, routes: [], count: 0, routeIndex: 0, forward: 0 });
+        setPathResult({ from, to, routes: [], count: 0, routeIndex: 0 });
         setLiveMessage(
-          `No path between ${labelFor(from)} and ${labelFor(to)}${directed ? " along the arrows" : ""}.`,
+          `No path between ${labelFor(from)} and ${labelFor(to)}${directed ? " in the direction of the edges" : ""}.`,
         );
         return;
       }
-      const forward = hopsAlong(info.routes[0]);
-      setPathResult({ from, to, routes: info.routes, count: info.count, routeIndex: 0, forward });
+      setPathResult({ from, to, routes: info.routes, count: info.count, routeIndex: 0 });
       const hops = info.routes[0].length - 1;
       setLiveMessage(
         `Path of ${hops} hop${hops === 1 ? "" : "s"} from ${labelFor(from)} to ${labelFor(to)}${
-          info.count > 1 ? `, one of ${info.count} equally short routes` : ""
+          info.count > 1 ? `, one of ${info.count} shortest paths` : ""
         }.`,
       );
     },
-    [base, labelFor, hopsAlong],
+    [base, labelFor],
   );
 
   /** The card's pager: light another of the equally short routes. */
   const handlePickRoute = useCallback(
     (index: number) => {
       if (pathResult === null || index < 0 || index >= pathResult.routes.length) return;
-      const forward = hopsAlong(pathResult.routes[index]);
-      setPathResult({ ...pathResult, routeIndex: index, forward });
+      setPathResult({ ...pathResult, routeIndex: index });
     },
-    [pathResult, hopsAlong],
+    [pathResult],
   );
 
   /** What the information panel was last opened to describe, until it has been. */
@@ -1892,6 +2030,17 @@ export default function App({
     [collapsed, setPanelOpen],
   );
 
+  const selectTogether = useCallback(
+    (ids: readonly string[]) => {
+      const alone = ids.length === 1 ? nodeSelection(ids[0]) : null;
+      setPathResult(null);
+      setSelection(alone);
+      setGroup(alone === null ? ids : []);
+      if (ids.length > 0) openInfoFor(nodeSelection(ids[ids.length - 1]));
+    },
+    [openInfoFor],
+  );
+
   /**
    * A selection is answered in the info panel, so picking a node or an edge
    * brings that panel out from wherever it was put away. With path mode
@@ -1900,11 +2049,20 @@ export default function App({
    * other endpoint, not a new selection.
    */
   const handleSelect = useCallback(
-    (next: GraphSelection | null) => {
+    (next: GraphSelection | null, add = false) => {
+      if (add && pathFrom === null && kioskAllows(kiosk, "panels")) {
+        if (next?.kind !== "node") return;
+        const { id } = next;
+        const held = group.length === 0 && selectedId !== null ? [selectedId] : group;
+        selectTogether(held.includes(id) ? held.filter((was) => was !== id) : [...held, id]);
+        return;
+      }
+      setGroup([]);
       if (pathFrom !== null && next?.kind === "node" && next.id !== pathFrom && base !== null) {
         tracePath(pathFrom, next.id, pathDirected);
         setPathFrom(null);
         setSelection(null);
+        setGroup([]);
         openInfoFor(next);
         return;
       }
@@ -1924,8 +2082,49 @@ export default function App({
       setSelection(next);
       if (next !== null) openInfoFor(next);
     },
-    [openInfoFor, pathFrom, pathDirected, base, tracePath],
+    [
+      openInfoFor,
+      pathFrom,
+      pathDirected,
+      base,
+      tracePath,
+      kiosk,
+      group,
+      selectedId,
+      selectTogether,
+    ],
   );
+
+  const handleSelectArea = useCallback(
+    (ids: string[]) =>
+      selectTogether([...new Set([...(selectedId === null ? group : [selectedId]), ...ids])]),
+    [group, selectedId, selectTogether],
+  );
+
+  /** What is selected together and is on screen, which a filter can change. */
+  const shownGroup = useMemo<ReadonlySet<string>>(() => {
+    const held = new Set(group);
+    return new Set(
+      group.length === 0 ? [] : base?.nodes.flatMap(({ id }) => (held.has(id) ? [id] : [])),
+    );
+  }, [group, base]);
+
+  const filterGroup = (hide: boolean) => {
+    const centers = [...shownGroup];
+    setChain((current) => [
+      ...current,
+      {
+        id: newStepId(),
+        enabled: true,
+        kind: "ego",
+        centers,
+        depth: 0,
+        direction: "any",
+        ...(hide ? { invert: true } : {}),
+      },
+    ]);
+    setGroup([]);
+  };
 
   /** Flipping direction re-answers the question already on screen. */
   const handlePathDirectedChange = useCallback(
@@ -1972,7 +2171,7 @@ export default function App({
     (id: string) => {
       setPathFrom(id);
       setLiveMessage(
-        `Tracing a path from ${labelFor(id)}: select the far end. Press Escape to cancel.`,
+        `Select the destination node for a path from ${labelFor(id)}. Escape cancels.`,
       );
     },
     [labelFor],
@@ -2032,12 +2231,13 @@ export default function App({
     openedForRef.current = null;
     if (selected === null) canvasRef.current?.fit();
     else if (selected.kind === "node") canvasRef.current?.reveal(selected.id);
-  }, [collapsed, resizing, sidebar.size, drawer.size, stats.size]);
+  }, [collapsed, resizing, sidebar.size, tabSize, drawer.size, stats.size]);
 
   // H clears the window or puts it back and P does the same for the panels
   // alone; Escape only ever puts things back, so the way out is never hidden
-  // along with everything else. Ctrl+Z and its partners walk the document
-  // history, except inside a field, where they are the browser's to handle.
+  // along with everything else. Ctrl+Z and its partners walk the history, except
+  // where text is typed, which the browser has an undo of its own for. A select
+  // or a slider has none, and is what most steps are made with.
   //
   // "Inside a field" includes a focused graph node. Single-character shortcuts
   // have to give way to whatever currently has focus (WCAG 2.1.4), and someone
@@ -2048,11 +2248,13 @@ export default function App({
       const inField =
         e.target instanceof Element &&
         e.target.closest("input, textarea, select, [contenteditable], [data-nodes]") !== null;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !inField) {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !isTyping(e.target)) {
         const key = e.key.toLowerCase();
         if (key === "z" && !e.shiftKey) {
           e.preventDefault();
-          undo();
+          // With nothing done here yet, the step to take back is the opening.
+          if (closed !== null && !hasWork()) handleReopen();
+          else undo();
           return;
         }
         if ((key === "z" && e.shiftKey) || key === "y") {
@@ -2080,13 +2282,16 @@ export default function App({
         // a route still lit from the last trace.
         if (pathFrom !== null) cancelPath();
         else if (pathResult !== null) clearPath();
-        else showEverything();
+        else if (group.length > 0) setGroup([]);
+        // A panel folded away on its own was meant to be.
+        else if (hiddenOverlays.has("toolbar")) showEverything();
       }
     };
     return listen(root, "keydown", onKeyDown);
   }, [
     kiosk,
     root,
+    hiddenOverlays,
     anythingHidden,
     panelsHidden,
     hideEverything,
@@ -2095,10 +2300,14 @@ export default function App({
     showPanels,
     undo,
     redo,
+    closed,
+    hasWork,
+    handleReopen,
     pathFrom,
     cancelPath,
     pathResult,
     clearPath,
+    group,
   ]);
 
   const handleSample = useCallback(
@@ -2151,7 +2360,7 @@ export default function App({
     async (reference: string) => {
       const id = extractGistId(reference);
       if (id === null) {
-        reportUnopened("That does not look like a gist URL or id.");
+        reportUnopened("Not a gist URL or ID.");
         return;
       }
       setError(null);
@@ -2417,10 +2626,10 @@ export default function App({
     // nothing on stage has nothing the recipe describes.
     releaseSource();
     makeRequest().comesThrough();
-    beginLoad();
-    resetDoc(null);
+    resetDoc(null, undefined, beginLoad());
     changeSetup(({ paramsByLayout }) => ({ ...EMPTY_SETUP, paramsByLayout }));
     setSelection(null);
+    setGroup([]);
     setCollapsed(defaultCollapsed());
     setHiddenOverlays(new Set());
     setError(null);
@@ -2507,6 +2716,7 @@ export default function App({
         }),
       });
       setSelection(null);
+      setGroup([]);
       setNotice(projectionNotice(report));
     },
     [doc, editDoc],
@@ -2682,18 +2892,18 @@ export default function App({
     async ({ code, mode, column }: ScriptRunRequest) => {
       if (!base || !doc) throw new Error("Load data before running a script.");
       if (mode === "layout") {
-        const { result, elapsedMs } = await runScriptInWorker(code, toScriptGraph(base, doc));
+        const { result } = await runScriptInWorker(code, toScriptGraph(base, doc));
         if (!stillHolds((now) => sameScriptGraph(base, now, doc))) throw new Error(GRAPH_CHANGED);
         const outcome = interpretResult(mode, result);
         const positions = new Map(Object.entries(outcome.positions ?? {}));
         setScriptedTargets(positions);
         setLayout("script");
-        return `Placed ${counted(positions.size, "node")} in ${Math.round(elapsedMs)}ms.`;
+        return `Placed ${counted(positions.size, "node")}.`;
       }
 
       const name = column.trim();
       const target = mode === "edge" ? "edges" : "nodes";
-      const { result, elapsedMs } = await writeRun(`writing "${name}"`, {
+      const { result } = await writeRun(`writing "${name}"`, {
         script: code,
         target,
         column: name,
@@ -2701,7 +2911,7 @@ export default function App({
       const [{ values }] = [...result.nodeColumns, ...result.edgeColumns];
       // Send the user where the column actually landed.
       setTableTab(target);
-      return `Wrote "${name}" over ${counted(Object.keys(values).length, "row")} in ${Math.round(elapsedMs)}ms.`;
+      return `Wrote "${name}" to ${counted(Object.keys(values).length, "row")}.`;
     },
     [base, doc, writeRun, stillHolds],
   );
@@ -2736,7 +2946,7 @@ export default function App({
         return;
       }
       handleShowColumns("nodes");
-      setLiveMessage(`Wrote "${name}" onto the node table.`);
+      setLiveMessage(`Wrote "${name}" to the nodes table.`);
     },
     [labelFor, writeRun, handleShowColumns],
   );
@@ -3103,6 +3313,27 @@ export default function App({
     [style, chain, layout, layoutParams, showIsolated, preventOverlap, pinnedIds],
   );
   const arranged = useMemo(() => [layoutParams, scriptedTargets], [layoutParams, scriptedTargets]);
+
+  useEffect(() => {
+    const work = workRef.current;
+    work.now = [made, style, chain, pinnedIds];
+    arrangedRef.current = { layout, preventOverlap };
+    if (work.arrival === arrivals) return;
+    work.arrival = arrivals;
+    work.saved = reopenedRef.current ? null : work.now;
+    reopenedRef.current = false;
+  }, [made, style, chain, pinnedIds, arrivals, layout, preventOverlap]);
+  const markSaved = useCallback(() => {
+    workRef.current.saved = workRef.current.now;
+  }, []);
+  useEffect(() => {
+    if (!canReopen) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      if (hasWork()) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [canReopen, hasWork]);
   useEffect(() => {
     if (!onChange) return;
     const timer = setTimeout(() => {
@@ -3147,9 +3378,10 @@ export default function App({
       if (arrivalsRef.current !== arrivals) return false;
       setGistId(id);
       rewriteUrl(gistLink(id));
+      markSaved();
       return true;
     },
-    [arrivals, rewriteUrl],
+    [arrivals, rewriteUrl, markSaved],
   );
 
   const handleExportData = useCallback(
@@ -3159,11 +3391,12 @@ export default function App({
       if (!input) return;
       try {
         downloadText(exportAs(format, input));
+        if (format === "workspace") markSaved();
       } catch (e) {
         setError(e instanceof Error ? e.message : "Export failed.");
       }
     },
-    [exportInputNow, onceRanked],
+    [exportInputNow, onceRanked, markSaved],
   );
 
   const appUrl = embed?.appUrl;
@@ -3185,6 +3418,21 @@ export default function App({
     }
   }, [exportInput, appUrl]);
 
+  const [exportingImage, setExportingImage] = useState(false);
+  const pictureLegend = () =>
+    graph !== null && hasLegend(graph)
+      ? legendContent(graph, shown.style, palette, colors, edgeColors, shown.unsettled)
+      : null;
+  const pictureLegendRef = useRef(pictureLegend);
+  pictureLegendRef.current = pictureLegend;
+  const previewImage = useCallback(
+    async ({ legend, ...options }: ImageChoices & { longestSide: number }) =>
+      (await canvasRef.current?.exportPng({
+        ...options,
+        legend: legend ? pictureLegendRef.current() : null,
+      })) ?? null,
+    [],
+  );
   /**
    * Picture exports. SVG is a serialization of the live SVG scene, so it is
    * only offered while that renderer is up. A PNG is the scene repainted
@@ -3192,16 +3440,17 @@ export default function App({
    * any screenshot and owes nothing to the window's size.
    */
   const handleExport = useCallback(
-    async (format: "svg" | "png") => {
+    async (format: ImageFormat, { legend, ...choices }: ImageChoices) => {
       if (!doc || !(await onceRanked())) return;
       const base = `${doc.name.replace(/\.[^.]+$/, "")}-graph`;
       try {
+        const options = { ...choices, legend: legend ? pictureLegendRef.current() : null };
         if (format === "svg") {
-          const svgText = canvasRef.current?.buildExport();
+          const svgText = canvasRef.current?.buildExport(options);
           if (svgText) downloadSvg(svgText, base);
           return;
         }
-        const blob = await canvasRef.current?.exportPng();
+        const blob = await canvasRef.current?.exportPng(options);
         if (blob) downloadBlob(blob, `${base}.png`);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Export failed.");
@@ -3237,6 +3486,10 @@ export default function App({
 
   const colorColumn = styleColumn(shown.style.nodeColor);
   const showLegend = graph !== null && hasLegend(graph);
+  const showTimeline =
+    timeOptions.length > 0 &&
+    (timelineWanted || lastTimewindow !== null) &&
+    !hiddenOverlays.has("timeline");
 
   /**
    * How many distinct web addresses the current graph would like this machine
@@ -3252,7 +3505,7 @@ export default function App({
    * addresses in is named, which is any computed one that has some, since
    * nothing else that computes a column writes text.
    */
-  const { heldBackImages, scriptedImages } = useMemo(() => {
+  const { heldBackImages, imageHosts, scriptedImages } = useMemo(() => {
     const sources = new Set<string>();
     for (const node of (allowRemoteImages ? null : graph)?.nodes ?? []) {
       if (node.image !== null && isRemoteSource(node.image)) sources.add(node.image);
@@ -3266,9 +3519,14 @@ export default function App({
     );
     return {
       heldBackImages: sources.size,
+      imageHosts: [...new Set([...sources].map(hostOf))],
       scriptedImages: listed([...new Set(scripted.map(({ name }) => `"${name}"`))]),
     };
   }, [graph, doc, allowRemoteImages]);
+  // A no is for the images as they are asked for now. Choosing others asks again.
+  const imagesAsked = `${arrivals} ${style.nodeImage}`;
+  const [imagesRefused, setImagesRefused] = useState<string | null>(null);
+  const askingForImages = heldBackImages > 0 && imagesRefused !== imagesAsked;
 
   /**
    * A graph too big for the renderer in force is suggested a lighter one,
@@ -3319,10 +3577,10 @@ export default function App({
     appRef.current?.querySelector<HTMLInputElement>("input[type=file]")?.click();
   };
 
-  const sidebarCollapsed = collapsed.has("sidebar");
+  // With no file loaded there is nothing to set or to count, so the side panels
+  // stay out of the layout whatever the user last chose.
+  const sidebarCollapsed = collapsed.has("sidebar") || doc === null;
   const tableCollapsed = collapsed.has("table");
-  // With no file loaded there is nothing to count, so the statistics panel
-  // stays out of the layout whatever the user last chose.
   const statsCollapsed = collapsed.has("stats") || graph === null || doc === null;
 
   return (
@@ -3335,9 +3593,9 @@ export default function App({
       onPointerDown={() => {
         if (appRef.current && !appRef.current.contains(activeWithin(root))) appRef.current.focus();
       }}
-      // `app-empty` is the onboarding showing rather than a graph. Narrow, that
-      // is the whole window, and the tabs that would open panels with nothing
-      // in them yet go away with it.
+      // `app-empty` is the onboarding showing rather than a graph. It is the
+      // whole window, and the tabs that would open panels with nothing in them
+      // yet go away with it.
       className={`app${kiosk ? ` app-kiosk app-kiosk-${kiosk.level}` : ""}${doc === null ? " app-empty" : ""}${
         sidebarCollapsed ? " app-sidebar-collapsed" : ""
       }${tableCollapsed ? " app-table-collapsed" : ""}${
@@ -3346,6 +3604,7 @@ export default function App({
       style={
         {
           "--sidebar-width": `${sidebar.size}px`,
+          "--sidebar-tabs": `${TABS_WIDTH[tabSize]}px`,
           "--drawer-height": `${drawer.size}px`,
           "--stats-width": `${stats.size}px`,
         } as CSSProperties
@@ -3360,6 +3619,10 @@ export default function App({
       onDrop={handleDrop}
     >
       <Sidebar
+        tab={sidebarTab}
+        onTabChange={setSidebarTab}
+        compact={tabSize === "compact"}
+        onCompactChange={(compact) => setTabSize(compact ? "compact" : "full")}
         tables={tables}
         dataset={dataset}
         edgeTableIndex={edgeTableIndex}
@@ -3386,6 +3649,7 @@ export default function App({
         sourcePanel={sourcePanel}
         onUpdateFile={(f) => void handleUpdateFile(f)}
         canUpdate={src.pending === null}
+        onAttributeFile={(f) => void handleAttributeFile(f)}
         onSample={handleSample}
         onClear={handleClear}
         onTableChange={handleTableChange}
@@ -3407,9 +3671,8 @@ export default function App({
         onSeparate={() => canvasRef.current?.separate()}
         onTidyLabels={() => canvasRef.current?.tidyLabels()}
         onLabelModeChange={setLabelMode}
-        onExport={(f) => void handleExport(f)}
+        onExportImage={() => setExportingImage(true)}
         renderer={renderer}
-        svgExport={renderer === "svg"}
         onExportData={(format) => void handleExportData(format)}
         onExportHtml={() => void handleExportHtml()}
         onGist={(reference) => void handleGist(reference)}
@@ -3424,23 +3687,50 @@ export default function App({
         onceRanked={onceRanked}
       />
 
+      {attributeFile !== null && doc && attributeFile.arrivals === arrivals && (
+        <AttributeJoin
+          doc={doc}
+          file={attributeFile.file}
+          onAdd={handleAddAttributes}
+          onClose={() => setAttributeFile(null)}
+        />
+      )}
+
+      {exportingImage && graph && (
+        <ImageExport
+          svg={renderer === "svg"}
+          hasLegend={pictureLegend() !== null}
+          sizesFor={(legend) =>
+            canvasRef.current?.pictureSizes(legend ? pictureLegendRef.current() : null) ?? []
+          }
+          preview={previewImage}
+          onSave={(format, choices) => {
+            setExportingImage(false);
+            void handleExport(format, choices);
+          }}
+          onClose={() => setExportingImage(false)}
+        />
+      )}
+
       <div className="resizer" aria-label="Sidebar width" {...sidebar.handleProps} />
 
       {/* One control in one place: it rides the sidebar's edge, so collapsing
           and expanding happen wherever that edge currently is. */}
-      <button
-        type="button"
-        className="panel-toggle sidebar-toggle"
-        onClick={() => togglePanel("sidebar")}
-        aria-expanded={!sidebarCollapsed}
-        title={sidebarCollapsed ? "Show the sidebar" : "Hide the sidebar"}
-        aria-label={sidebarCollapsed ? "Show the sidebar" : "Hide the sidebar"}
-      >
-        <span className="panel-toggle-arrow" aria-hidden="true">
-          {sidebarCollapsed ? "›" : "‹"}
-        </span>
-        {sidebarCollapsed && <span className="panel-toggle-label">Graph</span>}
-      </button>
+      {doc && (
+        <button
+          type="button"
+          className="panel-toggle sidebar-toggle"
+          onClick={() => togglePanel("sidebar")}
+          aria-expanded={!sidebarCollapsed}
+          title={sidebarCollapsed ? "Show settings" : "Hide settings"}
+          aria-label={sidebarCollapsed ? "Show settings" : "Hide settings"}
+        >
+          <span className="panel-toggle-arrow" aria-hidden="true">
+            {sidebarCollapsed ? "›" : "‹"}
+          </span>
+          {sidebarCollapsed && <span className="panel-toggle-label">Settings</span>}
+        </button>
+      )}
 
       {/* The same control on the data pane's edge, turned a quarter turn. */}
       {doc && (
@@ -3449,13 +3739,13 @@ export default function App({
           className="panel-toggle drawer-toggle"
           onClick={() => togglePanel("table")}
           aria-expanded={!tableCollapsed}
-          title={tableCollapsed ? "Show the data table" : "Hide the data table"}
-          aria-label={tableCollapsed ? "Show the data table" : "Hide the data table"}
+          title={tableCollapsed ? "Show the table" : "Hide the table"}
+          aria-label={tableCollapsed ? "Show the table" : "Hide the table"}
         >
           <span className="panel-toggle-arrow" aria-hidden="true">
             {tableCollapsed ? "‹" : "›"}
           </span>
-          {tableCollapsed && <span className="panel-toggle-label">Data</span>}
+          {tableCollapsed && <span className="panel-toggle-label">Table</span>}
         </button>
       )}
 
@@ -3466,13 +3756,13 @@ export default function App({
           className="panel-toggle stats-toggle"
           onClick={() => togglePanel("stats")}
           aria-expanded={!statsCollapsed}
-          title={statsCollapsed ? "Show the info panel" : "Hide the info panel"}
-          aria-label={statsCollapsed ? "Show the info panel" : "Hide the info panel"}
+          title={statsCollapsed ? "Show details" : "Hide details"}
+          aria-label={statsCollapsed ? "Show details" : "Hide details"}
         >
           <span className="panel-toggle-arrow" aria-hidden="true">
             {statsCollapsed ? "‹" : "›"}
           </span>
-          {statsCollapsed && <span className="panel-toggle-label">Info</span>}
+          {statsCollapsed && <span className="panel-toggle-label">Details</span>}
         </button>
       )}
 
@@ -3483,9 +3773,8 @@ export default function App({
               <div className="empty-card">
                 <h2 className="empty-title">{marks.toLocaleString()} nodes and edges</h2>
                 <p className="empty-tag">
-                  That is more than the {renderer === "svg" ? "SVG" : "Canvas"} renderer stays
-                  smooth with. Pick how this graph should be drawn; the View menu can change it at
-                  any time.
+                  {renderer === "svg" ? "SVG" : "Canvas"} will be slow at this size. Choose a
+                  renderer. You can change it later in the View menu.
                 </p>
                 <div className="btn-row">
                   {rendererPrompt === "webgl" && (
@@ -3534,7 +3823,9 @@ export default function App({
                 edgeAttrsFor={edgeAttrsFor}
                 nodeAttrsFor={nodeAttrsFor}
                 selection={selection}
+                group={shownGroup}
                 onSelect={handleSelect}
+                onSelectArea={kioskAllows(kiosk, "panels") ? handleSelectArea : undefined}
                 onExpandFrom={kiosk && !kiosk.expand ? undefined : handleExpandFrom}
                 highlightPath={pathHighlight}
                 dimmed={timelineDim}
@@ -3552,9 +3843,9 @@ export default function App({
                   type="button"
                   className={`tool-btn chrome-restore at-${toolbarCorner}`}
                   onClick={showEverything}
-                  title="Bring back everything that is hidden (H)"
+                  title="Show interface (H)"
                 >
-                  Show controls
+                  Show interface
                 </button>
               )}
               {!hiddenOverlays.has("toolbar") && (
@@ -3563,7 +3854,7 @@ export default function App({
                   className={`toolbar at-${toolbarCorner}${
                     toolbarDrag.dragging ? " dragging" : ""
                   }`}
-                  title="Drag into another corner"
+                  title="Drag to move"
                   {...toolbarDrag.handleProps}
                 >
                   <NodeSearch
@@ -3587,16 +3878,24 @@ export default function App({
                     type="button"
                     className="tool-btn"
                     onClick={() => canvasRef.current?.reheat()}
-                    title="Run the layout again"
+                    title="Runs the layout again from where the nodes are"
                   >
-                    Layout
+                    Re-run layout
                   </button>
                   <span className="tool-sep" aria-hidden="true" />
+                  {kioskAllows(kiosk, "app") && (
+                    <>
+                      <HistoryButton way="Undo" label={undoLabel} onClick={undo} />
+                      <HistoryButton way="Redo" label={redoLabel} onClick={redo} />
+                      <span className="tool-sep" aria-hidden="true" />
+                    </>
+                  )}
                   <ViewMenu
                     hidden={hiddenOverlays}
                     collapsed={collapsed}
                     legendAvailable={showLegend}
                     timelineAvailable={timeOptions.length > 0}
+                    timelineShown={showTimeline}
                     theme={themePref}
                     onThemeChange={setThemePref}
                     motion={motionPref}
@@ -3616,8 +3915,8 @@ export default function App({
                     type="button"
                     className="overlay-x"
                     onClick={() => setOverlayVisible("toolbar", false)}
-                    title="Hide these buttons"
-                    aria-label="Hide these buttons"
+                    title="Hide the toolbar"
+                    aria-label="Hide the toolbar"
                   >
                     ×
                   </button>
@@ -3640,7 +3939,7 @@ export default function App({
                   onHide={() => setOverlayVisible("legend", false)}
                 />
               )}
-              {timeOptions.length > 0 && !hiddenOverlays.has("timeline") && (
+              {showTimeline && (
                 <Timeline
                   doc={doc}
                   options={timeOptions}
@@ -3676,22 +3975,6 @@ export default function App({
             </>
           ) : (
             <>
-              <GraphCanvas
-                graph={AMBIENT_GRAPH}
-                base={AMBIENT_BASE}
-                layout="force"
-                layoutParams={{}}
-                preventOverlap={false}
-                labelMode="none"
-                style={AMBIENT_STYLE}
-                colors={AMBIENT_COLORS}
-                theme={graphTheme}
-                edgeColors={new Map()}
-                selection={null}
-                onSelect={() => {}}
-                ambient
-                reducedMotion={reducedMotion}
-              />
               <div className="empty" inert={kiosk ? true : undefined}>
                 {src.pending !== null ? (
                   <div className="empty-card">
@@ -3714,22 +3997,20 @@ export default function App({
                   <div className="empty-card">
                     <h2 className="empty-title">Opening the file</h2>
                     <p className="empty-tag">
-                      A large file is read by a query engine that runs here in your browser. A CSV
-                      from a link is downloaded first. Parquet is read in parts, if the server that
-                      has it allows that.
+                      The file is read in this browser. A large one can take a while, and one from a
+                      link may be downloaded first.
                     </p>
                     <button type="button" className="btn" onClick={stopOpening}>
                       Cancel
                     </button>
                   </div>
                 ) : (
-                  <div className="empty-card">
-                    <img className="empty-icon" src={iconUrl} alt="" width={96} height={96} />
-                    <h2 className="empty-title">Two columns make a graph</h2>
+                  <div className="empty-card empty-start">
+                    {!embedded && <h1 className="empty-brand">Network Graph Viewer</h1>}
+                    <h2 className="empty-title">Open a table or graph file</h2>
                     <p className="empty-tag">
-                      Upload an edge list, one row per connection: the first two columns you map
-                      become the arrows, everything else becomes detail you can style, filter, and
-                      chart.
+                      Each row is one connection. You choose which two columns are its ends. The
+                      others become attributes.
                     </p>
                     {/* The illustration is four columns of names that must not
                       wrap, so on a narrow screen it scrolls rather than
@@ -3775,36 +4056,45 @@ export default function App({
                         </tbody>
                       </table>
                     </div>
+
+                    <div className="dropzone">
+                      <div className="start-actions">
+                        <button type="button" className="btn btn-primary" onClick={pickAnyFile}>
+                          Choose a file
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => handleSample(SAMPLES[0])}
+                        >
+                          Open this example
+                        </button>
+                      </div>
+                      <p className="hint">
+                        Or drop one here: CSV, Excel, Parquet, JSON, Cytoscape, GEXF, GraphML, DOT,
+                        GML or Pajek.
+                      </p>
+                    </div>
                     <p className="example-caption">
-                      Any column names work; you pick which is which after loading.
-                    </p>
-                    <button type="button" className="dropzone" onClick={pickAnyFile}>
-                      <strong>Drop a file here or click to browse</strong>
-                      <span className="hint">
-                        .csv · .xlsx · .parquet · .json · .cyjs · .gexf · .graphml · .dot · .gml ·
-                        .net
+                      <span className="paste-hint">
+                        You can also paste cells from a spreadsheet.{" "}
                       </span>
-                    </button>
-                    <p className="example-caption">
-                      Or copy cells in Excel or Google Sheets and paste them here (Ctrl+V or ⌘V).
+                      Files are read in this browser, not uploaded.
                     </p>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => handleSample(SAMPLES[0])}
-                    >
-                      Try the sample supervision network
-                    </button>
-                    <p className="example-caption">Or one of these:</p>
-                    <SampleList onPick={handleSample} />
-                    {/* The last way in that is not a file. It lives here as well
-                      as in the sidebar because on a narrow screen this card is
-                      the whole app: the sidebar is not reachable until there is
-                      something for its other steps to work on. */}
-                    <p className="example-caption">Or load a GitHub gist:</p>
-                    <GistLoad onLoad={(reference) => void handleGist(reference)} />
-                    <p className="example-caption">Or open a file from a link:</p>
-                    <UrlLoad onOpen={(url) => void handleOpenUrl(url)} />
+                    <section>
+                      <h3 className="empty-head">Samples</h3>
+                      <SampleList onPick={handleSample} />
+                    </section>
+                    <div className="empty-links">
+                      <section>
+                        <h3 className="empty-head">GitHub gist</h3>
+                        <GistLoad onLoad={(reference) => void handleGist(reference)} />
+                      </section>
+                      <section>
+                        <h3 className="empty-head">File URL</h3>
+                        <UrlLoad onOpen={(url) => void handleOpenUrl(url)} />
+                      </section>
+                    </div>
                   </div>
                 )}
               </div>
@@ -3816,8 +4106,9 @@ export default function App({
             slowRanking ||
             slowRows ||
             scriptsAsked ||
-            heldBackImages > 0 ||
+            askingForImages ||
             isOpeningBehind ||
+            closed !== null ||
             (rendererPrompt !== null && !rendererGate)) && (
             <div className="toast-stack">
               {/* Between the drop and the card there is a file to fetch and an
@@ -3834,17 +4125,15 @@ export default function App({
               {rendererPrompt !== null && !rendererGate && (
                 <div className="toast" role="status">
                   <span>
-                    {marks.toLocaleString()} nodes and edges is a lot for the{" "}
-                    {renderer === "svg" ? "SVG" : "Canvas"} renderer. The{" "}
-                    {rendererPrompt === "webgl" ? "WebGL" : "Canvas"} one stays smoother at this
-                    size.
+                    {renderer === "svg" ? "SVG" : "Canvas"} is slow with {marks.toLocaleString()}{" "}
+                    nodes and edges.
                   </span>
                   <button
                     type="button"
                     className="toast-action"
                     onClick={() => chooseRenderer(rendererPrompt)}
                   >
-                    Use {rendererPrompt === "webgl" ? "WebGL" : "Canvas"}
+                    Switch to {rendererPrompt === "webgl" ? "WebGL" : "Canvas"}
                   </button>
                   <button
                     type="button"
@@ -3878,12 +4167,14 @@ export default function App({
                   </span>
                 </div>
               )}
-              {doc !== null && heldBackImages > 0 && (
+              {doc !== null && askingForImages && (
                 <PictureQuestion
                   doc={doc}
                   pictures={heldBackImages}
+                  hosts={imageHosts}
                   scripted={scriptedImages}
                   onYes={allowImages}
+                  onNo={() => setImagesRefused(imagesAsked)}
                 />
               )}
               {error && (
@@ -3920,6 +4211,26 @@ export default function App({
                   </button>
                 </div>
               )}
+              {closed !== null && (
+                <div className="toast" role="status">
+                  <span>
+                    <Message text={`Closed "${closed.name}" with unsaved changes.`} />
+                  </span>
+                  <button type="button" className="toast-action" onClick={handleReopen}>
+                    Reopen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClosed(null);
+                      forgetClosed();
+                    }}
+                    aria-label="Dismiss"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {dragOver && <div className="drop-veil">Drop to load</div>}
@@ -3938,6 +4249,7 @@ export default function App({
             visibleRows={visibleRows}
             visibleNodeIds={visibleNodeIds}
             selection={selection}
+            group={shownGroup}
             onSelect={handleSelect}
             chain={chain}
             onChainChange={setChain}
@@ -3951,6 +4263,7 @@ export default function App({
             onRedo={redo}
             undoLabel={undoLabel}
             redoLabel={redoLabel}
+            toolbarHidden={hiddenOverlays.has("toolbar")}
             gripProps={drawer.handleProps}
           />
         )}
@@ -3982,6 +4295,15 @@ export default function App({
             edgeColors={edgeColors}
             chain={chain}
             selection={selection}
+            group={shownGroup}
+            onKeepGroup={kioskAllows(kiosk, "app") ? () => filterGroup(false) : undefined}
+            onHideGroup={kioskAllows(kiosk, "app") ? () => filterGroup(true) : undefined}
+            onPinGroup={(pin) =>
+              setPinned((held) => {
+                const others = held.filter((id) => !shownGroup.has(id));
+                return pin ? [...others, ...shownGroup] : others;
+              })
+            }
             pinned={pinned}
             onTogglePin={handleTogglePin}
             allowRemoteImages={allowRemoteImages}

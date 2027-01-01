@@ -182,14 +182,14 @@ test("Leiden goes by the resolution too, and both say how good their groups are"
   expect(el.textContent).toContain("Modularity (Leiden)0Communities (Leiden)1");
 
   // An option taken back leaves the run as it was before.
-  tick("Estimate modularity stability");
-  tick("Estimate modularity stability");
+  tick("Community stability");
+  tick("Community stability");
   await run();
   expect(JSON.stringify(asked[2])).toBe(JSON.stringify(asked[1]));
 
   tick("Modularity class");
-  expect(el.textContent).toContain("Community resolution");
-  expect(el.textContent).not.toContain("Estimate modularity stability");
+  expect(el.textContent).toContain("Resolution 1.0");
+  expect(el.textContent).not.toContain("Community stability");
 });
 
 test("a measure that goes by direction is not offered or run where there is none", async () => {
@@ -209,8 +209,9 @@ test("a measure that goes by direction is not offered or run where there is none
   expect(el.textContent).toContain("Rows between the same two nodes");
   expect(el.textContent).not.toContain("two directions of a pair");
   await run();
-  expect(el.textContent).toContain("Degree · PageRank · Modularity class");
-  expect(el.textContent).not.toMatch(/Hub|In-degree/);
+  const written = el.querySelector(".compute-written")?.getAttribute("title");
+  expect(written).toBe("Degree, PageRank and Modularity class");
+  expect(written).not.toMatch(/Hub|In-degree/);
 });
 
 test("a weight chosen on one document is not asked of the next", async () => {
@@ -233,7 +234,9 @@ test("a run past the sampling limit says which columns are estimates", async () 
   expect(el.textContent).not.toContain("estimate");
 
   show(docOf(chain(SAMPLE_LIMIT + 1), "Hours"));
-  expect(el.textContent).toContain("betweenness and closeness are estimated from a sample of 600");
+  expect(el.textContent).toContain(
+    "Betweenness and closeness will be estimated from 600 sampled nodes.",
+  );
   await run();
   expect(el.textContent).toContain("Closeness is an estimate from a sample of 600 nodes.");
 });
@@ -312,7 +315,7 @@ test("a run says how far it is, and leaves things as they were when it is stoppe
   expect(el.querySelector(".warn")).toBeNull();
   held = null;
   await press("Run");
-  expect(el.textContent).toContain("Done in 1ms");
+  expect(el.textContent).toContain("Added 5 columns to Nodes");
   expect(el.textContent).not.toContain("Stopped");
 });
 
@@ -346,9 +349,9 @@ test("what the panel says of a run goes when other rows come", async () => {
     return act(async () => show(docOf([{ From: "c", To: "d", W: 1 }], "W")));
   };
   await press("Run");
-  expect(el.textContent).toContain("Done in 1ms");
+  expect(el.textContent).toContain("Added 5 columns to Nodes");
   await replace();
-  expect(el.textContent).not.toContain("Done in");
+  expect(el.textContent).not.toContain("Added");
 
   held = "next";
   await press("Run");

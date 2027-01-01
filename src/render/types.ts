@@ -23,9 +23,13 @@ export interface RendererOption {
 }
 
 export const RENDERERS: RendererOption[] = [
-  { id: "svg", name: "SVG", hint: "Sharpest marks and SVG export; best up to a few thousand" },
-  { id: "canvas", name: "Canvas", hint: "One drawing surface instead of one element per mark" },
-  { id: "webgl", name: "WebGL", hint: "GPU rendering for the largest graphs" },
+  {
+    id: "svg",
+    name: "SVG",
+    hint: "Best up to a few thousand nodes and edges. Needed for SVG files.",
+  },
+  { id: "canvas", name: "Canvas", hint: "Faster than SVG on larger graphs" },
+  { id: "webgl", name: "WebGL", hint: "Fastest, for the largest graphs" },
 ];
 
 export function isRendererId(value: unknown): value is RendererId {
@@ -49,6 +53,8 @@ export interface ViewState {
   undirected: boolean;
   layout: LayoutId;
   selectedId: string | null;
+  /** The nodes selected together, when there are several. */
+  group: ReadonlySet<string>;
   selectedEdge: { source: string; target: string } | null;
   /** The hovered or keyboard-focused node driving neighbourhood lighting. */
   focusId: string | null;
@@ -75,7 +81,8 @@ export interface ViewState {
 
 /** What the controller wants to hear back from whichever renderer is up. */
 export interface RendererCallbacks {
-  onSelect(next: GraphSelection | null): void;
+  /** `add` is a click that adds to what is selected, with Shift, Ctrl or Cmd held. */
+  onSelect(next: GraphSelection | null, add?: boolean): void;
   onHoverNode(d: GraphNode | null, event: MouseEvent | null): void;
   onHoverLink(l: GraphLink | null, event: MouseEvent | null): void;
   onNodeKeyDown(event: KeyboardEvent, d: GraphNode): void;
@@ -148,7 +155,7 @@ export interface RendererHandle {
   /** Where a tooltip should anchor for a node reached without a pointer. */
   nodeAnchor(id: string): Element | { x: number; y: number } | null;
   /** Serialize the scene as SVG. Only the SVG renderer answers. */
-  exportSvg?(box: ExportBox, surface: string): string;
+  exportSvg?(box: ExportBox, surface: string | null, legend: SVGGElement | null): string;
   /**
    * Whether this renderer owns the physics for a layout. True today only for
    * "gpu" under WebGL, where cosmos simulates on the graphics card and the

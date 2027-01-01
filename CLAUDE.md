@@ -70,6 +70,8 @@ The document and edits to it:
 - `useDocHistory.ts`, `lib/setup.ts`, `lib/overlay.ts` - undo, what an edit
   takes along with it, and the user's edits kept apart from the tables so that
   "Update data" can lay them over a new file.
+- `lib/attributes.ts`, `components/AttributeJoin.tsx` - attributes of the nodes
+  from a file of their own, laid over the node table as an edit.
 - `lib/runs.ts`, `lib/replay.ts`, `lib/methods.ts` - the runs that wrote the
   computed columns (measures, scripts, distances from a node), making them again
   on new rows, and what each column says of how it was made.
@@ -97,11 +99,12 @@ From tables to a picture:
 - `components/GraphCanvas.tsx`, `render/` - the simulation and the keyboard, and
   the SVG, Canvas and WebGL painters under them. `render/appearance.ts` decides
   what a mark looks like, for all three.
-- `lib/images.ts`, `lib/export.ts` - what an image cell may draw, and the SVG
-  file.
+- `lib/images.ts`, `lib/export.ts`, `lib/legend.ts` - what an image cell may
+  draw, the SVG file, and the legend, for the screen and for an exported picture.
 - `lib/stats.ts`, `lib/pivot.ts`, `lib/histogram.ts`, `lib/timeline.ts` - what
   the panels, the range brackets and the time strip show of a column.
-- `components/` - the panels and controls, each in a file of its name.
+- `components/` - the panels and controls, each in a file of its name. The
+  sidebar shows one tab at a time and keeps the others in the page, `hidden`.
 - `workers/`, `lib/script/`, `lib/metrics/runner.ts`, `useRun.ts` - the worker
   file, started once for the panels' rankings and figures and once each for the
   measures a user runs, comparisons with random graphs and user scripts, so that
@@ -173,6 +176,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 
 ### Edits and undo
 
+- A filter or a style that the user chooses goes through `choose`, which makes it
+  a step to undo and merges the moves of one slider. `changeSetup` is for what is
+  no step: pins, layout settings, and a setup that comes with a graph.
 - Renaming a column means passing `renamed` to `edit`, or `followColumns` takes
   the old name for a deleted column and drops the style, filters and runs that
   use it.
@@ -263,7 +269,8 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
 - A new mark needs an `aria-label`. A new key on the canvas must not be one of
   the app's single-key shortcuts (H, P and `/`). Those give way to a focused
   node by looking for `[data-nodes]`, which the Canvas and WebGL hosts wear only
-  while a node has focus.
+  while a node has focus. `DataTable` stops what is typed in it from reaching the
+  window.
 
 ### Panels and stylesheet
 
@@ -301,9 +308,9 @@ real panels, and opens `fixtures/v0.3.0.ngv.json`, which version 0.3.0 saved.
   host that the graph was opened. A column's `role` never fetches anything.
 - An address can hold what is in the graph if a script wrote it, and any style
   can let the values in the rows decide which addresses are asked for. So the
-  yes to images ends with every step that brings in rows or a script's work
-  (`imagesAllowed` in `useDocHistory.ts`), and an address in a computed column
-  is never made a link.
+  yes to images ends with every step that brings in rows, another file's values
+  (`brought`) or a script's work (`imagesAllowed` in `useDocHistory.ts`), and an
+  address in a computed column is never made a link.
 - A message that can have a name from a file in it, or what a script threw, is
   drawn by `Message`, which shows what can't be seen in a name.
 - A click waits while the page is busy, and can come through when other rows, or

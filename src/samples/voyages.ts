@@ -80,8 +80,7 @@ const nodes: [string, string, string, number, number][] = [
 export const VOYAGES = sample({
   id: "voyages",
   name: "Port voyages",
-  blurb:
-    "Sixteen ports and a year of sailings. Ports carry real coordinates and voyages carry dates, so this is the sample for the Geographic layout and the timeline; regions and shipping lines give the type system something to say.",
+  blurb: "Voyages between ports, with coordinates and dates.",
   dataset: {
     fileName: "sample-port-voyages",
     tables: [

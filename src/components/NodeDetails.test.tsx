@@ -162,9 +162,9 @@ test("the details say what the rows of an edge make of its width", () => {
   };
   const width: GraphStyle = { ...DEFAULT_STYLE, edgeWidth: "column:since" };
   expect(details(DEFAULT_STYLE)).toEqual(["3 rows", "+2 more rows"]);
-  expect(details(width)).toEqual(["3 rows · since averages 3", "+2 more rows · since averages 3"]);
+  expect(details(width)).toEqual(["3 rows, since averages 3", "+2 more rows, since averages 3"]);
   expect(details({ ...width, edgeWidthMerge: "sum" })).toEqual([
-    "3 rows · since adds up to 9",
-    "+2 more rows · since adds up to 9",
+    "3 rows, since adds up to 9",
+    "+2 more rows, since adds up to 9",
   ]);
 });

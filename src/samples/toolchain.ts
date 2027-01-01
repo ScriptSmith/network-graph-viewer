@@ -123,8 +123,7 @@ const nodes: CellValue[][] = NODES.map(([name, layer, slug, color]) => [
 export const TOOLCHAIN = sample({
   id: "toolchain",
   name: "Web toolchain",
-  blurb:
-    "Forty-two projects and what each one stands on. Nodes wear their logos, loaded from a CDN by URL, so this is the sample to look at for node images.",
+  blurb: "Web tools and their dependencies. Can load logos from cdn.simpleicons.org.",
   dataset: {
     fileName: "sample-web-toolchain",
     tables: [

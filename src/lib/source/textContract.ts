@@ -49,6 +49,11 @@ const FILES: [what: string, bytes: string | ArrayBuffer | Uint8Array<ArrayBuffer
       'c,d,NA,$3,7.5%,12\nd,e,1e-7,$0.10,100%,"1,234"\ne,f,00.5,$5,1%,7\nf,a,.5,+3,0%,1e21\n',
   ],
   [
+    "amounts in other currencies, and in two at once",
+    'source,target,pounds,euros,both\na,b,"£1,888.95","1,20 €",£5\nb,c,-£5,3 €,€6\n' +
+      "c,d,£ 12,€4,£7\nd,e,£0.10,5€,8\n",
+  ],
+  [
     "codes, and hexadecimal",
     "source,target,zip,hex,phone,exp\na,b,00123,0x1F,+61400111222,1e5\nb,c,94110,17,+61400111223,2e5\n",
   ],

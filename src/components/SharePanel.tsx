@@ -109,7 +109,7 @@ export function SharePanel({
     if (token.trim() === "") return;
     const id = extractGistId(gistId) ?? undefined;
     if (id === undefined && gistId.trim() !== "") {
-      setError("That does not look like a gist URL or id.");
+      setError("Not a gist URL or ID.");
       return;
     }
     setSaving(true);
@@ -146,7 +146,7 @@ export function SharePanel({
         className={copied ? "btn share-copy is-copied" : "btn share-copy"}
         disabled={building || !ready}
         onClick={() => void share()}
-        title="A link with the whole graph packed into it"
+        title="A link that contains the graph"
       >
         {copied && (
           <svg className="share-tick" viewBox="0 0 16 16" aria-hidden="true">
@@ -167,8 +167,8 @@ export function SharePanel({
         {copied ? "Link copied to the clipboard." : ""}
       </span>
       <p className="note">
-        A link, a gist, a workspace and an HTML page also hold your edits, with the names that nodes
-        and columns had before them.
+        Links, gists, workspaces and HTML pages include your edits and the original names of nodes
+        and columns.
       </p>
       {link && (
         <>
@@ -182,19 +182,17 @@ export function SharePanel({
           />
           {blocked && (
             <p className="warn">
-              This browser would not let the page reach the clipboard. The link is in the field
-              above; copy it from there.
+              The browser blocked the clipboard. Copy the link from the field above.
             </p>
           )}
           {tooLong ? (
             <p className="warn">
-              {link.length.toLocaleString()} characters. Some mail and chat clients cut links
-              shorter than that; for a graph this size a gist travels better.
+              {link.length.toLocaleString()} characters. Some mail and chat programs cut links this
+              long. Use a gist or a workspace file instead.
             </p>
           ) : (
             <p className="note">
-              The whole graph rides in the # part of the link, which browsers never send to a
-              server.
+              Anyone with this link can read the graph. It isn&apos;t stored on a server.
             </p>
           )}
         </>
@@ -203,11 +201,11 @@ export function SharePanel({
       <details className="gist-save" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>Save to a gist</summary>
         <p className="note">
-          Writing needs a personal access token with the <code>gist</code> scope. It is sent to
-          api.github.com and nothing else, and is{" "}
+          Needs a GitHub token with the <code>gist</code> scope. It is sent only to api.github.com
+          and kept{" "}
           {mayKeep
-            ? "kept only for this tab unless you tick remember."
-            : "gone once this page is closed or reloaded."}
+            ? "until this tab is closed, unless you choose to remember it."
+            : "until this page is closed or reloaded."}
         </p>
         <label className="field">
           <span className="field-label">Token</span>
@@ -230,16 +228,16 @@ export function SharePanel({
                 if (!e.target.checked) clearToken();
               }}
             />
-            <span className="check-name">Remember on this device</span>
+            <span className="check-name">Remember token on this device</span>
           </label>
         )}
         <label className="field">
-          <span className="field-label">Gist URL or id (blank creates a new one)</span>
+          <span className="field-label">Update existing gist</span>
           <input
             className="control"
             type="text"
             value={gistId}
-            placeholder="new gist"
+            placeholder="Leave blank for a new gist"
             onChange={(e) => setGistId(e.target.value)}
           />
         </label>
@@ -250,7 +248,7 @@ export function SharePanel({
             disabled={gistId.trim() !== ""}
             onChange={(e) => setIsPublic(e.target.checked)}
           />
-          <span className="check-name">Make it public</span>
+          <span className="check-name">Public</span>
         </label>
         <button
           type="button"

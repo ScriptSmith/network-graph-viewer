@@ -14,12 +14,12 @@ export function GistLoad({ onLoad }: GistLoadProps) {
         className="control"
         type="text"
         value={reference}
-        placeholder="gist URL or id"
+        placeholder="Gist URL or ID"
         onChange={(e) => setReference(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && reference.trim()) onLoad(reference);
         }}
-        aria-label="Gist URL or id"
+        aria-label="Gist URL or ID"
       />
       <button
         type="button"
@@ -27,7 +27,7 @@ export function GistLoad({ onLoad }: GistLoadProps) {
         disabled={reference.trim() === ""}
         onClick={() => onLoad(reference)}
       >
-        Load
+        Open
       </button>
     </div>
   );

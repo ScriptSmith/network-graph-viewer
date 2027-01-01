@@ -17,6 +17,7 @@ import type { GraphLink, GraphNode } from "../types";
 import type { GraphTheme } from "../theme";
 import { buildSvgDocument, type ExportBox } from "../lib/export";
 import {
+  isAdding,
   isRingLayout,
   labelPlacement,
   labelVisible,
@@ -44,7 +45,6 @@ function markerFor(color: string, arrowColors: string[], theme: GraphTheme): str
 
 interface SvgSceneProps {
   shared: SharedScene;
-  ambient: boolean;
   theme: GraphTheme;
   arrowColors: string[];
   /** One pattern per distinct drawable image source. */
@@ -52,14 +52,7 @@ interface SvgSceneProps {
   ref?: Ref<RendererHandle>;
 }
 
-export function SvgScene({
-  shared,
-  ambient,
-  theme,
-  arrowColors,
-  imagePatterns,
-  ref,
-}: SvgSceneProps) {
+export function SvgScene({ shared, theme, arrowColors, imagePatterns, ref }: SvgSceneProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const viewportRef = useRef<SVGGElement>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
@@ -104,8 +97,7 @@ export function SvgScene({
       .attr("stroke-width", (d) => linkPaint(d, view).width)
       .attr("opacity", (d) => linkPaint(d, view).opacity)
       .attr("marker-end", (d) => {
-        // The ambient background never wears arrowheads, whatever the style.
-        if (ambient || !view.arrows) return null;
+        if (!view.arrows) return null;
         return markerFor(linkPaint(d, view).arrow, live.current.arrowColors, view.theme);
       });
 
@@ -151,7 +143,7 @@ export function SvgScene({
 
     const hit = hitLayer
       .selectAll<SVGPathElement, GraphLink>("path")
-      .data(ambient ? [] : links, linkKeyOf)
+      .data(links, linkKeyOf)
       .join("path")
       .attr("fill", "none")
       .attr("stroke", "transparent")
@@ -159,11 +151,14 @@ export function SvgScene({
       .style("cursor", "pointer")
       .on("click", (event: MouseEvent, d) => {
         event.stopPropagation();
-        shared.callbacks.onSelect({
-          kind: "edge",
-          source: (d.source as GraphNode).id,
-          target: (d.target as GraphNode).id,
-        });
+        shared.callbacks.onSelect(
+          {
+            kind: "edge",
+            source: (d.source as GraphNode).id,
+            target: (d.target as GraphNode).id,
+          },
+          isAdding(event),
+        );
       })
       .on("mouseenter", (event: MouseEvent, d) => shared.callbacks.onHoverLink(d, event))
       .on("mousemove", (event: MouseEvent, d) => shared.callbacks.onHoverLink(d, event))
@@ -176,50 +171,48 @@ export function SvgScene({
       .attr("data-id", (d) => d.id)
       .attr("r", (d) => d.radius)
       .attr("fill", nodeFill)
-      .style("cursor", ambient ? "default" : "pointer");
+      .style("cursor", "pointer");
 
-    if (!ambient) {
-      // Exactly one node is in the tab order at a time. Reaching the graph puts
-      // focus on the most connected node, which is the one worth arriving at.
-      const entry = shared.entryNode();
-      node
-        .attr("role", "button")
-        .attr("aria-label", (d) => shared.describeNode(d))
-        .attr("tabindex", (d) => (d.id === entry ? 0 : null));
+    // Exactly one node is in the tab order at a time. Reaching the graph puts
+    // focus on the most connected node, which is the one worth arriving at.
+    const entry = shared.entryNode();
+    node
+      .attr("role", "button")
+      .attr("aria-label", (d) => shared.describeNode(d))
+      .attr("tabindex", (d) => (d.id === entry ? 0 : null));
 
-      node
-        .on("mouseenter", (event: MouseEvent, d) => shared.callbacks.onHoverNode(d, event))
-        .on("mousemove", (event: MouseEvent, d) => shared.callbacks.onHoverNode(d, event))
-        .on("mouseleave", () => shared.callbacks.onHoverNode(null, null))
-        .on("click", (event: MouseEvent, d) => {
-          event.stopPropagation();
-          shared.callbacks.onSelect({ kind: "node", id: d.id });
-        })
-        .on("dblclick", (event: MouseEvent, d) => {
-          // Stopped here, so the background's own "fit" does not also fire.
-          event.stopPropagation();
-          shared.callbacks.onNodeDblClick(d);
-        })
-        // Focus does what hover does, so the graph reads the same whether it is
-        // being pointed at or tabbed through.
-        .on("focus", (_event: FocusEvent, d) => shared.callbacks.onNodeFocus(d))
-        .on("blur", () => shared.callbacks.onNodeBlur())
-        .on("keydown", (event: KeyboardEvent, d) => shared.callbacks.onNodeKeyDown(event, d));
+    node
+      .on("mouseenter", (event: MouseEvent, d) => shared.callbacks.onHoverNode(d, event))
+      .on("mousemove", (event: MouseEvent, d) => shared.callbacks.onHoverNode(d, event))
+      .on("mouseleave", () => shared.callbacks.onHoverNode(null, null))
+      .on("click", (event: MouseEvent, d) => {
+        event.stopPropagation();
+        shared.callbacks.onSelect({ kind: "node", id: d.id }, isAdding(event));
+      })
+      .on("dblclick", (event: MouseEvent, d) => {
+        // Stopped here, so the background's own "fit" does not also fire.
+        event.stopPropagation();
+        shared.callbacks.onNodeDblClick(d);
+      })
+      // Focus does what hover does, so the graph reads the same whether it is
+      // being pointed at or tabbed through.
+      .on("focus", (_event: FocusEvent, d) => shared.callbacks.onNodeFocus(d))
+      .on("blur", () => shared.callbacks.onNodeBlur())
+      .on("keydown", (event: KeyboardEvent, d) => shared.callbacks.onNodeKeyDown(event, d));
 
-      node.call(
-        drag<SVGCircleElement, GraphNode>()
-          .on("start", (_event, d) => shared.callbacks.onDragStart(d))
-          .on("drag", (event, d) => shared.callbacks.onDragMove(d, event.x, event.y))
-          .on("end", (event, d) => {
-            const pin = event.sourceEvent instanceof MouseEvent && event.sourceEvent.shiftKey;
-            shared.callbacks.onDragEnd(d, event.x, event.y, pin);
-          }),
-      );
-    }
+    node.call(
+      drag<SVGCircleElement, GraphNode>()
+        .on("start", (_event, d) => shared.callbacks.onDragStart(d))
+        .on("drag", (event, d) => shared.callbacks.onDragMove(d, event.x, event.y))
+        .on("end", (event, d) => {
+          const pin = event.sourceEvent instanceof MouseEvent && event.sourceEvent.shiftKey;
+          shared.callbacks.onDragEnd(d, event.x, event.y, pin);
+        }),
+    );
 
     const label = labelLayer
       .selectAll<SVGTextElement, GraphNode>("text")
-      .data(ambient ? [] : nodes, (d) => d.id)
+      .data(nodes, (d) => d.id)
       .join("text")
       .text((d) => d.label)
       .attr("text-anchor", "middle")
@@ -251,7 +244,7 @@ export function SvgScene({
       .attr("stroke", (d) => nodeRing(d, view).stroke)
       .attr("stroke-width", (d) => nodeRing(d, view).width);
     sels.label.text((d) => d.label);
-    if (!ambient) sels.node.attr("aria-label", (d) => shared.describeNode(d));
+    sels.node.attr("aria-label", (d) => shared.describeNode(d));
   };
 
   // A pattern that has just been dropped from the defs must stop being named
@@ -275,18 +268,6 @@ export function SvgScene({
     const viewport = viewportRef.current;
     if (!svg || !viewport) return;
     const container = svg.parentElement;
-    if (ambient) {
-      const center = () => {
-        select(viewport).attr(
-          "transform",
-          `translate(${(container?.clientWidth ?? 0) / 2},${(container?.clientHeight ?? 0) / 2})`,
-        );
-      };
-      center();
-      const observer = new ResizeObserver(center);
-      if (container) observer.observe(container);
-      return () => observer.disconnect();
-    }
     const behavior = zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.05, 6])
       .on("zoom", (event) => {
@@ -322,7 +303,7 @@ export function SvgScene({
       sel.on(".zoom", null).on("click", null).on("dblclick", null);
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [ambient]);
+  }, []);
 
   useImperativeHandle(ref, () => ({
     build,
@@ -395,10 +376,10 @@ export function SvgScene({
       if (!sels) return null;
       return sels.node.filter((d) => d.id === id).node();
     },
-    exportSvg(box: ExportBox, surface: string) {
+    exportSvg(box: ExportBox, surface: string | null, legend: SVGGElement | null) {
       const svg = svgRef.current;
       if (!svg) return "";
-      return buildSvgDocument(svg, box, surface);
+      return buildSvgDocument(svg, box, surface, legend);
     },
   }));
 
@@ -406,12 +387,12 @@ export function SvgScene({
     <svg
       ref={svgRef}
       className="graph-svg"
-      /* Ambient it is decoration and says so; otherwise it is something to be
-         operated, and "application" is what tells a screen reader to hand the
-         arrow keys over rather than reading the page with them. */
-      role={ambient ? "img" : "application"}
-      aria-label={ambient ? "Decorative network animation" : "Network graph"}
-      aria-describedby={ambient ? undefined : "graph-keys-help"}
+      /* It is something to be operated, and "application" is what tells a screen
+         reader to hand the arrow keys over rather than reading the page with
+         them. */
+      role="application"
+      aria-label="Network graph"
+      aria-describedby="graph-keys-help"
     >
       <defs>
         <Arrow id="arrow-dim" fill={theme.arrowDim} />

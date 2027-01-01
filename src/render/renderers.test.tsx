@@ -5,7 +5,7 @@
  * same answers. jsdom draws nothing, so the painter's strokes and what cosmos
  * is told are written down here instead.
  */
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi, onTestFinished } from "vitest";
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { buildDoc } from "../lib/doc";
@@ -15,7 +15,11 @@ import { GRAPH_THEMES } from "../theme";
 import { DEFAULT_STYLE } from "../types";
 import { GraphCanvas, type GraphCanvasHandle } from "../components/GraphCanvas";
 
-const cosmos = vi.hoisted(() => ({ config: {} as Record<string, unknown> }));
+const cosmos = vi.hoisted(() => ({
+  config: {} as Record<string, unknown>,
+  zoom: 1,
+  linkColors: new Float32Array() as Float32Array,
+}));
 
 vi.mock("@cosmos.gl/graph", () => ({
   Graph: class {
@@ -26,7 +30,10 @@ vi.mock("@cosmos.gl/graph", () => ({
         get: (target, name) => {
           if (name === "ready") return target.ready;
           if (name === "then") return undefined;
-          if (name === "getZoomLevel") return () => 1;
+          if (name === "getZoomLevel") return () => cosmos.zoom;
+          if (name === "setLinkColors") {
+            return (colors: Float32Array) => void (cosmos.linkColors = colors);
+          }
           if (name === "getPointPositions") return () => [];
           if (name === "spaceToScreenPosition") return () => [0, 0];
           if (name === "setConfigPartial") {
@@ -257,6 +264,20 @@ test("the arrowheads are left for the fill to close", async () => {
   await show("canvas");
   expect(frame.some((mark) => mark.path && mark.kind === "fill")).toBe(true);
   expect(closed).toBe(0);
+});
+
+test("WebGL's edges get fainter as the view goes out, but not one that is picked", async () => {
+  onTestFinished(() => void (cosmos.zoom = 1));
+  const opacities = () => [...cosmos.linkColors].filter((_, i) => i % 4 === 3);
+  await show("webgl");
+  const near = opacities();
+  cosmos.zoom = 0.1;
+  await show("canvas");
+  await show("webgl", { selection: { kind: "edge", source: "b", target: "d" } });
+  const far = opacities();
+  expect(near.every((opacity) => opacity > 0.8)).toBe(true);
+  expect(far.filter((opacity) => opacity === 1)).toHaveLength(1);
+  expect(far.filter((opacity) => opacity < 0.1)).toHaveLength(far.length - 1);
 });
 
 test("WebGL rings the selected node and a lit route, as the others do", async () => {

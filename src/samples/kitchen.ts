@@ -65,8 +65,7 @@ const nodes: CellValue[][] = [
 export const KITCHEN = sample({
   id: "kitchen",
   name: "Dishes and ingredients",
-  blurb:
-    "Twenty dishes and what goes in them. A two-mode network: dishes only ever meet through an ingredient they have in common.",
+  blurb: "Dishes and their ingredients. Bipartite.",
   dataset: {
     fileName: "sample-dishes-and-ingredients",
     tables: [

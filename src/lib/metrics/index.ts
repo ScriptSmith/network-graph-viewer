@@ -114,7 +114,7 @@ export const METRICS: MetricDefinition[] = [
     columns: ["Degree", "In-degree", "Out-degree"],
     directed: ["In-degree", "Out-degree"],
     cost: "cheap",
-    blurb: "Connection counts, total and by direction where edges have one.",
+    blurb: "Number of edges, in total and by direction where edges have one.",
   },
   {
     id: "pagerank",
@@ -124,7 +124,7 @@ export const METRICS: MetricDefinition[] = [
     weighted: ["PageRank"],
     oriented: ["PageRank"],
     cost: "moderate",
-    blurb: "Influence passed on along the edges; scores sum to 1.",
+    blurb: "Importance passed along edges. Scores sum to 1.",
   },
   {
     id: "hits",
@@ -152,7 +152,7 @@ export const METRICS: MetricDefinition[] = [
     columns: ["Closeness", "Harmonic closeness"],
     byPath: ["Closeness", "Harmonic closeness"],
     cost: "heavy",
-    blurb: "How short the way is from a node to everyone else.",
+    blurb: "How near a node is to all others, by shortest paths.",
   },
   {
     id: "eigenvector",
@@ -160,7 +160,7 @@ export const METRICS: MetricDefinition[] = [
     target: "nodes",
     columns: ["Eigenvector"],
     cost: "moderate",
-    blurb: "Degree, but connections to well-connected nodes count for more.",
+    blurb: "Like degree, with edges to well-connected nodes counting for more.",
   },
   {
     id: "louvain",
@@ -169,7 +169,7 @@ export const METRICS: MetricDefinition[] = [
     columns: ["Modularity class"],
     weighted: ["Modularity class"],
     cost: "moderate",
-    blurb: "Louvain communities: densely connected groups, largest numbered 0.",
+    blurb: "Communities by the Louvain method. 0 is the largest.",
   },
   {
     id: "leiden",
@@ -178,8 +178,7 @@ export const METRICS: MetricDefinition[] = [
     columns: ["Leiden community"],
     weighted: ["Leiden community"],
     cost: "moderate",
-    blurb:
-      "Groups like the modularity classes, found by a later method. Each is always in one piece, which Louvain doesn't promise. Largest numbered 0.",
+    blurb: "Communities by the Leiden method, each one connected. 0 is the largest.",
   },
   {
     id: "coreness",
@@ -187,7 +186,7 @@ export const METRICS: MetricDefinition[] = [
     target: "nodes",
     columns: ["Coreness"],
     cost: "cheap",
-    blurb: "The densest shell a node survives into as low-degree nodes are peeled away.",
+    blurb: "The largest k for which the node is in the k-core.",
   },
   {
     id: "triangles",
@@ -195,7 +194,7 @@ export const METRICS: MetricDefinition[] = [
     target: "nodes",
     columns: ["Triangles"],
     cost: "moderate",
-    blurb: "Closed triads a node takes part in.",
+    blurb: "Triangles that include the node.",
   },
   {
     id: "holes",
@@ -204,8 +203,7 @@ export const METRICS: MetricDefinition[] = [
     columns: ["Constraint", "Effective size"],
     weighted: ["Constraint", "Effective size"],
     cost: "moderate",
-    blurb:
-      "Burt's constraint, high where a node's contacts know each other, and effective size, how many contacts it has less their overlap.",
+    blurb: "Burt's constraint and effective size.",
   },
   {
     id: "components",
@@ -213,7 +211,7 @@ export const METRICS: MetricDefinition[] = [
     target: "nodes",
     columns: ["Component", "Component size"],
     cost: "cheap",
-    blurb: "Which island a node belongs to, largest numbered 0.",
+    blurb: "Connected component. 0 is the largest.",
   },
   {
     id: "edges",

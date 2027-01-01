@@ -15,6 +15,8 @@ export interface PanelSizeOptions {
   min: number;
   /** A function, so a ceiling that depends on the viewport stays honest. */
   max: () => number;
+  /** What stands between that opposite edge and the panel, and is no part of its size. */
+  beside?: number;
   /** False in a kiosk, where the next visitor starts from the size it came with. */
   remember: boolean;
 }
@@ -42,6 +44,7 @@ export function usePanelSize({
   fallback,
   min,
   max,
+  beside = 0,
   remember,
 }: PanelSizeOptions): {
   size: number;
@@ -110,7 +113,7 @@ export function usePanelSize({
         setSize(
           clamp(
             edge === "right"
-              ? ev.clientX - origin
+              ? ev.clientX - origin - beside
               : edge === "left"
                 ? origin - ev.clientX
                 : origin - ev.clientY,
@@ -127,7 +130,7 @@ export function usePanelSize({
       handle.addEventListener("pointerup", onStop);
       handle.addEventListener("pointercancel", onStop);
     },
-    [axis, edge, clamp],
+    [axis, edge, beside, clamp],
   );
 
   const onKeyDown = useCallback(

@@ -1,6 +1,6 @@
 import type { BaseGraph, GraphDoc, Row, Table } from "../types";
 import { cellKey, cellToId, edgeKey } from "./cells";
-import { counted as countOf, formatMetric } from "./format";
+import { counted as countOf } from "./format";
 import { endpointId } from "./graph";
 import { docIncidence, type DocIncidence } from "./graphIndex";
 import { LOW_CHANCE, sharingChances, type NoChances, type SharingChances } from "./sdsm";
@@ -432,7 +432,7 @@ export function projectionNotice(report: ProjectionReport): string {
         : low < 1
           ? `By the model's average, luck alone gives fewer than 1 of them ${cutoff}.`
           : `By the model's average, luck alone gives about ${Math.round(low).toLocaleString()} of them ${cutoff}, and it is usually fewer.`,
-      `A strict cut-off, which leaves out nearly all that is luck, is ${formatMetric(LOW_CHANCE / report.pairs)}.`,
+      `A strict cut-off, which leaves out nearly all that is luck, is ${Number((LOW_CHANCE / report.pairs).toPrecision(2))}.`,
     );
   }
   return said.join(" ");

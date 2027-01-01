@@ -342,14 +342,13 @@ export function applyStyle(
       link.weight = mergedNumber(l.rows, widthCol, style.edgeWidthMerge ?? "mean", readWidth);
     }
     if (edgeColorCol) {
-      const value = l.rows.map((r) => cellKey(r[edgeColorCol])).find((k) => k !== "") ?? null;
+      const value = firstValue(l.rows, edgeColorCol);
       if (edgeColorFromCells) link.color = parseColor(value);
       else link.colorValue = value;
     }
     // Edge type overrides land last for the same reason the node ones do.
     if (edgeTypeStyles !== undefined) {
-      const kind =
-        l.rows.map((r) => cellKey(r[edgeTypeStyles.column])).find((k) => k !== "") ?? null;
+      const kind = firstValue(l.rows, edgeTypeStyles.column);
       if (kind !== null && Object.hasOwn(edgeTypeStyles.styles, kind)) {
         const override = edgeTypeStyles.styles[kind];
         if (override.color !== undefined) link.color = override.color;
@@ -478,6 +477,37 @@ function countValues(values: (string | null)[]): string[] {
   }
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => g);
 }
+
+/**
+ * The groups that `applyStyle` would find in the nodes and the edges of a graph,
+ * without the rest of its work: for the graph before its filters, whose groups
+ * say which color is whose.
+ */
+export function styleGroups(
+  base: BaseGraph,
+  doc: GraphDoc,
+  style: Pick<GraphStyle, "nodeColor" | "edgeColor">,
+): { groups: string[]; edgeGroups: string[] } {
+  const column = styleColumn(style.nodeColor);
+  const edgeColumn = styleColumn(style.edgeColor);
+  const isGrouped = column !== null && !isCellStyle(style.nodeColor) && !isNumericAttr(doc, column);
+  const values = isGrouped ? categoricalAttr(base, doc, column) : null;
+  return {
+    groups: values ? countValues(base.nodes.map((n) => values.get(n.id) ?? null)) : [],
+    edgeGroups:
+      edgeColumn === null || isCellStyle(style.edgeColor)
+        ? []
+        : countValues(base.links.map((l) => firstValue(l.rows, edgeColumn))),
+  };
+}
+
+const firstValue = (rows: readonly Row[], column: string): string | null => {
+  for (const row of rows) {
+    const key = cellKey(row[column]);
+    if (key !== "") return key;
+  }
+  return null;
+};
 
 /** Whether the styling of a graph produces anything worth putting in a legend. */
 export function hasLegend(graph: Graph): boolean {

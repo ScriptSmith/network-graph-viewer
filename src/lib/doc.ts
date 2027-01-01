@@ -175,7 +175,54 @@ export function reconcileNodes(doc: GraphDoc): GraphDoc {
 
 /** The document with other columns for the ends of its edges, or for its details. */
 export function withMapping(doc: GraphDoc, mapping: Mapping): GraphDoc {
-  return reconcileNodes({ ...doc, mapping, edges: readForEnds(doc.edges, mapping, doc.mapping) });
+  const edges = readForEnds(doc.edges, mapping, doc.mapping);
+  return reconcileNodes({ ...doc, mapping, edges, nodes: withoutOldEnds(doc, mapping, edges) });
+}
+
+/**
+ * The node table without the nodes that only the columns that were the ends
+ * had named. One that anything else is known of stays, and so does every node
+ * of a table of nothing but ids that came with the file, where a node it lists
+ * can't be told from one an edge added.
+ *
+ * A table made from the edges goes back to their order, so that choosing other
+ * ends and then the first ones again gives the same graph.
+ */
+function withoutOldEnds(doc: GraphDoc, mapping: Mapping, edges: Table): Table {
+  const { source, target } = doc.mapping;
+  if (source === mapping.source && target === mapping.target) return doc.nodes;
+  const known = doc.nodes.columns.filter((c) => c.name !== doc.nodeIdColumn && !c.computed);
+  if (doc.nodesDeclared && known.length === 0) return doc.nodes;
+
+  const old = endsOf(doc.edges.rows, doc.mapping);
+  const now = endsOf(edges.rows, mapping);
+  const rows = doc.nodes.rows.filter((row) => {
+    const id = cellToId(row[doc.nodeIdColumn]);
+    if (id === null || !old.has(id) || now.has(id)) return true;
+    return known.some((c) => cellToId(row[c.name]) !== null);
+  });
+  if (doc.nodesDeclared) return { ...doc.nodes, rows };
+
+  const byId = new Map<string, Row>();
+  for (const row of rows) {
+    const id = cellToId(row[doc.nodeIdColumn]);
+    if (id !== null && !byId.has(id)) byId.set(id, row);
+  }
+  const blank: Row = Object.fromEntries(doc.nodes.columns.map((c) => [c.name, null]));
+  const inOrder = new Set<Row>();
+  for (const id of now) inOrder.add(byId.get(id) ?? { ...blank, [doc.nodeIdColumn]: id });
+  for (const row of rows) inOrder.add(row);
+  return { ...doc.nodes, rows: [...inOrder] };
+}
+
+function endsOf(rows: readonly Row[], { source, target }: Mapping): Set<string> {
+  const ends = new Set<string>();
+  for (const row of rows) {
+    for (const end of [cellToId(row[source]), cellToId(row[target])]) {
+      if (end !== null) ends.add(end);
+    }
+  }
+  return ends;
 }
 
 /** The document with its edges taken as undirected, or as directed again. */

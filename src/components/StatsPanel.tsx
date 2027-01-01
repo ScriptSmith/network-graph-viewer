@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { BaseGraph, Column, Graph, GraphDoc, GraphSelection, GraphStyle, Row } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
 import { edgeKey } from "../lib/cells";
-import { componentCount } from "../lib/graph";
+import { componentCount, endpointId } from "../lib/graph";
 import type { EgoWhere } from "../lib/filter";
 import { groupable as isGroupable } from "../lib/stats";
 import {
@@ -21,78 +21,63 @@ import { useAnswer, useSlow } from "../useAnswer";
 import { maxOf } from "../lib/numbers";
 import { numbersIn } from "../lib/parse";
 import { pivot } from "../lib/pivot";
-import { parseColor, type Palette } from "../theme";
-import { formatMetric, formatNumber } from "../lib/format";
+import { NEUTRAL, parseColor, type Palette } from "../theme";
+import { counted, formatMetric, formatNumber } from "../lib/format";
 import { ChanceComparison } from "./ChanceComparison";
+import { GroupDetails } from "./GroupDetails";
 import { NodeDetails } from "./NodeDetails";
 import { EdgeDetails } from "./EdgeDetails";
 
-/**
- * What the measures mean, and where it differs, what they mean without
- * directions. Null for one that means nothing then.
- */
-const METRIC_HELP: { term: string; text: string; undirected?: string | null }[] = [
-  {
-    term: "Density",
-    text: "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else, in both directions.",
-    undirected:
-      "The share of possible connections that actually exist. 1 means everyone connects directly to everyone else.",
-  },
-  {
-    term: "Components",
-    text: "Separate islands: groups of nodes with no connections between them.",
-  },
-  {
-    term: "Diameter",
-    text: "The longest shortest path: how many steps apart the two most distant reachable nodes are.",
-  },
-  {
-    term: "Avg path length",
-    text: "The typical number of steps between two nodes, averaged over every pair that can reach each other.",
-  },
-  {
-    term: "Clustering",
-    text: "How often two neighbors of the same node are also connected to each other, from 0 to 1. High values mean tight cliques. Nodes with fewer than two neighbors are left out of the average; tools that count them as 0 give a lower figure.",
-  },
-  {
-    term: "Reciprocity",
-    text: "The share of connections that are returned. 1 means that every connection has one going back the other way, and 0 that none has.",
-    undirected: null,
-  },
-  {
-    term: "Degree assortativity",
-    text: "Whether nodes connect to others with about as many connections as their own, from -1 to 1. Above 0, hubs connect to hubs. Below 0, hubs connect to nodes with few connections. Where every node has the same number there is nothing to compare, and no figure. Direction is not taken into account. By default networkx and igraph compare the out-degree at the start of an edge with the in-degree at its end, which can give another figure, even one of the other sign.",
-    undirected:
-      "Whether nodes connect to others with about as many connections as their own, from -1 to 1. Above 0, hubs connect to hubs. Below 0, hubs connect to nodes with few connections. Where every node has the same number there is nothing to compare, and no figure.",
-  },
-  {
-    term: "Degree",
-    text: "The number of connections a node has, in and out. Two nodes joined in both directions count as two. The simplest measure of importance.",
-    undirected: "The number of connections a node has. The simplest measure of importance.",
-  },
-  {
-    term: "Betweenness",
-    text: "How often a node sits on the shortest path between two others. High scorers are brokers and bottlenecks; removing them fragments the network.",
-  },
-  {
-    term: "Closeness",
-    text: "How few steps a node needs to reach everyone else. High scorers can spread information through the whole network fastest.",
-  },
-  {
-    term: "Eigenvector",
-    text: "Like degree, but connections to well-connected nodes count for more. High scorers have influence, not just volume.",
-  },
-];
+/** What the figures mean, and what goes by the direction of the edges. */
+const FIGURE_HELP = {
+  meanDegree: "Mean number of edges at a node",
+  components: "Groups of nodes with no edges between them",
+  density: "Share of possible edges that exist.",
+  diameter: "Longest shortest path between two nodes that can reach each other",
+  pathLength: "Mean shortest path over all pairs of nodes that can reach each other",
+  clustering:
+    "How often two neighbours of a node are connected. Nodes with fewer than two neighbours are left out; tools that count them as 0 give a lower figure.",
+  reciprocity: "Share of edges with an edge in the opposite direction",
+  assortativity: "Whether nodes connect to others of similar degree, from -1 to 1.",
+};
+
+const Figure = ({ name, help, value }: { name: string; help?: string; value: string }) => (
+  <div className="metric-row" title={help}>
+    <span className="metric-name">{name}</span>
+    <span className="metric-value">{value}</span>
+  </div>
+);
 
 /** What the figure for how alike connected nodes are means, or why there is none. */
 function likenessNote({ value, compared }: Likeness, { name, type }: Column, edges: number) {
-  if (edges === 0) return "There are no edges to go by.";
-  if (compared === 0) return `No edge joins two nodes that both have a value for ${name}.`;
-  if (value === null) return `All the nodes compared have the same ${name}, so there is no figure.`;
+  if (edges === 0) return "Undefined: there are no edges.";
+  if (compared === 0)
+    return `Undefined: no edge joins two nodes that both have a value for ${name}.`;
+  if (value === null) return `Undefined: all the nodes compared have the same ${name}.`;
   return type === "number"
-    ? "1 means that connected nodes have the same number, 0 that their numbers have nothing to do with each other, and below 0 that high numbers connect to low ones."
-    : "1 means that every connection stays inside a group, 0 that as many do as by chance, and below 0 that fewer do.";
+    ? "1: connected nodes have equal values. 0: no relation. Below 0: high values connect to low ones."
+    : "1: every edge stays inside a group. 0: as many do as by chance. Below 0: fewer do.";
 }
+
+type HopWay = "along" | "against" | "both" | "either";
+
+const HOP_MARKS: Record<HopWay, { mark: string; said: string }> = {
+  along: { mark: "↓", said: "An edge runs this way" },
+  against: { mark: "↑", said: "The edge runs the other way" },
+  both: { mark: "↕", said: "Edges run both ways" },
+  either: { mark: "|", said: "An undirected edge" },
+};
+
+const HopMark = ({ way }: { way: HopWay }) => (
+  <span
+    className="path-hop"
+    role="img"
+    title={HOP_MARKS[way].said}
+    aria-label={HOP_MARKS[way].said}
+  >
+    {HOP_MARKS[way].mark}
+  </span>
+);
 
 interface StatsPanelProps {
   doc: GraphDoc;
@@ -119,6 +104,11 @@ interface StatsPanelProps {
   chain: FilterStep[];
   /** The node or edge whose details head the panel, if anything is selected. */
   selection: GraphSelection | null;
+  /** The nodes selected together, when there are several. */
+  group: ReadonlySet<string>;
+  onKeepGroup?: () => void;
+  onHideGroup?: () => void;
+  onPinGroup: (pin: boolean) => void;
   pinned: ReadonlySet<string>;
   onTogglePin: (id: string) => void;
   allowRemoteImages: boolean;
@@ -145,7 +135,6 @@ interface StatsPanelProps {
     routes: string[][];
     count: number;
     routeIndex: number;
-    forward: number;
   } | null;
   /** Whether path tracing follows the arrows or ignores them. */
   pathDirected: boolean;
@@ -171,15 +160,6 @@ const NO_FIGURES: NetworkMetrics = {
 };
 const NO_SCORES = new Map<string, number>();
 
-const RANK_OPTION_LABELS: Record<CentralityKind, string> = {
-  degree: "Degree (connections)",
-  betweenness: "Betweenness centrality",
-  closeness: "Closeness centrality",
-  eigenvector: "Eigenvector centrality",
-  harmonic: "Harmonic closeness",
-  pagerank: "PageRank",
-};
-
 export function StatsPanel({
   doc,
   rows,
@@ -195,6 +175,10 @@ export function StatsPanel({
   edgeColors,
   chain,
   selection,
+  group,
+  onKeepGroup,
+  onHideGroup,
+  onPinGroup,
   pinned,
   onTogglePin,
   allowRemoteImages,
@@ -334,6 +318,21 @@ export function StatsPanel({
     1e-9,
   );
 
+  /** Which way the edges between two nodes on the path run, going from one to the other. */
+  const edgesShown = useMemo(
+    () =>
+      pathResult === null
+        ? new Set<string>()
+        : new Set(base.links.map((l) => edgeKey(endpointId(l.source), endpointId(l.target)))),
+    [base, pathResult],
+  );
+  const wayOf = (from: string, to: string): HopWay => {
+    if (base.undirected) return "either";
+    const along = edgesShown.has(edgeKey(from, to));
+    const against = edgesShown.has(edgeKey(to, from));
+    return along && against ? "both" : along ? "along" : "against";
+  };
+
   // A bar reads as active when the chain holds exactly the step clicking it
   // adds. The pivots run over edge rows, so that is the table it matches on.
   const isActiveBar = (key: string) => findValueStep(chain, "edges", groupBy, key) !== undefined;
@@ -341,22 +340,20 @@ export function StatsPanel({
   // Bars grouped by the column that colors the graph wear its colors: a palette
   // slot, or the cell itself when the column is one the marks read directly.
   const barColor = (key: string): string =>
-    groupBy === colorColumn
-      ? (colors.get(key) ?? parseColor(key) ?? palette.categorical[0])
-      : palette.categorical[0];
+    groupBy === colorColumn ? (colors.get(key) ?? parseColor(key) ?? NEUTRAL) : NEUTRAL;
 
   const avgDegree = graph.nodes.length > 0 ? (2 * graph.links.length) / graph.nodes.length : 0;
 
   return (
-    <aside className="stats-panel" aria-label="Information">
+    <aside className="stats-panel" aria-label="Details">
       <header className="panel-head">
-        <h2>Information</h2>
+        <h2>Details</h2>
         <button
           type="button"
           className="insp-close"
           onClick={onClose}
-          title="Hide the information panel"
-          aria-label="Hide the information panel"
+          title="Hide details"
+          aria-label="Hide details"
         >
           ×
         </button>
@@ -364,9 +361,7 @@ export function StatsPanel({
 
       {/* The panel splits in two: facts about what is picked out on the
           canvas above, the whole network's numbers below. */}
-      <section className="info-zone" aria-label="Facts about the selection">
-        <h3 className="info-zone-head">Facts</h3>
-
+      <section className="info-zone" aria-label="Selection">
         {selection?.kind === "node" && (
           <NodeDetails
             doc={doc}
@@ -393,6 +388,18 @@ export function StatsPanel({
             distancesColumn={distancesColumn}
             onRemoveDistances={() => distancesColumn && onRemoveDistances(distancesColumn)}
             onSelect={onSelectNode}
+          />
+        )}
+
+        {group.size > 0 && (
+          <GroupDetails
+            graph={graph}
+            group={group}
+            pinned={pinned}
+            onSelectNode={onSelectNode}
+            onKeepOnly={onKeepGroup}
+            onHide={onHideGroup}
+            onPin={onPinGroup}
           />
         )}
 
@@ -430,8 +437,8 @@ export function StatsPanel({
                 No path between {labelOf.get(pathResult.from) ?? pathResult.from} and{" "}
                 {labelOf.get(pathResult.to) ?? pathResult.to}
                 {pathDirected
-                  ? " along the arrows. Untick the box below to walk edges either way."
-                  : ": they sit on different islands of the current view."}
+                  ? " in the direction of the edges. Turn that off below to go either way."
+                  : " in the current view."}
               </p>
             ) : (
               (() => {
@@ -440,19 +447,11 @@ export function StatsPanel({
                 return (
                   <>
                     <p className="insp-meta">
-                      {hops} hop{hops === 1 ? "" : "s"} on the graph as filtered
+                      {counted(hops, "hop")}.{" "}
                       {pathResult.count > 1
-                        ? `, one of ${pathResult.count.toLocaleString()} equally short routes`
-                        : ", and the only route this short"}
-                      .
+                        ? `One of ${pathResult.count.toLocaleString()} shortest paths.`
+                        : "Only shortest path."}
                     </p>
-                    {!pathDirected && !base.undirected && hops > 0 && (
-                      <p className="insp-meta">
-                        {pathResult.forward === hops
-                          ? "Follows the arrows the whole way."
-                          : `Follows the arrows on ${pathResult.forward} of ${hops} hops.`}
-                      </p>
-                    )}
                     {pathResult.routes.length > 1 && (
                       <div className="expand-row">
                         <span className="hop-stepper">
@@ -460,17 +459,17 @@ export function StatsPanel({
                             type="button"
                             onClick={() => onPickRoute(pathResult.routeIndex - 1)}
                             disabled={pathResult.routeIndex === 0}
-                            aria-label="Light the previous route"
+                            aria-label="Previous path"
                           >
                             −
                           </button>
-                          route {pathResult.routeIndex + 1} of {pathResult.routes.length}
+                          Path {pathResult.routeIndex + 1} of {pathResult.routes.length}
                           {pathResult.count > pathResult.routes.length ? " listed" : ""}
                           <button
                             type="button"
                             onClick={() => onPickRoute(pathResult.routeIndex + 1)}
                             disabled={pathResult.routeIndex >= pathResult.routes.length - 1}
-                            aria-label="Light the next route"
+                            aria-label="Next path"
                           >
                             +
                           </button>
@@ -478,8 +477,9 @@ export function StatsPanel({
                       </div>
                     )}
                     <ol className="path-route">
-                      {route.map((id) => (
+                      {route.map((id, i) => (
                         <li key={id}>
+                          {i > 0 && <HopMark way={wayOf(route[i - 1], id)} />}
                           <button
                             type="button"
                             className="path-stop"
@@ -502,109 +502,90 @@ export function StatsPanel({
                   checked={pathDirected}
                   onChange={(e) => onPathDirectedChange(e.target.checked)}
                 />
-                <span className="check-name">Follow arrows only</span>
+                <span className="check-name">Follow edge direction</span>
               </label>
             )}
           </section>
         )}
-
-        {selection === null && pathResult === null && (
-          <p className="note">
-            Select a node or an edge, or trace a path between two nodes, and its facts land here.
-          </p>
-        )}
       </section>
 
-      <div className="info-divider" role="presentation" />
+      {(selection !== null || pathResult !== null) && (
+        <div className="info-divider" role="presentation" />
+      )}
 
       <section className="info-zone" aria-label="Whole-network statistics">
-        <h3 className="info-zone-head">Network</h3>
+        <h3>Network</h3>
 
         {rows.length < totalRows && (
           <p className="insp-meta">
-            {rows.length} of {totalRows} rows after filters
+            {formatNumber(rows.length)} of {formatNumber(totalRows)} rows
           </p>
         )}
 
-        <div className="stat-tiles">
-          <div className="stat-tile">
-            <span className="stat-value">{graph.nodes.length}</span>
-            <span className="stat-label">nodes</span>
-          </div>
-          <div className="stat-tile">
-            <span className="stat-value">{graph.links.length}</span>
-            <span className="stat-label">edges</span>
-          </div>
-          <div className="stat-tile">
-            <span className="stat-value">{formatNumber(avgDegree)}</span>
-            <span className="stat-label">avg links</span>
-          </div>
-          <div className="stat-tile">
-            <span className="stat-value">{components}</span>
-            <span className="stat-label">components</span>
-          </div>
-        </div>
-
         <section className="insp-section">
-          <h4>Network metrics</h4>
           <div className="metric-rows">
-            <div className="metric-row">
-              <span className="metric-name">Density</span>
-              <span className="metric-value">{formatMetric(metrics.density)}</span>
-            </div>
-            <div className="metric-row">
-              <span className="metric-name">Diameter</span>
-              <span className="metric-value">{formatMetric(metrics.diameter)}</span>
-            </div>
-            <div className="metric-row">
-              <span className="metric-name">Avg path length</span>
-              <span className="metric-value">{formatMetric(metrics.avgPathLength)}</span>
-            </div>
-            <div className="metric-row">
-              <span className="metric-name">Clustering</span>
-              <span className="metric-value">{formatMetric(metrics.clustering)}</span>
-            </div>
+            <Figure name="Nodes" value={formatNumber(graph.nodes.length)} />
+            <Figure name="Edges" value={formatNumber(graph.links.length)} />
+            <Figure
+              name="Mean degree"
+              help={FIGURE_HELP.meanDegree}
+              value={formatMetric(avgDegree)}
+            />
+            <Figure
+              name="Components"
+              help={FIGURE_HELP.components}
+              value={formatNumber(components)}
+            />
+            <Figure
+              name="Density"
+              help={`${FIGURE_HELP.density}${base.undirected ? "" : " Uses direction."}`}
+              value={formatMetric(metrics.density)}
+            />
+            <Figure
+              name="Diameter"
+              help={FIGURE_HELP.diameter}
+              value={formatMetric(metrics.diameter)}
+            />
+            <Figure
+              name="Mean path length"
+              help={FIGURE_HELP.pathLength}
+              value={formatMetric(metrics.avgPathLength)}
+            />
+            <Figure
+              name="Clustering"
+              help={FIGURE_HELP.clustering}
+              value={formatMetric(metrics.clustering)}
+            />
             {!base.undirected && (
-              <div className="metric-row">
-                <span className="metric-name">Reciprocity</span>
-                <span className="metric-value">{formatMetric(metrics.reciprocity)}</span>
-              </div>
+              <Figure
+                name="Reciprocity"
+                help={FIGURE_HELP.reciprocity}
+                value={formatMetric(metrics.reciprocity)}
+              />
             )}
-            <div className="metric-row">
-              <span className="metric-name">Degree assortativity</span>
-              <span className="metric-value">{formatMetric(metrics.assortativity)}</span>
-            </div>
+            <Figure
+              name="Degree assortativity"
+              help={`${FIGURE_HELP.assortativity}${
+                base.undirected
+                  ? ""
+                  : " Ignores direction. NetworkX and igraph use it by default, which can give another figure."
+              }`}
+              value={formatMetric(metrics.assortativity)}
+            />
           </div>
           {figuresLate && (
             <p className="note" role="status">
-              Working out the network metrics…
+              Working out the figures…
             </p>
           )}
           {figures === "failed" && (
-            <p className="note">Those could not be computed for this graph.</p>
+            <p className="note">The figures could not be computed for this graph.</p>
           )}
           {metrics.approximate && (
             <p className="note">
-              Diameter and average path length are estimates from a sample of {SAMPLE_LIMIT} nodes.
+              Diameter and path length estimated from {SAMPLE_LIMIT} sampled nodes.
             </p>
           )}
-          <details className="metric-help">
-            <summary>What do these mean?</summary>
-            <dl>
-              {METRIC_HELP.filter((h) => !base.undirected || h.undirected !== null).map((h) => (
-                <div key={h.term}>
-                  <dt>{h.term}</dt>
-                  <dd>{(base.undirected && h.undirected) || h.text}</dd>
-                </div>
-              ))}
-            </dl>
-            {!base.undirected && (
-              <p className="note">
-                Density, reciprocity, PageRank and HITS go by the direction of connections. The
-                other measures treat a connection as running both ways.
-              </p>
-            )}
-          </details>
         </section>
 
         <ChanceComparison
@@ -617,9 +598,9 @@ export function StatsPanel({
 
         {likeColumn !== undefined && alike !== null && (
           <section className="insp-section">
-            <h4>Like connects to like</h4>
+            <h4>Assortativity</h4>
             <label className="field">
-              <span className="field-label">Compare nodes by</span>
+              <span className="field-label">By</span>
               <select
                 className="control"
                 value={likeColumn.name}
@@ -632,7 +613,7 @@ export function StatsPanel({
             </label>
             <div className="metric-rows">
               <div className="metric-row">
-                <span className="metric-name">Assortativity</span>
+                <span className="metric-name">Coefficient</span>
                 <span className="metric-value">{formatMetric(alike.value)}</span>
               </div>
             </div>
@@ -677,7 +658,7 @@ export function StatsPanel({
                   ))}
                   {numericColumns.map((c) => (
                     <option key={`avg:${c}`} value={`avg:${c}`}>
-                      Average {c}
+                      Mean {c}
                     </option>
                   ))}
                 </select>
@@ -690,7 +671,7 @@ export function StatsPanel({
                   type="button"
                   className={isActiveBar(b.key) ? "bar-row active" : "bar-row"}
                   onClick={() => onToggleValueFilter("edges", groupBy, b.key)}
-                  title={`Filter to ${groupBy} = ${b.key === "" ? "(blank)" : b.key}`}
+                  title={`Show only ${groupBy} = ${b.key === "" ? "(blank)" : b.key}`}
                 >
                   <span className="bar-head">
                     <span className="bar-name">{b.key === "" ? "(blank)" : b.key}</span>
@@ -710,13 +691,9 @@ export function StatsPanel({
                 </button>
               ))}
               {bars.length > MAX_BARS && (
-                <p className="note">+{bars.length - MAX_BARS} more groups</p>
+                <p className="note">{formatNumber(bars.length - MAX_BARS)} more</p>
               )}
-              {bars.length === 0 && <p className="note">No rows match the current filters.</p>}
             </div>
-            <p className="note">
-              Click a bar to filter the graph to that value; click again to clear.
-            </p>
           </section>
         )}
 
@@ -732,18 +709,18 @@ export function StatsPanel({
               >
                 {(Object.keys(CENTRALITY_NAMES) as CentralityKind[]).map((k) => (
                   <option key={k} value={k}>
-                    {RANK_OPTION_LABELS[k]}
+                    {CENTRALITY_NAMES[k]}
                   </option>
                 ))}
               </select>
             </label>
             {ranking === "working" && (
               <p className="note" role="status">
-                Ranking by {RANK_OPTION_LABELS[centralityKind].toLowerCase()}…
+                Ranking by {CENTRALITY_NAMES[centralityKind].toLowerCase()}…
               </p>
             )}
             {ranking === "ready" && isEstimate(centralityKind, base.nodes.length) && (
-              <p className="note">Estimated from a sample of {SAMPLE_LIMIT} nodes.</p>
+              <p className="note">Estimated from {SAMPLE_LIMIT} sampled nodes.</p>
             )}
             {ranking === "unsettled" && (
               <p className="note">
@@ -761,7 +738,7 @@ export function StatsPanel({
                   type="button"
                   className="bar-row"
                   onClick={() => onSelectNode(n.id)}
-                  title={`Highlight ${labelOf.get(n.id) ?? n.id} in the graph`}
+                  title={`Select ${labelOf.get(n.id) ?? n.id}`}
                 >
                   <span className="bar-head">
                     <span className="bar-name">{labelOf.get(n.id) ?? n.id}</span>

@@ -1,5 +1,6 @@
 import {
   CODE,
+  CURRENCIES,
   DECIMAL_COMMA,
   DOT_GROUPED,
   GROUPED,
@@ -58,7 +59,13 @@ const KIND = {
   wholeFloat: 17,
   /** Has to be tidied before it can be told what it is. */
   untidy: 18,
+  /** No kind of value: not zero when the amounts are in more than one currency. */
+  mixed: 19,
 } as const;
+
+/** What a kind goes up by for each currency along the list its value is in. */
+const CURRENCY_STEP = 32;
+const SIGNS = CURRENCIES.join("");
 
 /** A cell with something to take off it first: see `tidied`. */
 const UNTIDY = literal(`^[#='${SPACE}]|[${SPACE}]$`);
@@ -87,10 +94,18 @@ const tidied = (cell: string): string =>
 
 /** Without the unit, which is `bareText` in infer.ts. */
 const bare = (text: string): string =>
-  `regexp_replace(regexp_replace(${text}, '^([-+]?)\\$([0-9.])', '\\1\\2'), '([0-9]) ?%$', '\\1')`;
+  `regexp_replace(regexp_replace(${text}, '^([-+]?)[${SIGNS}] ?([0-9.])', '\\1\\2'), ` +
+  `'([0-9]) ?[%${SIGNS}]$', '\\1')`;
+
+/** Which currency an amount is in, as what its kind goes up by. */
+const currencyStep = (text: string): string =>
+  `CASE ${CURRENCIES.map(
+    (sign, i) => `WHEN contains(${text}, ${literal(sign)}) THEN ${(i + 1) * CURRENCY_STEP}`,
+  ).join(" ")} ELSE 0 END`;
 
 function kindOf(text: string, tidy: boolean): string {
   const digits = bare(text);
+  const currency = `(${currencyStep(text)})`;
   const dots = (value: string, unclear: number, pointed: number, plain: number) =>
     `CASE WHEN ${matches(value, DOT_GROUPED)} THEN ${unclear} ` +
     `WHEN contains(${value}, '.') THEN ${pointed} ELSE ${plain} END`;
@@ -102,7 +117,7 @@ function kindOf(text: string, tidy: boolean): string {
     `WHEN regexp_full_match(${text}, ${PLAIN_POINT}) THEN ${KIND.pointed} ` +
     `WHEN regexp_matches(${text}, ${DATED}) THEN ${KIND.word} ` +
     (tidy ? "" : `WHEN regexp_matches(${text}, ${UNTIDY}) THEN ${KIND.untidy} `) +
-    `WHEN NOT regexp_matches(${text}, '^[-+.$0-9]') THEN ${KIND.word} ` +
+    `WHEN NOT regexp_matches(${text}, '^[-+.${SIGNS}0-9]') THEN ${KIND.word} ` +
     `WHEN ${decimalOf(text)} IS NOT NULL THEN ` +
     `CASE WHEN ${matches(text, CODE)} OR (regexp_full_match(${text}, '[-+]?[0-9]{16,}') ` +
     `AND abs(${decimalOf(text)}) > ${Number.MAX_SAFE_INTEGER} ` +
@@ -110,12 +125,15 @@ function kindOf(text: string, tidy: boolean): string {
     `ELSE ${dots(text, KIND.unclearDot, KIND.pointed, KIND.number)} END ` +
     `WHEN ${matches(text, OTHER_BASE)} THEN ${KIND.code} ` +
     `WHEN ${decimalOf(digits)} IS NOT NULL ` +
-    `THEN ${dots(digits, KIND.unitUnclearDot, KIND.unitPointed, KIND.unit)} ` +
+    `THEN ${dots(digits, KIND.unitUnclearDot, KIND.unitPointed, KIND.unit)} + ${currency} ` +
     `WHEN ${matches(digits, DOT_GROUPED)} ` +
     `THEN CASE WHEN contains(${digits}, ',') THEN ${KIND.dotsAndComma} ELSE ${KIND.longDots} END ` +
+    `+ ${currency} ` +
     `WHEN ${matches(digits, GROUPED)} ` +
     `THEN CASE WHEN ${matches(digits, DECIMAL_COMMA)} THEN ${KIND.eitherComma} ELSE ${KIND.grouped} END ` +
-    `WHEN ${matches(digits, DECIMAL_COMMA)} THEN ${KIND.decimalComma} ELSE ${KIND.word} END`
+    `+ ${currency} ` +
+    `WHEN ${matches(digits, DECIMAL_COMMA)} THEN ${KIND.decimalComma} + ${currency} ` +
+    `ELSE ${KIND.word} END`
   );
 }
 
@@ -269,9 +287,13 @@ export function countKinds(table: TextTable): Query {
 /** One column's counts out of the answer, where a histogram reads `{1=20, 15=3}`. */
 export function readCounts(cell: CellValue): number[] {
   const counts = new Array<number>(Object.keys(KIND).length).fill(0);
-  for (const [, kind, count] of String(cell).matchAll(/(\d+)=(\d+)/g)) {
-    counts[Number(kind)] = Number(count);
+  const currencies = new Set<number>();
+  for (const [, key, count] of String(cell).matchAll(/(\d+)=(\d+)/g)) {
+    const currency = Math.floor(Number(key) / CURRENCY_STEP);
+    if (currency > 0) currencies.add(currency);
+    counts[Number(key) % CURRENCY_STEP] += Number(count);
   }
+  counts[KIND.mixed] = currencies.size > 1 ? 1 : 0;
   return counts;
 }
 
@@ -287,7 +309,10 @@ export function wholeIds(counts: number[]): { whole: boolean; float: boolean } {
 }
 
 const filledOf = (counts: number[]): number =>
-  counts.reduce((sum, count, kind) => (kind === KIND.blank ? sum : sum + count), 0);
+  counts.reduce(
+    (sum, count, kind) => (kind === KIND.blank || kind === KIND.mixed ? sum : sum + count),
+    0,
+  );
 
 /** The counts of a column as `tallyColumn` in infer.ts would have come to them. */
 export function tallyOf(counts: number[], delimiter: string): ColumnTally {
@@ -315,6 +340,7 @@ export function tallyOf(counts: number[], delimiter: string): ColumnTally {
     grouping: delimiter === "," || sum(KIND.pointed, KIND.unitPointed, KIND.grouped) > 0,
     dotsGroup: counts[KIND.dotsAndComma] > 0,
     dotsUnclear: sum(KIND.unclearDot, KIND.unitUnclearDot) > 0,
+    mixed: counts[KIND.mixed] > 0,
   };
 }
 

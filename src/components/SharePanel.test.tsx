@@ -53,9 +53,13 @@ async function save(gist: string) {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
   await type(field("Token"), "ghp_x");
-  await type(field("Gist"), gist);
+  await type(field("Update existing gist"), gist);
   await act(async () => el.querySelector<HTMLButtonElement>(".btn-primary")!.click());
-  return { asked, id: field("Gist").value, warning: el.querySelector(".warn")?.textContent };
+  return {
+    asked,
+    id: field("Update existing gist").value,
+    warning: el.querySelector(".warn")?.textContent,
+  };
 }
 
 test("the gist to update can be given by its address or its id, as when opening one", async () => {
@@ -70,7 +74,7 @@ test("the gist to update can be given by its address or its id, as when opening 
 test("what is no gist is not sent, nor taken for a new one", async () => {
   const { asked, id, warning } = await save("https://example.com/a.csv");
   expect(asked).toEqual([]);
-  expect(warning).toBe("That does not look like a gist URL or id.");
+  expect(warning).toBe("Not a gist URL or ID.");
   expect(id).toBe("https://example.com/a.csv");
   expect((await save("  ")).asked).toEqual(["POST https://api.github.com/gists"]);
 });

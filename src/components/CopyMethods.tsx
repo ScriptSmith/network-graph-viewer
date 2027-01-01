@@ -41,9 +41,9 @@ export function CopyMethods({ doc }: { doc: GraphDoc }) {
           type="button"
           className="btn"
           onClick={() => void copy()}
-          title="How each computed column was made, as text for a paper"
+          title="Describes how each computed column was made"
         >
-          {copied ? "Copied" : "Copy methods"}
+          {copied ? "Copied" : "Copy method notes"}
         </button>
       </div>
       <span className="visually-hidden" role="status">
@@ -51,9 +51,7 @@ export function CopyMethods({ doc }: { doc: GraphDoc }) {
       </span>
       {blocked !== null && (
         <>
-          <p className="warn">
-            This browser would not let the page reach the clipboard. Copy the text from here.
-          </p>
+          <p className="warn">The browser blocked the clipboard. Copy the text from here.</p>
           <textarea
             className="control"
             readOnly

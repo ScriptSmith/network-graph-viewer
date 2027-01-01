@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import type { Dataset, Graph, GraphDoc, GraphStyle, LabelMode, Mapping } from "../types";
 import { styleColumn } from "../types";
@@ -28,13 +28,20 @@ import { ScriptPanel, type ScriptRunRequest } from "./ScriptPanel";
 import { GistLoad } from "./GistLoad";
 import { UrlLoad } from "./UrlLoad";
 import { SharePanel } from "./SharePanel";
+import { tabIds, type SidebarTab } from "../lib/sidebarTabs";
+import { SidebarTabs } from "./SidebarTabs";
 import { FilterChain } from "./FilterChain";
 import { PalettePicker } from "./PalettePicker";
 import { SampleList } from "./SampleList";
 import { EdgeStyleSection, NodeStyleSection } from "./StyleSection";
-import { SAMPLES, type SampleNetwork } from "../samples";
+import type { SampleNetwork } from "../samples";
 
 interface SidebarProps {
+  tab: SidebarTab;
+  onTabChange: (tab: SidebarTab) => void;
+  /** Whether the tabs are icons alone. */
+  compact: boolean;
+  onCompactChange: (compact: boolean) => void;
   tables: symbol;
   dataset: Dataset | null;
   edgeTableIndex: number;
@@ -65,6 +72,8 @@ interface SidebarProps {
   sourcePanel?: ReactNode;
   /** New rows under the same setup: the update-data flow. */
   onUpdateFile: (file: File) => void;
+  /** A table with a row for each node, to lay over the nodes there are. */
+  onAttributeFile: (file: File) => void;
   /** Whether that is on offer, which it is not while another file is being opened. */
   canUpdate: boolean;
   onSample: (network: SampleNetwork) => void;
@@ -89,11 +98,9 @@ interface SidebarProps {
   onSeparate: () => void;
   onTidyLabels: () => void;
   onLabelModeChange: (mode: LabelMode) => void;
-  onExport: (format: "svg" | "png") => void;
+  onExportImage: () => void;
   /** Which painter is live, for the offers that depend on it. */
   renderer: RendererId;
-  /** Whether the live renderer can serialize the scene as SVG at all. */
-  svgExport: boolean;
   onExportData: (format: ExportFormat) => void;
   onExportHtml: () => void;
   onGist: (reference: string) => void;
@@ -118,12 +125,20 @@ interface SidebarProps {
 // graph formats alike, so the picker is not narrower than a drop would be.
 const ACCEPT = Array.from(new Set([...ACCEPTED_EXTENSIONS, ...TEXT_EXTENSIONS])).join(",");
 
-/** In the order they appear. Embedded, "data" is dropped and the rest shuffle up. */
-const STEPS = ["data", "columns", "filter", "style", "layout", "compute", "export"] as const;
-
 // The update path has its own input so picking a file cannot be mistaken for
 // replacing one: same accept list, different meaning on arrival.
+const ExportRow = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="export-row" role="group" aria-label={label}>
+    <span className="field-label">{label}</span>
+    <div className="btn-row">{children}</div>
+  </div>
+);
+
 export function Sidebar({
+  tab,
+  onTabChange,
+  compact,
+  onCompactChange,
   tables,
   dataset,
   edgeTableIndex,
@@ -150,6 +165,7 @@ export function Sidebar({
   sourcePanel,
   canUpdate,
   onUpdateFile,
+  onAttributeFile,
   onSample,
   onClear,
   onTableChange,
@@ -171,9 +187,8 @@ export function Sidebar({
   onSeparate,
   onTidyLabels,
   onLabelModeChange,
-  onExport,
+  onExportImage,
   renderer,
-  svgExport,
   onExportData,
   onExportHtml,
   onGist,
@@ -187,7 +202,23 @@ export function Sidebar({
   exportInput,
   onceRanked,
 }: SidebarProps) {
+  const id = useId();
+  const paneRef = useRef<HTMLDivElement>(null);
+  // Each has its own length, and where one was left says nothing of another.
+  useLayoutEffect(() => {
+    if (paneRef.current) paneRef.current.scrollTop = 0;
+  }, [tab]);
+  /** They all stay on the page, so a half-written script is still there later. */
+  const panel = (name: SidebarTab) => ({
+    className: "step",
+    role: "tabpanel",
+    id: tabIds(id, name).panel,
+    "aria-labelledby": tabIds(id, name).tab,
+    hidden: doc !== null && tab !== name,
+  });
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attributesInputRef = useRef<HTMLInputElement>(null);
   const updateInputRef = useRef<HTMLInputElement>(null);
 
   // These two lists survive here for the Layout step's column parameters; the
@@ -213,644 +244,589 @@ export function Sidebar({
       type="button"
       className="btn"
       onClick={() => updateInputRef.current?.click()}
-      title="New rows under this setup: filters, style, layout, computed columns and your table edits all stay"
+      title="Load new rows. Filters, style, layout and edits are kept."
     >
       Update data
     </button>
+  );
+
+  const attributesButton = (
+    <div className="btn-row">
+      <button
+        type="button"
+        className="btn"
+        onClick={() => attributesInputRef.current?.click()}
+        title="From a table with one row per node"
+      >
+        Add node attributes…
+      </button>
+    </div>
   );
 
   const activeFilterCount = chain.filter((s) => s.enabled).length;
   const multiTable = (dataset?.tables.length ?? 0) > 1;
   // A workspace, a link and a graph file leave no dataset, only the document.
   const fileName = dataset?.fileName ?? doc?.name;
-  // Embedded, the data came from the kernel: there is no file to choose,
-  // and a product title inside somebody's notebook is just noise.
-  const steps = embedded ? STEPS.filter((k) => k !== "data") : STEPS;
-  const stepNo = (key: (typeof STEPS)[number]) =>
-    (steps as readonly (typeof STEPS)[number][]).indexOf(key) + 1;
 
   return (
-    <aside className={embedded ? "sidebar sidebar-embedded" : "sidebar"}>
-      {!embedded && (
-        <header className="brand">
-          <h1>
-            Network
-            <br />
-            Graph Viewer
-          </h1>
-          <p className="tagline">Data in, network out.</p>
-        </header>
+    <aside className="sidebar">
+      {doc && (
+        <SidebarTabs
+          id={id}
+          shown={tab}
+          onShow={onTabChange}
+          compact={compact}
+          onCompactChange={onCompactChange}
+          filters={activeFilterCount}
+        />
       )}
-
-      {!embedded && (
-        <section className="step">
-          <h2 className="step-head">
-            <span className="step-no">{stepNo("data")}</span> Data
-          </h2>
-          <input
-            ref={fileInputRef}
-            className="visually-hidden"
-            type="file"
-            accept={ACCEPT}
-            onChange={(e) => handleFiles(e.target.files)}
-            aria-label="Upload a spreadsheet"
-          />
-          {doc && canUpdate && (
-            <input
-              ref={updateInputRef}
-              className="visually-hidden"
-              type="file"
-              accept={ACCEPT}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) onUpdateFile(file);
-                if (updateInputRef.current) updateInputRef.current.value = "";
-              }}
-              aria-label="Update the data from a file"
-            />
-          )}
-          <div className="step-body">
-            {sourcePanel}
-            {sourcePanel && doc ? (
-              <div className="btn-row">
-                {canUpdate && updateButton}
-                <button type="button" className="btn btn-quiet" onClick={onClear}>
-                  Clear
-                </button>
-              </div>
-            ) : doc ? (
-              <>
-                <div className="file-chip" title={fileName}>
-                  <span className="file-name">{fileName}</span>
-                  <span className="file-meta">
-                    {counted(doc.edges.rows.length, "edge row")} ·{" "}
-                    {counted(doc.nodes.rows.length, "node")}
-                  </span>
-                </div>
-                {dataset && multiTable && (
+      <div ref={paneRef} className="side-pane">
+        <section {...panel("data")}>
+          {/* Embedded, the data came from the kernel, and there is no file to choose. */}
+          {!embedded && (
+            <div className="step-part">
+              <input
+                ref={fileInputRef}
+                className="visually-hidden"
+                type="file"
+                accept={ACCEPT}
+                onChange={(e) => handleFiles(e.target.files)}
+                aria-label="Open a file"
+              />
+              {doc && canUpdate && (
+                <input
+                  ref={updateInputRef}
+                  className="visually-hidden"
+                  type="file"
+                  accept={ACCEPT}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onUpdateFile(file);
+                    if (updateInputRef.current) updateInputRef.current.value = "";
+                  }}
+                  aria-label="Update the data from a file"
+                />
+              )}
+              {doc && (
+                <input
+                  ref={attributesInputRef}
+                  className="visually-hidden"
+                  type="file"
+                  accept={ACCEPTED_EXTENSIONS.join(",")}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onAttributeFile(file);
+                    if (attributesInputRef.current) attributesInputRef.current.value = "";
+                  }}
+                  aria-label="Add node attributes from a file"
+                />
+              )}
+              <div className="step-body">
+                {sourcePanel}
+                {sourcePanel && doc ? (
                   <>
-                    <label className="field">
-                      <span className="field-label">Edge sheet</span>
-                      <select
-                        className="control"
-                        value={edgeTableIndex}
-                        onChange={(e) => onTableChange(Number(e.target.value), nodeTableIndex)}
-                      >
-                        {dataset.tables.map((t, i) => (
-                          <option key={t.name} value={i}>
-                            {t.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Node attributes sheet</span>
-                      <select
-                        className="control"
-                        value={nodeTableIndex ?? ""}
-                        onChange={(e) =>
-                          onTableChange(
-                            edgeTableIndex,
-                            e.target.value === "" ? null : Number(e.target.value),
-                          )
-                        }
-                      >
-                        <option value="">None (derive from edges)</option>
-                        {dataset.tables.map((t, i) =>
-                          i === edgeTableIndex ? null : (
-                            <option key={t.name} value={i}>
-                              {t.name}
-                            </option>
-                          ),
-                        )}
-                      </select>
-                    </label>
+                    <div className="btn-row">
+                      {canUpdate && updateButton}
+                      <button type="button" className="btn btn-quiet" onClick={onClear}>
+                        Close
+                      </button>
+                    </div>
+                    {attributesButton}
                   </>
-                )}
-                <div className="btn-row">
-                  {updateButton}
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={pickFile}
-                    title="Start over with this file: the setup goes with the old one"
-                  >
-                    Replace file
-                  </button>
-                  <button type="button" className="btn btn-quiet" onClick={onClear}>
-                    Clear
-                  </button>
-                </div>
-                {/* The ways in that are not a file, folded away once something
+                ) : doc ? (
+                  <>
+                    <div className="file-chip" title={fileName}>
+                      <span className="file-name">{fileName}</span>
+                      <span className="file-meta">
+                        {counted(doc.edges.rows.length, "row")},{" "}
+                        {counted(doc.nodes.rows.length, "node")}
+                      </span>
+                    </div>
+                    {dataset && multiTable && (
+                      <>
+                        <label className="field field-inline">
+                          <span className="field-label">Edges sheet</span>
+                          <select
+                            className="control"
+                            value={edgeTableIndex}
+                            onChange={(e) => onTableChange(Number(e.target.value), nodeTableIndex)}
+                          >
+                            {dataset.tables.map((t, i) => (
+                              <option key={t.name} value={i}>
+                                {t.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field field-inline">
+                          <span className="field-label">Nodes sheet</span>
+                          <select
+                            className="control"
+                            value={nodeTableIndex ?? ""}
+                            onChange={(e) =>
+                              onTableChange(
+                                edgeTableIndex,
+                                e.target.value === "" ? null : Number(e.target.value),
+                              )
+                            }
+                          >
+                            <option value="">None</option>
+                            {dataset.tables.map((t, i) =>
+                              i === edgeTableIndex ? null : (
+                                <option key={t.name} value={i}>
+                                  {t.name}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </label>
+                      </>
+                    )}
+                    <div className="btn-row">
+                      {updateButton}
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={pickFile}
+                        title="Open another file. Filters, style, layout and edits are discarded."
+                      >
+                        Replace file
+                      </button>
+                      <button type="button" className="btn btn-quiet" onClick={onClear}>
+                        Close
+                      </button>
+                    </div>
+                    {attributesButton}
+                    {/* The ways in that are not a file, folded away once something
                     is open: they replace what is on screen, so they should be
                     a deliberate reach rather than furniture. */}
-                <details className="load-other">
-                  <summary>Load something else</summary>
-                  <div className="load-other-body">
-                    <div className="field">
-                      <span className="field-label">Sample networks</span>
-                      <SampleList onPick={onSample} all />
-                    </div>
-                    <div className="field">
-                      <span className="field-label">From a GitHub gist</span>
-                      <GistLoad onLoad={onGist} />
-                    </div>
-                    <div className="field">
-                      <span className="field-label">From a link</span>
-                      <UrlLoad onOpen={onOpenUrl} />
-                    </div>
-                  </div>
-                </details>
-              </>
-            ) : (
-              <>
-                <button type="button" className="mini-drop" onClick={pickFile}>
-                  <strong>Choose a file</strong>
-                  <span>or drop a file or paste cells anywhere on the page</span>
-                </button>
-                <div className="field">
-                  <span className="field-label">Or start from a sample</span>
-                  <button type="button" className="btn" onClick={() => onSample(SAMPLES[0])}>
-                    Load sample dataset
-                  </button>
-                  <SampleList onPick={onSample} />
-                </div>
-                <div className="field">
-                  <span className="field-label">Or load a GitHub gist</span>
-                  <GistLoad onLoad={onGist} />
-                </div>
-                <div className="field">
-                  <span className="field-label">Or open a file from a link</span>
-                  <UrlLoad onOpen={onOpenUrl} />
-                </div>
-              </>
-            )}
-          </div>
-        </section>
-      )}
-
-      <section className={doc ? "step" : "step step-disabled"}>
-        <h2 className="step-head">
-          <span className="step-no">{stepNo("columns")}</span> Columns
-        </h2>
-        <div className="step-body">
-          {doc ? (
-            <>
-              <label className="field">
-                <span className="field-label">Edge source</span>
-                <select
-                  className="control"
-                  value={doc.mapping.source}
-                  onChange={(e) => onMappingChange({ source: e.target.value })}
-                >
-                  {doc.edges.columns.map((c) => (
-                    <option key={c.name}>{c.name}</option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="btn btn-quiet swap"
-                onClick={() =>
-                  onMappingChange({ source: doc.mapping.target, target: doc.mapping.source })
-                }
-                title="Swap source and target"
-              >
-                ⇅ swap
-              </button>
-              <label className="field">
-                <span className="field-label">Edge target</span>
-                <select
-                  className="control"
-                  value={doc.mapping.target}
-                  onChange={(e) => onMappingChange({ target: e.target.value })}
-                >
-                  {doc.edges.columns.map((c) => (
-                    <option key={c.name}>{c.name}</option>
-                  ))}
-                </select>
-              </label>
-              {doc.mapping.source === doc.mapping.target && (
-                <p className="warn">
-                  Source and target are the same column, so every edge is a self-loop and gets
-                  skipped.
-                </p>
-              )}
-              <label
-                className="check-item"
-                title="Arrowheads, measures and exported files go by this"
-              >
-                <input
-                  type="checkbox"
-                  checked={!doc.undirected}
-                  onChange={(e) => onDirectedChange(e.target.checked)}
-                />
-                <span className="check-name">Edges have a direction</span>
-              </label>
-              <p className="note">
-                {doc.nodes.rows.length} nodes{" "}
-                {doc.nodesDeclared ? "from the node sheet" : "derived from the edge endpoints"}.
-              </p>
-              <label className="check-item">
-                <input
-                  type="checkbox"
-                  checked={showIsolated}
-                  onChange={(e) => onShowIsolatedChange(e.target.checked)}
-                />
-                <span className="check-name">Show nodes with no edges</span>
-              </label>
-              {graph && graph.skippedRows > 0 && (
-                <p className="note">
-                  {graph.skippedRows} {graph.skippedRows === 1 ? "row" : "rows"} skipped (empty
-                  endpoint or self-loop).
-                </p>
-              )}
-              <BipartiteProjection
-                doc={doc}
-                labelColumn={styleColumn(style.nodeLabel)}
-                onProject={onProject}
-              />
-            </>
-          ) : (
-            <p className="note">Load data first.</p>
-          )}
-        </div>
-      </section>
-
-      <section className={doc ? "step" : "step step-disabled"}>
-        <h2 className="step-head">
-          <span className="step-no">{stepNo("filter")}</span> Filter
-          {activeFilterCount > 0 && <span className="step-badge">{activeFilterCount}</span>}
-        </h2>
-        <div className="step-body">
-          {doc ? (
-            <FilterChain
-              doc={doc}
-              chain={chain}
-              results={chainResults}
-              selectedId={selectedId}
-              labels={nodeLabels(doc, styleColumn(style.nodeLabel))}
-              showIsolated={showIsolated}
-              active={visible}
-              remember={remember}
-              onChange={onChainChange}
-            />
-          ) : (
-            <p className="note">Load data first.</p>
-          )}
-        </div>
-      </section>
-
-      <section className={doc ? "step" : "step step-disabled"}>
-        <h2 className="step-head">
-          <span className="step-no">{stepNo("style")}</span> Style
-        </h2>
-        <div className="step-body">
-          {doc ? (
-            <>
-              <NodeStyleSection
-                doc={doc}
-                style={style}
-                colors={colors}
-                labelMode={labelMode}
-                chosenScope={nodeStyleScope}
-                onScopeChange={onNodeStyleScopeChange}
-                onStyleChange={onStyleChange}
-                onMappingChange={onMappingChange}
-                onLabelModeChange={onLabelModeChange}
-              />
-              <EdgeStyleSection
-                doc={doc}
-                repeatedRows={repeatedRows}
-                style={style}
-                edgeColors={edgeColors}
-                chosenScope={edgeStyleScope}
-                onScopeChange={onEdgeStyleScopeChange}
-                onStyleChange={onStyleChange}
-                onMappingChange={onMappingChange}
-              />
-              <div className="style-group">
-                <h3 className="style-group-head">Colors</h3>
-                <PalettePicker style={style} onStyleChange={onStyleChange} />
+                    <details className="load-other">
+                      <summary>Open another</summary>
+                      <div className="load-other-body">
+                        <div className="field">
+                          <span className="field-label">Samples</span>
+                          <SampleList onPick={onSample} />
+                        </div>
+                        <div className="field">
+                          <span className="field-label">GitHub gist</span>
+                          <GistLoad onLoad={onGist} />
+                        </div>
+                        <div className="field">
+                          <span className="field-label">File URL</span>
+                          <UrlLoad onOpen={onOpenUrl} />
+                        </div>
+                      </div>
+                    </details>
+                  </>
+                ) : null}
               </div>
-            </>
-          ) : (
-            <p className="note">Load data first.</p>
-          )}
-        </div>
-      </section>
-
-      <section className={graph ? "step" : "step step-disabled"}>
-        <h2 className="step-head">
-          <span className="step-no">{stepNo("layout")}</span> Layout
-        </h2>
-        <div className="step-body">
-          <div className="radio-list" role="radiogroup" aria-label="Layout algorithm">
-            {/* A renderer-owned layout is only on offer where its renderer is
-                the one drawing, but one already chosen stays listed so the
-                selection is never pointing at an option that is not there. */}
-            {LAYOUTS.filter(
-              (l) => l.positions !== "renderer" || renderer === "webgl" || layout === l.id,
-            ).map((l) => (
-              <label key={l.id} className="radio-item">
-                <input
-                  type="radio"
-                  name="layout"
-                  value={l.id}
-                  checked={layout === l.id}
-                  disabled={!graph}
-                  onChange={() => onLayoutChange(l.id)}
-                />
-                <span className="radio-name">{l.name}</span>
-                <span className="radio-blurb">{l.blurb}</span>
-              </label>
-            ))}
-          </div>
-
-          {/* Here while a simulation is moving or held, gone once it settles:
-              a control for a run, not a setting of the layout. */}
-          {layoutActivity !== "idle" && (
-            <div className="btn-row">
-              <button
-                type="button"
-                className="btn"
-                onClick={onLayoutPause}
-                title={
-                  layoutActivity === "paused"
-                    ? "Set the layout moving again"
-                    : "Hold the layout where it stands"
-                }
-              >
-                {layoutActivity === "paused" ? "Resume" : "Pause"}
-              </button>
             </div>
           )}
 
-          {graph &&
-            layoutDefinition(layout).params.map((param) => {
-              if (param.kind === "number") {
-                const value = Number(layoutParams[param.key] ?? param.default);
-                return (
-                  <label key={param.key} className="field">
-                    <span className="field-label">
-                      {param.name} {param.step < 1 ? value.toFixed(1) : value}
-                    </span>
-                    <input
-                      type="range"
-                      className="range"
-                      min={param.min}
-                      max={param.max}
-                      step={param.step}
-                      value={value}
-                      onChange={(e) => onLayoutParamChange(param.key, Number(e.target.value))}
+          {doc && (
+            <div className="step-part">
+              {!embedded && <h2 className="step-head">Columns</h2>}
+              <div className="step-body">
+                {doc ? (
+                  <>
+                    <label className="field field-inline">
+                      <span className="field-label">Source</span>
+                      <select
+                        className="control"
+                        value={doc.mapping.source}
+                        onChange={(e) => onMappingChange({ source: e.target.value })}
+                      >
+                        {doc.edges.columns.map((c) => (
+                          <option key={c.name}>{c.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field field-inline">
+                      <span className="field-label">Target</span>
+                      <select
+                        className="control"
+                        value={doc.mapping.target}
+                        onChange={(e) => onMappingChange({ target: e.target.value })}
+                      >
+                        {doc.edges.columns.map((c) => (
+                          <option key={c.name}>{c.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-quiet swap"
+                      onClick={() =>
+                        onMappingChange({ source: doc.mapping.target, target: doc.mapping.source })
+                      }
+                      title="Swap source and target"
+                    >
+                      Swap
+                    </button>
+                    {doc.mapping.source === doc.mapping.target && (
+                      <p className="warn">
+                        Source and target are the same column, so every edge is a self-loop and gets
+                        skipped.
+                      </p>
+                    )}
+                    <label className="check-item" title="Affects arrowheads, measures and exports">
+                      <input
+                        type="checkbox"
+                        checked={!doc.undirected}
+                        onChange={(e) => onDirectedChange(e.target.checked)}
+                      />
+                      <span className="check-name">Directed</span>
+                    </label>
+                    <label className="check-item">
+                      <input
+                        type="checkbox"
+                        checked={showIsolated}
+                        onChange={(e) => onShowIsolatedChange(e.target.checked)}
+                      />
+                      <span className="check-name">Show isolated nodes</span>
+                    </label>
+                    {graph && graph.skippedRows > 0 && (
+                      <p className="note">
+                        {counted(graph.skippedRows, "row")} skipped (empty endpoint or self-loop).
+                      </p>
+                    )}
+                    <BipartiteProjection
+                      doc={doc}
+                      labelColumn={styleColumn(style.nodeLabel)}
+                      onProject={onProject}
                     />
-                  </label>
-                );
-              }
-              if (param.kind === "merge") {
-                const { weightMerge } = layoutWeights(layoutParams);
-                if (!repeatedRows || !layoutParams[param.column]) return null;
-                return (
-                  <WeightMergeSelect
-                    key={param.key}
-                    value={weightMerge}
-                    undirected={graph.undirected}
-                    drawn
-                    onChange={(merge) => onLayoutParamChange(param.key, merge)}
+                  </>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {doc && (
+          <>
+            <section {...panel("filters")}>
+              <div className="step-body">
+                {doc ? (
+                  <FilterChain
+                    doc={doc}
+                    chain={chain}
+                    results={chainResults}
+                    selectedId={selectedId}
+                    labels={nodeLabels(doc, styleColumn(style.nodeLabel))}
+                    showIsolated={showIsolated}
+                    active={visible && tab === "filters"}
+                    remember={remember}
+                    onChange={onChainChange}
                   />
-                );
-              }
-              if (param.kind === "boolean") {
-                return (
-                  <label key={param.key} className="check-item" title={param.blurb}>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(layoutParams[param.key] ?? param.default)}
-                      onChange={(e) => onLayoutParamChange(param.key, e.target.checked)}
+                ) : null}
+              </div>
+            </section>
+
+            <section {...panel("style")}>
+              <div className="step-body">
+                {doc ? (
+                  <>
+                    <NodeStyleSection
+                      doc={doc}
+                      style={style}
+                      colors={colors}
+                      labelMode={labelMode}
+                      chosenScope={nodeStyleScope}
+                      onScopeChange={onNodeStyleScopeChange}
+                      onStyleChange={onStyleChange}
+                      onMappingChange={onMappingChange}
+                      onLabelModeChange={onLabelModeChange}
                     />
-                    <span className="check-name">{param.name}</span>
-                  </label>
-                );
-              }
-              // Node params read the node table directly, so only real node
-              // columns can appear; the empty option falls back to the colour.
-              const fromScope =
-                param.scope === "nodes"
-                  ? nodeTableColumns
-                  : edgeColumns.filter((c) => c.type === "number");
-              const choices = param.numeric
-                ? fromScope.filter((c) => c.type === "number")
-                : fromScope;
-              // One chosen earlier is still read once its column is an end of
-              // the edges, or of another type.
-              const chosen = String(layoutParams[param.key] ?? param.default);
-              const table = param.scope === "nodes" ? doc?.nodes : doc?.edges;
-              const isHeld =
-                !choices.some((c) => c.name === chosen) &&
-                table !== undefined &&
-                hasColumn(table, chosen);
-              return (
-                <label key={param.key} className="field">
-                  <span className="field-label">{param.name}</span>
-                  <select
-                    className="control"
-                    value={chosen}
-                    onChange={(e) => onLayoutParamChange(param.key, e.target.value)}
-                  >
-                    <option value="">
-                      {param.scope === "nodes" && !param.numeric
-                        ? "Whatever colours the nodes"
-                        : "None"}
-                    </option>
-                    {isHeld && <option>{chosen}</option>}
-                    {choices.map((c) => (
-                      <option key={c.name}>{c.name}</option>
-                    ))}
-                  </select>
+                    <EdgeStyleSection
+                      doc={doc}
+                      repeatedRows={repeatedRows}
+                      style={style}
+                      edgeColors={edgeColors}
+                      chosenScope={edgeStyleScope}
+                      onScopeChange={onEdgeStyleScopeChange}
+                      onStyleChange={onStyleChange}
+                      onMappingChange={onMappingChange}
+                    />
+                    <div className="style-group">
+                      <h3 className="style-group-head">Palettes</h3>
+                      <PalettePicker style={style} onStyleChange={onStyleChange} />
+                    </div>
+                  </>
+                ) : null}
+              </div>
+            </section>
+
+            <section {...panel("layout")}>
+              <div className="step-body">
+                <div className="radio-list" role="radiogroup" aria-label="Layout algorithm">
+                  {/* A renderer-owned layout is only on offer where its renderer is
+                the one drawing, but one already chosen stays listed so the
+                selection is never pointing at an option that is not there. */}
+                  {LAYOUTS.filter(
+                    (l) => l.positions !== "renderer" || renderer === "webgl" || layout === l.id,
+                  ).map((l) => (
+                    <label key={l.id} className="radio-item" title={l.blurb}>
+                      <input
+                        type="radio"
+                        name="layout"
+                        value={l.id}
+                        checked={layout === l.id}
+                        disabled={!graph}
+                        onChange={() => onLayoutChange(l.id)}
+                      />
+                      <span className="radio-name">{l.name}</span>
+                    </label>
+                  ))}
+                </div>
+
+                {/* Here while a simulation is moving or held, gone once it settles:
+              a control for a run, not a setting of the layout. */}
+                {layoutActivity !== "idle" && (
+                  <div className="btn-row">
+                    <button type="button" className="btn" onClick={onLayoutPause}>
+                      {layoutActivity === "paused" ? "Resume" : "Pause"}
+                    </button>
+                  </div>
+                )}
+
+                {graph &&
+                  layoutDefinition(layout).params.map((param) => {
+                    if (param.kind === "number") {
+                      const value = Number(layoutParams[param.key] ?? param.default);
+                      return (
+                        <label key={param.key} className="field">
+                          <span className="field-label">
+                            {param.name} {param.step < 1 ? value.toFixed(1) : value}
+                          </span>
+                          <input
+                            type="range"
+                            className="range"
+                            min={param.min}
+                            max={param.max}
+                            step={param.step}
+                            value={value}
+                            onChange={(e) => onLayoutParamChange(param.key, Number(e.target.value))}
+                          />
+                        </label>
+                      );
+                    }
+                    if (param.kind === "merge") {
+                      const { weightMerge } = layoutWeights(layoutParams);
+                      if (!repeatedRows || !layoutParams[param.column]) return null;
+                      return (
+                        <WeightMergeSelect
+                          key={param.key}
+                          value={weightMerge}
+                          undirected={graph.undirected}
+                          drawn
+                          onChange={(merge) => onLayoutParamChange(param.key, merge)}
+                        />
+                      );
+                    }
+                    if (param.kind === "boolean") {
+                      return (
+                        <label key={param.key} className="check-item" title={param.blurb}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(layoutParams[param.key] ?? param.default)}
+                            onChange={(e) => onLayoutParamChange(param.key, e.target.checked)}
+                          />
+                          <span className="check-name">{param.name}</span>
+                        </label>
+                      );
+                    }
+                    // Node params read the node table directly, so only real node
+                    // columns can appear; the empty option falls back to the colour.
+                    const fromScope =
+                      param.scope === "nodes"
+                        ? nodeTableColumns
+                        : edgeColumns.filter((c) => c.type === "number");
+                    const choices = param.numeric
+                      ? fromScope.filter((c) => c.type === "number")
+                      : fromScope;
+                    // One chosen earlier is still read once its column is an end of
+                    // the edges, or of another type.
+                    const chosen = String(layoutParams[param.key] ?? param.default);
+                    const table = param.scope === "nodes" ? doc?.nodes : doc?.edges;
+                    const isHeld =
+                      !choices.some((c) => c.name === chosen) &&
+                      table !== undefined &&
+                      hasColumn(table, chosen);
+                    return (
+                      <label key={param.key} className="field">
+                        <span className="field-label">{param.name}</span>
+                        <select
+                          className="control"
+                          value={chosen}
+                          onChange={(e) => onLayoutParamChange(param.key, e.target.value)}
+                        >
+                          <option value="">
+                            {param.scope === "nodes" && !param.numeric ? "Same as colour" : "None"}
+                          </option>
+                          {isHeld && <option>{chosen}</option>}
+                          {choices.map((c) => (
+                            <option key={c.name}>{c.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+
+                <label className="field">
+                  <span className="field-label">Spacing {style.spacing.toFixed(1)}</span>
+                  <input
+                    type="range"
+                    className="range"
+                    min={0.6}
+                    max={1.8}
+                    step={0.1}
+                    value={style.spacing}
+                    disabled={!graph}
+                    onChange={(e) => onStyleChange({ spacing: Number(e.target.value) })}
+                  />
                 </label>
-              );
-            })}
+                <label className="check-item">
+                  <input
+                    type="checkbox"
+                    checked={preventOverlap}
+                    disabled={!graph}
+                    onChange={(e) => onPreventOverlapChange(e.target.checked)}
+                  />
+                  <span className="check-name">Prevent overlap</span>
+                </label>
+                <div className="btn-row">
+                  <button type="button" className="btn" disabled={!graph} onClick={onSeparate}>
+                    Remove overlaps
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!graph || labelMode === "none"}
+                    onClick={onTidyLabels}
+                    title="Moves nodes until labels don't overlap"
+                  >
+                    Separate labels
+                  </button>
+                </div>
+              </div>
+            </section>
 
-          <label className="field">
-            <span className="field-label">Spacing</span>
-            <input
-              type="range"
-              className="range"
-              min={0.6}
-              max={1.8}
-              step={0.1}
-              value={style.spacing}
-              disabled={!graph}
-              onChange={(e) => onStyleChange({ spacing: Number(e.target.value) })}
-            />
-          </label>
-          <label className="check-item">
-            <input
-              type="checkbox"
-              checked={preventOverlap}
-              disabled={!graph}
-              onChange={(e) => onPreventOverlapChange(e.target.checked)}
-            />
-            <span className="check-name">Keep nodes from overlapping</span>
-          </label>
-          <div className="btn-row">
-            <button type="button" className="btn" disabled={!graph} onClick={onSeparate}>
-              Fix overlaps now
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={!graph || labelMode === "none"}
-              onClick={onTidyLabels}
-              title="Nudge nodes apart until the visible labels stop overlapping"
-            >
-              Tidy labels
-            </button>
-          </div>
-        </div>
-      </section>
+            <section {...panel("measures")}>
+              <div className="step-body">
+                {doc && graph ? (
+                  <ComputePanel
+                    tables={tables}
+                    doc={doc}
+                    nodeCount={graph.nodes.length}
+                    edgeCount={graph.links.length}
+                    onCompute={onCompute}
+                    onClearComputed={onClearComputed}
+                    onShowColumns={onShowColumns}
+                  />
+                ) : null}
+                {doc && graph && (
+                  <details className="script-block">
+                    <summary>Script</summary>
+                    <ScriptPanel onRun={onScript} remember={remember} />
+                  </details>
+                )}
+              </div>
+            </section>
 
-      <section className={doc ? "step" : "step step-disabled"}>
-        <h2 className="step-head">
-          <span className="step-no">{stepNo("compute")}</span> Compute
-        </h2>
-        <div className="step-body">
-          {doc && graph ? (
-            <ComputePanel
-              tables={tables}
-              doc={doc}
-              nodeCount={graph.nodes.length}
-              edgeCount={graph.links.length}
-              onCompute={onCompute}
-              onClearComputed={onClearComputed}
-              onShowColumns={onShowColumns}
-            />
-          ) : (
-            <p className="note">Load data first.</p>
-          )}
-          {doc && graph && (
-            <details className="script-block">
-              <summary>Write your own</summary>
-              <ScriptPanel onRun={onScript} remember={remember} />
-            </details>
-          )}
-        </div>
-      </section>
+            <section {...panel("export")}>
+              <div className="step-body">
+                <ExportRow label="Image">
+                  <button type="button" className="btn" disabled={!graph} onClick={onExportImage}>
+                    PNG, SVG…
+                  </button>
+                </ExportRow>
+                <ExportRow label="Graph">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!graph}
+                    onClick={() => onExportData("gexf")}
+                    title="For Gephi. Includes positions and colours."
+                  >
+                    GEXF
+                  </button>
+                  <button type="button" className="btn" onClick={() => onExportData("graphml")}>
+                    GraphML
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!graph}
+                    onClick={() => onExportData("dot")}
+                    title="For Graphviz. Includes colours and sizes."
+                  >
+                    DOT
+                  </button>
+                </ExportRow>
+                <ExportRow label="Tables">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => onExportData("csv")}
+                    title="The edges table. The table below exports the rows it shows."
+                  >
+                    CSV
+                  </button>
+                </ExportRow>
+                <ExportRow label="Project">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => onExportData("workspace")}
+                    title="Tables, filters, style and layout, to reopen here"
+                  >
+                    Workspace
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={onExportHtml}
+                    title="An interactive copy that opens in any browser"
+                  >
+                    HTML page
+                  </button>
+                </ExportRow>
+                {doc && [...doc.nodes.columns, ...doc.edges.columns].some((c) => c.computed) && (
+                  <CopyMethods doc={doc} />
+                )}
+                <span className="field-label export-share-label">Share</span>
+                <SharePanel
+                  ready={doc !== null}
+                  buildLink={buildLink}
+                  buildFiles={async () => {
+                    if (!(await onceRanked())) return null;
+                    const input = exportInput();
+                    if (!input) return null;
+                    const workspace = exportAs("workspace", input);
+                    const gexf = exportAs("gexf", input);
+                    return gexf.content ? [workspace, gexf] : [workspace];
+                  }}
+                  description={doc ? `${doc.name} (Network Graph Viewer)` : "Network Graph Viewer"}
+                  loadedGistId={gistId}
+                  onSaved={onGistSaved}
+                  remember={remember}
+                  appUrl={appUrl}
+                />
+              </div>
+            </section>
+          </>
+        )}
 
-      <section className={graph ? "step" : "step step-disabled"}>
-        <h2 className="step-head">
-          <span className="step-no">{stepNo("export")}</span> Export
-        </h2>
-        <div className="step-body">
-          <div className="btn-row">
-            {/* A vector export is a serialization of the SVG scene, so it is
-                only on offer while the SVG renderer is the one drawing. */}
-            {svgExport && (
-              <button
-                type="button"
-                className="btn"
-                disabled={!graph}
-                onClick={() => onExport("svg")}
-              >
-                SVG
-              </button>
-            )}
-            <button type="button" className="btn" disabled={!graph} onClick={() => onExport("png")}>
-              PNG
-            </button>
-          </div>
-          <div className="btn-row">
-            <button
-              type="button"
-              className="btn"
-              disabled={!graph}
-              onClick={() => onExportData("gexf")}
-              title="Gephi's format, including positions and colours"
-            >
-              GEXF
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={!doc}
-              onClick={() => onExportData("graphml")}
-            >
-              GraphML
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={!graph}
-              onClick={() => onExportData("dot")}
-              title="Graphviz's format, carrying the colours and sizes on screen"
-            >
-              DOT
-            </button>
-          </div>
-          <div className="btn-row">
-            <button
-              type="button"
-              className="btn"
-              disabled={!doc}
-              onClick={() => onExportData("workspace")}
-              title="Everything: both tables, filters, styling, layout and positions"
-            >
-              Workspace
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={!doc}
-              onClick={() => onExportData("csv")}
-            >
-              CSV
-            </button>
-          </div>
-          <div className="btn-row">
-            <button
-              type="button"
-              className="btn"
-              disabled={!doc}
-              onClick={onExportHtml}
-              title="One self-contained file: the whole interactive viewer with the data inside"
-            >
-              HTML page
-            </button>
-          </div>
-          {doc && [...doc.nodes.columns, ...doc.edges.columns].some((c) => c.computed) && (
-            <CopyMethods doc={doc} />
-          )}
-          <span className="field-label export-share-label">Share</span>
-          <SharePanel
-            ready={doc !== null}
-            buildLink={buildLink}
-            buildFiles={async () => {
-              if (!(await onceRanked())) return null;
-              const input = exportInput();
-              if (!input) return null;
-              const workspace = exportAs("workspace", input);
-              const gexf = exportAs("gexf", input);
-              return gexf.content ? [workspace, gexf] : [workspace];
-            }}
-            description={doc ? `${doc.name} — Network Graph Viewer` : "Network Graph Viewer"}
-            loadedGistId={gistId}
-            onSaved={onGistSaved}
-            remember={remember}
-            appUrl={appUrl}
-          />
-        </div>
-      </section>
-
-      <footer className="sidebar-footer">
-        {!embedded && <p>Files are parsed in your browser and never uploaded.</p>}
-        <a
-          href="https://github.com/ScriptSmith/network-graph-viewer"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Source on GitHub
-        </a>
-      </footer>
+        <footer className="sidebar-footer">
+          <a
+            href="https://github.com/ScriptSmith/network-graph-viewer"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Source on GitHub
+          </a>
+        </footer>
+      </div>
     </aside>
   );
 }

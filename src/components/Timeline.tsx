@@ -132,7 +132,7 @@ export function Timeline({
     const dates = chosen?.dates ?? false;
     const lo = window_?.min ?? bins.min;
     const hi = window_?.max ?? bins.max;
-    return `${formatTime(lo, dates)} – ${formatTime(hi, dates)}`;
+    return `${formatTime(lo, dates)} to ${formatTime(hi, dates)}`;
   })();
 
   const windowSet = step !== null && (step.min !== null || step.max !== null || draft !== null);
@@ -141,7 +141,7 @@ export function Timeline({
     <div
       ref={drag.ref}
       className={`timeline at-${corner}${drag.dragging ? " dragging" : ""}`}
-      title="Drag into another corner"
+      title="Drag to move"
       {...drag.handleProps}
     >
       <div className="timeline-head">
@@ -158,7 +158,7 @@ export function Timeline({
           }}
           aria-label="Timeline column"
         >
-          <option value="">No timeline</option>
+          <option value="">Choose a column</option>
           {/* A window over a column that isn't offered is still one. */}
           {step !== null && chosen === null && (
             <option value={`${step.table}:${step.column}`}>{step.column}</option>
@@ -178,7 +178,7 @@ export function Timeline({
               onClick={togglePlay}
               disabled={bins === null || bins.counts.length < 2}
               aria-pressed={playing}
-              title={playing ? "Pause and keep this window" : "Step the window through time"}
+              title={playing ? "Pause" : "Play"}
             >
               {playing ? "❚❚" : "▶"}
             </button>
@@ -192,7 +192,7 @@ export function Timeline({
                   onPreview({ min: null, max: null });
                   onCommit();
                 }}
-                title="Open the window to the whole range"
+                title="Show the whole range"
               >
                 All
               </button>

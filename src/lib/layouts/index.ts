@@ -69,14 +69,14 @@ export const LAYOUTS: LayoutDefinition[] = [
   {
     id: "force",
     name: "Force",
-    blurb: "Physics simulation, clusters emerge",
+    blurb: "Connected nodes attract, all others repel",
     positions: "physics",
     params: [],
   },
   {
     id: "forceatlas2",
     name: "ForceAtlas2",
-    blurb: "Gephi's layout: hubs ringed by their neighbours",
+    blurb: "The layout Gephi uses",
     positions: "physics",
     params: [
       {
@@ -110,7 +110,7 @@ export const LAYOUTS: LayoutDefinition[] = [
         name: "Strong gravity",
         kind: "boolean",
         default: false,
-        blurb: "Pulls harder the further out a node drifts",
+        blurb: "Pull towards the centre grows with distance",
       },
       { key: "weightColumn", name: "Edge weight", kind: "column", scope: "edges", default: "" },
       {
@@ -125,42 +125,42 @@ export const LAYOUTS: LayoutDefinition[] = [
   {
     id: "gpu",
     name: "Force (GPU)",
-    blurb: "cosmos.gl's simulation on the graphics card, for very large graphs",
+    blurb: "For very large graphs. Differs from run to run.",
     positions: "renderer",
     params: [],
   },
   {
     id: "hierarchy",
     name: "Hierarchy",
-    blurb: "Layered top-down from the roots",
+    blurb: "Layers from the top down",
     positions: "computed",
     params: [],
   },
   {
     id: "radial",
     name: "Radial",
-    blurb: "Rings by distance from the roots",
+    blurb: "Rings by distance from the centre",
     positions: "computed",
     params: [],
   },
   {
     id: "circle",
     name: "Circle",
-    blurb: "Everyone on one ring, grouped",
+    blurb: "One ring, ordered by group",
     positions: "computed",
     params: [],
   },
   {
     id: "grid",
     name: "Grid",
-    blurb: "Rows and columns by connections",
+    blurb: "Ordered by degree",
     positions: "computed",
     params: [],
   },
   {
     id: "geo",
     name: "Geographic",
-    blurb: "Nodes at their real coordinates, no basemap",
+    blurb: "Needs latitude and longitude. No basemap.",
     positions: "computed",
     params: [
       {
@@ -183,15 +183,15 @@ export const LAYOUTS: LayoutDefinition[] = [
   },
   {
     id: "script",
-    name: "Scripted",
-    blurb: "Positions from the last layout script you ran",
+    name: "From script",
+    blurb: "Positions from the last layout script",
     positions: "external",
     params: [],
   },
   {
     id: "circlepack",
     name: "Circle pack",
-    blurb: "One disc per group, packed together",
+    blurb: "One disc per group",
     positions: "computed",
     params: [
       { key: "groupBy", name: "Group by", kind: "column", scope: "nodes", default: "" },

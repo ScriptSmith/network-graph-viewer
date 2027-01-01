@@ -169,7 +169,7 @@ export function NodeSearch({ doc, graph, style, corner, onPick, inputRef }: Node
         ref={input}
         className="node-search-input"
         type="text"
-        placeholder="Find (/)"
+        placeholder="Find node (/)"
         aria-label="Find a node"
         role="combobox"
         aria-expanded={showing}

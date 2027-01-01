@@ -104,6 +104,19 @@ export function timeValues(rows: Row[], column: string, read: NumberReader = asT
   return out;
 }
 
+const DAY = 86_400_000;
+
+/** What a date field shows for a time coordinate, and nothing for none. */
+export const asDateField = (value: number | null): string =>
+  value === null ? "" : formatTime(value, true);
+
+/** The moment a day picked in a date field begins, or ends where the whole of it is meant. */
+export function fromDateField(text: string, edge: "start" | "end"): number | null {
+  const start = Date.parse(`${text}T00:00:00Z`);
+  if (isNaN(start)) return null;
+  return edge === "start" ? start : start + DAY - 1;
+}
+
 /** A time coordinate back as something readable: a date, or the number itself. */
 export function formatTime(value: number, dates: boolean): string {
   if (!dates) {

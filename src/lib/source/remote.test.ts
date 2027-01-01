@@ -87,8 +87,8 @@ test("a fetch that fails says why, in the words a source has for it", async () =
 test("a link with credentials in it is never asked for", async () => {
   const fetch = status(200);
   const link = "https://ana:s3cret@example.com/a.json";
-  expect(checkUrl(link)).toMatch(/credentials/);
-  await expect(fetchFile(link)).rejects.toThrow(/credentials/);
+  expect(checkUrl(link)).toMatch(/user name or password/);
+  await expect(fetchFile(link)).rejects.toThrow(/user name or password/);
   await expect(fetchFile("ftp://example.com/a.json")).rejects.toThrow(/http/);
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -149,7 +149,9 @@ describe("whether a file can be read in parts", () => {
     status(403);
     await expect(openLink(LINK)).rejects.toThrow(/refused.*403.*expired/);
     const fetch = status(200);
-    await expect(openLink("https://ana:pw@example.com/a.parquet")).rejects.toThrow(/credentials/);
+    await expect(openLink("https://ana:pw@example.com/a.parquet")).rejects.toThrow(
+      /user name or password/,
+    );
     expect(fetch).not.toHaveBeenCalled();
   });
 });

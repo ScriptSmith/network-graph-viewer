@@ -1,7 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { HeaderAnchor, HeaderPopover } from "../useHeaderPopover";
-import { listen, usePortalTarget, useRootNode } from "../RootContext";
+import { activeWithin, listen, usePortalTarget, useRootNode } from "../RootContext";
 
 interface HeaderPanelProps {
   popover: HeaderPopover;
@@ -10,6 +10,17 @@ interface HeaderPanelProps {
   /** A cap of the panel's own, under whatever the window allows it. */
   maxHeight?: number;
   children: ReactNode;
+}
+
+/** What Tab stops at in a panel. A group of radio buttons is one stop, at the chosen one. */
+function tabStops(panel: HTMLElement): HTMLElement[] {
+  const all = panel.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea");
+  return [...all].filter(
+    (el) =>
+      el.tabIndex >= 0 &&
+      !el.matches(":disabled") &&
+      !(el instanceof HTMLInputElement && el.type === "radio" && !el.checked),
+  );
 }
 
 /**
@@ -33,7 +44,7 @@ export function HeaderPanel({ popover, width, className, maxHeight, children }: 
 }
 
 function Panel({
-  popover: { buttonRef, close, reanchor },
+  popover: { buttonRef, homeRef, byKeyRef, close, reanchor },
   anchor,
   width,
   className,
@@ -44,6 +55,17 @@ function Panel({
   const root = useRootNode();
   const portalTarget = usePortalTarget();
 
+  // Before the panel is taken out of the page, which would leave the focus on
+  // nothing. A press elsewhere goes on to take it from there.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const home = homeRef.current;
+    if (byKeyRef.current && panel !== null) tabStops(panel)[0]?.focus();
+    return () => {
+      if (panel?.contains(activeWithin(root))) home?.focus({ preventScroll: true });
+    };
+  }, [byKeyRef, homeRef, root]);
+
   useEffect(() => {
     const dismiss = (e: Event) => {
       const target = e.target;
@@ -53,6 +75,15 @@ function Panel({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
+      // Round inside the panel, since what is next to it on the page is
+      // nothing that it has to do with.
+      const panel = panelRef.current;
+      if (e.key !== "Tab" || panel === null) return;
+      const stops = tabStops(panel);
+      const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+      if (edge === undefined || activeWithin(root) !== edge) return;
+      e.preventDefault();
+      (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
     };
     const offPointer = listen(root, "pointerdown", dismiss);
     const offKey = listen(root, "keydown", onKeyDown);

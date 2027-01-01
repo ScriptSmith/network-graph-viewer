@@ -167,8 +167,7 @@ const { edges, nodes } = build();
 export const CITATIONS = sample({
   id: "citations",
   name: "Citation network",
-  blurb:
-    "Generated: 600 papers over twenty years, each citing earlier work. Papers go by citation key and wear their titles as labels, and the graph is large enough to need filtering.",
+  blurb: "600 generated papers and their citations.",
   dataset: {
     fileName: "sample-citation-network",
     tables: [

@@ -73,6 +73,22 @@ test("groups take palette slots in order and run out at its end", () => {
   expect(groupColorMap(groups).get("a")).toBe(CATEGORICAL[0]);
 });
 
+test("a group keeps its color when a filter changes which groups are left", () => {
+  const colors = ["#111111", "#222222", "#333333"];
+  const whole = ["a", "b", "c", "d", "e"];
+  expect([...groupColorMap(["c", "a"], colors, whole)]).toEqual([
+    ["c", "#333333"],
+    ["a", "#111111"],
+  ]);
+  // One with no color of its own takes one that nothing on screen has.
+  expect([...groupColorMap(["d", "b", "e"], colors, whole)]).toEqual([
+    ["d", "#111111"],
+    ["b", "#222222"],
+    ["e", "#333333"],
+  ]);
+  expect([...groupColorMap(whole, colors, whole)]).toEqual([...groupColorMap(whole, colors)]);
+});
+
 test("a cell reads as a color, or does not", () => {
   expect(parseColor("#B7410E")).toBe("#b7410e");
   expect(parseColor("  #b41  ")).toBe("#bb4411");

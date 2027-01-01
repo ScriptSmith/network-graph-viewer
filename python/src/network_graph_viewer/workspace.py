@@ -560,6 +560,12 @@ _TARGET_HINTS = re.compile(
 )
 _SOURCE_SOFT = re.compile(r"source|src|from|supervisor|manager|parent", re.IGNORECASE)
 _TARGET_SOFT = re.compile(r"target|dst|supervisee|report|child|dest", re.IGNORECASE)
+# Words for an end that only count in the name of a column, and not beside a date.
+_SOURCE_WORDS = re.compile(r"(?:^|[^a-z])(?:payer|sender|caller)(?:[^a-z]|$)", re.IGNORECASE)
+_TARGET_WORDS = re.compile(
+    r"(?:^|[^a-z])(?:to|payee|receiver|recipient|callee)(?:[^a-z]|$)", re.IGNORECASE
+)
+_DATED = re.compile(r"(?:^|[^a-z])(?:date|time|year|month|day|valid)(?:[^a-z]|$)", re.IGNORECASE)
 # What a column with no name in its file is called, by ``read_csv`` among others.
 _NAMELESS = re.compile(r"|Column [A-Z]+|__EMPTY(_[0-9]+)?|Unnamed: [0-9]+")
 
@@ -576,13 +582,15 @@ def _guess_ends(names: Sequence[str], source: str | None, target: str | None) ->
     named = [name for name in names if not _NAMELESS.fullmatch(name)]
     pool = names if len(named) < 2 else named
 
-    def find(exact: re.Pattern[str], soft: re.Pattern[str], taken: str | None) -> str | None:
+    def find(
+        exact: re.Pattern[str], soft: re.Pattern[str], words: re.Pattern[str], taken: str | None
+    ) -> str | None:
         free = [name for name in names if name != taken]
         for matches in (exact.fullmatch, soft.search):
             for name in free:
                 if matches(name):
                     return name
-        return None
+        return next((n for n in free if words.search(n) and not _DATED.search(n)), None)
 
     def other(taken: str) -> str:
         return next((name for name in pool if name != taken), pool[0])
@@ -590,11 +598,11 @@ def _guess_ends(names: Sequence[str], source: str | None, target: str | None) ->
     if source is not None and target is not None:
         return source, target
     if source is not None:
-        return source, find(_TARGET_HINTS, _TARGET_SOFT, source) or other(source)
+        return source, find(_TARGET_HINTS, _TARGET_SOFT, _TARGET_WORDS, source) or other(source)
     if target is not None:
-        return find(_SOURCE_HINTS, _SOURCE_SOFT, target) or other(target), target
-    source = find(_SOURCE_HINTS, _SOURCE_SOFT, None)
-    target = None if source is None else find(_TARGET_HINTS, _TARGET_SOFT, source)
+        return find(_SOURCE_HINTS, _SOURCE_SOFT, _SOURCE_WORDS, target) or other(target), target
+    source = find(_SOURCE_HINTS, _SOURCE_SOFT, _SOURCE_WORDS, None)
+    target = None if source is None else find(_TARGET_HINTS, _TARGET_SOFT, _TARGET_WORDS, source)
     if source is None or target is None:
         return pool[0], other(pool[0])
     return source, target

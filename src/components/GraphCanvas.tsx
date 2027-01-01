@@ -49,6 +49,7 @@ import { hasColumn, presentWeights } from "../lib/doc";
 import { endpointId as endpoint, mergedWidthText, weightScale } from "../lib/graph";
 import { incidenceOf, nodeIndex, sameStructure } from "../lib/graphIndex";
 import { isRemoteSource } from "../lib/images";
+import { legendNode, paintLegend, placeLegend, type LegendContent } from "../lib/legend";
 import { contentBounds } from "../lib/export";
 import { connections, counted, displayCell, formatMetric } from "../lib/format";
 import { DEFAULT_COLORS, type GraphTheme, type Palette } from "../theme";
@@ -83,7 +84,7 @@ export interface GraphCanvasHandle {
   /** Bring one node into view if it is out of it, at the scale the view has. */
   reveal: (id: string) => void;
   /** The scene as a standalone SVG, or null under a renderer that cannot say. */
-  buildExport: () => string | null;
+  buildExport: (options?: PictureOptions) => string | null;
   /**
    * Where every node of the document is, or last was for one that is not on
    * stage. These objects are the only ones that ever hold coordinates: the
@@ -96,11 +97,28 @@ export interface GraphCanvasHandle {
    */
   settledPositions: () => Map<string, Point>;
   /** The scene painted afresh at export scale, under any renderer. */
-  exportPng: () => Promise<Blob | null>;
+  exportPng: (options?: PictureOptions) => Promise<Blob | null>;
+  /** The size in pixels of a PNG at each scale worth having, the largest first. */
+  pictureSizes: (legend: LegendContent | null) => {
+    scale: number;
+    width: number;
+    height: number;
+  }[];
   /** Hold the layout simulation where it stands, whoever is running it. */
   pauseLayout: () => void;
   /** Set it moving again from where it stopped. */
   resumeLayout: () => void;
+}
+
+export interface PictureOptions {
+  /** What a legend beside the graph says, or nothing for no legend. */
+  legend?: LegendContent | null;
+  /** Leave out the background. */
+  transparent?: boolean;
+  /** Pixels to one unit of the scene. */
+  scale?: number;
+  /** The most pixels on either side, for a preview. */
+  longestSide?: number;
 }
 
 interface GraphCanvasProps {
@@ -157,7 +175,12 @@ interface GraphCanvasProps {
   /** The node side of the same question. */
   nodeAttrsFor?: (d: GraphNode) => Column[];
   selection: GraphSelection | null;
-  onSelect: (next: GraphSelection | null) => void;
+  /** The nodes selected together, when there are several. */
+  group?: ReadonlySet<string>;
+  /** `add` is a click or a key that adds to what is selected. */
+  onSelect: (next: GraphSelection | null, add?: boolean) => void;
+  /** Nodes that a rectangle was drawn round, with Shift held. Absent, none can be. */
+  onSelectArea?: (ids: string[]) => void;
   /**
    * Expand the neighbourhood around one node, which a double-click on it asks
    * for. Optional, since a host that offers no exploration should not grow one
@@ -206,7 +229,6 @@ interface GraphCanvasProps {
    * dropped on the canvas and when a file arrives carrying a layout.
    */
   seedPositions?: RefObject<Map<string, { x: number; y: number }> | null>;
-  ambient?: boolean;
   /**
    * Whether to skip the movement that is decoration: layouts settle instead of
    * being watched, the view jumps instead of easing. Resolved by the app from
@@ -235,6 +257,13 @@ const SETTLE_TICKS = 200;
 
 /** The widest a PNG export will paint, whatever the scene's extent asks for. */
 const PNG_MAX_PIXELS = 8192;
+const PNG_MAX_SCALE = 4;
+
+/** The page of an exported picture, with room on the right for a legend. */
+function pageFor(nodes: GraphNode[], legend: LegendContent | null | undefined, theme: GraphTheme) {
+  const box = contentBounds(nodes, 70);
+  return legend ? placeLegend(legend, box, theme) : { page: box, legend: null };
+}
 
 /** Layouts that are a simulation left to run, rather than places worked out. */
 const SIMULATED: ReadonlySet<LayoutId> = new Set(
@@ -242,6 +271,7 @@ const SIMULATED: ReadonlySet<LayoutId> = new Set(
 );
 
 const EMPTY_PINNED: ReadonlySet<string> = new Set();
+const NO_GROUP: ReadonlySet<string> = new Set();
 const NO_EDGE_ATTRS = (): string[] => [];
 const NO_NODE_ATTRS = (): Column[] => [];
 
@@ -321,7 +351,9 @@ export function GraphCanvas({
   edgeAttrsFor = NO_EDGE_ATTRS,
   nodeAttrsFor = NO_NODE_ATTRS,
   selection,
+  group = NO_GROUP,
   onSelect,
+  onSelectArea,
   onExpandFrom,
   highlightPath = null,
   dimmed = null,
@@ -332,17 +364,16 @@ export function GraphCanvas({
   onPinNode,
   onRendererFailed,
   onSimulationRunning,
-  ambient = false,
   reducedMotion: reducedMotionProp = false,
   ref,
 }: GraphCanvasProps) {
   const selectedId = selection?.kind === "node" ? selection.id : null;
   const selectedEdge = selection?.kind === "edge" ? selection : null;
-  // The ambient backdrop is a handful of marks and no interaction, so the SVG
-  // renderer is always the right painter for it.
-  const activeRenderer: RendererId = ambient ? "svg" : renderer;
   const containerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
+  const marqueeRef = useRef<HTMLDivElement>(null);
+  /** Whether the drag in progress has gone anywhere yet. */
+  const movedRef = useRef(false);
   const rendererRef = useRef<RendererHandle>(null);
 
   const simRef = useRef<Simulation<GraphNode, GraphLink> | null>(null);
@@ -481,14 +512,15 @@ export function GraphCanvas({
     labelMode,
     selectedId,
     selectedEdge,
+    group,
     onSelect,
+    onSelectArea,
     onExpandFrom,
     palette,
     colors,
     edgeColors,
     edgeAttrsFor,
     nodeAttrsFor,
-    ambient,
     style,
     brokenImages,
     allowRemoteImages,
@@ -510,14 +542,15 @@ export function GraphCanvas({
     labelMode,
     selectedId,
     selectedEdge,
+    group,
     onSelect,
+    onSelectArea,
     onExpandFrom,
     palette,
     colors,
     edgeColors,
     edgeAttrsFor,
     nodeAttrsFor,
-    ambient,
     style,
     brokenImages,
     allowRemoteImages,
@@ -587,12 +620,10 @@ export function GraphCanvas({
   /**
    * One voice for "the layout is moving", whichever engine moves it: the d3
    * simulation's restarts and end event, or the WebGL renderer's own
-   * lifecycle. The ambient backdrop never speaks; its drifting is decoration,
-   * not a layout anyone would pause.
+   * lifecycle.
    */
   const runningRef = useRef(false);
   const notifyRunning = (running: boolean) => {
-    if (liveRef.current.ambient) return;
     runningRef.current = running;
     liveRef.current.onSimulationRunning?.(running);
   };
@@ -617,6 +648,7 @@ export function GraphCanvas({
         undirected: graphRef.current.undirected === true,
         layout: live.layout,
         selectedId: live.selectedId,
+        group: live.group,
         selectedEdge:
           live.selectedEdge === null
             ? null
@@ -636,7 +668,7 @@ export function GraphCanvas({
       };
     };
     const callbacks: RendererCallbacks = {
-      onSelect: (next) => liveRef.current.onSelect(next),
+      onSelect: (next, add) => liveRef.current.onSelect(next, add),
       onHoverNode: (d, event) => {
         const changed = hoverNodeRef.current !== (d?.id ?? null);
         hoverNodeRef.current = d?.id ?? null;
@@ -660,6 +692,7 @@ export function GraphCanvas({
         rendererRef.current?.restyle();
       },
       onDragStart: (d) => {
+        movedRef.current = false;
         disarmSettleFit();
         hideTooltipRef.current();
         // Under a renderer-owned simulation the renderer moves the node; our
@@ -671,6 +704,7 @@ export function GraphCanvas({
         d.fy = d.y;
       },
       onDragMove: (d, x, y) => {
+        movedRef.current = true;
         if (rendererRef.current?.runsSimulation?.(liveRef.current.layout)) {
           d.x = x;
           d.y = y;
@@ -679,7 +713,9 @@ export function GraphCanvas({
         d.fx = x;
         d.fy = y;
       },
-      onDragEnd: (d, x, y, pin) => {
+      onDragEnd: (d, x, y, shifted) => {
+        // A click ends a drag too, and one with Shift held selects.
+        const pin = shifted && movedRef.current;
         if (rendererRef.current?.runsSimulation?.(liveRef.current.layout)) {
           d.x = x;
           d.y = y;
@@ -730,10 +766,10 @@ export function GraphCanvas({
   const restyle = () => rendererRef.current?.restyle();
 
   const computeBaseLabels = () => {
-    const { labelMode: mode, ambient: amb } = liveRef.current;
+    const { labelMode: mode } = liveRef.current;
     const nodes = shared.scene.nodes;
     const set = new Set<string>();
-    if (!amb && mode !== "none") {
+    if (mode !== "none") {
       if (mode === "all" || nodes.length <= 80) {
         nodes.forEach((n) => set.add(n.id));
       } else {
@@ -767,16 +803,15 @@ export function GraphCanvas({
       layoutParams: params,
       scriptedTargets: scripted,
       preventOverlap: separate,
-      ambient: amb,
       style: st,
     } = liveRef.current;
-    const spacing = amb ? 1 : st.spacing;
+    const { spacing } = st;
 
     // A renderer-owned layout hands the physics over wholesale: cosmos runs
     // its simulation on the GPU and our simulation stands down until the
     // layout, or the renderer, changes back.
     const owner = rendererRef.current;
-    if (!amb && owner?.runsSimulation?.(current)) {
+    if (owner?.runsSimulation?.(current)) {
       if (kick === null) return;
       sim.stop();
       rendererOwnedSimRef.current = true;
@@ -812,13 +847,12 @@ export function GraphCanvas({
     // they were dragged to, or where an edit found them, rather than where the
     // layout would put them if it were asked again.
     const over = kick === 0 || (kick === null && sim.alpha() < sim.alphaMin());
-    const stay = over && !amb && !SIMULATED.has(current);
-    const targets =
-      amb || stay
-        ? null
-        : current === "script"
-          ? (scripted ?? null)
-          : computeTargets(current, params, graphRef.current);
+    const stay = over && !SIMULATED.has(current);
+    const targets = stay
+      ? null
+      : current === "script"
+        ? (scripted ?? null)
+        : computeTargets(current, params, graphRef.current);
     if (stay || targets) {
       for (const n of nodes) {
         const t = targets?.get(n.id);
@@ -836,7 +870,7 @@ export function GraphCanvas({
         .force("y", forceY<GraphNode>((d) => d.ty ?? 0).strength(0.3));
     } else {
       for (const n of nodes) release(n);
-      if (!amb && current === "forceatlas2") {
+      if (current === "forceatlas2") {
         // ForceAtlas2 supplies its own repulsion, attraction and gravity, so
         // it replaces the charge and link forces rather than joining them.
         const { doc } = liveRef.current;
@@ -852,16 +886,16 @@ export function GraphCanvas({
                 (l) =>
                   (48 + (l.source as GraphNode).radius + (l.target as GraphNode).radius) * spacing,
               )
-              .strength(amb ? 0.5 : 0.35),
+              .strength(0.35),
           )
           .force(
             "charge",
             forceManyBody<GraphNode>()
-              .strength((amb ? -120 : -260) * spacing * Math.sqrt(spacing))
+              .strength(-260 * spacing * Math.sqrt(spacing))
               .distanceMax(700 * spacing),
           )
-          .force("x", forceX<GraphNode>(0).strength(amb ? 0.045 : 0.03))
-          .force("y", forceY<GraphNode>(0).strength(amb ? 0.045 : 0.03))
+          .force("x", forceX<GraphNode>(0).strength(0.03))
+          .force("y", forceY<GraphNode>(0).strength(0.03))
           .force(
             "collide",
             forceCollide<GraphNode>((d) => d.radius + 4),
@@ -869,7 +903,7 @@ export function GraphCanvas({
       }
     }
 
-    if (!amb && separate && !sim.force("collide")) {
+    if (separate && !sim.force("collide")) {
       sim.force("collide", forceCollide<GraphNode>((d) => d.radius + 4).strength(0.9));
     }
 
@@ -891,7 +925,7 @@ export function GraphCanvas({
      * longer than the animation would have, and a page that stops responding is
      * not an improvement on a page that moves.
      */
-    if (reducedMotion.current && !amb && nodes.length <= SETTLE_LIMIT) {
+    if (reducedMotion.current && nodes.length <= SETTLE_LIMIT) {
       sim.alpha(kick).stop();
       sim.tick(SETTLE_TICKS);
       sim.alpha(0);
@@ -1019,8 +1053,12 @@ export function GraphCanvas({
       case " ":
         event.preventDefault();
         event.stopPropagation();
-        liveRef.current.onSelect({ kind: "node", id: d.id });
-        announce(`${d.id} selected`);
+        liveRef.current.onSelect({ kind: "node", id: d.id }, event.shiftKey);
+        announce(
+          event.shiftKey && liveRef.current.group.has(d.id)
+            ? `${d.id} taken out of the selection`
+            : `${d.id} selected`,
+        );
         return;
       case "Escape":
         event.stopPropagation();
@@ -1137,7 +1175,7 @@ export function GraphCanvas({
       .join("");
     const degree = graph.undirected
       ? connections(d.degree)
-      : `${d.inDegree} in · ${d.outDegree} out`;
+      : `${d.inDegree} in, ${d.outDegree} out`;
     return (
       `<div class="tip-title">${escapeHtml(d.label)}</div>${idLine}${group}${value}${image}` +
       `${lines}<div class="tip-meta">${degree}</div>`
@@ -1311,12 +1349,9 @@ export function GraphCanvas({
     }
 
     const sim = forceSimulation<GraphNode, GraphLink>(nodes)
-      .velocityDecay(ambient ? 0.35 : 0.45)
+      .velocityDecay(0.45)
       .on("tick", draw)
       .on("end.activity", () => notifyRunning(false));
-    // The empty state's background drifts forever, which is exactly the kind of
-    // motion the setting is about, so it settles and stops instead.
-    if (ambient && !reducedMotion.current) sim.alphaDecay(0.002).alphaMin(0);
     simRef.current?.stop();
     simRef.current = sim;
 
@@ -1417,7 +1452,7 @@ export function GraphCanvas({
     computeBaseLabels();
     restyle();
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [labelMode, selection, style.arrows, theme, highlightPath, dimmed]);
+  }, [labelMode, selection, group, style.arrows, theme, highlightPath, dimmed]);
 
   // Pinning holds the node where it stands; unpinning hands it back to the
   // layout, which is the same act as switching layouts, so the same code runs
@@ -1464,10 +1499,10 @@ export function GraphCanvas({
     return () => {
       // Leaving WebGL there is no view to carry: cosmos kept its camera to
       // itself, so `cameraRef` still describes some renderer before it.
-      swapCameraRef.current = activeRenderer === "webgl" ? null : cameraRef.current;
+      swapCameraRef.current = renderer === "webgl" ? null : cameraRef.current;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRenderer]);
+  }, [renderer]);
 
   // Declared after every effect that consults it, so it runs last in each
   // commit and the rebuild's stand-down lasts exactly that one commit.
@@ -1510,12 +1545,28 @@ export function GraphCanvas({
       const node = shared.scene.nodes.find((n) => n.id === id);
       if (node) revealNode(node, 0);
     },
-    buildExport: () => {
+    buildExport: (options = {}) => {
       const r = rendererRef.current;
       const nodes = shared.scene.nodes;
       if (!r?.exportSvg || nodes.length === 0) return null;
-      const box = contentBounds(nodes, 70);
-      return r.exportSvg(box, liveRef.current.theme.surface);
+      const { theme } = liveRef.current;
+      const { page, legend } = pageFor(nodes, options.legend, theme);
+      return r.exportSvg(
+        page,
+        options.transparent ? null : theme.surface,
+        legend && legendNode(legend),
+      );
+    },
+    pictureSizes: (legend) => {
+      const { nodes } = shared.scene;
+      if (nodes.length === 0) return [];
+      const { page } = pageFor(nodes, legend, liveRef.current.theme);
+      const most = Math.min(PNG_MAX_SCALE, PNG_MAX_PIXELS / Math.max(page.width, page.height));
+      return [most, most / 2, most / 4].map((scale) => ({
+        scale,
+        width: Math.round(page.width * scale),
+        height: Math.round(page.height * scale),
+      }));
     },
     positions: () => {
       rendererRef.current?.syncPositions?.();
@@ -1558,23 +1609,26 @@ export function GraphCanvas({
       simRef.current?.restart();
       notifyRunning(true);
     },
-    exportPng: async () => {
+    exportPng: async ({ legend: content, transparent, scale: asked = 2, longestSide } = {}) => {
       const { nodes, links } = shared.scene;
       if (nodes.length === 0) return null;
       // A GPU simulation may hold fresher positions than the nodes do.
       rendererRef.current?.syncPositions?.();
-      const box = contentBounds(nodes, 70);
+      const { page: box, legend } = pageFor(nodes, content, liveRef.current.theme);
       // The scene is repainted at export scale rather than screenshotted, so
       // the file is crisp whatever the window looked like; the scale gives
       // way when the layout's extent would ask for an absurd surface.
-      const scale = Math.min(2, PNG_MAX_PIXELS / Math.max(box.width, box.height));
+      const longest = Math.max(box.width, box.height);
+      const scale = Math.min(asked, (longestSide ?? PNG_MAX_PIXELS) / longest);
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(box.width * scale));
       canvas.height = Math.max(1, Math.round(box.height * scale));
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("Canvas 2D is unavailable in this browser.");
-      ctx.fillStyle = liveRef.current.theme.surface;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (!transparent) {
+        ctx.fillStyle = liveRef.current.theme.surface;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
       ctx.setTransform(scale, 0, 0, scale, -box.x * scale, -box.y * scale);
       const view: ViewState = {
         ...shared.view(),
@@ -1583,6 +1637,7 @@ export function GraphCanvas({
         keyboardFocusId: null,
       };
       paintScene(ctx, nodes, links, view, { exportSafe: true });
+      if (legend) paintLegend(ctx, legend);
       return await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob(
           (b) => (b ? resolve(b) : reject(new Error("PNG encoding failed."))),
@@ -1592,41 +1647,102 @@ export function GraphCanvas({
     },
   }));
 
-  // Ids for the bits the svg points at. Two canvases are never mounted at once
-  // (the ambient one stands in for the real one), so a fixed id is safe, and a
-  // shadow root scopes them anyway.
+  /**
+   * Shift and a drag over the background select what the rectangle has in it.
+   * Taken on the way down, before the renderer's own drag to pan hears of it.
+   * The places are asked of the renderer, so it is one piece of code for three.
+   */
+  useEffect(() => {
+    const container = containerRef.current;
+    const marquee = marqueeRef.current;
+    if (!container || !marquee) return;
+    const at = (event: MouseEvent) => {
+      const { left, top } = container.getBoundingClientRect();
+      return { x: event.clientX - left, y: event.clientY - top };
+    };
+    const placesOnScreen = () => {
+      const r = rendererRef.current;
+      r?.syncPositions?.();
+      return shared.scene.nodes.flatMap((node) => {
+        const [x, y] = [node.x ?? 0, node.y ?? 0];
+        const centre = r?.screenPoint(x, y);
+        const edge = r?.screenPoint(x + node.radius, y);
+        return centre && edge ? [{ id: node.id, ...centre, radius: edge.x - centre.x }] : [];
+      });
+    };
+    const onDown = (event: MouseEvent) => {
+      if (!event.shiftKey || event.button !== 0) return;
+      if (!liveRef.current.onSelectArea) return;
+      const from = at(event);
+      const places = placesOnScreen();
+      if (places.some(({ x, y, radius }) => Math.hypot(x - from.x, y - from.y) <= radius + 2)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const box = { left: from.x, top: from.y, right: from.x, bottom: from.y };
+      const onMove = (moved: MouseEvent) => {
+        const to = at(moved);
+        box.left = Math.min(from.x, to.x);
+        box.top = Math.min(from.y, to.y);
+        box.right = Math.max(from.x, to.x);
+        box.bottom = Math.max(from.y, to.y);
+        marquee.hidden = false;
+        marquee.style.transform = `translate(${box.left}px, ${box.top}px)`;
+        marquee.style.width = `${box.right - box.left}px`;
+        marquee.style.height = `${box.bottom - box.top}px`;
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove, true);
+        window.removeEventListener("mouseup", onUp, true);
+        marquee.hidden = true;
+        // The click that follows is over the background, and would let go of it all.
+        const swallow = (click: MouseEvent) => click.stopPropagation();
+        container.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => container.removeEventListener("click", swallow, true));
+        const inside = places.filter(
+          ({ x, y }) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom,
+        );
+        if (inside.length > 0) liveRef.current.onSelectArea?.(inside.map(({ id }) => id));
+      };
+      window.addEventListener("mousemove", onMove, true);
+      window.addEventListener("mouseup", onUp, true);
+    };
+    container.addEventListener("mousedown", onDown, true);
+    return () => container.removeEventListener("mousedown", onDown, true);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Ids for the bits the svg points at. Two canvases are never mounted at once,
+  // so a fixed id is safe, and a shadow root scopes them anyway.
   const helpId = "graph-keys-help";
   return (
-    <div className={ambient ? "graph-canvas ambient" : "graph-canvas"} ref={containerRef}>
-      {activeRenderer === "svg" && (
+    <div className="graph-canvas" ref={containerRef}>
+      {renderer === "svg" && (
         <SvgScene
           ref={rendererRef}
           shared={shared}
-          ambient={ambient}
           theme={theme}
           arrowColors={arrowColors}
           imagePatterns={imagePatterns}
         />
       )}
-      {activeRenderer === "canvas" && <CanvasScene ref={rendererRef} shared={shared} />}
-      {activeRenderer === "webgl" && (
+      {renderer === "canvas" && <CanvasScene ref={rendererRef} shared={shared} />}
+      {renderer === "webgl" && (
         <WebglScene ref={rendererRef} shared={shared} onFailed={() => onRendererFailed?.()} />
       )}
-      {!ambient && <div className="graph-tooltip" ref={tooltipRef} />}
-      {!ambient && (
-        <>
-          <p id={helpId} className="visually-hidden">
-            Left and right arrows move through every node, most connected first. Up and down move
-            between the neighbours of the current node. Enter selects it, Escape clears the
-            selection.
-          </p>
-          {/* Written to directly rather than rendered from state: focus moves on
+      <div className="graph-tooltip" ref={tooltipRef} />
+      <div className="marquee" ref={marqueeRef} hidden />
+      <p id={helpId} className="visually-hidden">
+        Left and right arrows move through every node, most connected first. Up and down move
+        between the neighbours of the current node. Enter selects it, Shift and Enter adds it to the
+        selection, Escape clears the selection.
+      </p>
+      {/* Written to directly rather than rendered from state: focus moves on
               every arrow press, and re-rendering the whole canvas to say so
               would be a great deal of work to announce one name. React is given
               no children here, so nothing it owns is being overwritten. */}
-          <div ref={liveRegionRef} className="visually-hidden" role="status" aria-live="polite" />
-        </>
-      )}
+      <div ref={liveRegionRef} className="visually-hidden" role="status" aria-live="polite" />
     </div>
   );
 }

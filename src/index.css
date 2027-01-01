@@ -1,37 +1,36 @@
-/* Warm-dark instrument panel. Graph marks are styled with SVG attributes
+/* The interface has no hue of its own, so that a colour on screen always comes
+   from the data. Graph marks are styled with SVG attributes
    in theme.ts so exports match the screen; this file styles the chrome. */
 
 /* `:host` as well as `:root`, because embedded the app lives in a shadow root
    and a custom property declared on the page's document would never reach it. */
 :root,
 :host {
-  --page: #111110;
-  --surface: #1a1a19;
-  --panel: #161615;
-  --raised: #222220;
-  --raised-2: #29292672;
-  --ink: #f4f3ee;
-  --ink-2: #c3c2b7;
-  --ink-3: #898781;
+  --page: #141414;
+  --surface: #1b1b1b;
+  --panel: #181818;
+  --raised: #242424;
+  --raised-2: rgba(255, 255, 255, 0.05);
+  --ink: #f2f2f2;
+  --ink-2: #c8c8c8;
+  --ink-3: #a3a3a3;
   --hairline: rgba(255, 255, 255, 0.09);
   --hairline-strong: rgba(255, 255, 255, 0.16);
-  --accent: #3987e5;
-  --accent-hover: #4f96ea;
+  --accent: var(--ink);
+  --tint: rgba(255, 255, 255, 0.09);
+  --accent-hover: #ffffff;
   /* Text on an accent-filled button, which is the one place the ink inverts. */
-  --on-accent: #0b0b0b;
+  --on-accent: #181818;
   --danger: #e66767;
   --danger-bg: #2b1b1b;
   --danger-ink: #f4d9d9;
   --warn: #ec9a5a;
-  /* Floating things: a menu over the panels, a card over the graph. Slightly
-     translucent, so what they cover is still legible underneath. */
-  --overlay: #232321f2;
-  --overlay-strong: #161615ee;
-  --scrim: #1a1a19d9;
+  /* Floating things: a menu over the panels, a card over the graph. */
+  --overlay: #2a2a2a;
+  --overlay-strong: #181818;
+  --scrim: #1b1b1bf0;
   --shadow: rgba(0, 0, 0, 0.45);
-  /* The dot grid behind the graph. */
-  --dot: rgba(255, 255, 255, 0.045);
-  --radius: 10px;
+  --radius: 4px;
   --font-display: "Bricolage Grotesque", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
   --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -42,35 +41,33 @@
    element roots the app: the document served as a page, the shadow host
    embedded. It has to be one of those two rather than the app's own div,
    because custom properties have to reach the popovers portalled out of it.
-   Warm rather than pure white, to match the dark theme's warmth. Graph marks
-   are not styled here, since they have to survive being exported on their
+   Graph marks are not styled here, since they have to survive being exported on their
    own; `theme.ts` holds their side of this. */
 :root[data-theme="light"],
 :host([data-theme="light"]) {
-  --page: #f2f1ec;
-  --surface: #faf9f5;
-  --panel: #f7f6f1;
-  --raised: #e9e8e1;
+  --page: #ececec;
+  --surface: #fafafa;
+  --panel: #f2f2f2;
+  --raised: #ffffff;
   --raised-2: rgba(0, 0, 0, 0.05);
-  --ink: #1a1a19;
-  --ink-2: #45443e;
-  --ink-3: #74726b;
+  --ink: #1a1a1a;
+  --ink-2: #404040;
+  --ink-3: #5e5e5e;
   --hairline: rgba(0, 0, 0, 0.11);
   --hairline-strong: rgba(0, 0, 0, 0.2);
-  --accent: #2b6ec2;
-  --accent-hover: #1f5da9;
+  --tint: rgba(0, 0, 0, 0.07);
+  --accent-hover: #000000;
   --on-accent: #ffffff;
   --danger: #c0403c;
   --danger-bg: #fbe9e8;
   --danger-ink: #7a2320;
   --warn: #9a5a15;
-  --overlay: #fffffff2;
-  --overlay-strong: #fbfaf7ee;
-  --scrim: #faf9f5d9;
+  --overlay: #ffffff;
+  --overlay-strong: #ffffff;
+  --scrim: #fffffff0;
   /* Lighter than the dark theme's: a hard black shadow on a pale surface
      reads as dirt rather than as depth. */
-  --shadow: rgba(28, 26, 20, 0.16);
-  --dot: rgba(0, 0, 0, 0.055);
+  --shadow: rgba(0, 0, 0, 0.14);
   color-scheme: light;
 }
 
@@ -99,11 +96,15 @@ body,
   background: var(--page);
   color: var(--ink-2);
   font-family: var(--font-body);
-  font-size: 14px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.45;
 }
 
-button {
+button,
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -149,7 +150,7 @@ button {
    zeroes its column and the gutter beside it, so the graph gets the room back
    and the edge tabs, which read the same widths, follow the edge that moved. */
 .app {
-  --sidebar-col: var(--sidebar-width, 316px);
+  --sidebar-col: calc(var(--sidebar-width, 316px) + var(--sidebar-tabs, 106px));
   --sidebar-gutter: 6px;
   --stats-col: var(--stats-width, 340px);
   --stats-gutter: 6px;
@@ -197,7 +198,7 @@ button {
   border: 1px solid var(--hairline-strong);
   background: var(--raised);
   color: var(--ink);
-  font-size: 19px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
 }
@@ -211,11 +212,7 @@ button {
 /* Collapsed, an arrow says a panel can open but not which one. Embedded all
    three start closed, so all three have to name themselves. */
 .panel-toggle-label {
-  font-family: var(--font-display);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -265,7 +262,6 @@ button {
   height: 76px;
   border-left: none;
   border-radius: 0 9px 9px 0;
-  box-shadow: 4px 0 14px var(--shadow);
 }
 
 /* The same tab mirrored, on the far edge of the graph. */
@@ -277,7 +273,6 @@ button {
   height: 76px;
   border-right: none;
   border-radius: 9px 0 0 9px;
-  box-shadow: -4px 0 14px var(--shadow);
 }
 
 /* And once more a quarter turn on, centred over the graph it uncovers. */
@@ -290,7 +285,6 @@ button {
   height: 26px;
   border-bottom: none;
   border-radius: 9px 9px 0 0;
-  box-shadow: 0 -4px 14px var(--shadow);
 }
 
 .drawer-toggle .panel-toggle-arrow {
@@ -307,11 +301,91 @@ button {
   position: relative;
   grid-column: 1;
   background: var(--panel);
+  overflow: hidden;
+  display: flex;
+}
+
+.side-pane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  padding: 22px 20px 16px;
-  gap: 20px;
+  padding: 16px 14px;
+  gap: 16px;
+}
+
+/* ---- Sidebar tabs ---- */
+
+.side-rail {
+  flex: none;
+  width: var(--sidebar-tabs, 106px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 0;
+  background: var(--surface);
+  border-right: 1px solid var(--hairline);
+  overflow-y: auto;
+}
+
+.side-tabs {
+  display: flex;
+  flex-direction: column;
+}
+
+.side-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px 0 12px;
+  border: none;
+  background: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-tab svg {
+  flex: none;
+}
+
+.side-tab:hover {
+  color: var(--ink);
+}
+
+.side-tab:focus-visible {
+  outline-offset: -2px;
+}
+
+.side-tab[aria-selected="true"] {
+  background: var(--panel);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--ink);
+}
+
+.side-tab-count {
+  margin-left: auto;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--raised-2);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* Without its name a tab is an icon, and the count goes in the corner of it. */
+.side-tab[title] .side-tab-count {
+  position: absolute;
+  top: 2px;
+  right: 3px;
 }
 
 /* The graph and the data pane split the space the side panels leave: the pane
@@ -384,72 +458,24 @@ body.resizing-y {
   min-height: 0;
   overflow: hidden;
   background-color: var(--surface);
-  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
-  background-size: 26px 26px;
-}
-
-/* ---- Brand ---- */
-
-.brand h1 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 27px;
-  font-weight: 750;
-  line-height: 1.02;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-}
-
-.tagline {
-  margin: 8px 0 0;
-  color: var(--ink-3);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
 }
 
 /* ---- Steps ---- */
 
-.step {
+.step-part + .step-part {
+  margin-top: 16px;
   border-top: 1px solid var(--hairline);
   padding-top: 14px;
-}
-
-/* A divider goes between two sections. Embedded there is no title above the
-   first one, so its rule would be a line across the top of the panel with
-   nothing on the other side of it. */
-.sidebar-embedded > .step:first-of-type {
-  border-top: none;
-  padding-top: 0;
-}
-
-.step-disabled {
-  opacity: 0.45;
-  pointer-events: none;
 }
 
 .step-head {
   margin: 0 0 10px;
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-size: 12px;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.09em;
-  color: var(--ink);
-}
-
-.step-no {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  gap: 8px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--ink-3);
-  border: 1px solid var(--hairline-strong);
-  border-radius: 6px;
-  width: 20px;
-  height: 20px;
-  display: grid;
-  place-items: center;
+  color: var(--ink);
 }
 
 .step-body {
@@ -467,7 +493,7 @@ body.resizing-y {
 }
 
 .field-label {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
   padding: 0;
 }
@@ -475,14 +501,20 @@ body.resizing-y {
 .control {
   appearance: none;
   width: 100%;
+  background: var(--raised);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  color: var(--ink);
+  padding: 5px 8px;
+}
+
+select.control,
+select.drawer-select {
+  appearance: none;
   background: var(--raised)
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23898781' fill='none' stroke-width='1.5'/%3E%3C/svg%3E")
-    no-repeat right 10px center;
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  color: var(--ink);
-  padding: 7px 26px 7px 10px;
-  font-size: 13px;
+    no-repeat right 8px center;
+  padding-right: 24px;
   cursor: pointer;
 }
 
@@ -493,10 +525,8 @@ body.resizing-y {
 .btn {
   background: var(--raised);
   border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 7px 12px;
-  font-size: 13px;
-  font-weight: 550;
+  border-radius: 4px;
+  padding: 5px 10px;
   color: var(--ink);
   cursor: pointer;
 }
@@ -526,7 +556,7 @@ body.resizing-y {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -543,7 +573,7 @@ body.resizing-y {
   align-self: flex-end;
   padding: 2px 8px;
   font-size: 12px;
-  margin: -4px 0;
+  margin: -6px 0;
 }
 
 .check-list {
@@ -566,7 +596,7 @@ body.resizing-y {
   font-size: 13px;
   color: var(--ink-2);
   padding: 3px 2px;
-  border-radius: 6px;
+  border-radius: 4px;
   cursor: pointer;
 }
 
@@ -582,18 +612,13 @@ body.resizing-y {
 /* ---- Data step ---- */
 
 .file-chip {
-  background: var(--raised);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  padding: 9px 11px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .file-name {
   color: var(--ink);
-  font-weight: 600;
   font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -601,34 +626,6 @@ body.resizing-y {
 }
 
 .file-meta {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--ink-3);
-}
-
-.mini-drop {
-  border: 1.5px dashed var(--hairline-strong);
-  border-radius: var(--radius);
-  background: none;
-  padding: 14px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  cursor: pointer;
-  text-align: center;
-}
-
-.mini-drop:hover {
-  border-color: var(--accent);
-  background: rgba(57, 135, 229, 0.06);
-}
-
-.mini-drop strong {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.mini-drop span {
   font-size: 12px;
   color: var(--ink-3);
 }
@@ -638,46 +635,32 @@ body.resizing-y {
 .radio-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
 
 .radio-item {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 9px;
-  align-items: baseline;
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 4px;
+  padding: 3px 4px;
   cursor: pointer;
 }
 
 .radio-item:hover {
-  border-color: var(--hairline-strong);
+  background: var(--raised-2);
 }
 
 .radio-item:has(input:checked) {
-  border-color: var(--accent);
-  background: rgba(57, 135, 229, 0.08);
+  background: var(--tint);
 }
 
 .radio-item input {
   accent-color: var(--accent);
   margin: 0;
-  position: relative;
-  top: 1px;
 }
 
 .radio-name {
   color: var(--ink);
-  font-weight: 600;
-  font-size: 13px;
-}
-
-.radio-blurb {
-  grid-column: 2;
-  font-size: 11.5px;
-  color: var(--ink-3);
 }
 
 /* ---- Notes, warnings, footer ---- */
@@ -698,7 +681,7 @@ body.resizing-y {
   margin-top: auto;
   border-top: 1px solid var(--hairline);
   padding-top: 12px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
   display: flex;
   flex-direction: column;
@@ -720,11 +703,6 @@ body.resizing-y {
   inset: 0;
 }
 
-.graph-canvas.ambient {
-  pointer-events: none;
-  opacity: 0.34;
-}
-
 /* The gestures over the graph are the graph's: a finger dragged across it
    pans, two of them zoom. Left to the browser they would scroll and pinch the
    page around the canvas instead. */
@@ -743,7 +721,7 @@ body.resizing-y {
   max-width: 280px;
   background: var(--overlay);
   border: 1px solid var(--hairline-strong);
-  border-radius: 8px;
+  border-radius: 4px;
   padding: 8px 10px;
   pointer-events: none;
   font-size: 12px;
@@ -752,8 +730,8 @@ body.resizing-y {
 
 .tip-title {
   color: var(--ink);
-  font-weight: 650;
-  font-size: 12.5px;
+  font-weight: 600;
+  font-size: 12px;
 }
 
 .tip-sub {
@@ -767,14 +745,13 @@ body.resizing-y {
   margin-top: 6px;
   max-width: 120px;
   max-height: 120px;
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--raised-2);
 }
 
 .tip-meta {
   color: var(--ink-3);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   margin-top: 4px;
 }
 
@@ -858,8 +835,7 @@ body.resizing-y {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-2);
 }
 
@@ -883,20 +859,17 @@ body.resizing-y {
   padding: 3px;
   background: var(--scrim);
   border: 1px solid var(--hairline);
-  border-radius: 11px;
-  backdrop-filter: blur(6px);
+  border-radius: 6px;
 }
 
 .tool-btn {
   background: var(--overlay);
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: 4px;
   padding: 6px 11px;
-  font-size: 12.5px;
-  font-weight: 550;
+  font-size: 12px;
   color: var(--ink);
   cursor: pointer;
-  backdrop-filter: blur(6px);
 }
 
 .tool-btn:hover {
@@ -913,7 +886,6 @@ body.resizing-y {
 .toolbar .tool-btn {
   background: none;
   border-color: transparent;
-  backdrop-filter: none;
 }
 
 .toolbar .tool-btn:hover {
@@ -925,6 +897,20 @@ body.resizing-y {
   background: var(--raised);
   border-color: transparent;
   color: var(--accent);
+}
+
+.toolbar .tool-btn:disabled,
+.drawer-undo .tool-btn:disabled {
+  background: none;
+  color: var(--ink-3);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tool-icon {
+  display: grid;
+  place-items: center;
+  padding-inline: 8px;
 }
 
 .toolbar.dragging {
@@ -948,9 +934,9 @@ body.resizing-y {
   width: 108px;
   background: none;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 4px;
   padding: 6px 9px;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink);
   transition: width 120ms ease;
 }
@@ -979,10 +965,10 @@ body.resizing-y {
   background: none;
   border: none;
   color: var(--ink-3);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: 4px;
   cursor: pointer;
 }
 
@@ -992,7 +978,7 @@ body.resizing-y {
 
 .node-search-head {
   padding: 3px 8px 5px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -1037,8 +1023,8 @@ body.resizing-y {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 8px;
-  border-radius: 6px;
-  font-size: 12.5px;
+  border-radius: 4px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -1054,7 +1040,7 @@ body.resizing-y {
 
 .node-opt-id {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -1062,9 +1048,7 @@ body.resizing-y {
    being able to see something is the usual reason for looking for it. */
 .node-opt-note {
   flex: none;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 12px;
   color: var(--ink-3);
   border: 1px solid var(--hairline);
   border-radius: 4px;
@@ -1120,7 +1104,7 @@ body.resizing-y {
 
 .view-menu-title {
   margin: 2px 4px 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -1148,14 +1132,14 @@ body.resizing-y {
   margin: 0 2px 2px;
   padding: 2px;
   background: var(--raised-2);
-  border-radius: 7px;
+  border-radius: 4px;
 }
 
 .choice-btn {
   flex: 1;
   padding: 4px 6px;
   border: none;
-  border-radius: 5px;
+  border-radius: 4px;
   background: none;
   color: var(--ink-3);
   font-size: 12px;
@@ -1180,7 +1164,7 @@ body.resizing-y {
   padding: 4px 2px;
   background: none;
   border: none;
-  border-radius: 6px;
+  border-radius: 4px;
   font-size: 13px;
   text-align: left;
   color: var(--ink-2);
@@ -1194,8 +1178,7 @@ body.resizing-y {
 
 .view-menu-key {
   flex: none;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-3);
   border: 1px solid var(--hairline);
   border-radius: 4px;
@@ -1249,23 +1232,24 @@ body.resizing-y {
   border-color: var(--ink-3);
 }
 
-/* Faint until it is reached for: the colors still read as a key, but the panel
-   around them stays out of the picture, and out of a screenshot. It parks in
+/* A key that can be read over the graph. It parks in
    whichever corner it was dragged to; the bottom two clear the data pane's tab,
    which rides the middle of that edge, and the top left clears the toolbar. */
 .legend {
   position: absolute;
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-  max-width: min(68%, 540px);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 5px 7px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  max-width: min(50%, 260px);
+  max-height: 60%;
+  overflow: hidden auto;
+  background: var(--scrim);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 5px 26px 5px 7px;
   font-size: 12px;
-  color: var(--ink-3);
-  opacity: 0.55;
+  color: var(--ink-2);
   cursor: grab;
   touch-action: none;
   transition:
@@ -1274,12 +1258,24 @@ body.resizing-y {
     border-color 140ms ease;
 }
 
+/* Inside, since a legend that scrolls would cut it off at the corner. */
+.legend .overlay-x {
+  top: 4px;
+  right: 4px;
+}
+
 /* Parked on the right, the rows hug that edge, so a legend long enough to wrap
    stays flush with the corner it was dragged to instead of leaving a ragged
    edge against it. */
+/* Clear of the side panels' tabs, which a long legend reaches up to. */
+.legend.at-top-left,
+.legend.at-bottom-left {
+  left: 36px;
+}
+
 .legend.at-top-right,
 .legend.at-bottom-right {
-  justify-content: flex-end;
+  right: 36px;
 }
 
 /* Sharing a corner with the controls, the legend is the one that steps aside. */
@@ -1293,19 +1289,15 @@ body.resizing-y {
   bottom: 80px;
 }
 
-.legend:hover,
-.legend:focus-within,
-.legend.dragging {
-  background: var(--scrim);
-  border-color: var(--hairline);
-  color: var(--ink-2);
-  opacity: 1;
-  backdrop-filter: blur(6px);
-}
-
 .legend.dragging {
   cursor: grabbing;
   transition: none;
+}
+
+.legend-head {
+  padding: 1px 4px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .legend-item {
@@ -1314,7 +1306,7 @@ body.resizing-y {
   gap: 6px;
   padding: 1px 4px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 4px;
 }
 
 /* An entry that stands for one value can be clicked to filter down to it. */
@@ -1332,7 +1324,7 @@ body.resizing-y {
 
 .legend-pick.active {
   border-color: var(--accent);
-  background: rgba(57, 135, 229, 0.12);
+  background: var(--tint);
   color: var(--ink);
 }
 
@@ -1343,6 +1335,79 @@ body.resizing-y {
   flex: none;
 }
 
+/* ---- Dialog ---- */
+
+.dialog {
+  width: min(460px, calc(100vw - 24px));
+  padding: 0;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink-2);
+}
+
+.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.dialog-actions {
+  justify-content: flex-end;
+}
+
+.dialog .check-item {
+  align-items: baseline;
+}
+
+.dialog .check-name {
+  white-space: normal;
+}
+
+.join-count {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.join-columns {
+  margin: 0;
+  padding: 0;
+  border: none;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.image-preview {
+  display: grid;
+  place-items: center;
+  height: 260px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+
+.image-preview img {
+  max-width: 100%;
+  max-height: 258px;
+}
+
+/* Squares, which is how picture editors show that nothing is there. */
+.image-preview-clear {
+  background: repeating-conic-gradient(var(--raised) 0% 25%, var(--surface) 0% 50%) 0 0 / 16px 16px;
+}
+
 /* ---- Empty state ---- */
 
 /* Flex rather than grid so the card's max-height resolves against the stage
@@ -1351,50 +1416,34 @@ body.resizing-y {
   position: absolute;
   inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 24px;
+  overflow-y: auto;
 }
 
 .empty-card {
   width: min(480px, 100%);
-  max-height: 100%;
-  overflow-y: auto;
+  margin: auto;
   background: var(--overlay-strong);
   border: 1px solid var(--hairline-strong);
-  border-radius: 16px;
-  padding: 30px 28px 26px;
+  border-radius: 6px;
+  padding: 22px 22px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  box-shadow: 0 24px 70px var(--shadow);
-  backdrop-filter: blur(4px);
-}
-
-/* The card is a column flexbox, so pin the icon's own size: stretch would take
-   the card's width and shrink would squash it when the card scrolls. */
-.empty-icon {
-  width: 96px;
-  height: 96px;
-  align-self: center;
-  flex: none;
 }
 
 .empty-title {
   margin: 0;
-  text-align: center;
-  font-family: var(--font-display);
-  font-size: 30px;
-  font-weight: 720;
-  line-height: 1.06;
-  letter-spacing: -0.012em;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
   color: var(--ink);
 }
 
 .empty-tag {
   margin: 0;
   color: var(--ink-2);
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 /* The fallback an error boundary draws. It replaces the whole app rather than
@@ -1414,19 +1463,17 @@ body.resizing-y {
   width: min(440px, 100%);
   background: var(--raised);
   border: 1px solid var(--danger);
-  border-radius: 16px;
+  border-radius: 6px;
   padding: 26px 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  text-align: center;
 }
 
 .crash-title {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: 21px;
-  font-weight: 700;
+  font-size: 18px;
+  font-weight: 600;
   line-height: 1.15;
   color: var(--ink);
 }
@@ -1443,34 +1490,90 @@ body.resizing-y {
 .crash-hint {
   margin: 0;
   color: var(--ink-2);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .dropzone {
   border: 1.5px dashed var(--hairline-strong);
   border-radius: var(--radius);
   background: none;
-  padding: 22px 16px;
+  padding: 20px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  cursor: pointer;
+  gap: 12px;
   text-align: center;
 }
 
-.dropzone:hover {
-  border-color: var(--accent);
-  background: rgba(57, 135, 229, 0.06);
+.dropzone .hint {
+  margin: 0;
+  text-wrap: balance;
 }
 
-.dropzone strong {
-  color: var(--ink);
+/* What to do next, so they are the largest things on the page. */
+.start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.start-actions .btn {
+  min-width: 168px;
+  padding: 11px 20px;
+  font-size: 14px;
+}
+
+/* Nothing is open, so this is the page and not a card on it. */
+.app-empty .empty-card {
+  border: none;
+  background: none;
+}
+
+.empty-start {
+  width: min(560px, 100%);
+  gap: 18px;
+}
+
+.empty-brand {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 30px;
   font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.empty-start .empty-title {
+  font-size: 16px;
+}
+
+.empty-head {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.empty-start .sample-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  column-gap: 24px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.empty-start .sample-link:last-child {
+  border-bottom: none;
+}
+
+.empty-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 18px 24px;
 }
 
 .hint {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -1508,13 +1611,34 @@ body.resizing-y {
 }
 
 .sample-link-size {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-3);
   white-space: nowrap;
 }
 
+.marquee {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 1px solid var(--ink-2);
+  background: var(--tint);
+  pointer-events: none;
+}
+
+.marquee[hidden] {
+  display: none;
+}
+
 /* ---- Node details ---- */
+
+.group-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 8px 0 12px;
+  padding: 0;
+  list-style: none;
+}
 
 .insp-head {
   display: flex;
@@ -1533,9 +1657,9 @@ body.resizing-y {
   flex: none;
 }
 
-.insp-head h3 {
+.stats-panel .insp-head h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   color: var(--ink);
   flex: 1;
   min-width: 0;
@@ -1575,11 +1699,11 @@ body.resizing-y {
   background: none;
   border: none;
   color: var(--ink-3);
-  font-size: 19px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: 4px;
 }
 
 /* The pin sits beside the ×, quiet until it is holding something. */
@@ -1587,10 +1711,9 @@ body.resizing-y {
   flex: none;
   background: none;
   border: 1px solid var(--hairline);
-  border-radius: 6px;
+  border-radius: 4px;
   color: var(--ink-3);
-  font-size: 11.5px;
-  font-weight: 550;
+  font-size: 12px;
   padding: 3px 8px;
   cursor: pointer;
 }
@@ -1616,7 +1739,7 @@ body.resizing-y {
   display: block;
   max-width: 120px;
   max-height: 80px;
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--raised);
 }
 
@@ -1628,18 +1751,31 @@ body.resizing-y {
   gap: 10px;
 }
 
+.style-group .field,
+.field-inline {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.export-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
 .style-group + .style-group {
-  border-top: 1px dashed var(--hairline);
+  border-top: 1px solid var(--hairline);
   padding-top: 12px;
 }
 
 .style-group-head {
   margin: 0;
-  font-size: 11px;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 /* One type's overrides, inset and edged so it reads as aimed rather than
@@ -1670,7 +1806,7 @@ body.resizing-y {
   height: 22px;
   padding: 1px;
   border: 1px solid var(--hairline);
-  border-radius: 6px;
+  border-radius: 4px;
   background: none;
   cursor: pointer;
 }
@@ -1679,7 +1815,7 @@ body.resizing-y {
   width: 90px;
   background: var(--raised);
   border: 1px solid var(--hairline);
-  border-radius: 6px;
+  border-radius: 4px;
   color: var(--ink);
   font-size: 12px;
   padding: 4px 6px;
@@ -1690,10 +1826,10 @@ body.resizing-y {
   background: none;
   border: none;
   color: var(--ink-3);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
   padding: 2px 5px;
-  border-radius: 5px;
+  border-radius: 4px;
   cursor: pointer;
 }
 
@@ -1741,7 +1877,7 @@ body.resizing-y {
 .hop-stepper button {
   background: var(--raised);
   border: 1px solid var(--hairline);
-  border-radius: 6px;
+  border-radius: 4px;
   color: var(--ink);
   width: 22px;
   height: 22px;
@@ -1766,10 +1902,6 @@ body.resizing-y {
 
 /* The expansion preview: what one more hop would bring in, by kind. */
 .expand-preview {
-  background: var(--raised-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  padding: 7px 10px 8px;
   margin: 0 0 8px;
 }
 
@@ -1786,7 +1918,7 @@ body.resizing-y {
 
 .expand-preview summary::before {
   content: "▸ ";
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -1813,8 +1945,7 @@ body.resizing-y {
 
 .insp-meta {
   margin: 4px 0 0;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -1822,19 +1953,24 @@ body.resizing-y {
   margin-top: 14px;
 }
 
+/* The network's own figures, under those of what is selected. */
+.stats-panel h3 {
+  margin: 14px 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 .insp-section h4 {
   margin: 0 0 6px;
-  font-size: 11px;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 /* How many there are, next to a heading whose list is only showing some. */
 .insp-count {
   font-weight: 400;
-  letter-spacing: 0;
   opacity: 0.75;
 }
 
@@ -1845,8 +1981,8 @@ body.resizing-y {
   padding: 6px;
   background: none;
   border: 1px dashed var(--hairline);
-  border-radius: 8px;
-  font-size: 11.5px;
+  border-radius: 4px;
+  font-size: 12px;
   color: var(--accent);
   cursor: pointer;
 }
@@ -1857,7 +1993,7 @@ body.resizing-y {
 
 .edge-card {
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: 4px;
   padding: 8px 10px;
   margin-bottom: 6px;
 }
@@ -1882,7 +2018,6 @@ body.resizing-y {
 
 .edge-dir {
   color: var(--ink-3);
-  font-family: var(--font-mono);
 }
 
 .edge-attrs {
@@ -1915,13 +2050,18 @@ body.resizing-y {
 .toast-stack {
   position: absolute;
   top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 14px;
+  right: 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  max-width: 90%;
+  /* The width of the graph, which can be used where no message is. */
+  pointer-events: none;
+}
+
+.toast-stack > * {
+  pointer-events: auto;
 }
 
 .toast {
@@ -1931,11 +2071,17 @@ body.resizing-y {
   background: var(--raised);
   border: 1px solid var(--hairline-strong);
   color: var(--ink);
-  border-radius: 10px;
+  border-radius: 6px;
   padding: 9px 8px 9px 14px;
   font-size: 13px;
   max-width: 520px;
   box-shadow: 0 10px 32px var(--shadow);
+}
+
+/* Under the toolbar where that is up there, so neither covers the other. It can
+   be dragged between the corners and put away entirely. */
+.stage:has(.toolbar.at-top-left, .toolbar.at-top-right) .toast-stack {
+  top: 64px;
 }
 
 /* The one question that has something to read before it is answered. */
@@ -1946,7 +2092,7 @@ body.resizing-y {
   background: var(--raised);
   border: 1px solid var(--hairline-strong);
   color: var(--ink);
-  border-radius: 10px;
+  border-radius: 6px;
   padding: 12px 14px;
   font-size: 13px;
   width: 520px;
@@ -1983,7 +2129,8 @@ body.resizing-y {
   border-radius: var(--radius);
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-variant-ligatures: none;
+  font-size: 12px;
   line-height: 1.55;
   padding: 9px 10px;
   tab-size: 2;
@@ -1992,7 +2139,7 @@ body.resizing-y {
 .code-count {
   margin: 0 0 4px;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .code-line {
@@ -2034,7 +2181,7 @@ body.resizing-y {
   background: none;
   border: none;
   color: inherit;
-  font-size: 17px;
+  font-size: 16px;
   cursor: pointer;
   padding: 0 6px;
 }
@@ -2048,8 +2195,7 @@ body.resizing-y {
   border-radius: var(--radius);
   color: var(--ink);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 12px;
   padding: 4px 10px;
   cursor: pointer;
   white-space: nowrap;
@@ -2058,20 +2204,18 @@ body.resizing-y {
 .toast .toast-action:hover {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .drop-veil {
   position: absolute;
   inset: 10px;
   border: 2px dashed var(--accent);
-  border-radius: 14px;
-  background: rgba(57, 135, 229, 0.09);
+  border-radius: 6px;
+  background: var(--tint);
   display: grid;
   place-items: center;
-  font-family: var(--font-display);
-  font-size: 24px;
-  font-weight: 650;
+  font-size: 18px;
   color: var(--ink);
   pointer-events: none;
 }
@@ -2114,6 +2258,11 @@ body.resizing-y {
     left: 0;
     width: var(--sidebar-col);
     border-right: 1px solid var(--hairline-strong);
+  }
+
+  /* The cross that closes the sheet is in this corner. */
+  .app .side-pane {
+    padding-top: 58px;
   }
 
   .stats-panel {
@@ -2171,7 +2320,7 @@ body.resizing-y {
     width: 40px;
     height: 40px;
     border: 1px solid var(--hairline-strong);
-    border-radius: 10px;
+    border-radius: 6px;
     box-shadow: 0 4px 14px var(--shadow);
   }
 
@@ -2187,7 +2336,7 @@ body.resizing-y {
   .app:not(.app-table-collapsed) .drawer-toggle::after,
   .app:not(.app-stats-collapsed) .stats-toggle::after {
     content: "×";
-    font-size: 23px;
+    font-size: 18px;
   }
 
   /* One panel at a time: while any of them has the window every tab goes,
@@ -2238,26 +2387,23 @@ body.resizing-y {
     padding: 12px 56px 8px 10px;
   }
 
-  /* Nothing loaded yet, so the sidebar's other steps have nothing to work on
-     and its first step is the onboarding already filling the screen. The tab
-     goes, and the onboarding is the window. A panel somehow opened at this
-     point still keeps the way out above. */
-  .app-empty.app-sidebar-collapsed .sidebar-toggle {
-    display: none;
-  }
-
-  /* No card floating on a backdrop either: it is the page, so it drops its
-     frame and scrolls as one. */
+  /* With nothing open the card is the page, and scrolls as one. */
   .app-empty .empty {
     display: block;
     padding: 0;
-    overflow-y: auto;
+  }
+
+  .app-empty .toast-stack {
+    top: auto;
+    bottom: 14px;
+  }
+
+  .app-empty .paste-hint {
+    display: none;
   }
 
   .app-empty .empty-card {
     width: 100%;
-    max-height: none;
-    overflow: visible;
     border: none;
     border-radius: 0;
     box-shadow: none;
@@ -2288,6 +2434,10 @@ body.resizing-y {
     right: 14px;
   }
 
+  .toolbar .tool-sep {
+    display: none;
+  }
+
   .node-search {
     flex: 1;
     min-width: 0;
@@ -2295,13 +2445,6 @@ body.resizing-y {
 
   .node-search-input {
     width: 100%;
-  }
-
-  /* A strip that wide leaves no room beside it for a toast, which is centred
-     on the same edge, so the toast opens under it. Only when it is up there:
-     the strip is dragged between the corners and can be put away entirely. */
-  .stage:has(.toolbar.at-top-left, .toolbar.at-top-right) .toast-stack {
-    top: 64px;
   }
 
   /* And with the strip that wide, a menu hanging off one of its buttons has
@@ -2393,7 +2536,7 @@ body.resizing-y {
   background: none;
   border: none;
   padding: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--accent);
   cursor: pointer;
 }
@@ -2416,8 +2559,7 @@ body.resizing-y {
 }
 
 .check-count {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -2429,7 +2571,7 @@ body.resizing-y {
 }
 
 .filter-range span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -2438,21 +2580,10 @@ body.resizing-y {
   min-width: 0;
   background: var(--raised);
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: 4px;
   color: var(--ink);
   padding: 6px 9px;
   font-size: 13px;
-  font-family: var(--font-mono);
-}
-
-.step-badge {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--on-accent);
-  background: var(--accent);
-  border-radius: 999px;
-  padding: 1px 7px;
 }
 
 /* ---- Range histograms ---- */
@@ -2548,7 +2679,7 @@ body.resizing-y {
 .swatch {
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: 4px;
   border: 1px solid var(--hairline-strong);
   padding: 0;
   flex: none;
@@ -2567,12 +2698,12 @@ input.swatch::-webkit-color-swatch-wrapper {
 
 input.swatch::-webkit-color-swatch {
   border: none;
-  border-radius: 5px;
+  border-radius: 4px;
 }
 
 input.swatch::-moz-color-swatch {
   border: none;
-  border-radius: 5px;
+  border-radius: 4px;
 }
 
 .swatch-slot {
@@ -2592,7 +2723,7 @@ input.swatch::-moz-color-swatch {
   border: 1px solid var(--hairline-strong);
   background: var(--raised-2);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   padding: 0;
   display: none;
@@ -2612,7 +2743,7 @@ input.swatch::-moz-color-swatch {
 .swatch-add {
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: 4px;
   border: 1px dashed var(--hairline-strong);
   background: none;
   color: var(--ink-3);
@@ -2635,7 +2766,6 @@ input.swatch::-moz-color-swatch {
 .load-other > summary {
   cursor: pointer;
   font-size: 12px;
-  font-weight: 600;
   color: var(--ink-2);
   padding: 6px 0;
   list-style: none;
@@ -2677,10 +2807,10 @@ input.swatch::-moz-color-swatch {
   flex: 1;
   background: var(--raised);
   border: 1px solid var(--hairline);
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--ink-3);
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 4px 6px;
 }
 
@@ -2698,7 +2828,8 @@ input.swatch::-moz-color-swatch {
   border-radius: var(--radius);
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-variant-ligatures: none;
+  font-size: 12px;
   line-height: 1.55;
   padding: 9px 10px;
   tab-size: 2;
@@ -2712,21 +2843,15 @@ input.swatch::-moz-color-swatch {
   border-color: var(--accent);
 }
 
-.script-limits {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  margin: 0;
-}
-
 .script-error {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   white-space: pre-wrap;
 }
 
 .script-saved > summary {
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
   padding: 4px 0;
 }
@@ -2759,10 +2884,10 @@ input.swatch::-moz-color-swatch {
   text-align: left;
   background: none;
   border: none;
-  border-radius: 5px;
+  border-radius: 4px;
   color: var(--ink-2);
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 3px 6px;
 }
 
@@ -2793,7 +2918,7 @@ input.swatch::-moz-color-swatch {
 
 .share code {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 /* Copying is a click that leaves nothing behind, so the button answers for
@@ -2859,7 +2984,7 @@ input.swatch::-moz-color-swatch {
   cursor: text;
   padding-right: 10px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .export-share-label {
@@ -2916,11 +3041,10 @@ input.swatch::-moz-color-swatch {
   gap: 6px;
   background: none;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--ink-3);
   cursor: pointer;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 12px;
   padding: 4px 10px;
 }
 
@@ -2932,12 +3056,11 @@ input.swatch::-moz-color-swatch {
   color: var(--ink);
   background: var(--raised);
   border-color: var(--hairline);
+  font-weight: 600;
 }
 
 .drawer-tab-count {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 500;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -2953,7 +3076,7 @@ input.swatch::-moz-color-swatch {
   width: 100%;
   background: var(--raised);
   border: 1px solid var(--hairline);
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--ink);
   font: inherit;
   font-size: 12px;
@@ -2983,13 +3106,13 @@ input.swatch::-moz-color-swatch {
 }
 
 .drawer-select {
-  background: var(--raised);
+  background-color: var(--raised);
   border: 1px solid var(--hairline);
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--ink-2);
   font: inherit;
   font-size: 12px;
-  padding: 4px 7px;
+  padding: 4px 24px 4px 8px;
   max-width: 150px;
 }
 
@@ -2997,7 +3120,7 @@ input.swatch::-moz-color-swatch {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
   cursor: pointer;
   white-space: nowrap;
@@ -3013,7 +3136,7 @@ input.swatch::-moz-color-swatch {
   gap: 5px;
   background: var(--raised);
   border: 1px solid var(--hairline);
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--ink-2);
   cursor: pointer;
   font-size: 12px;
@@ -3031,7 +3154,7 @@ input.swatch::-moz-color-swatch {
 }
 
 .drawer-caret {
-  font-size: 9px;
+  font-size: 12px;
   line-height: 1;
   margin-left: -2px;
   color: var(--ink-3);
@@ -3042,15 +3165,15 @@ input.swatch::-moz-color-swatch {
   gap: 3px;
 }
 
-.drawer-undo .drawer-btn {
-  font-size: 13px;
-  line-height: 1;
-  padding: 4px 8px;
+/* Above this width the graph's toolbar is in view with the same two. */
+@media (min-width: 901px) {
+  .drawer-undo:not(.needed) {
+    display: none;
+  }
 }
 
 .drawer-count {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-3);
   margin-left: auto;
 }
@@ -3099,6 +3222,17 @@ input.swatch::-moz-color-swatch {
   white-space: nowrap;
 }
 
+/* The table has the focus and its active cell wears the ring, after a press as
+   well: what is typed next goes into that cell. */
+.dt-table:focus {
+  outline: none;
+}
+
+.dt-table:focus .dt-active {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .dt-table thead {
   position: sticky;
   top: 0;
@@ -3127,11 +3261,9 @@ input.swatch::-moz-color-swatch {
   border: none;
   color: var(--ink-2);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.02em;
   padding: 7px 4px 7px 10px;
-  text-transform: uppercase;
 }
 
 .dt-sort:hover {
@@ -3158,7 +3290,7 @@ input.swatch::-moz-color-swatch {
 }
 
 .dt-table th:hover .dt-funnel,
-.dt-funnel:focus-visible,
+.dt-table:focus .dt-active .dt-funnel,
 .dt-funnel[aria-expanded="true"],
 .dt-funnel.on {
   opacity: 1;
@@ -3207,7 +3339,7 @@ input.swatch::-moz-color-swatch {
   background: none;
   border: none;
   padding: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--accent);
   cursor: pointer;
 }
@@ -3222,7 +3354,6 @@ input.swatch::-moz-color-swatch {
 }
 
 .dt-num {
-  font-family: var(--font-mono);
   text-align: right;
 }
 
@@ -3231,7 +3362,7 @@ input.swatch::-moz-color-swatch {
 }
 
 .dt-row.selected td {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: var(--tint);
 }
 
 /* Rows the filter chain removed stay legible but clearly out of play. */
@@ -3245,13 +3376,17 @@ input.swatch::-moz-color-swatch {
   opacity: 0.45;
 }
 
+/* The ring fades with its row, and has to be seen all the same. */
+.dt-table:focus .dt-row:is(.dimmed, .unmatched):has(.dt-active) {
+  opacity: 0.65;
+}
+
 .dt-split td {
   background: var(--raised);
   border-top: 1px solid var(--hairline-strong);
   border-bottom: 1px solid var(--hairline-strong);
   color: var(--ink-3);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   padding: 4px 10px !important;
 }
 
@@ -3266,11 +3401,10 @@ input.swatch::-moz-color-swatch {
 
 .dt-group td {
   background: var(--raised);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .dt-agg {
-  font-family: var(--font-mono);
   color: var(--ink-3);
 }
 
@@ -3299,7 +3433,9 @@ input.swatch::-moz-color-swatch {
 }
 
 .dt-row:hover .dt-pick,
-.dt-row:hover .dt-delete {
+.dt-row:hover .dt-delete,
+.dt-table:focus .dt-active .dt-pick,
+.dt-table:focus .dt-active .dt-delete {
   opacity: 1;
 }
 
@@ -3387,7 +3523,7 @@ input.swatch::-moz-color-swatch {
 }
 
 .dt-table th:hover .dt-more,
-.dt-more:focus-visible,
+.dt-table:focus .dt-active .dt-more,
 .dt-more[aria-expanded="true"] {
   opacity: 1;
 }
@@ -3429,8 +3565,7 @@ input.swatch::-moz-color-swatch {
 
 .cm-type,
 .cm-count {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -3439,7 +3574,7 @@ input.swatch::-moz-color-swatch {
   border: none;
   color: var(--ink-2);
   cursor: pointer;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
   padding: 0 2px 0 0;
 }
@@ -3464,7 +3599,7 @@ input.swatch::-moz-color-swatch {
 .cm-list button {
   background: none;
   border: none;
-  border-radius: 6px;
+  border-radius: 4px;
   color: var(--ink-2);
   cursor: pointer;
   font: inherit;
@@ -3492,7 +3627,7 @@ input.swatch::-moz-color-swatch {
   flex-direction: column;
   gap: 3px;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .cm-input {
@@ -3500,7 +3635,7 @@ input.swatch::-moz-color-swatch {
   min-width: 0;
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--ink);
   font: inherit;
   padding: 5px 8px;
@@ -3542,11 +3677,10 @@ input.swatch::-moz-color-swatch {
 .cm-apply {
   background: var(--accent);
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--on-accent);
   cursor: pointer;
   font: inherit;
-  font-weight: 600;
   padding: 5px 9px;
 }
 
@@ -3568,13 +3702,7 @@ input.swatch::-moz-color-swatch {
   align-items: baseline;
   gap: 8px;
   color: var(--ink-3);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.cm-facet-head span:last-child {
-  margin-left: auto;
+  font-size: 12px;
 }
 
 .cm-values {
@@ -3597,7 +3725,7 @@ input.swatch::-moz-color-swatch {
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: 6px;
+  border-radius: 4px;
   /* The line the dragged column would land on, drawn without moving anything. */
   border-top: 2px solid transparent;
 }
@@ -3616,7 +3744,7 @@ input.swatch::-moz-color-swatch {
   border: none;
   color: var(--ink-3);
   cursor: grab;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   padding: 2px 1px;
 }
@@ -3637,7 +3765,7 @@ input.swatch::-moz-color-swatch {
   width: 100%;
   background: none;
   border: none;
-  border-radius: 6px;
+  border-radius: 4px;
   color: var(--ink-2);
   cursor: pointer;
   font: inherit;
@@ -3677,7 +3805,7 @@ input.swatch::-moz-color-swatch {
   min-width: 0;
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--ink);
   font: inherit;
   font-size: 12px;
@@ -3692,7 +3820,7 @@ input.swatch::-moz-color-swatch {
 .drawer-menu-form button {
   background: var(--raised-2);
   border: 1px solid var(--hairline);
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--ink-2);
   cursor: pointer;
   font: inherit;
@@ -3722,7 +3850,7 @@ input.swatch::-moz-color-swatch {
 .drawer-menu-row select {
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 7px;
+  border-radius: 4px;
   color: var(--ink);
   font: inherit;
   font-size: 12px;
@@ -3736,7 +3864,7 @@ input.swatch::-moz-color-swatch {
 .drawer-menu-note {
   margin: 0;
   color: var(--danger);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* ---- Filter chain ---- */
@@ -3756,13 +3884,11 @@ input.swatch::-moz-color-swatch {
   gap: 8px;
 }
 
-/* The connector makes the pipeline read top-to-bottom rather than as a set. */
 .chain-step {
   position: relative;
-  background: var(--raised);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
-  padding: 8px 10px 10px;
+  padding: 7px 8px 8px;
 }
 
 .chain-step + .chain-step::before {
@@ -3793,19 +3919,40 @@ input.swatch::-moz-color-swatch {
 .chain-name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.chain-remove {
+  flex: none;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--ink-3);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 5px;
+}
+
+.chain-remove:hover {
+  color: var(--ink);
+  background: var(--raised-2);
+}
+
+.chain-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin-top: 2px;
 }
 
 .chain-count {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ink-3);
-  flex: none;
 }
 
 .chain-actions {
@@ -3835,22 +3982,12 @@ input.swatch::-moz-color-swatch {
   cursor: default;
 }
 
-/* The invert toggle wears its state: quiet until it means something. */
-.chain-actions button.chain-invert {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  border: 1px solid transparent;
-}
-
 .chain-actions button.chain-invert.active {
   color: var(--on-accent);
   background: var(--accent);
   border-color: var(--accent);
 }
 
-/* The filled star is the saved state itself, so it keeps its colour at rest. */
 .chain-actions button.chain-save.active {
   color: var(--accent);
 }
@@ -3900,7 +4037,7 @@ input.swatch::-moz-color-swatch {
   margin: 4px 0 0;
   padding: 0;
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: 4px;
   overflow: hidden;
 }
 
@@ -3929,7 +4066,7 @@ input.swatch::-moz-color-swatch {
   border-radius: 999px;
   color: var(--ink-2);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
   padding: 2px 9px;
 }
 
@@ -3941,35 +4078,20 @@ input.swatch::-moz-color-swatch {
 .chain-add {
   display: flex;
   flex-direction: column;
-  gap: 5px;
 }
 
 .chain-kind {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   text-align: left;
-  background: var(--raised);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  padding: 8px 10px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--ink);
+  padding: 4px 6px;
   cursor: pointer;
 }
 
 .chain-kind:hover {
-  border-color: var(--hairline-strong);
   background: var(--raised-2);
-}
-
-.chain-kind strong {
-  font-size: 12.5px;
-  color: var(--ink);
-}
-
-.chain-kind span {
-  font-size: 11px;
-  color: var(--ink-3);
-  line-height: 1.35;
 }
 
 .chain-saved-head {
@@ -4005,17 +4127,6 @@ input.swatch::-moz-color-swatch {
 
 /* ---- Info panel zones ---- */
 
-/* The split: facts about the selection above, the network's numbers below.
-   Labels rather than chrome, so the panel still reads as one scroll. */
-.info-zone-head {
-  margin: 10px 0 2px;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-
 .info-divider {
   border-top: 1px solid var(--hairline-strong);
   margin: 12px -2px 2px;
@@ -4034,11 +4145,10 @@ input.swatch::-moz-color-swatch {
   padding: 0;
 }
 
-.path-route li + li::before {
-  content: "↓";
+.path-hop {
   display: block;
   margin-left: 10px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -4046,7 +4156,7 @@ input.swatch::-moz-color-swatch {
   background: none;
   border: none;
   padding: 2px 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink);
   cursor: pointer;
   text-align: left;
@@ -4065,61 +4175,29 @@ input.swatch::-moz-color-swatch {
 }
 
 .metric-item .check-count {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
 .compute-result {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 11px;
-  background: var(--raised);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
+  gap: 6px;
 }
 
 .compute-result .note {
   margin: 0;
 }
 
-.compute-columns {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: var(--ink-3);
-  word-break: break-word;
-}
-
-/* Results are only useful if you can find them, so each group of written
-   columns is a button that opens the table it landed on. */
 .compute-written {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  width: 100%;
-  text-align: left;
-  background: var(--raised-2);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  cursor: pointer;
-  padding: 7px 9px;
-}
-
-.compute-written:hover {
-  border-color: var(--accent);
-}
-
-.compute-written-head {
-  font-size: 12px;
-  font-weight: 600;
+  align-self: flex-start;
+  background: none;
+  border: none;
   color: var(--ink);
-}
-
-.compute-written .compute-columns {
-  margin: 0;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline;
 }
 
 /* ---- Stats panel ---- */
@@ -4127,7 +4205,7 @@ input.swatch::-moz-color-swatch {
 .stats-panel {
   background: var(--panel);
   overflow-y: auto;
-  padding: 18px 18px 22px;
+  padding: 14px 14px 22px;
   min-width: 0;
 }
 
@@ -4143,47 +4221,13 @@ input.swatch::-moz-color-swatch {
 .panel-head h2 {
   margin: 0;
   flex: 1;
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--ink);
 }
 
-/* The selection, read before the whole-graph numbers and ruled off from them. */
 .node-details {
-  border: 1px solid var(--hairline);
-  border-radius: 10px;
-  padding: 10px 12px 12px;
-  margin-bottom: 14px;
-  background: var(--raised-2);
-}
-
-.stat-tiles {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  margin-top: 12px;
-}
-
-.stat-tile {
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 8px 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.stat-value {
-  font-size: 19px;
-  font-weight: 650;
-  color: var(--ink);
-}
-
-.stat-label {
-  font-size: 11px;
-  color: var(--ink-3);
+  padding-bottom: 12px;
 }
 
 .pivot-controls {
@@ -4205,7 +4249,7 @@ input.swatch::-moz-color-swatch {
   gap: 3px;
   background: none;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 4px;
   padding: 4px 7px;
   cursor: pointer;
   text-align: left;
@@ -4217,14 +4261,14 @@ input.swatch::-moz-color-swatch {
 
 .bar-row.active {
   border-color: var(--accent);
-  background: rgba(57, 135, 229, 0.08);
+  background: var(--tint);
 }
 
 .bar-head {
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .bar-name {
@@ -4235,8 +4279,7 @@ input.swatch::-moz-color-swatch {
 }
 
 .bar-value {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-2);
 }
 
@@ -4273,9 +4316,24 @@ input.swatch::-moz-color-swatch {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 12.5px;
+  font-size: 12px;
   padding: 3px 2px;
   border-bottom: 1px solid var(--hairline);
+}
+
+.metric-row.chance-head > * {
+  color: var(--ink-3);
+}
+
+.chance-range {
+  flex: 0 0 108px;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--ink-3);
+}
+
+.metric-row:has(.chance-range) .metric-name {
+  flex: 1;
 }
 
 .metric-row:last-child {
@@ -4287,8 +4345,7 @@ input.swatch::-moz-color-swatch {
 }
 
 .metric-value {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink);
 }
 
@@ -4307,7 +4364,7 @@ input.swatch::-moz-color-swatch {
 }
 
 .chance-row strong {
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .chance-apart {
@@ -4349,39 +4406,8 @@ input.swatch::-moz-color-swatch {
 
 .metric-help summary {
   font-size: 12px;
-  color: var(--accent);
-  cursor: pointer;
-  list-style: none;
-}
-
-.metric-help summary::-webkit-details-marker {
-  display: none;
-}
-
-.metric-help summary::before {
-  content: "? ";
-  font-family: var(--font-mono);
-  font-weight: 600;
-}
-
-.metric-help dl {
-  margin: 8px 0 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.metric-help dt {
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--ink);
-}
-
-.metric-help dd {
-  margin: 1px 0 0;
-  font-size: 11.5px;
-  line-height: 1.45;
   color: var(--ink-3);
+  cursor: pointer;
 }
 
 /* ---- Legend extras ---- */
@@ -4411,7 +4437,7 @@ input.swatch::-moz-color-swatch {
 .no-match p {
   background: var(--overlay-strong);
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: 6px;
   padding: 12px 18px;
   color: var(--ink-2);
 }
@@ -4429,8 +4455,7 @@ input.swatch::-moz-color-swatch {
 
 .example-table {
   border-collapse: collapse;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   width: 100%;
 }
 
@@ -4504,7 +4529,7 @@ input.swatch::-moz-color-swatch {
 
 .example-caption {
   margin: -6px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -4642,7 +4667,7 @@ input.swatch::-moz-color-swatch {
   max-width: min(90%, 36em);
   padding: 0.6em 1em;
   border: 1px solid var(--hairline-strong);
-  border-radius: 12px;
+  border-radius: 6px;
   background: var(--raised);
   color: var(--ink);
   box-shadow: 0 6px 24px var(--shadow);

@@ -426,12 +426,27 @@ interface RowMatch {
  * Which rows are which across one edit. The transforms never reorder rows:
  * they rewrite them in place, add to the end, or take some out and hand the
  * rest back untouched. Only a node merge does otherwise, and it says what went
- * where.
+ * where, and a choice of other ends, which can take nodes out and add some and
+ * rewrites none.
  */
-function matchRows(before: readonly Row[], after: readonly Row[]): RowMatch {
+function matchRows(
+  before: readonly Row[],
+  after: readonly Row[],
+  { rewritten = true }: { rewritten?: boolean } = {},
+): RowMatch {
   const into = new Int32Array(before.length).fill(-1);
   const from = new Int32Array(after.length).fill(-1);
   const merged = new Map<number, number[]>();
+  if (!rewritten) {
+    const places = new Map(after.map((row, j) => [row, j]));
+    before.forEach((row, i) => {
+      const j = places.get(row);
+      if (j === undefined) return;
+      into[i] = j;
+      from[j] = i;
+    });
+    return { into, from, merged };
+  }
   const folds = foldedInto(after);
   let next = 0;
   for (let i = 0; i < before.length; i++) {
@@ -452,6 +467,9 @@ function matchRows(before: readonly Row[], after: readonly Row[]): RowMatch {
   return { into, from, merged };
 }
 
+const matchNodes = (before: GraphDoc, after: GraphDoc): RowMatch =>
+  matchRows(before.nodes.rows, after.nodes.rows, { rewritten: !readsEndsAgain(before, after) });
+
 /**
  * Nodes renamed by the edit, merges among them. An id that some row still has
  * was not renamed: only the row that lost it was edited.
@@ -459,7 +477,7 @@ function matchRows(before: readonly Row[], after: readonly Row[]): RowMatch {
 export function renamedNodes(
   before: GraphDoc,
   after: GraphDoc,
-  match = matchRows(before.nodes.rows, after.nodes.rows),
+  match = matchNodes(before, after),
 ): Map<string, string> {
   const renames = new Map<string, string>();
   const idBefore = (i: number) => cellToId(before.nodes.rows[i][before.nodeIdColumn]);
@@ -586,7 +604,7 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
   };
 
   if (before.nodes.rows !== after.nodes.rows) {
-    const match = matchRows(before.nodes.rows, after.nodes.rows);
+    const match = matchNodes(before, after);
     const idColumn = after.nodeIdColumn;
     const columns = comparable(after.nodes, nodeCols);
     const isId = (name: string) => name === idColumn;
@@ -602,7 +620,8 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
       idRenames = [...idRenames, same ? first : { ...first, ends: renamedIn }, ...rest];
     }
 
-    // Nodes that turn up with a new mapping are named by the file's own rows.
+    // Nodes that turn up with a new mapping are named by the file's own rows,
+    // and those that go with the old one were deleted by nobody.
     const fromMapping =
       rereads || (before.edges.rows === after.edges.rows && before.mapping !== after.mapping);
     const known = fromMapping ? new Set(keys.nodes) : null;
@@ -678,6 +697,11 @@ export function recordEdit(overlay: EditsOverlay, before: GraphDoc, after: Graph
       const deleted = new Set<string>();
       for (const i of gone) {
         const key = keys.nodes[i];
+        if (fromMapping) {
+          left.add(key);
+          addedRows.delete(key);
+          continue;
+        }
         const id = cellToId(before.nodes.rows[i][before.nodeIdColumn]);
         if (id !== null && !present.has(id) && !neverInFile(key)) deleted.add(id);
         const whole = fileId(key) !== "" && !alive.has(fileId(key));

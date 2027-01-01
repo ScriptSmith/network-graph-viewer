@@ -186,6 +186,11 @@ async function parseSheet(file: File): Promise<Dataset> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const text = decodeText(bytes);
   if (text !== null && !/^\s*</.test(text)) return parsePastedText(text, file.name);
+  if (text !== null && /^\s*<(!doctype html|html)\b/i.test(text) && !/<table\b/i.test(text)) {
+    throw new Error(
+      `"${file.name}" is a web page with no table in it. If it came from a link, use the address of the file itself.`,
+    );
+  }
 
   const { read, utils } = await import("xlsx");
   const workbook =
@@ -582,6 +587,7 @@ async function withQuotesSettled(text: string, name: string): Promise<string> {
  * as tab-separated text, and a CSV or a plain edge list reads the same way.
  */
 export async function parsePastedText(text: string, name = "Pasted data"): Promise<Dataset> {
+  if (text.trim() === "") throw new Error(`"${name}" is empty.`);
   const settled = await withQuotesSettled(text, name);
   const { cells: grid, names, hasHeader, delimiter } = await readGrid(settled);
   const rows: Row[] = [];
@@ -595,7 +601,11 @@ export async function parsePastedText(text: string, name = "Pasted data"): Promi
   }
 
   if (names.length < 2 || rows.length === 0) {
-    throw new Error("Pasted cells need at least two columns (source and target) and one data row.");
+    throw new Error(
+      names.length < 2
+        ? `"${name}" has one column. An edge list needs two: where each edge starts and where it ends.`
+        : `"${name}" has column names and no rows.`,
+    );
   }
   return { fileName: name, tables: [typedTable("Pasted", rows, names, delimiter)] };
 }
@@ -621,6 +631,10 @@ function floatEnd(rows: Row[], ends: [EndColumn, EndColumn]): string | undefined
     ([whole, float]) => allAre(rows, float, WHOLE_FLOAT) && allAre(rows, whole, WHOLE),
   )?.[1].name;
 }
+
+/** Whether a column has nothing but whole numbers that pandas wrote as floats. */
+export const holdsWholeFloats = ({ rows }: Table, column: Column): boolean =>
+  allAre(rows, column, WHOLE_FLOAT);
 
 type EndColumn = Pick<Column, "name" | "text">;
 
@@ -945,6 +959,10 @@ const SOURCE_HINTS = /^(source|src|from|supervisor|manager|parent|origin|start|h
 const TARGET_HINTS = /^(target|dst|to|supervisee|report|child|destination|end|employee)$/i;
 const SOURCE_SOFT = /source|src|from|supervisor|manager|parent/i;
 const TARGET_SOFT = /target|dst|supervisee|report|child|dest/i;
+/** Words for an end that only count in the name of a column, and not beside a date. */
+const SOURCE_WORDS = /(?:^|[^a-z])(?:payer|sender|caller)(?:[^a-z]|$)/i;
+const TARGET_WORDS = /(?:^|[^a-z])(?:to|payee|receiver|recipient|callee)(?:[^a-z]|$)/i;
+const DATED = /(?:^|[^a-z])(?:date|time|year|month|day|valid)(?:[^a-z]|$)/i;
 const isEndName = (name: CellValue): boolean =>
   SOURCE_HINTS.test(String(name)) || TARGET_HINTS.test(String(name));
 const namesAnEnd = (name: string): boolean =>
@@ -966,8 +984,15 @@ export function guessMapping(table: Table): Mapping {
   const cols = table.columns.map((c) => c.name);
   const find = (re: RegExp, taken: string[]) => cols.find((c) => re.test(c) && !taken.includes(c));
 
-  let source = find(SOURCE_HINTS, []) ?? find(SOURCE_SOFT, []);
-  let target = source ? (find(TARGET_HINTS, [source]) ?? find(TARGET_SOFT, [source])) : undefined;
+  const worded = (re: RegExp, taken: string[]) =>
+    cols.find((c) => re.test(c) && !DATED.test(c) && !taken.includes(c));
+
+  let source = find(SOURCE_HINTS, []) ?? find(SOURCE_SOFT, []) ?? worded(SOURCE_WORDS, []);
+  let target = source
+    ? (find(TARGET_HINTS, [source]) ??
+      find(TARGET_SOFT, [source]) ??
+      worded(TARGET_WORDS, [source]))
+    : undefined;
   if (!source || !target) {
     const named = cols.filter((c) => !NAMELESS.test(c));
     const pool = named.length < 2 ? cols : named;

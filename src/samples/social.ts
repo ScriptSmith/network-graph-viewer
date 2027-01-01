@@ -176,8 +176,7 @@ const { edges, nodes } = build();
 export const SOCIAL = sample({
   id: "social",
   name: "Social network",
-  blurb:
-    "Generated: 7,500 members across a dozen communities, following earlier arrivals by preferential attachment. Big enough that the SVG renderer is the wrong tool, which makes it the one to try Canvas and WebGL on.",
+  blurb: "7,500 generated members and who they follow.",
   dataset: {
     fileName: "sample-social-network",
     tables: [

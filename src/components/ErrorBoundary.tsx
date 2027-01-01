@@ -85,14 +85,12 @@ export class ErrorBoundary extends Component<Props, State> {
                 Start over
               </button>
               <p className="crash-hint">
-                This clears whatever was loaded. Nothing was sent anywhere, and nothing on your
-                machine was changed.
+                This closes the graph. Nothing was sent anywhere and no file was changed.
               </p>
             </>
           ) : (
             <p className="crash-hint">
-              Starting over did not help, so it is being left alone rather than tried again. Reload
-              the page to get back to an empty graph.
+              Starting over did not help. Reload the page to get back to an empty graph.
             </p>
           )}
         </div>

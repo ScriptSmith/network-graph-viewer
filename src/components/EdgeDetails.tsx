@@ -97,8 +97,8 @@ export function EdgeDetails({
       </header>
       <p className="insp-meta">
         {rows.length === 1 ? "1 row" : `${rows.length} rows`}
-        {link.colorValue ? ` · ${link.colorValue}` : ""}
-        {drawnBy && ` · ${drawnBy}`}
+        {link.colorValue ? `, ${link.colorValue}` : ""}
+        {drawnBy && `, ${drawnBy}`}
       </p>
       {rows.slice(0, limit).map((row, i) => {
         const details = attrColumns.filter((c) => !isBlank(row[c]));

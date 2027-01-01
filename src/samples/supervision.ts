@@ -71,8 +71,7 @@ const raw: [string, string, string, string, string, number, number][] = [
 export const SUPERVISION = sample({
   id: "supervision",
   name: "Supervision network",
-  blurb:
-    "Who reports to whom at a fictional company. Mostly a tree, until the dotted lines cross teams and make it a network.",
+  blurb: "Reporting lines in a fictional company.",
   dataset: {
     fileName: "sample-supervision-network",
     tables: [table("Supervision", columns, raw)],

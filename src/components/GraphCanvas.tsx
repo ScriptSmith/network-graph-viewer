@@ -182,6 +182,12 @@ interface GraphCanvasProps {
   /** Nodes that a rectangle was drawn round, with Shift held. Absent, none can be. */
   onSelectArea?: (ids: string[]) => void;
   /**
+   * Whether picking a node adds it to the selection or takes it out again, as
+   * it does with Shift held. A finger misses, so a tap beside the nodes then
+   * leaves the selection alone, and nothing is muted that may be picked next.
+   */
+  selectSeveral?: boolean;
+  /**
    * Expand the neighbourhood around one node, which a double-click on it asks
    * for. Optional, since a host that offers no exploration should not grow one
    * because someone double-clicked.
@@ -354,6 +360,7 @@ export function GraphCanvas({
   group = NO_GROUP,
   onSelect,
   onSelectArea,
+  selectSeveral = false,
   onExpandFrom,
   highlightPath = null,
   dimmed = null,
@@ -505,6 +512,7 @@ export function GraphCanvas({
   // Live values for callbacks created inside effects.
   const liveRef = useRef({
     doc,
+    renderer,
     layout,
     layoutParams,
     scriptedTargets,
@@ -515,6 +523,7 @@ export function GraphCanvas({
     group,
     onSelect,
     onSelectArea,
+    selectSeveral,
     onExpandFrom,
     palette,
     colors,
@@ -535,6 +544,7 @@ export function GraphCanvas({
   });
   liveRef.current = {
     doc,
+    renderer,
     layout,
     layoutParams,
     scriptedTargets,
@@ -545,6 +555,7 @@ export function GraphCanvas({
     group,
     onSelect,
     onSelectArea,
+    selectSeveral,
     onExpandFrom,
     palette,
     colors,
@@ -628,6 +639,10 @@ export function GraphCanvas({
     liveRef.current.onSimulationRunning?.(running);
   };
 
+  // Picking several, a node's card would lie over the next ones to pick, and each
+  // gets its label. WebGL has no labels, so there the card is the only name.
+  const isInTheWay = () => liveRef.current.selectSeveral && liveRef.current.renderer !== "webgl";
+
   /**
    * Everything the renderers share: the scene, the way to read the current
    * appearance, and the callbacks that carry interaction back up. One object
@@ -637,7 +652,7 @@ export function GraphCanvas({
   const [shared] = useState<SharedScene>(() => {
     const view = (): ViewState => {
       const live = liveRef.current;
-      const focus = hoverNodeRef.current ?? live.selectedId;
+      const focus = live.selectSeveral ? null : (hoverNodeRef.current ?? live.selectedId);
       return {
         theme: live.theme,
         palette: live.palette,
@@ -668,13 +683,13 @@ export function GraphCanvas({
       };
     };
     const callbacks: RendererCallbacks = {
-      onSelect: (next, add) => liveRef.current.onSelect(next, add),
+      onSelect: (next, add) => liveRef.current.onSelect(next, add || liveRef.current.selectSeveral),
       onHoverNode: (d, event) => {
         const changed = hoverNodeRef.current !== (d?.id ?? null);
         hoverNodeRef.current = d?.id ?? null;
         if (changed) rendererRef.current?.restyle();
-        if (d && event) showTooltipRef.current(event, nodeTooltipRef.current(d));
-        if (!d && changed) hideTooltipRef.current();
+        if (d && event && !isInTheWay()) showTooltipRef.current(event, nodeTooltipRef.current(d));
+        else if (changed) hideTooltipRef.current();
       },
       onHoverLink: (l, event) => {
         const changed = hoverLinkRef.current !== l;
@@ -746,7 +761,9 @@ export function GraphCanvas({
       onCameraChange: (t) => {
         cameraRef.current = { x: t.x, y: t.y, k: t.k };
       },
-      onBackgroundClick: () => liveRef.current.onSelect(null),
+      onBackgroundClick: () => {
+        if (!liveRef.current.selectSeveral) liveRef.current.onSelect(null);
+      },
       onBackgroundDblClick: () => fitRef.current(600),
       // Double-clicking a node is the shortest way to say "and what is around
       // this one": the same act the inspector's button performs, without
@@ -1008,7 +1025,7 @@ export function GraphCanvas({
     hoverNodeRef.current = id;
     restyle();
     revealNode(datum);
-    const anchor = r.nodeAnchor(id);
+    const anchor = isInTheWay() ? null : r.nodeAnchor(id);
     if (anchor instanceof Element) showTooltipOn(anchor, nodeTooltip(datum));
     else if (anchor) showTooltipAt(anchor.x, anchor.y + 4, nodeTooltip(datum));
     announce(describeNode(datum));
@@ -1050,16 +1067,18 @@ export function GraphCanvas({
         next = order[order.length - 1];
         break;
       case "Enter":
-      case " ":
+      case " ": {
         event.preventDefault();
         event.stopPropagation();
-        liveRef.current.onSelect({ kind: "node", id: d.id }, event.shiftKey);
+        const add = event.shiftKey || liveRef.current.selectSeveral;
+        liveRef.current.onSelect({ kind: "node", id: d.id }, add);
         announce(
-          event.shiftKey && liveRef.current.group.has(d.id)
+          add && liveRef.current.group.has(d.id)
             ? `${d.id} taken out of the selection`
             : `${d.id} selected`,
         );
         return;
+      }
       case "Escape":
         event.stopPropagation();
         hideTooltip();
@@ -1452,7 +1471,7 @@ export function GraphCanvas({
     computeBaseLabels();
     restyle();
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [labelMode, selection, group, style.arrows, theme, highlightPath, dimmed]);
+  }, [labelMode, selection, group, selectSeveral, style.arrows, theme, highlightPath, dimmed]);
 
   // Pinning holds the node where it stands; unpinning hands it back to the
   // layout, which is the same act as switching layouts, so the same code runs

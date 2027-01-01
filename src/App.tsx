@@ -160,6 +160,7 @@ import { isMotionPreference, useReducedMotion, type MotionPreference } from "./u
 import { usePreference } from "./usePreference";
 import { useCornerDrag } from "./useCornerDrag";
 import { isNarrow } from "./narrow";
+import { useCoarsePointer } from "./useCoarsePointer";
 import { useDocHistory } from "./useDocHistory";
 import { GRAPH_CHANGED } from "./useRun";
 import { useSlow } from "./useAnswer";
@@ -541,6 +542,10 @@ export default function App({
   // Several nodes at once, which are no selection of the other kind: what is
   // asked about one node or edge has no answer for these.
   const [group, setGroup] = useState<readonly string[]>([]);
+  // A finger has no Shift to hold, so there a button does what it does. Kept as
+  // the graph it was pressed for, so that the next one opens without it.
+  const isTouch = useCoarsePointer();
+  const [severalIn, setSeveralIn] = useState<number | null>(null);
   // Path tracing: armed with an origin, resolved by the next node picked.
   // The result is kept as a fact beside the paint, so the info panel can say
   // what the route is and the reader can walk it.
@@ -675,6 +680,23 @@ export default function App({
   const stats = usePanelSize({ ...STATS_SIZE, remember });
   const resizing = sidebar.resizing || drawer.resizing || stats.resizing;
   const toolbarDrag = useCornerDrag(toolbarCorner, setToolbarCorner);
+  // On a touch screen it can take two rows, and what goes under it has to know.
+  const { ref: toolbarRef } = toolbarDrag;
+  const placeToolbar = useCallback(
+    (toolbar: HTMLDivElement) => {
+      toolbarRef.current = toolbar;
+      const stage = toolbar.parentElement;
+      const observer = new ResizeObserver(() =>
+        stage?.style.setProperty("--toolbar-height", `${toolbar.offsetHeight}px`),
+      );
+      observer.observe(toolbar);
+      return () => {
+        observer.disconnect();
+        toolbarRef.current = null;
+      };
+    },
+    [toolbarRef],
+  );
 
   const canvasRef = useRef<GraphCanvasHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -709,6 +731,9 @@ export default function App({
   const [arrivals, setArrivals] = useState(0);
   /** The same, for work that began under one document and ends under another. */
   const arrivalsRef = useRef(0);
+  // Off while the toolbar is put away, as the button that says it is on is in there.
+  const offersSeveral = isTouch && kioskAllows(kiosk, "panels") && !hiddenOverlays.has("toolbar");
+  const selectSeveral = offersSeveral && severalIn === arrivals;
 
   // The timeline's window state lives up here because the chain the canvas
   // sees depends on it. A dim can only veil marks that exist, so while a
@@ -2039,9 +2064,12 @@ export default function App({
       setPathResult(null);
       setSelection(alone);
       setGroup(alone === null ? ids : []);
-      if (ids.length > 0) openInfoFor(nodeSelection(ids[ids.length - 1]));
+      // Narrow, the panel would be over the nodes that are still to be tapped.
+      if (selectSeveral && isNarrow()) {
+        setLiveMessage(`${counted(ids.length, "node")} selected.`);
+      } else if (ids.length > 0) openInfoFor(nodeSelection(ids[ids.length - 1]));
     },
-    [openInfoFor],
+    [openInfoFor, selectSeveral],
   );
 
   /**
@@ -2201,10 +2229,10 @@ export default function App({
     (id: string) => {
       // Rendered first: the panel it opens takes room from the graph, and the
       // node belongs in the middle of what is left.
-      flushSync(() => handleSelect(nodeSelection(id)));
+      flushSync(() => (selectSeveral ? handleSelectArea([id]) : handleSelect(nodeSelection(id))));
       canvasRef.current?.center(id);
     },
-    [handleSelect],
+    [handleSelect, handleSelectArea, selectSeveral],
   );
 
   const handleTogglePin = useCallback(
@@ -3829,7 +3857,10 @@ export default function App({
                 group={shownGroup}
                 onSelect={handleSelect}
                 onSelectArea={kioskAllows(kiosk, "panels") ? handleSelectArea : undefined}
-                onExpandFrom={kiosk && !kiosk.expand ? undefined : handleExpandFrom}
+                selectSeveral={selectSeveral && pathFrom === null}
+                onExpandFrom={
+                  selectSeveral || (kiosk && !kiosk.expand) ? undefined : handleExpandFrom
+                }
                 highlightPath={pathHighlight}
                 dimmed={timelineDim}
                 seedPositions={seedPositionsRef}
@@ -3853,7 +3884,7 @@ export default function App({
               )}
               {!hiddenOverlays.has("toolbar") && (
                 <div
-                  ref={toolbarDrag.ref}
+                  ref={placeToolbar}
                   className={`toolbar at-${toolbarCorner}${
                     toolbarDrag.dragging ? " dragging" : ""
                   }`}
@@ -3885,6 +3916,16 @@ export default function App({
                   >
                     Re-run layout
                   </button>
+                  {offersSeveral && (
+                    <button
+                      type="button"
+                      className="tool-btn"
+                      onClick={() => setSeveralIn(selectSeveral ? null : arrivals)}
+                      aria-pressed={selectSeveral}
+                    >
+                      Select several
+                    </button>
+                  )}
                   <span className="tool-sep" aria-hidden="true" />
                   {kioskAllows(kiosk, "app") && (
                     <>

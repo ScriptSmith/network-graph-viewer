@@ -1253,23 +1253,23 @@ test("a large file opens a piece at a time, and an edit holds while more is read
   expect(centres()).toEqual(["p70 ×"]);
 });
 
-describe("several nodes", () => {
-  const mark = (name: string) => marks()[drawn().indexOf(name)];
-  const send = (to: EventTarget, type: string, init: MouseEventInit) => {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
-    // The drag listens on it, and the constructor here takes no window.
-    Object.defineProperty(event, "view", { value: window });
-    to.dispatchEvent(event);
-  };
-  const click = (name: string, init: MouseEventInit = {}) =>
-    act(async () => {
-      // A press and its release, which the drag that pins a node hears too.
-      send(mark(name), "mousedown", init);
-      send(window, "mouseup", init);
-      send(mark(name), "click", init);
-    });
-  const panel = () => host.querySelector("[aria-label='Selected nodes']");
+const mark = (name: string) => marks()[drawn().indexOf(name)];
+const send = (to: EventTarget, type: string, init: MouseEventInit) => {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
+  // The drag listens on it, and the constructor here takes no window.
+  Object.defineProperty(event, "view", { value: window });
+  to.dispatchEvent(event);
+};
+const click = (name: string, init: MouseEventInit = {}) =>
+  act(async () => {
+    // A press and its release, which the drag that pins a node hears too.
+    send(mark(name), "mousedown", init);
+    send(window, "mouseup", init);
+    send(mark(name), "click", init);
+  });
+const panel = () => host.querySelector("[aria-label='Selected nodes']");
 
+describe("several nodes", () => {
   test("are selected with Shift, which pins none of them, and shown alone or hidden", async () => {
     await open(csv());
     await click("ana");
@@ -1518,6 +1518,70 @@ describe("on a phone", () => {
     await key("p");
     expect(sheets()).toEqual([]);
   });
+
+  /** The nodes with the ring that says they were picked. */
+  const ringed = () => drawn().filter((name) => mark(name).getAttribute("stroke-width") === "2.5");
+  const several = () => button("Select several").getAttribute("aria-pressed");
+
+  test("a button selects several nodes, a tap each", async () => {
+    await open(csv());
+    expect(several()).toBe("false");
+    await press("Select several");
+    expect(several()).toBe("true");
+    await click("ana");
+    // With one of them picked, the others are still there to be seen and tapped.
+    expect(mark("cat").getAttribute("opacity")).toBe("1");
+    await click("ben");
+    await click("cat");
+    expect(ringed()).toEqual(["ana", "ben", "cat"]);
+    // Nor is the card of the last one in the way, which a tap opens by focusing it.
+    await act(async () => void mark("cat").dispatchEvent(new FocusEvent("focus")));
+    expect(host.querySelector<HTMLElement>(".graph-tooltip")?.style.display).not.toBe("block");
+    await click("ben");
+    expect(ringed()).toEqual(["ana", "cat"]);
+    // A panel would be on top of the nodes that are still to come.
+    expect(sheets()).toEqual([]);
+
+    // A finger that misses is no reason to let go of them all, nor is a second tap to expand.
+    const canvas = host.querySelector(".graph-canvas svg")!;
+    await act(async () => send(canvas, "click", {}));
+    await act(async () => send(mark("ana"), "dblclick", {}));
+    expect(ringed()).toEqual(["ana", "cat"]);
+    expect(filters()).toEqual([]);
+
+    await type(host.querySelector(".node-search-input"), "dan");
+    await act(async () => {
+      const keydown = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+      host.querySelector(".node-search-input")!.dispatchEvent(keydown);
+    });
+    expect(ringed()).toEqual(["ana", "cat", "dan"]);
+
+    await press("Show details");
+    expect(words(panel())).toContain("3 nodes selected");
+    await press("Select several");
+    await click("ben");
+    expect(ringed()).toEqual(["ben"]);
+  });
+
+  test("another graph opens with the button off, and so does one with the toolbar away", async () => {
+    await open(csv());
+    await press("Select several");
+    await press("Hide the toolbar");
+    await click("ana");
+    await click("ben");
+    expect(ringed()).toEqual(["ben"]);
+    await press("Show interface");
+    expect(several()).toBe("true");
+    await open(csv(ROWS, "others.csv"));
+    expect(several()).toBe("false");
+  });
+});
+
+test("a window with a mouse has no button for what Shift does", async () => {
+  await open(csv());
+  const names = [...host.querySelectorAll(".toolbar button")].map(nameOf);
+  expect(names).toContain("Re-run layout");
+  expect(names).not.toContain("Select several");
 });
 
 test("the landing page opens its example with one press", async () => {

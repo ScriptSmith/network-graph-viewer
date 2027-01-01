@@ -210,6 +210,28 @@ test.each(["panels", "app"])(
   },
 );
 
+test("a kiosk has the button to select several nodes from the step that lets Shift do it", async () => {
+  const { matchMedia } = window;
+  window.matchMedia = (query) => ({
+    ...matchMedia(query),
+    matches: query === "(pointer: coarse)",
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  try {
+    const host = hostPage();
+    for (const step of ["display", "touch", "panels", "app"]) {
+      const el = await openAt(`/?kiosk=${step}`);
+      await host.post({ type: "load", workspace: fixture });
+      const names = [...el.querySelectorAll("button")].map((b) => b.textContent);
+      expect(names.includes("Select several"), step).toBe(step === "panels" || step === "app");
+      await act(async () => mounted?.unmount());
+    }
+  } finally {
+    window.matchMedia = matchMedia;
+  }
+});
+
 test.each([
   ["panels", ["Legend", "Toolbar", "Timeline", "Details"]],
   ["app", ["Legend", "Toolbar", "Timeline", "Settings", "Table", "Details"]],

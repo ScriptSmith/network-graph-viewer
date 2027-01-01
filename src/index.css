@@ -2522,6 +2522,41 @@ select.drawer-select {
     opacity: 0.7;
   }
 
+  /* One button more than with a mouse, which a phone has no room for in one
+     row. The app writes down how high that makes it. */
+  .toolbar {
+    flex-wrap: wrap;
+    max-width: calc(100% - 28px);
+  }
+
+  .toolbar .tool-sep {
+    display: none;
+  }
+
+  .toolbar .node-search {
+    flex: 1 1 110px;
+  }
+
+  .toolbar .node-search-input {
+    width: 100%;
+  }
+
+  .toolbar .tool-btn[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .stage:has(.toolbar.at-top-left, .toolbar.at-top-right) .toast-stack,
+  .legend.stacked.at-top-left,
+  .legend.stacked.at-top-right {
+    top: calc(var(--toolbar-height, 45px) + 26px);
+  }
+
+  .legend.stacked.at-bottom-left,
+  .legend.stacked.at-bottom-right {
+    bottom: calc(var(--toolbar-height, 45px) + 44px);
+  }
+
   .app input,
   .app select,
   .app textarea {

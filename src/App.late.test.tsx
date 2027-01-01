@@ -125,6 +125,11 @@ const card = () => (sidebar().sourcePanel as ReactElement<ComponentProps<typeof 
 
 beforeAll(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
   window.matchMedia ??= ((query: string) =>
     ({
       matches: false,

@@ -122,6 +122,11 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
   container.style.height = DEFAULT_HEIGHT;
   if (options.height !== undefined) container.style.height = options.height;
   container.style.setProperty("--app-height", "100%");
+  // "auto", or a share of a height that the host doesn't have, is the default too. In
+  // a grid the app gets all of it, and no more where its panels are higher.
+  container.style.containIntrinsicHeight = DEFAULT_HEIGHT;
+  container.style.display = "grid";
+  container.style.grid = "minmax(0, 1fr) / minmax(0, 1fr)";
   container.style.container = "app / size";
 
   shadow.append(style, container);

@@ -219,6 +219,17 @@ test("the colour scheme lands on the host, where the popovers can see it", async
   expect(el.getAttribute("data-theme")).toBe("light");
 });
 
+test("a height that is the host's to say, and that it doesn't, is the default", async () => {
+  const el = host();
+  await act(async () => {
+    mount(el, { height: "auto" });
+  });
+  const { container } = mounted(el);
+  expect(container.style.containIntrinsicHeight).toBe("700px");
+  // Or the panels, which are higher, would say how high the app is.
+  expect(container.style.grid).toBe("minmax(0, 1fr) / minmax(0, 1fr)");
+});
+
 test("a mount in a row with others takes a share of it", async () => {
   const el = host();
   await act(async () => {

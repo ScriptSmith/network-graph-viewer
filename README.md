@@ -7,7 +7,7 @@
 
 Network Graph Viewer turns a table of connections, such as a spreadsheet or a CSV file, into an interactive network graph. It runs in the browser or in a Jupyter notebook.
 
-![The sample supervision network as a force-directed graph, nodes coloured by department, with tabs for data, filters, style, layout, measures and export on the left, a statistics panel of network metrics and top nodes on the right, and the edge table below](docs/screenshot.png)
+https://github.com/user-attachments/assets/8902bbbd-c339-40a7-b4ca-e60e1ea5e9a5
 
 ## Use it in the browser
 

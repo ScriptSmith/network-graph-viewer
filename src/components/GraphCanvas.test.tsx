@@ -393,6 +393,21 @@ test("focus says where it is, for whoever is listening rather than looking", () 
   expect(live?.textContent).not.toMatch(/^a, /);
 });
 
+test("the tooltip stays on a canvas that has no room for it on either side", () => {
+  const box = { left: 0, top: 0, right: 360, bottom: 300, width: 360, height: 300 };
+  const spies = [
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(280),
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200),
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(box as DOMRect),
+  ];
+  const { el } = renderKeyboard();
+  const at = { bubbles: true, clientX: 180, clientY: 150 };
+  act(() => void circles(el)[0].dispatchEvent(new MouseEvent("mousemove", at)));
+  const tip = el.querySelector<HTMLElement>(".graph-tooltip");
+  spies.forEach((spy) => spy.mockRestore());
+  expect(tip?.style.transform).toBe("translate(8px, 8px)");
+});
+
 /**
  * Reduced motion. The layout still runs, because the layout is the answer; what
  * goes is watching it arrive, which is the decoration.

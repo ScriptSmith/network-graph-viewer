@@ -1131,8 +1131,9 @@ export function GraphCanvas({
     let y = py + 12;
     const tw = tip.offsetWidth;
     const th = tip.offsetHeight;
-    if (x + tw > rect.width - 8) x = px - tw - 12;
-    if (y + th > rect.height - 8) y = py - th - 10;
+    // On a phone there can be too little room on either side.
+    if (x + tw > rect.width - 8) x = Math.max(8, px - tw - 12);
+    if (y + th > rect.height - 8) y = Math.max(8, py - th - 10);
     tip.style.transform = `translate(${x}px, ${y}px)`;
   };
 

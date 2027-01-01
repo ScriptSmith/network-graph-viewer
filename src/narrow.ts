@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 /**
  * The width at which the side panels stop flanking the graph and start coming
  * over it. It is `index.css`'s `max-width: 900px` and has to stay that same
@@ -7,6 +9,7 @@
  */
 export const NARROW = 900;
 const QUERY = `(max-width: ${NARROW}px)`;
+const UPRIGHT = "(orientation: portrait)";
 
 /**
  * How wide an embedded app is, and up to what width that is narrow. Both are its
@@ -37,4 +40,31 @@ export function isNarrow(root: Document | ShadowRoot): boolean {
  */
 export function fitsBothSides(root: Document | ShadowRoot): boolean {
   return root instanceof ShadowRoot ? mountOf(root).width > NARROW : !isNarrow(root);
+}
+
+type Share = "beside" | "upright" | "sideways";
+
+/** Whether the panels stand beside the graph, or else which way up the phone is. */
+function shareOf(root: Document | ShadowRoot): Share {
+  if (!isNarrow(root)) return "beside";
+  return window.matchMedia?.(UPRIGHT).matches ? "upright" : "sideways";
+}
+
+/** The same, kept up to date. Only another value of it is worth fitting the graph for. */
+export function useShare(root: Document | ShadowRoot): Share {
+  const [share, setShare] = useState(() => shareOf(root));
+  useEffect(() => {
+    const look = () => setShare(shareOf(root));
+    const queries = window.matchMedia ? [QUERY, UPRIGHT].map((q) => window.matchMedia(q)) : [];
+    for (const query of queries) query.addEventListener("change", look);
+    const mount = root instanceof ShadowRoot ? root.querySelector("[data-narrow]") : null;
+    const observer = mount && new ResizeObserver(look);
+    if (mount) observer?.observe(mount);
+    look();
+    return () => {
+      for (const query of queries) query.removeEventListener("change", look);
+      observer?.disconnect();
+    };
+  }, [root]);
+  return share;
 }

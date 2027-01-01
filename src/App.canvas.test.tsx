@@ -699,6 +699,67 @@ test("finding a node puts it in the middle of what the panel leaves", async () =
   }
 });
 
+test("a panel over the graph leaves the view as it is, and turning the phone fits it", async () => {
+  const phone = { narrow: true, upright: true };
+  const told = new Map<(event: object) => void, string>();
+  const before = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    ...before(query),
+    get matches() {
+      if (query.includes("max-width")) return phone.narrow;
+      return query.includes("portrait") ? phone.upright : before(query).matches;
+    },
+    addEventListener: (_: string, tell: () => void) => told.set(tell, query),
+    removeEventListener: (_: string, tell: () => void) => told.delete(tell),
+  })) as unknown as typeof window.matchMedia;
+  onTestFinished(() => void (window.matchMedia = before));
+  const change = (to: Partial<typeof phone>) =>
+    go(() => {
+      Object.assign(phone, to);
+      for (const [tell, query] of told) tell({ matches: window.matchMedia(query).matches });
+    });
+  const size = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
+  size.mockImplementation(() => (phone.narrow ? 400 : 1000));
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+  onTestFinished(() => {
+    size.mockRestore();
+    height.mockRestore();
+  });
+  const toggle = (panel: string) =>
+    go(() => host.querySelector<HTMLElement>(`.${panel}-toggle`)!.click());
+
+  await start(true);
+  await openArranged();
+  await find("cat");
+  await toggle("stats");
+  const view = camera();
+  expect(onStage("cat").x).toBeCloseTo(200);
+  for (const panel of ["stats", "drawer", "sidebar"]) {
+    for (const _ of ["open", "close"]) {
+      await toggle(panel);
+      expect(camera(), panel).toBe(view);
+    }
+  }
+  // A node that is picked in the table is still brought into view.
+  const { k } = onStage("cat");
+  const away = NAMES.find((id) => id in places() && (onStage(id).x < 0 || onStage(id).x > 400))!;
+  await go(() => table().onSelect({ kind: "node", id: away }));
+  expect(onStage(away)).toMatchObject({ x: expect.closeTo(200), k: expect.closeTo(k) });
+
+  const moved = camera();
+  await change({ upright: false });
+  const fitted = camera();
+  expect(fitted).not.toBe(moved);
+  await find("cat");
+  await change({});
+  expect(camera()).not.toBe(fitted);
+  await change({ narrow: false });
+  expect(camera()).not.toBe(fitted);
+  for (const id of Object.keys(places())) {
+    expect([onStage(id).x > 0, onStage(id).x < 1000], id).toEqual([true, true]);
+  }
+});
+
 test("a graph that arrives out of sight is fitted once it is seen", async () => {
   const Observer = globalThis.ResizeObserver;
   const told = new Set<ResizeObserverCallback>();

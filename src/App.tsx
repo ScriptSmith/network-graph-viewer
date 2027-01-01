@@ -159,7 +159,7 @@ import { usePanelSize, type PanelSizeOptions } from "./usePanelSize";
 import { isMotionPreference, useReducedMotion, type MotionPreference } from "./useReducedMotion";
 import { usePreference } from "./usePreference";
 import { useCornerDrag } from "./useCornerDrag";
-import { fitsBothSides, isNarrow } from "./narrow";
+import { fitsBothSides, isNarrow, useShare } from "./narrow";
 import { useCoarsePointer } from "./useCoarsePointer";
 import { useDocHistory } from "./useDocHistory";
 import { GRAPH_CHANGED } from "./useRun";
@@ -2286,9 +2286,15 @@ export default function App({
     if (resizing) return;
     const selected = openedForRef.current;
     openedForRef.current = null;
-    if (selected === null) canvasRef.current?.fit();
-    else if (selected.kind === "node") canvasRef.current?.reveal(selected.id);
-  }, [collapsed, resizing, sidebar.size, tabSize, drawer.size, stats.size]);
+    if (selected?.kind === "node") canvasRef.current?.reveal(selected.id);
+    // Lying over the graph, a panel takes no room from it.
+    else if (selected === null && !isNarrow(root)) canvasRef.current?.fit();
+  }, [collapsed, resizing, sidebar.size, tabSize, drawer.size, stats.size, root]);
+
+  // And so is one on a phone that is turned, or in a window that gets too narrow
+  // for the panels to stand beside the graph, or wide enough again.
+  const share = useShare(root);
+  useEffect(() => canvasRef.current?.fit(), [share]);
 
   // H clears the window or puts it back and P does the same for the panels
   // alone; Escape only ever puts things back, so the way out is never hidden

@@ -1501,6 +1501,7 @@ describe("on a phone", () => {
     await press("View");
     const offered = [...host.querySelectorAll(".view-menu-all span:first-child")].map(words);
     expect(offered).toEqual(["Hide interface"]);
+    expect(host.querySelector(".view-menu-key")).toBeNull();
     await act(async () => host.querySelector<HTMLElement>(".view-menu-all")!.click());
     expect(host.querySelector(".toolbar")).toBeNull();
     await press("Show interface");

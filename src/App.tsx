@@ -734,6 +734,8 @@ export default function App({
   // Off while the toolbar is put away, as the button that says it is on is in there.
   const offersSeveral = isTouch && kioskAllows(kiosk, "panels") && !hiddenOverlays.has("toolbar");
   const selectSeveral = offersSeveral && severalIn === arrivals;
+  /** Whether the shortcuts are worth naming: the step has them, and there are keys to press. */
+  const hasKeys = kioskAllows(kiosk, "app") && !isTouch;
 
   // The timeline's window state lives up here because the chain the canvas
   // sees depends on it. A dim can only veil marks that exist, so while a
@@ -3877,7 +3879,7 @@ export default function App({
                   type="button"
                   className={`tool-btn chrome-restore at-${toolbarCorner}`}
                   onClick={showEverything}
-                  title="Show interface (H)"
+                  title={hasKeys ? "Show interface (H)" : undefined}
                 >
                   Show interface
                 </button>
@@ -3896,6 +3898,7 @@ export default function App({
                     graph={graph}
                     style={style}
                     corner={toolbarCorner}
+                    hasKeys={hasKeys}
                     onPick={handleSearchPick}
                     inputRef={searchRef}
                   />
@@ -3936,6 +3939,7 @@ export default function App({
                   )}
                   <ViewMenu
                     panels={kioskAllows(kiosk, "app") ? PANELS : KIOSK_READ_PANELS}
+                    hasKeys={hasKeys}
                     hidden={hiddenOverlays}
                     collapsed={collapsed}
                     legendAvailable={showLegend}

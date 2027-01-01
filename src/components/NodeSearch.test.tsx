@@ -53,7 +53,14 @@ function mounted(
   const root = createRoot(el);
   act(() => {
     root.render(
-      <NodeSearch doc={doc} graph={onStage} style={style} corner="top-left" onPick={onPick} />,
+      <NodeSearch
+        doc={doc}
+        graph={onStage}
+        style={style}
+        corner="top-left"
+        hasKeys
+        onPick={onPick}
+      />,
     );
   });
   return { el, root };
@@ -207,6 +214,7 @@ test("a type's own label column is searched, so the name on the mark finds the n
         graph={typedGraph}
         style={typedStyle}
         corner="top-left"
+        hasKeys
         onPick={() => {}}
       />,
     );

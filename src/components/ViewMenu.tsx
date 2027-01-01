@@ -35,6 +35,8 @@ const PANEL_NAMES: Record<Panel, string> = {
 type Props = {
   /** The panels that there are, which in a kiosk may not be all of them. */
   panels: readonly Panel[];
+  /** Whether the last two have a key each, to be named beside them. */
+  hasKeys: boolean;
   hidden: ReadonlySet<Overlay>;
   collapsed: ReadonlySet<Panel>;
   /** False when the current styling produces nothing to put in a legend. */
@@ -70,6 +72,7 @@ type Props = {
  */
 export function ViewMenu({
   panels,
+  hasKeys,
   hidden,
   collapsed,
   legendAvailable,
@@ -225,7 +228,7 @@ export function ViewMenu({
             onClick={() => (anyHidden ? onShowAll() : onHideAll())}
           >
             <span>{anyHidden ? "Show interface" : "Hide interface"}</span>
-            <span className="view-menu-key">H</span>
+            {hasKeys && <span className="view-menu-key">H</span>}
           </button>
           {!narrow && (
             <button
@@ -234,7 +237,7 @@ export function ViewMenu({
               onClick={() => (panelsHidden ? onShowPanels() : onHidePanels())}
             >
               <span>{panelsHidden ? "Show panels" : "Hide panels"}</span>
-              <span className="view-menu-key">P</span>
+              {hasKeys && <span className="view-menu-key">P</span>}
             </button>
           )}
         </div>

@@ -243,6 +243,10 @@ test.each([
   await act(async () => view!.click());
   const names = (of: string) => [...el.querySelectorAll(of)].map((e) => e.textContent);
   expect(names(".view-menu .check-name")).toEqual(offered);
+  // The shortcuts are only listened for at the last step.
+  expect(names(".view-menu-key")).toEqual(step === "app" ? ["H", "P"] : []);
+  const find = el.querySelector(".node-search-input")?.getAttribute("placeholder");
+  expect(find).toBe(step === "app" ? "Find node (/)" : "Find node");
 
   // With everything there is on the screen, the menu offers to put it away.
   for (const box of el.querySelectorAll<HTMLInputElement>(".view-menu input")) {

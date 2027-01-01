@@ -1562,6 +1562,14 @@ describe("on a phone", () => {
   /** The nodes with the ring that says they were picked. */
   const ringed = () => drawn().filter((name) => mark(name).getAttribute("stroke-width") === "2.5");
   const several = () => button("Select several").getAttribute("aria-pressed");
+  const enter = (on: Element) =>
+    act(async () => {
+      on.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+  const find = async (name: string) => {
+    await type(host.querySelector(".node-search-input"), name);
+    await enter(host.querySelector(".node-search-input")!);
+  };
 
   test("a button selects several nodes, a tap each", async () => {
     await open(csv());
@@ -1589,11 +1597,7 @@ describe("on a phone", () => {
     expect(ringed()).toEqual(["ana", "cat"]);
     expect(filters()).toEqual([]);
 
-    await type(host.querySelector(".node-search-input"), "dan");
-    await act(async () => {
-      const keydown = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
-      host.querySelector(".node-search-input")!.dispatchEvent(keydown);
-    });
+    await find("dan");
     expect(ringed()).toEqual(["ana", "cat", "dan"]);
 
     await press("Show details");
@@ -1601,6 +1605,17 @@ describe("on a phone", () => {
     await press("Select several");
     await click("ben");
     expect(ringed()).toEqual(["ben"]);
+  });
+
+  test("a path goes to the node that is found, also with the button on", async () => {
+    await open(csv());
+    await click("ana");
+    await press("Find path…");
+    await press("Select several");
+    await find("dan");
+    expect(words(host.querySelector(".info-zone"))).toContain("Path");
+    expect(panel()).toBeNull();
+    expect(several()).toBe("true");
   });
 
   test("another graph opens with the button off, and so does one with the toolbar away", async () => {

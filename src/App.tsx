@@ -740,6 +740,8 @@ export default function App({
   // Off while the toolbar is put away, as the button that says it is on is in there.
   const offersSeveral = isTouch && kioskAllows(kiosk, "panels") && !hiddenOverlays.has("toolbar");
   const selectSeveral = offersSeveral && severalIn === arrivals;
+  /** And whether the next node joins the others, rather than being where a path goes to. */
+  const joinsSelection = selectSeveral && pathFrom === null;
   /** Whether the shortcuts are worth naming: the step has them, and there are keys to press. */
   const hasKeys = kioskAllows(kiosk, "app") && !isTouch;
 
@@ -2254,10 +2256,10 @@ export default function App({
     (id: string) => {
       // Rendered first: the panel it opens takes room from the graph, and the
       // node belongs in the middle of what is left.
-      flushSync(() => (selectSeveral ? handleSelectArea([id]) : handleSelect(nodeSelection(id))));
+      flushSync(() => (joinsSelection ? handleSelectArea([id]) : handleSelect(nodeSelection(id))));
       canvasRef.current?.center(id);
     },
-    [handleSelect, handleSelectArea, selectSeveral],
+    [handleSelect, handleSelectArea, joinsSelection],
   );
 
   const handleTogglePin = useCallback(
@@ -3900,7 +3902,7 @@ export default function App({
                 group={shownGroup}
                 onSelect={handleSelect}
                 onSelectArea={kioskAllows(kiosk, "panels") ? handleSelectArea : undefined}
-                selectSeveral={selectSeveral && pathFrom === null}
+                selectSeveral={joinsSelection}
                 onExpandFrom={
                   selectSeveral || (kiosk && !kiosk.expand) ? undefined : handleExpandFrom
                 }

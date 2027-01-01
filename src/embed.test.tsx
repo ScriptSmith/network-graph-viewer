@@ -240,6 +240,25 @@ test("a press anywhere on the host's page puts a menu away", async () => {
   }
 });
 
+test("a menu of the table is drawn above the host's page, which could cut it off", async () => {
+  const shown: Element[] = [];
+  HTMLElement.prototype.showPopover = function () {
+    expect(this.isConnected).toBe(true);
+    shown.push(this);
+  };
+  try {
+    const el = host();
+    const root = await withMenu(el, "Columns");
+    const layer = root.querySelector(".drawer-menu")!.parentElement!;
+    expect(layer.getAttribute("popover")).toBe("manual");
+    expect(shown).toContain(layer);
+    await press(document.body);
+    expect(layer.isConnected).toBe(false);
+  } finally {
+    delete (HTMLElement.prototype as Partial<HTMLElement>).showPopover;
+  }
+});
+
 /**
  * The notebook's end of the widget, with each message that its views send it.
  * What goes into a message is what ipywidgets would put there: the values that

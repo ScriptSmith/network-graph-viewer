@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
 
 /**
  * Where the app's DOM actually lives.
@@ -17,10 +17,43 @@ export function useRootNode(): Document | ShadowRoot {
   return useContext(RootContext) ?? document;
 }
 
-/** Where a portal escaping its stacking context can go and still be styled. */
-export function usePortalTarget(): HTMLElement | ShadowRoot {
+/**
+ * Where a portal escaping its stacking context can go and still be styled.
+ *
+ * On a page that is its body. In somebody else's page there may be an element
+ * around the app that `position: fixed` counts from and that cuts off what is
+ * past its edge, which is what the cells of JupyterLab are. So there the portal
+ * goes into a layer of its own, which the browser draws above the page and
+ * places against the window.
+ */
+export function usePortalTarget(): HTMLElement {
   const root = useRootNode();
-  return root instanceof Document ? root.body : root;
+  const [target] = useState(() => (root instanceof Document ? root.body : floatingLayer()));
+
+  // Before the effects of whoever asked, which may want to put the focus in it.
+  useLayoutEffect(() => {
+    if (root instanceof Document) return;
+    root.append(target);
+    target.showPopover?.();
+  }, [root, target]);
+
+  // And after theirs, which may want to know whether the focus was in it.
+  useEffect(() => {
+    if (root instanceof Document) return;
+    return () => target.remove();
+  }, [root, target]);
+
+  return target;
+}
+
+/** An element without a size or a look, for the browser's top layer. */
+function floatingLayer(): HTMLElement {
+  const layer = document.createElement("div");
+  layer.setAttribute("popover", "manual");
+  layer.style.cssText =
+    "inset: 0 auto auto 0; width: 0; height: 0; margin: 0; padding: 0; border: 0; " +
+    "overflow: visible; background: none; color: inherit;";
+  return layer;
 }
 
 /**

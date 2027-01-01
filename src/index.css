@@ -2375,9 +2375,14 @@ select.drawer-select {
   }
 
   /* Which leaves the statistics panel's own cross with nothing to do: two of
-     them in the same corner is one too many. */
+     them in the same corner is one too many. The one in the corner hangs lower,
+     so the head is made as tall, or it would lie on the next line's buttons. */
   .app:not(.app-stats-collapsed) .stats-panel .panel-head .insp-close {
     display: none;
+  }
+
+  .app:not(.app-stats-collapsed) .stats-panel .panel-head {
+    min-height: 40px;
   }
 
   /* The data pane's bar is its header now, so it keeps the corner clear the

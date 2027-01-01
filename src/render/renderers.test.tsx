@@ -24,8 +24,8 @@ const cosmos = vi.hoisted(() => ({
 vi.mock("@cosmos.gl/graph", () => ({
   Graph: class {
     ready = Promise.resolve();
-    constructor() {
-      cosmos.config = {};
+    constructor(_host: HTMLElement, config: object) {
+      cosmos.config = { ...config };
       return new Proxy(this, {
         get: (target, name) => {
           if (name === "ready") return target.ready;
@@ -228,6 +228,46 @@ test.each(["canvas", "webgl"] as const)(
     expect(raster().hasAttribute("data-nodes")).toBe(false);
   },
 );
+
+test("while a tap each selects several, the last one is named under WebGL alone", async () => {
+  const name = () => {
+    const card = host.querySelector<HTMLElement>(".graph-tooltip")!;
+    return card.style.display === "block"
+      ? card.querySelector("strong, b, div")!.textContent
+      : null;
+  };
+  /** A finger on a node, and off it: cosmos has the hover end before the click. */
+  const tap = (index: number | undefined) =>
+    act(async () => {
+      const on = cosmos.config as Record<string, (...args: unknown[]) => void>;
+      const event = new MouseEvent("click");
+      if (index !== undefined) {
+        on.onPointMouseOver(index, [0, 0], event);
+        on.onPointMouseOut(event);
+      }
+      on.onClick(index, [0, 0], event);
+    });
+  await show("webgl", { selectSeveral: true });
+  await tap(1);
+  expect(name()).toContain("b");
+  await tap(undefined);
+  expect(name()).toBeNull();
+  await tap(2);
+  expect(name()).toContain("c");
+  await show("webgl", { selectSeveral: false });
+  expect(name()).toBeNull();
+  // The panel opens for it, and says more than the card.
+  await tap(1);
+  expect(name()).toBeNull();
+
+  await show("svg", { selectSeveral: true });
+  await act(async () => {
+    host
+      .querySelector("[data-nodes] circle")!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  expect(name()).toBeNull();
+});
 
 test("an arrowhead is the same colour whoever draws it, on screen and in a file", async () => {
   const lit = { kind: "edge", source: "b", target: "d" } as const;

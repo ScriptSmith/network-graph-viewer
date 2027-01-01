@@ -684,7 +684,11 @@ export function GraphCanvas({
       };
     };
     const callbacks: RendererCallbacks = {
-      onSelect: (next, add) => liveRef.current.onSelect(next, add || liveRef.current.selectSeveral),
+      onSelect: (next, add) => {
+        liveRef.current.onSelect(next, add || liveRef.current.selectSeveral);
+        // A finger's hover is over before its tap is.
+        if (next?.kind === "node" && liveRef.current.selectSeveral) showCardRef.current(next.id);
+      },
       onHoverNode: (d, event) => {
         const changed = hoverNodeRef.current !== (d?.id ?? null);
         hoverNodeRef.current = d?.id ?? null;
@@ -757,13 +761,17 @@ export function GraphCanvas({
           d.fy = null;
         }
       },
-      onUserCamera: () => disarmSettleFit(),
+      onUserCamera: () => {
+        disarmSettleFit();
+        if (liveRef.current.selectSeveral) hideTooltipRef.current();
+      },
       onSimulationState: (running) => notifyRunning(running),
       onCameraChange: (t) => {
         cameraRef.current = { x: t.x, y: t.y, k: t.k };
       },
       onBackgroundClick: () => {
-        if (!liveRef.current.selectSeveral) liveRef.current.onSelect(null);
+        if (liveRef.current.selectSeveral) hideTooltipRef.current();
+        else liveRef.current.onSelect(null);
       },
       onBackgroundDblClick: () => fitRef.current(600),
       // Double-clicking a node is the shortest way to say "and what is around
@@ -1004,6 +1012,17 @@ export function GraphCanvas({
     r.centerOn(d.x ?? 0, d.y ?? 0, 0, reducedMotion.current ? 0 : 220);
   };
 
+  /** A node's tooltip, beside the node itself. */
+  const showCard = (id: string): void => {
+    const datum = shared.scene.nodes.find((n) => n.id === id);
+    const anchor = datum && !isInTheWay() ? rendererRef.current?.nodeAnchor(id) : null;
+    if (!datum || !anchor) return;
+    if (anchor instanceof Element) showTooltipOn(anchor, nodeTooltip(datum));
+    else showTooltipAt(anchor.x, anchor.y + 4, nodeTooltip(datum));
+  };
+  const showCardRef = useRef(showCard);
+  showCardRef.current = showCard;
+
   /**
    * Move focus to a node: the renderer's focus, the tooltip, the announcement
    * and the view all follow from here, so nothing can drift out of step with
@@ -1026,9 +1045,7 @@ export function GraphCanvas({
     hoverNodeRef.current = id;
     restyle();
     revealNode(datum);
-    const anchor = isInTheWay() ? null : r.nodeAnchor(id);
-    if (anchor instanceof Element) showTooltipOn(anchor, nodeTooltip(datum));
-    else if (anchor) showTooltipAt(anchor.x, anchor.y + 4, nodeTooltip(datum));
+    showCard(datum.id);
     announce(describeNode(datum));
   };
   const focusNodeRef = useRef(focusNode);
@@ -1486,6 +1503,9 @@ export function GraphCanvas({
     restyle();
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [labelMode, selection, group, selectSeveral, style.arrows, theme, highlightPath, dimmed]);
+
+  // A card from before the switch was pressed would be in the way, or stay for good.
+  useEffect(() => hideTooltipRef.current(), [selectSeveral]);
 
   // Pinning holds the node where it stands; unpinning hands it back to the
   // layout, which is the same act as switching layouts, so the same code runs

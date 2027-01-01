@@ -172,6 +172,7 @@ import {
   type PathHighlight,
 } from "./components/GraphCanvas";
 import { Timeline, type TimeWindow } from "./components/Timeline";
+import { HoldHint } from "./components/HoldHint";
 import { NodeSearch } from "./components/NodeSearch";
 import { Message } from "./components/Message";
 import { PictureQuestion } from "./components/PictureQuestion";
@@ -4379,6 +4380,7 @@ export default function App({
           />
         </>
       )}
+      <HoldHint />
     </div>
   );
 }

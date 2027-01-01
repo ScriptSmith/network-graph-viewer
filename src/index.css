@@ -2518,7 +2518,41 @@ select.drawer-select {
    field under 16px is one iOS zooms the whole page into the moment it takes
    focus. Written through the app's own root because every control here carries
    a class, and a rule naming only the element loses to all of them. */
+/* A warning to read before a press, which a mouse gets from the `title` by
+   being where the press would be. */
+.touch-only {
+  display: none;
+}
+
+/* What a `title` says, for a finger held on it (`HoldHint.tsx`). */
+.hold-hint {
+  position: fixed;
+  z-index: 50;
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 8px 10px;
+  background: var(--overlay);
+  color: var(--ink);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 4px;
+  box-shadow: 0 6px 24px var(--shadow);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
 @media (pointer: coarse) {
+  .touch-only {
+    display: block;
+  }
+
+  /* Held, they explain themselves, and selecting their text would be in the way. */
+  [title] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
   .tool-btn {
     padding: 9px 12px;
   }

@@ -110,6 +110,9 @@ test("an address that a script wrote is no link, and opens only when pressed", (
   onTestFinished(() => open.mockRestore());
   const page = [...el.querySelectorAll("button")].find((b) => b.textContent === address);
   expect(page?.title).toContain("A script wrote this address.");
+  // On a touch screen nobody sees a title before they press, so there it is on the page.
+  expect(page?.nextElementSibling?.className).toContain("touch-only");
+  expect(page?.nextElementSibling?.textContent).toBe(page?.title);
   act(() => page?.click());
   expect(open.mock.calls).toEqual([[address, "_blank", "noopener,noreferrer"]]);
 });

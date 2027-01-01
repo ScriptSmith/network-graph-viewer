@@ -47,6 +47,9 @@ interface NodeDetailsProps {
   onSelect: (id: string | null) => void;
 }
 
+const SCRIPT_ADDRESS =
+  "A script wrote this address. Opening it sends the address to that site, with any data the script put in it.";
+
 /**
  * One attribute value, rendered the way its column's role asks: a link as an
  * anchor (http(s) only, opened without a referrer or an opener), or a button if
@@ -71,14 +74,17 @@ function AttrValue({
       // Nothing but a script puts addresses in a computed column.
       if (column.computed) {
         return (
-          <button
-            type="button"
-            className="btn-link cell-link"
-            title="A script wrote this address. Opening it sends the address to that site, with any data the script put in it."
-            onClick={() => window.open(href, "_blank", "noopener,noreferrer")}
-          >
-            {href}
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn-link cell-link"
+              title={SCRIPT_ADDRESS}
+              onClick={() => window.open(href, "_blank", "noopener,noreferrer")}
+            >
+              {href}
+            </button>
+            <span className="note touch-only">{SCRIPT_ADDRESS}</span>
+          </>
         );
       }
       return (

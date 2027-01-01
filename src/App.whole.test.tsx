@@ -1520,6 +1520,13 @@ describe("on a phone", () => {
     expect(sheets()).toEqual([]);
   });
 
+  test("what replacing a file discards is on the page, and not only in a title", async () => {
+    await open(csv());
+    const note = button("Replace file").closest(".btn-row")?.nextElementSibling;
+    expect(note?.className).toContain("touch-only");
+    expect(words(note)).toContain("Replace file discards them.");
+  });
+
   /** The nodes with the ring that says they were picked. */
   const ringed = () => drawn().filter((name) => mark(name).getAttribute("stroke-width") === "2.5");
   const several = () => button("Select several").getAttribute("aria-pressed");

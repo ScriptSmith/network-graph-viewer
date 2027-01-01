@@ -2228,11 +2228,10 @@ export default function App({
       setPathFrom(id);
       // The node to select is behind the panel.
       if (isNarrow(root)) setPanelOpen("stats", false);
-      setLiveMessage(
-        `Select the destination node for a path from ${labelFor(id)}. Escape cancels.`,
-      );
+      const ask = `Select the destination node for a path from ${labelFor(id)}.`;
+      setLiveMessage(hasKeys ? `${ask} Escape cancels.` : ask);
     },
-    [labelFor, setPanelOpen, root],
+    [labelFor, setPanelOpen, root, hasKeys],
   );
 
   const cancelPath = useCallback(() => {

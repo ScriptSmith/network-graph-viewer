@@ -1546,6 +1546,10 @@ describe("on a phone", () => {
 
     await press("Show details");
     await press("Find path…");
+    // There is no Escape to press.
+    expect(words(host.querySelector("main > [role=status]"))).toBe(
+      "Select the destination node for a path from ana.",
+    );
     await click("dan");
     expect(sheets()).toEqual(["Hide details"]);
     expect(toast()).toBe("");
@@ -1632,11 +1636,14 @@ describe("on a phone", () => {
   });
 });
 
-test("a window with a mouse has no button for what Shift does", async () => {
+test("a window with a mouse has no button for what Shift does, and names Escape", async () => {
   await open(csv());
   const names = [...host.querySelectorAll(".toolbar button")].map(nameOf);
   expect(names).toContain("Re-run layout");
   expect(names).not.toContain("Select several");
+  await click("ana");
+  await press("Find path…");
+  expect(words(host.querySelector("main > [role=status]"))).toContain("Escape cancels.");
 });
 
 test("the landing page opens its example with one press", async () => {

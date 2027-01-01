@@ -3,7 +3,7 @@
 Interactive network graphs in a Jupyter notebook, from the
 [Network Graph Viewer](https://adamsm.com/network-graph-viewer/).
 
-The whole app runs in the cell output: the sidebar, the filters, the metrics,
+The whole app runs in the cell output: the sidebar, the filters, the measures,
 the data table. Nothing is sent anywhere. The graph goes out to the browser as
 the app's own workspace format, and the selection, the positions, any edits and
 the way the graph is shown come back.
@@ -118,6 +118,14 @@ edge of the stage that opens it, and `panels=` opens any of them to start with:
 ngv.show(edges, source="from", target="to", panels=["sidebar", "table"])
 ```
 
+The tabs say Settings, Table and Details, which `panels=` calls `"sidebar"`,
+`"table"` and `"stats"`. In a cell up to 640 pixels wide, an open panel covers the
+graph until you close it with the × in its corner.
+
+Jupyter's keyboard shortcuts are off while you work in the widget, except Ctrl+S,
+which saves the notebook. Ctrl+Z takes back the last thing you did in the widget
+and leaves the cells alone.
+
 The widget follows the notebook's own light or dark theme and keeps following
 it, so switching the JupyterLab theme switches the graph too. Pin it with
 `theme="light"` or `theme="dark"`, or change it live in the View menu on the
@@ -125,11 +133,11 @@ graph.
 
 ### Reading the graph back
 
-The widget is live. Click a node, edit a cell, run a metric, and the kernel
+The widget is live. Click a node, edit a cell, run a measure, and the kernel
 sees it:
 
 ```python
-w.selected_node  # 'ana', or None
+w.selected_node  # 'ana', or None, also while several are selected
 w.edges  # the edge table as a DataFrame, edits included
 w.nodes  # likewise, with any computed columns
 w.positions  # where each node sits, as positions= takes them
@@ -193,6 +201,9 @@ The graph is handed to the browser as the app's own `.ngv.json` workspace, so a
 notebook goes in through the same door as a dropped file or a shared link, and
 meets the same reader on the other side. The kernel and the browser talk over
 the notebook's own connection.
+
+Exporting an HTML page needs the internet. The page has the viewer in it, which
+the widget fetches from `app_url`, the address of the published app.
 
 `build_workspace` is that translation on its own, if you want the dictionary
 without a widget:

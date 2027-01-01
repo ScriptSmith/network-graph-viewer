@@ -1225,7 +1225,8 @@ select.drawer-select {
   align-items: flex-start;
   gap: 1px;
   max-width: min(50%, 260px);
-  max-height: 60%;
+  /* In a low stage, as over an open table, it ends before it reaches the toolbar. */
+  max-height: min(60%, 100% - var(--toolbar-height, 0px) - 54px);
   overflow: hidden auto;
   background: var(--scrim);
   border: 1px solid var(--hairline);

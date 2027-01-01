@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Corner, Graph, GraphDoc, GraphStyle } from "../types";
 import { findValueStep, type FilterStep } from "../lib/filter";
 import { legendContent, legendNodeTable, type LegendEntry } from "../lib/legend";
@@ -17,12 +17,15 @@ interface LegendProps {
   edgeColors: Map<string, string>;
   chain: FilterStep[];
   corner: Corner;
-  /** True when the controls are parked in the same corner; this one steps aside. */
-  stacked: boolean;
+  /** Where the controls are parked, if they are there. In their way, this one steps aside. */
+  toolbarCorner: Corner | null;
   onCornerChange: (corner: Corner) => void;
   onToggleValueFilter: (table: "nodes" | "edges", column: string, value: string) => void;
   onHide: () => void;
 }
+
+/** What is left free beside the toolbar on its side, and beside the legend on the other. */
+const MARGINS = 14 + 36;
 
 /**
  * The color key, and a way into the filter chain: clicking an entry pins the
@@ -41,12 +44,29 @@ export function Legend({
   edgeColors,
   chain,
   corner,
-  stacked,
+  toolbarCorner,
   onCornerChange,
   onToggleValueFilter,
   onHide,
 }: LegendProps) {
   const drag = useCornerDrag(corner, onCornerChange);
+  const { ref } = drag;
+
+  // On the same edge of a narrow stage the two don't fit beside each other.
+  const [isCrowded, setCrowded] = useState(false);
+  useEffect(() => {
+    const legend = ref.current!;
+    const stage = legend.parentElement!;
+    const toolbar = stage.querySelector<HTMLElement>(".toolbar");
+    if (toolbar === null) return;
+    const observer = new ResizeObserver(() =>
+      setCrowded(toolbar.offsetWidth + legend.offsetWidth + MARGINS > stage.clientWidth),
+    );
+    for (const element of [legend, stage, toolbar]) observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, toolbarCorner]);
+  const isSameEdge = toolbarCorner?.split("-")[0] === corner.split("-")[0];
+  const stacked = toolbarCorner === corner || (isSameEdge && isCrowded);
 
   const { ranking, nodes, edges } = useMemo(
     () => legendContent(graph, style, palette, colors, edgeColors, unsettled),

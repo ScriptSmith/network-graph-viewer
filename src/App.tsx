@@ -696,6 +696,7 @@ export default function App({
       observer.observe(toolbar);
       return () => {
         observer.disconnect();
+        stage.style.removeProperty("--toolbar-height");
         toolbarRef.current = null;
       };
     },
@@ -4029,7 +4030,7 @@ export default function App({
                   edgeColors={edgeColors}
                   chain={chain}
                   corner={legendCorner}
-                  stacked={legendCorner === toolbarCorner && !hiddenOverlays.has("toolbar")}
+                  toolbarCorner={hiddenOverlays.has("toolbar") ? null : toolbarCorner}
                   onCornerChange={setLegendCorner}
                   onToggleValueFilter={handleToggleValueFilter}
                   onHide={() => setOverlayVisible("legend", false)}

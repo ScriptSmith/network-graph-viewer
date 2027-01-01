@@ -3372,16 +3372,17 @@ export default function App({
   /**
    * A gist just written is now where this graph lives; say so in the address
    * bar. Unless it is another graph by now, whose next save would go over it.
+   * A kiosk's address keeps the graph that it was set up with, for a reload.
    */
   const handleGistSaved = useCallback(
     (id: string) => {
       if (arrivalsRef.current !== arrivals) return false;
       setGistId(id);
-      rewriteUrl(gistLink(id));
+      if (kiosk === null) rewriteUrl(gistLink(id));
       markSaved();
       return true;
     },
-    [arrivals, rewriteUrl, markSaved],
+    [arrivals, kiosk, rewriteUrl, markSaved],
   );
 
   const handleExportData = useCallback(

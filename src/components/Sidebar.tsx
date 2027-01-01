@@ -811,6 +811,7 @@ export function Sidebar({
                   onSaved={onGistSaved}
                   remember={remember}
                   appUrl={appUrl}
+                  inAddress={!embedded}
                 />
               </div>
             </section>

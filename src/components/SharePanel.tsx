@@ -31,6 +31,8 @@ interface SharePanelProps {
    * address is somebody else's and a link built from it would go nowhere.
    */
   appUrl?: string;
+  /** Whether a save puts the gist in the address bar, which a kiosk and a notebook keep as it is. */
+  inAddress: boolean;
   /** False in a kiosk, which has no use for a token that the page kept, nor keeps one. */
   remember: boolean;
 }
@@ -47,6 +49,7 @@ export function SharePanel({
   loadedGistId,
   onSaved,
   appUrl,
+  inAddress,
   remember: mayKeep,
 }: SharePanelProps) {
   const [link, setLink] = useState<string | null>(null);
@@ -262,9 +265,9 @@ export function SharePanel({
           <p className="note">
             {!savedOpen
               ? "Saved the graph that was open before this one."
-              : appUrl
-                ? "Saved."
-                : "Saved, and the address bar now points at it."}{" "}
+              : inAddress
+                ? "Saved, and the address bar now points at it."
+                : "Saved."}{" "}
             <a href={savedUrl} target="_blank" rel="noreferrer">
               Open on GitHub
             </a>{" "}

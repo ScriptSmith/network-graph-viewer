@@ -2208,11 +2208,13 @@ export default function App({
   const handlePathFrom = useCallback(
     (id: string) => {
       setPathFrom(id);
+      // The node to select is behind the panel.
+      if (isNarrow()) setPanelOpen("stats", false);
       setLiveMessage(
         `Select the destination node for a path from ${labelFor(id)}. Escape cancels.`,
       );
     },
-    [labelFor],
+    [labelFor, setPanelOpen],
   );
 
   const cancelPath = useCallback(() => {
@@ -4163,6 +4165,7 @@ export default function App({
             askingForImages ||
             isOpeningBehind ||
             closed !== null ||
+            (pathFrom !== null && statsCollapsed) ||
             (rendererPrompt !== null && !rendererGate)) && (
             <div className="toast-stack">
               {/* Between the drop and the card there is a file to fetch and an
@@ -4195,6 +4198,15 @@ export default function App({
                     aria-label="Keep the current renderer"
                   >
                     ×
+                  </button>
+                </div>
+              )}
+              {/* The panel says it, where that is open. */}
+              {pathFrom !== null && statsCollapsed && (
+                <div className="toast">
+                  <span>Select the destination node.</span>
+                  <button type="button" className="toast-action" onClick={cancelPath}>
+                    Cancel path
                   </button>
                 </div>
               )}

@@ -1520,6 +1520,25 @@ describe("on a phone", () => {
     expect(sheets()).toEqual([]);
   });
 
+  test("a path is traced to a node that the panel was in front of", async () => {
+    await open(csv());
+    await click("ana");
+    expect(sheets()).toEqual(["Hide details"]);
+    await press("Find path…");
+    expect(sheets()).toEqual([]);
+    const toast = () => words(host.querySelector(".toast"));
+    expect(toast()).toContain("Select the destination node.");
+    await act(async () => host.querySelector<HTMLElement>(".toast-action")!.click());
+    expect(toast()).toBe("");
+
+    await press("Show details");
+    await press("Find path…");
+    await click("dan");
+    expect(sheets()).toEqual(["Hide details"]);
+    expect(toast()).toBe("");
+    expect(words(host.querySelector(".info-zone"))).toContain("Path");
+  });
+
   test("what replacing a file discards is on the page, and not only in a title", async () => {
     await open(csv());
     const note = button("Replace file").closest(".btn-row")?.nextElementSibling;

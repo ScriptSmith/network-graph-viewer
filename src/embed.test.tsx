@@ -295,6 +295,49 @@ async function cell(model: ReturnType<typeof kernel>["model"]) {
   };
 }
 
+test("Jupyter takes no key pressed in the widget for a shortcut, but for saving", async () => {
+  const page = document.createElement("div");
+  const el = document.createElement("div");
+  page.append(el);
+  document.body.append(page);
+  const { model } = kernel({ workspace: fixture, _opened: 1, _reported: 0 });
+  let close!: () => void;
+  await act(async () => {
+    close = widget.render({ model, el });
+  });
+  // What Lumino looks for, from the element that the key was pressed in upwards.
+  expect(el.closest("[data-lm-suppress-shortcuts]")).toBe(el);
+
+  const keys: string[] = [];
+  const notebook = (e: KeyboardEvent) => {
+    if ((e.target as Element).closest("[data-lm-suppress-shortcuts]")) return;
+    keys.push(`${e.ctrlKey ? "Ctrl " : ""}${e.key}`);
+    e.preventDefault();
+  };
+  document.addEventListener("keydown", notebook, true);
+  const field = el.shadowRoot!.querySelector(".node-search-input")!;
+  const type = (key: string, ctrlKey = false) =>
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        ctrlKey,
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      }),
+    );
+  await act(async () => {
+    for (const key of ["d", "d", "a", "s"]) expect(type(key)).toBe(true);
+    // Not the browser's any more, which would save the page.
+    expect(type("s", true)).toBe(false);
+  });
+  expect(keys).toEqual(["Ctrl s"]);
+  document.removeEventListener("keydown", notebook, true);
+
+  await act(async () => close());
+  expect(el.hasAttribute("data-lm-suppress-shortcuts")).toBe(false);
+});
+
 test("a notebook hears how the graph is shown, and of the tables only when they change", async () => {
   const state: Record<string, unknown> = {
     workspace: fixture,

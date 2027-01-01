@@ -73,6 +73,18 @@ function lastSeen(sent: string | undefined, reports: Reports): string | undefine
  */
 const TOUCHES = ["pointerdown", "pointerup", "keydown", "click", "input", "drop"];
 
+/**
+ * Jupyter's own shortcuts are caught on their way down the page, before anything
+ * in here hears of the key, and all that Jupyter sees of the field it was typed in
+ * is the element around the app. So without this, D typed twice in the search field
+ * deletes the cell.
+ */
+const NO_SHORTCUTS = "data-lm-suppress-shortcuts";
+
+/** The one shortcut that is still the notebook's, or the browser would save the page. */
+const isSave = (e: KeyboardEvent) =>
+  (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s";
+
 export default {
   render({ model, el }: RenderContext) {
     let handle: EmbedHandle | null = null;
@@ -85,6 +97,13 @@ export default {
       catchUp?.();
     };
     for (const event of TOUCHES) el.addEventListener(event, touch, true);
+
+    const passSave = (e: KeyboardEvent) => {
+      if (isSave(e) && el.parentElement?.dispatchEvent(new KeyboardEvent(e.type, e)) === false)
+        e.preventDefault();
+    };
+    el.setAttribute(NO_SHORTCUTS, "true");
+    el.addEventListener("keydown", passSave, true);
 
     const open = () => {
       handle?.destroy();
@@ -160,6 +179,8 @@ export default {
     return () => {
       for (const key of watched) model.off(`change:${key}`, open);
       for (const event of TOUCHES) el.removeEventListener(event, touch, true);
+      el.removeEventListener("keydown", passSave, true);
+      el.removeAttribute(NO_SHORTCUTS);
       handle?.destroy();
     };
   },

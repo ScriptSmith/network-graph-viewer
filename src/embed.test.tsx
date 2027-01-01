@@ -114,6 +114,77 @@ test("a height that is no length leaves the default", async () => {
   expect(container.style.height).toBe("700px");
 });
 
+/** An app in a cell of some width, which can change: jsdom measures nothing. */
+async function inCell(width: number, options: Parameters<typeof mount>[1] = {}) {
+  const Observer = globalThis.ResizeObserver;
+  const told = new Set<ResizeObserverCallback>();
+  globalThis.ResizeObserver = class {
+    constructor(callback: ResizeObserverCallback) {
+      told.add(callback);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  const el = host();
+  try {
+    await act(async () => {
+      mount(el, { workspace: fixture, narrow: 640, ...options });
+    });
+  } finally {
+    globalThis.ResizeObserver = Observer;
+  }
+  const root = el.shadowRoot!;
+  const app = root.querySelector(".app")!;
+  const resize = (to: number) =>
+    act(async () => {
+      Object.defineProperty(app.parentElement, "clientWidth", { value: to, configurable: true });
+      for (const tell of told) tell([], {} as ResizeObserver);
+    });
+  await resize(width);
+  const open = () =>
+    ["sidebar", "table", "stats"].filter((p) => !app.classList.contains(`app-${p}-collapsed`));
+  const click = (selector: string) =>
+    act(async () => root.querySelector<HTMLElement>(selector)!.click());
+  const key = (name: string) =>
+    act(async () => {
+      app.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+    });
+  return { root, open, click, key, resize };
+}
+
+test("a cell that has room for one side panel beside the graph closes the other", async () => {
+  const cell = await inCell(800, { panels: ["sidebar", "table", "stats"] });
+  expect(cell.open()).toEqual(["sidebar", "table"]);
+  await cell.click(".stats-toggle");
+  expect(cell.open()).toEqual(["table", "stats"]);
+  await cell.click(".sidebar-toggle");
+  expect(cell.open()).toEqual(["sidebar", "table"]);
+
+  await cell.resize(1000);
+  await cell.click(".stats-toggle");
+  expect(cell.open()).toEqual(["sidebar", "table", "stats"]);
+  await cell.resize(900);
+  expect(cell.open()).toEqual(["sidebar", "table"]);
+});
+
+test("the keys open all the panels only in a cell with room for them", async () => {
+  const cell = await inCell(901);
+  await cell.key("p");
+  expect(cell.open()).toEqual(["sidebar", "table", "stats"]);
+  await cell.key("p");
+  for (const width of [900, 640]) {
+    await cell.resize(width);
+    await cell.key("p");
+    expect(cell.open()).toEqual([]);
+    await cell.key("h");
+    expect(cell.root.querySelector(".toolbar")).toBeNull();
+    await cell.key("h");
+    expect(cell.root.querySelector(".toolbar")).not.toBeNull();
+    expect(cell.open()).toEqual([]);
+  }
+});
+
 /** What `css` asks of the size of something, and of what. */
 const sizesAsked = (css: string) =>
   [...css.matchAll(/@(?:media|container)[^{]*\b(?:width|height)\b[^{]*(?={)/g)].map((m) =>

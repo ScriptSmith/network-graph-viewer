@@ -159,7 +159,7 @@ import { usePanelSize, type PanelSizeOptions } from "./usePanelSize";
 import { isMotionPreference, useReducedMotion, type MotionPreference } from "./useReducedMotion";
 import { usePreference } from "./usePreference";
 import { useCornerDrag } from "./useCornerDrag";
-import { isNarrow } from "./narrow";
+import { fitsBothSides, isNarrow } from "./narrow";
 import { useCoarsePointer } from "./useCoarsePointer";
 import { useDocHistory } from "./useDocHistory";
 import { GRAPH_CHANGED } from "./useRun";
@@ -346,6 +346,8 @@ function lighterRenderer(marks: number, renderer: RendererId, webgl: boolean): R
   return null;
 }
 
+/** Those that take width off the graph. */
+const SIDE_PANELS: readonly Panel[] = ["sidebar", "stats"];
 const KIOSK_PANELS: ReadonlySet<Panel> = new Set(PANELS);
 /** The panels a kiosk at the "panels" step keeps shut: the ones that edit. */
 const KIOSK_EDIT_PANELS: readonly Panel[] = ["sidebar", "table"];
@@ -359,8 +361,8 @@ const KIOSK_OVERLAYS: ReadonlySet<Overlay> = new Set(OVERLAYS);
  * panel instead of the thing the panel is about: the graph, or, with nothing
  * loaded yet, the onboarding. They are asked for at that width.
  */
-function defaultCollapsed(): Set<Panel> {
-  return isNarrow() ? new Set(PANELS) : new Set<Panel>();
+function defaultCollapsed(root: Document | ShadowRoot): Set<Panel> {
+  return isNarrow(root) ? new Set(PANELS) : new Set<Panel>();
 }
 
 /** One part of the setup as a state of its own, to set the way React's are. */
@@ -656,8 +658,9 @@ export default function App({
   // Panels are only ever hidden with CSS, never unmounted, so a collapse does
   // not throw away a half-written script, an unsaved gist token, or the search
   // and grouping set up over the table.
+  const root = useRootNode();
   const [collapsedState, setCollapsed] = useState<ReadonlySet<Panel>>(() => {
-    if (!embed) return defaultCollapsed();
+    if (!embed) return defaultCollapsed(root);
     const open = new Set(embed.panels ?? []);
     return new Set(PANELS.filter((p) => !open.has(p)));
   });
@@ -703,6 +706,7 @@ export default function App({
     [toolbarRef],
   );
 
+  const appRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<GraphCanvasHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Positions handed to the canvas on its next rebuild: the layout an imported
@@ -838,7 +842,6 @@ export default function App({
   /** Point the address bar somewhere without reloading, and remember where. */
   // Served as a page this is the document; embedded it is the shadow root the
   // host handed over, so keys pressed in a notebook cell are not ours.
-  const root = useRootNode();
   const embedded = embed !== undefined;
 
   /**
@@ -1027,8 +1030,8 @@ export default function App({
    * closing under them is not an answer to anything they asked.
    */
   const revealGraph = useCallback(() => {
-    if (isNarrow()) setCollapsed(new Set(PANELS));
-  }, []);
+    if (isNarrow(root)) setCollapsed(new Set(PANELS));
+  }, [root]);
 
   /** Exports waiting for a ranking, each with the way to tell it to go or not. */
   const heldExportsRef = useRef<((go: boolean) => void)[]>([]);
@@ -1949,9 +1952,9 @@ export default function App({
   /**
    * One switch for the whole window: the overlays go out and the panels fold
    * away, leaving the graph alone on the screen. Nothing underneath changes,
-   * so showing everything again brings it all back as it was. Narrow, the
-   * panels are not brought along: each would be on top of the last, and all of
-   * them on top of the graph.
+   * so showing everything again brings it all back as it was. Without room for
+   * all the panels they are not brought along: each would be on top of the last,
+   * and all of them on top of the graph.
    */
   const hideEverything = useCallback(() => {
     setHiddenOverlays(new Set(OVERLAYS));
@@ -1960,8 +1963,8 @@ export default function App({
 
   const showEverything = useCallback(() => {
     setHiddenOverlays((current) => (current.size === 0 ? current : new Set()));
-    if (!isNarrow()) setCollapsed((current) => (current.size === 0 ? current : new Set()));
-  }, []);
+    if (fitsBothSides(root)) setCollapsed((current) => (current.size === 0 ? current : new Set()));
+  }, [root]);
 
   /** The same switch for the panels alone, leaving the overlays where they are. */
   const hidePanels = useCallback(() => setCollapsed(new Set(PANELS)), []);
@@ -1970,26 +1973,43 @@ export default function App({
     setCollapsed((current) => (current.size === 0 ? current : new Set()));
   }, []);
 
-  const setPanelOpen = useCallback((key: Panel, open: boolean) => {
-    setCollapsed((current) => {
-      // Handing back the same set is what says nothing changed: a new one with
-      // the same panels in it would refit the view.
-      if (current.has(key) !== open) return current;
-      const next = new Set(current);
-      if (open) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }, []);
+  const setPanelOpen = useCallback(
+    (key: Panel, open: boolean) => {
+      setCollapsed((current) => {
+        // Handing back the same set is what says nothing changed: a new one with
+        // the same panels in it would refit the view.
+        if (current.has(key) !== open) return current;
+        const next = new Set(current);
+        if (open) next.delete(key);
+        else next.add(key);
+        if (open && SIDE_PANELS.includes(key) && !fitsBothSides(root))
+          for (const side of SIDE_PANELS) if (side !== key) next.add(side);
+        return next;
+      });
+    },
+    [root],
+  );
 
-  const togglePanel = useCallback((key: Panel) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
+  const togglePanel = useCallback(
+    (key: Panel) => setPanelOpen(key, collapsed.has(key)),
+    [collapsed, setPanelOpen],
+  );
+
+  // A notebook's cell can be told to open both without the room for them, or
+  // lose it while they are open. Then Details closes, as the second of them.
+  const isEmbedded = embed !== undefined;
+  useEffect(() => {
+    const app = appRef.current;
+    if (!isEmbedded || app === null) return;
+    const observer = new ResizeObserver(() => {
+      if (fitsBothSides(root)) return;
+      setCollapsed((current) =>
+        SIDE_PANELS.some((side) => current.has(side)) ? current : new Set([...current, "stats"]),
+      );
     });
-  }, []);
+    observer.observe(app);
+    return () => observer.disconnect();
+  }, [isEmbedded, root]);
 
   /** Whether a path is traced along the arrows, which takes a graph that has some. */
   const pathDirected = followArrows && !doc?.undirected;
@@ -2072,11 +2092,11 @@ export default function App({
       setSelection(alone);
       setGroup(alone === null ? ids : []);
       // Narrow, the panel would be over the nodes that are still to be tapped.
-      if (selectSeveral && isNarrow()) {
+      if (selectSeveral && isNarrow(root)) {
         setLiveMessage(`${counted(ids.length, "node")} selected.`);
       } else if (ids.length > 0) openInfoFor(nodeSelection(ids[ids.length - 1]));
     },
-    [openInfoFor, selectSeveral],
+    [openInfoFor, selectSeveral, root],
   );
 
   /**
@@ -2209,12 +2229,12 @@ export default function App({
     (id: string) => {
       setPathFrom(id);
       // The node to select is behind the panel.
-      if (isNarrow()) setPanelOpen("stats", false);
+      if (isNarrow(root)) setPanelOpen("stats", false);
       setLiveMessage(
         `Select the destination node for a path from ${labelFor(id)}. Escape cancels.`,
       );
     },
-    [labelFor, setPanelOpen],
+    [labelFor, setPanelOpen, root],
   );
 
   const cancelPath = useCallback(() => {
@@ -2305,11 +2325,12 @@ export default function App({
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (inField) return;
       if (e.key === "h" || e.key === "H") {
-        if (hiddenOverlays.size > 0 || (collapsed.size > 0 && !isNarrow())) showEverything();
+        if (hiddenOverlays.size > 0 || (collapsed.size > 0 && fitsBothSides(root)))
+          showEverything();
         else hideEverything();
       } else if (e.key === "p" || e.key === "P") {
         if (!panelsHidden) hidePanels();
-        else if (!isNarrow()) showPanels();
+        else if (fitsBothSides(root)) showPanels();
       } else if (e.key === "/") {
         // Focus the find box rather than typing a slash into the page.
         if (searchRef.current) {
@@ -2669,10 +2690,10 @@ export default function App({
     changeSetup(({ paramsByLayout }) => ({ ...EMPTY_SETUP, paramsByLayout }));
     setSelection(null);
     setGroup([]);
-    setCollapsed(defaultCollapsed());
+    setCollapsed(defaultCollapsed(root));
     setHiddenOverlays(new Set());
     setError(null);
-  }, [makeRequest, beginLoad, resetDoc, changeSetup, forgetUrlSource, releaseSource]);
+  }, [makeRequest, beginLoad, resetDoc, changeSetup, forgetUrlSource, releaseSource, root]);
 
   /** Rebuild the document from a different pair of imported tables. */
   const handleTableChange = useCallback(
@@ -3612,7 +3633,6 @@ export default function App({
 
   // The sidebar owns the one file input; the empty state's dropzone borrows it.
   // Scoped to our own tree, or embedded it would find the host page's inputs.
-  const appRef = useRef<HTMLDivElement>(null);
   const pickAnyFile = () => {
     appRef.current?.querySelector<HTMLInputElement>("input[type=file]")?.click();
   };

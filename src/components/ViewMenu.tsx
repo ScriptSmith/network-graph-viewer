@@ -3,7 +3,7 @@ import type { Corner, Overlay, Panel } from "../types";
 import { THEME_PREFERENCES, type ThemePreference } from "../lib/hostTheme";
 import { MOTION_PREFERENCES, type MotionPreference } from "../useReducedMotion";
 import { RENDERERS, type RendererId } from "../render";
-import { isNarrow } from "../narrow";
+import { fitsBothSides } from "../narrow";
 import { listen, useRootNode } from "../RootContext";
 
 const THEME_LABELS: Record<ThemePreference, string> = {
@@ -97,9 +97,8 @@ export function ViewMenu({
   const root = useRootNode();
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  // At that width a panel is a sheet over the graph, and there's no having them all.
-  const narrow = isNarrow();
-  const anyHidden = hidden.size > 0 || (!narrow && panels.some((panel) => collapsed.has(panel)));
+  const canHaveAll = fitsBothSides(root);
+  const anyHidden = hidden.size > 0 || (canHaveAll && panels.some((panel) => collapsed.has(panel)));
   const panelsHidden = panels.every((panel) => collapsed.has(panel));
 
   useEffect(() => {
@@ -230,7 +229,7 @@ export function ViewMenu({
             <span>{anyHidden ? "Show interface" : "Hide interface"}</span>
             {hasKeys && <span className="view-menu-key">H</span>}
           </button>
-          {!narrow && (
+          {canHaveAll && (
             <button
               type="button"
               className="view-menu-all"

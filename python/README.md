@@ -119,8 +119,9 @@ ngv.show(edges, source="from", target="to", panels=["sidebar", "table"])
 ```
 
 The tabs say Settings, Table and Details, which `panels=` calls `"sidebar"`,
-`"table"` and `"stats"`. In a cell up to 640 pixels wide, an open panel covers the
-graph until you close it with the × in its corner.
+`"table"` and `"stats"`. In a cell up to 900 pixels wide, opening Settings closes
+Details, and the other way round. Up to 640 pixels, an open panel covers the graph
+until you close it with the × in its corner.
 
 Jupyter's keyboard shortcuts are off while you work in the widget, except Ctrl+S,
 which saves the notebook. Ctrl+Z takes back the last thing you did in the widget

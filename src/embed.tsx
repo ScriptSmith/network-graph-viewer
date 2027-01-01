@@ -128,6 +128,7 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
   container.style.display = "grid";
   container.style.grid = "minmax(0, 1fr) / minmax(0, 1fr)";
   container.style.container = "app / size";
+  container.dataset.narrow = String(options.narrow ?? NARROW);
 
   shadow.append(style, container);
 

@@ -1917,7 +1917,9 @@ export default function App({
   /**
    * One switch for the whole window: the overlays go out and the panels fold
    * away, leaving the graph alone on the screen. Nothing underneath changes,
-   * so showing everything again brings it all back as it was.
+   * so showing everything again brings it all back as it was. Narrow, the
+   * panels are not brought along: each would be on top of the last, and all of
+   * them on top of the graph.
    */
   const hideEverything = useCallback(() => {
     setHiddenOverlays(new Set(OVERLAYS));
@@ -1926,7 +1928,7 @@ export default function App({
 
   const showEverything = useCallback(() => {
     setHiddenOverlays((current) => (current.size === 0 ? current : new Set()));
-    setCollapsed((current) => (current.size === 0 ? current : new Set()));
+    if (!isNarrow()) setCollapsed((current) => (current.size === 0 ? current : new Set()));
   }, []);
 
   /** The same switch for the panels alone, leaving the overlays where they are. */
@@ -2217,7 +2219,6 @@ export default function App({
     [setPinned],
   );
 
-  const anythingHidden = hiddenOverlays.size > 0 || collapsed.size > 0;
   const panelsHidden = collapsed.size === PANELS.length;
 
   // Whenever a panel changes how much room the graph has, the view is fitted
@@ -2267,11 +2268,11 @@ export default function App({
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (inField) return;
       if (e.key === "h" || e.key === "H") {
-        if (anythingHidden) showEverything();
+        if (hiddenOverlays.size > 0 || (collapsed.size > 0 && !isNarrow())) showEverything();
         else hideEverything();
       } else if (e.key === "p" || e.key === "P") {
-        if (panelsHidden) showPanels();
-        else hidePanels();
+        if (!panelsHidden) hidePanels();
+        else if (!isNarrow()) showPanels();
       } else if (e.key === "/") {
         // Focus the find box rather than typing a slash into the page.
         if (searchRef.current) {
@@ -2293,7 +2294,7 @@ export default function App({
     kiosk,
     root,
     hiddenOverlays,
-    anythingHidden,
+    collapsed,
     panelsHidden,
     hideEverything,
     showEverything,

@@ -75,6 +75,9 @@ vi.mock("@cosmos.gl/graph", () => ({
   },
 }));
 
+/** Whether the window is a phone's: narrow, and pointed at with a finger. */
+let phone = false;
+
 beforeAll(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   globalThis.ResizeObserver ??= class {
@@ -85,7 +88,8 @@ beforeAll(() => {
   // Asking for less movement has a layout run out at once.
   window.matchMedia = ((query: string) =>
     ({
-      matches: query.includes("reduced-motion"),
+      matches:
+        query.includes("reduced-motion") || (phone && /max-width|pointer: coarse/.test(query)),
       media: query,
       addEventListener() {},
       removeEventListener() {},
@@ -1475,6 +1479,44 @@ describe("node attributes from a second file", () => {
     await asked();
     await open(csv(["x,y,1,work"], "other.csv"));
     expect(dialog()).toBeNull();
+  });
+});
+
+describe("on a phone", () => {
+  beforeEach(async () => {
+    await closeWindow();
+    phone = true;
+    await openWindow();
+  });
+  afterEach(() => {
+    phone = false;
+  });
+
+  /** The panels that are open, by the buttons that close them. */
+  const sheets = () => [...host.querySelectorAll(".panel-toggle[aria-expanded=true]")].map(nameOf);
+
+  test("the interface is put away and brought back without opening a panel", async () => {
+    await open(csv());
+    expect(sheets()).toEqual([]);
+    await press("View");
+    const offered = [...host.querySelectorAll(".view-menu-all span:first-child")].map(words);
+    expect(offered).toEqual(["Hide interface"]);
+    await act(async () => host.querySelector<HTMLElement>(".view-menu-all")!.click());
+    expect(host.querySelector(".toolbar")).toBeNull();
+    await press("Show interface");
+    expect(host.querySelector(".toolbar")).not.toBeNull();
+    expect(sheets()).toEqual([]);
+
+    const key = (name: string) =>
+      act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+      });
+    await key("h");
+    expect(host.querySelector(".toolbar")).toBeNull();
+    await key("h");
+    expect(host.querySelector(".toolbar")).not.toBeNull();
+    await key("p");
+    expect(sheets()).toEqual([]);
   });
 });
 

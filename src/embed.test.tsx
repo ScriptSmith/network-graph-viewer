@@ -104,6 +104,16 @@ test("sizes itself to the host rather than to the viewport", async () => {
   expect(container.style.getPropertyValue("--app-height")).toBe("100%");
 });
 
+test("a height that is no length leaves the default", async () => {
+  const el = host();
+  await act(async () => {
+    mount(el, { height: "300" });
+  });
+
+  const container = el.shadowRoot?.firstElementChild?.nextElementSibling as HTMLElement;
+  expect(container.style.height).toBe("700px");
+});
+
 /** What `css` asks of the size of something, and of what. */
 const sizesAsked = (css: string) =>
   [...css.matchAll(/@(?:media|container)[^{]*\b(?:width|height)\b[^{]*(?={)/g)].map((m) =>

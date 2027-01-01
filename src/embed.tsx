@@ -117,7 +117,9 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
 
   const container = document.createElement("div");
   // The app sizes itself to the viewport as a page and to this as an embed.
-  container.style.height = options.height ?? DEFAULT_HEIGHT;
+  // What is no length at all, such as "300", is not taken, and leaves the default.
+  container.style.height = DEFAULT_HEIGHT;
+  if (options.height !== undefined) container.style.height = options.height;
   container.style.setProperty("--app-height", "100%");
   container.style.container = "app / size";
 

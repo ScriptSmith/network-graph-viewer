@@ -112,6 +112,10 @@ export interface GraphDoc {
   nodes: Table;
   /** Column of `nodes` holding the node id, matched against the edge endpoints. */
   nodeIdColumn: string;
+  /**
+   * Other ends are set with `withMapping`, which reads their columns again as ids.
+   * Setting this alone leaves 1.10 and 1.1 the one number they were read as.
+   */
   mapping: Mapping;
   /**
    * False when the node table was derived from the edge endpoints and has never

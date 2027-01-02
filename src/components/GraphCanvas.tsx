@@ -336,7 +336,8 @@ function coordinatesEdited(
  * back when it has settled.
  *
  * One node at a time is in the tab order, the arrow keys walk the graph from it
- * and Enter selects. A mark that is new needs an `aria-label`.
+ * and Enter selects. A mark that is new needs an `aria-label`, and a new key can't
+ * be H, P or /, which are the app's wherever no node has focus.
  */
 export function GraphCanvas({
   graph,

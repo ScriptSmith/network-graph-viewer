@@ -261,7 +261,8 @@ export interface MetricOptions extends EdgeWeights, RunOptions {}
 /**
  * Every option is named here, in the order that `validComputed` reads them in.
  * Runs are compared as JSON text, and one chosen by spreading over this keeps
- * the order whichever option was chosen first.
+ * the order whichever option was chosen first. A column has to say that a new one
+ * was used, and methods.ts says where that goes.
  */
 export const DEFAULT_METRIC_OPTIONS: MetricOptions = {
   weightColumn: null,

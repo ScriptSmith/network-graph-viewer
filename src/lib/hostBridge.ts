@@ -7,6 +7,9 @@
  * opens from a link (a workspace or a `#data=` payload) or pick between things
  * it already shows, so a message can do no more than a link could.
  *
+ * `docs/kiosk.md` describes the same messages to whoever writes the page around
+ * it, so a change to one of them goes in both.
+ *
  * To the app:
  *   { type: "load", workspace }  a `.ngv.json` text or the object it parses to
  *   { type: "link", payload }    the payload of a `#data=` link

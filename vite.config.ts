@@ -6,6 +6,7 @@ const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 // https://vite.dev/config/
 export default defineConfig({
+  // The name of the repository, since GitHub Pages serves it under that.
   base: "/network-graph-viewer/",
   plugins: [react()],
   resolve: {

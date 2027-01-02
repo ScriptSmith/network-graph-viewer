@@ -34,7 +34,11 @@ interface RenderContext {
   el: HTMLElement;
 }
 
-/** What a view reports. `_reported` says which workspace all of it is about. */
+/**
+ * What a view reports. `_reported` says which workspace all of it is about. In
+ * widget.py, `_replace` lets go of each of these when another workspace is set and
+ * `set_state` drops those about an earlier one, so a new one goes in there too.
+ */
 const REPORTS = ["doc", "positions", "selected_node", "_work", "_view"];
 
 function str(value: unknown): string | undefined {

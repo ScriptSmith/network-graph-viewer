@@ -24,7 +24,8 @@ export function useRootNode(): Document | ShadowRoot {
  * around the app that `position: fixed` counts from and that cuts off what is
  * past its edge, which is what the cells of JupyterLab are. So there the portal
  * goes into a layer of its own, which the browser draws above the page and
- * places against the window.
+ * places against the window. The last one made is on top, so this is for a
+ * component that is only there while what it shows is open.
  */
 export function usePortalTarget(): HTMLElement {
   const root = useRootNode();

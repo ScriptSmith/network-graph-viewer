@@ -470,6 +470,75 @@ test("rows that are loaded end the link that was asked for before them", async (
   expect(card()).toMatchObject({ mode: "live", name: "https://example.org/one.csv" });
 });
 
+/** The app as another page has it, where a paste asks before it replaces a graph. */
+const embedded = () => go(() => root!.render(<App key="embedded" embed={{}} />));
+
+async function paste(rows: string[]) {
+  const text = ["From,To", ...rows].join("\n");
+  const clipboardData = { getData: () => text, files: [] };
+  await go(() =>
+    host.dispatchEvent(Object.assign(new Event("paste", { bubbles: true }), { clipboardData })),
+  );
+  await settle();
+}
+const question = () => host.querySelector("dialog p")?.textContent ?? null;
+const reply = (name: string) => go(() => only(name).click());
+
+test("a no to a paste calls off nothing that was asked for before it", async () => {
+  await embedded();
+  let arrive = () => {};
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    await new Promise<void>((done) => (arrive = done));
+    const files = { "graph.csv": { filename: "graph.csv", content: "From,To\nmia,noa" } };
+    return new Response(JSON.stringify({ id: "a", files }), { status: 200 });
+  });
+  const gist = async () => {
+    const early = slow(csv(FIRST));
+    await go(() => sidebar().onFile(early.file));
+    await go(() => sidebar().onGist("aa11bb22cc33dd44ee55ff66aa77bb88"));
+    await early.finish();
+    expect(stage()).toBe(ON_FIRST);
+    await paste(SECOND);
+    expect(question()).not.toBeNull();
+    await seen();
+  };
+  await gist();
+  await reply("Keep this graph");
+  await go(() => arrive());
+  await settle();
+  expect(stage()).toBe("mia noa");
+  expect(question()).toBeNull();
+
+  // One that comes before the answer is what the question is about from then on,
+  // and a yes that was meant for the graph before it doesn't count.
+  await gist();
+  const early = new MouseEvent("click", { bubbles: true });
+  Object.defineProperty(early, "timeStamp", { value: performance.now() });
+  await go(() => arrive());
+  await settle();
+  expect(stage()).toBe("mia noa");
+  await seen();
+  await go(() => only("Replace the graph").dispatchEvent(early));
+  expect(stage()).toBe("mia noa");
+  expect(question()).not.toBeNull();
+  await reply("Replace the graph");
+  expect(stage()).toBe(ON_SECOND);
+});
+
+test("a dropped file that is overtaken while it is read is not asked about", async () => {
+  await embedded();
+  await open(csv(FIRST));
+  const early = slow(new File(["graph { mia -- noa }"], "late.dot"));
+  const drop = new Event("drop", { bubbles: true });
+  const dataTransfer = { files: [early.file] };
+  await go(() => host.querySelector(".app")!.dispatchEvent(Object.assign(drop, { dataTransfer })));
+  await open(csv(SECOND));
+  expect(stage()).toBe(ON_SECOND);
+  await early.finish();
+  expect(question()).toBeNull();
+  expect(stage()).toBe(ON_SECOND);
+});
+
 /* ---- Working on what is open ---- */
 
 const compute = () => sidebar().onCompute(["degree"], DEFAULT_METRIC_OPTIONS);

@@ -127,6 +127,10 @@ Jupyter's keyboard shortcuts are off while you work in the widget, except Ctrl+S
 which saves the notebook. Ctrl+Z takes back the last thing you did in the widget
 and leaves the cells alone.
 
+Data that you paste into the widget, or a file that you drop on it, opens in place
+of the graph, so you are asked first. If you say yes, `w` is the new graph from
+then on, and what you changed in the old one is lost.
+
 The widget follows the notebook's own light or dark theme and keeps following
 it, so switching the JupyterLab theme switches the graph too. Pin it with
 `theme="light"` or `theme="dark"`, or change it live in the View menu on the

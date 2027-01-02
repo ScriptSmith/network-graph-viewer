@@ -177,6 +177,7 @@ import { HoldHint } from "./components/HoldHint";
 import { NodeSearch } from "./components/NodeSearch";
 import { Message } from "./components/Message";
 import { PictureQuestion } from "./components/PictureQuestion";
+import { ReplaceQuestion } from "./components/ReplaceQuestion";
 import { ScriptQuestion } from "./components/ScriptQuestion";
 import { Sidebar } from "./components/Sidebar";
 import type { SidebarTab } from "./lib/sidebarTabs";
@@ -365,6 +366,9 @@ const KIOSK_OVERLAYS: ReadonlySet<Overlay> = new Set(OVERLAYS);
 function defaultCollapsed(root: Document | ShadowRoot): Set<Panel> {
   return isNarrow(root) ? new Set(PANELS) : new Set<Panel>();
 }
+
+/** What a file or a paste turned out to hold: tables, or a graph. */
+type ReadGraph = Awaited<ReturnType<typeof parseText>> | { dataset: Dataset };
 
 /** One part of the setup as a state of its own, to set the way React's are. */
 /** Whether an element takes typed text, and has the browser's undo for it. */
@@ -724,7 +728,8 @@ export default function App({
     const { now, saved } = workRef.current;
     return docRef.current !== null && (saved === null || now.some((part, i) => part !== saved[i]));
   }, []);
-  // A host that opens another graph in a kiosk or a notebook means to.
+  // A host that opens another graph in a kiosk or a notebook means to. What is
+  // pasted or dropped in a notebook is asked about first (`putOnOrAsk`).
   const canReopen = kiosk === null && embed === undefined;
   /** The graph that made way for this one with work in it, which can be had back. */
   const [closed, setClosed] = useState<{
@@ -1170,6 +1175,8 @@ export default function App({
     const mine = ++requests.made;
     const overtaken = () => requests.through > mine;
     return {
+      /** Its place in the order they were made. */
+      turn: mine,
       overtaken,
       /** Asked once there is something to show; false when it is not wanted now. */
       comesThrough: () => {
@@ -1337,27 +1344,67 @@ export default function App({
     });
   }, []);
 
-  /** Read a file whole and put its graph on stage. */
-  const openWhole = useCallback(
-    async (file: File, request: ReturnType<typeof makeRequest>) => {
-      const lowered = file.name.toLowerCase();
-      if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-        const imported = await parseText(await readText(file), file.name);
-        if (!request.comesThrough()) return;
-        // Only once the file has actually read: a link is worth keeping
-        // until something has arrived to replace what it points at.
-        forgetUrlSource();
-        if (imported.dataset) adoptDataset(imported.dataset);
-        else adoptImported(imported);
-        return;
-      }
-
-      const parsed = await parseFile(file);
+  /** Put on stage what a file or a paste was read as. */
+  const putOn = useCallback(
+    (read: ReadGraph, request: ReturnType<typeof makeRequest>) => {
       if (!request.comesThrough()) return;
+      // Only once the file has actually read: a link is worth keeping
+      // until something has arrived to replace what it points at.
       forgetUrlSource();
-      adoptDataset(parsed);
+      if (read.dataset) adoptDataset(read.dataset);
+      else if ("doc" in read) adoptImported(read);
     },
     [adoptDataset, adoptImported, forgetUrlSource],
+  );
+
+  /** What was pasted or dropped, until the user says whether it may replace the graph. */
+  const [offer, setOffer] = useState<{
+    /** The name of the file, or null for what was pasted. */
+    file: string | null;
+    read: ReadGraph;
+    request: ReturnType<typeof makeRequest>;
+  } | null>(null);
+  /**
+   * The same for a paste or a drop, which can be a slip. So where the graph that
+   * is open can't be had back, the user is asked first. Nothing counts as having
+   * come through until they say yes, or a no would call off what else is on its way.
+   */
+  const putOnOrAsk = useCallback(
+    (read: ReadGraph, request: ReturnType<typeof makeRequest>, file: string | null) => {
+      if (canReopen || docRef.current === null) return putOn(read, request);
+      if (request.overtaken()) return;
+      setOffer((held) =>
+        held !== null && held.request.turn > request.turn ? held : { file, read, request },
+      );
+    },
+    [canReopen, putOn],
+  );
+  const handleReplace = useCallback(() => {
+    if (offer === null) return;
+    setOffer(null);
+    putOn(offer.read, offer.request);
+  }, [offer, putOn]);
+  /** Say why something couldn't be read. It came last, so a question about what came before it goes. */
+  const reportUnread = useCallback(
+    (e: unknown, request: ReturnType<typeof makeRequest>, otherwise: string) => {
+      if (request.overtaken()) return;
+      setOffer((held) => (held !== null && held.request.turn < request.turn ? null : held));
+      setError(e instanceof Error ? e.message : otherwise);
+    },
+    [],
+  );
+
+  /** Read a file whole and put its graph on stage. */
+  const openWhole = useCallback(
+    async (file: File, request: ReturnType<typeof makeRequest>, dropped = false) => {
+      const lowered = file.name.toLowerCase();
+      const read: ReadGraph = TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))
+        ? await parseText(await readText(file), file.name)
+        : { dataset: await parseFile(file) };
+      if (dropped) putOnOrAsk(read, request, file.name);
+      else putOn(read, request);
+    },
+    [putOn, putOnOrAsk],
   );
 
   /** Put on stage what a file or link turned out to be: a graph, or a card to pick one from. */
@@ -1365,8 +1412,9 @@ export default function App({
     async (
       opened: Awaited<ReturnType<typeof openSourceUrl>>,
       request: ReturnType<typeof makeRequest>,
+      dropped = false,
     ) => {
-      if (opened instanceof File) return openWhole(opened, request);
+      if (opened instanceof File) return openWhole(opened, request, dropped);
       if (opened === null || !request.comesThrough()) return;
       forgetUrlSource();
       if (docRef.current !== null) revealSidebar();
@@ -1374,8 +1422,9 @@ export default function App({
     [openWhole, forgetUrlSource, revealSidebar],
   );
 
+  /** Open a file that was chosen or, if `dropped`, that was dropped or pasted. */
   const handleFile = useCallback(
-    async (file: File) => {
+    async (file: File, dropped = false) => {
       const request = makeRequest();
       try {
         const lowered = file.name.toLowerCase();
@@ -1387,13 +1436,12 @@ export default function App({
         // ordinary file never pays for any of it.
         const isTable = SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext));
         const opened = isTable ? await openSourceFile(file, () => !request.overtaken()) : file;
-        await receive(opened, request);
+        await receive(opened, request, dropped);
       } catch (e) {
-        if (request.overtaken()) return;
-        setError(e instanceof Error ? e.message : "Could not read that file.");
+        reportUnread(e, request, "Could not read that file.");
       }
     },
-    [makeRequest, openSourceFile, receive],
+    [makeRequest, openSourceFile, receive, reportUnread],
   );
 
   /** Put the chosen slice of the source on stage, through the import door. */
@@ -1917,14 +1965,9 @@ export default function App({
         void (async () => {
           const request = makeRequest();
           try {
-            const imported = await parseText(text, "Pasted data");
-            if (!request.comesThrough()) return;
-            forgetUrlSource();
-            if (imported.dataset) adoptDataset(imported.dataset);
-            else adoptImported(imported);
+            putOnOrAsk(await parseText(text, "Pasted data"), request, null);
           } catch (err) {
-            if (request.overtaken()) return;
-            setError(err instanceof Error ? err.message : "Could not read the pasted cells.");
+            reportUnread(err, request, "Could not read the pasted cells.");
           }
         })();
         return;
@@ -1934,11 +1977,11 @@ export default function App({
       );
       if (file) {
         e.preventDefault();
-        void handleFile(file);
+        void handleFile(file, true);
       }
     };
     return listen(root, "paste", onPaste);
-  }, [makeRequest, adoptDataset, adoptImported, handleFile, forgetUrlSource, root, kiosk]);
+  }, [makeRequest, putOnOrAsk, reportUnread, handleFile, root, kiosk]);
 
   const setOverlayVisible = useCallback((key: Overlay, visible: boolean) => {
     if (key === "timeline") setTimelineWanted(visible);
@@ -2309,6 +2352,8 @@ export default function App({
   useEffect(() => {
     if (!kioskAllows(kiosk, "app")) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // A dialog hides what the key would change, and has an Escape of its own.
+      if (e.target instanceof Element && e.target.closest("dialog") !== null) return;
       const inField =
         e.target instanceof Element &&
         e.target.closest("input, textarea, select, [contenteditable], [data-nodes]") !== null;
@@ -3525,15 +3570,24 @@ export default function App({
     [doc, onceRanked],
   );
 
+  const takeFocus = useCallback(() => {
+    // Scrolled to, an app that is partly in view would move from under the press.
+    if (appRef.current && !appRef.current.contains(activeWithin(root)))
+      appRef.current.focus({ preventScroll: true });
+  }, [root]);
+
   const handleDrop = useCallback(
     (e: DragEvent) => {
       e.preventDefault();
       setDragOver(false);
       if (kiosk) return;
       const file = e.dataTransfer.files?.[0];
-      if (file) void handleFile(file);
+      if (!file) return;
+      // Whatever has the focus by the time the question is asked gets it back.
+      takeFocus();
+      void handleFile(file, true);
     },
-    [handleFile, kiosk],
+    [handleFile, takeFocus, kiosk],
   );
 
   // What one mark's tooltip lists. Functions rather than lists, because a
@@ -3655,11 +3709,7 @@ export default function App({
       // Embedded, a click on the graph is the only thing that tells the host
       // the keys are ours now.
       tabIndex={-1}
-      onPointerDown={() => {
-        // Scrolled to, an app that is partly in view would move from under the press.
-        if (appRef.current && !appRef.current.contains(activeWithin(root)))
-          appRef.current.focus({ preventScroll: true });
-      }}
+      onPointerDown={takeFocus}
       onClick={isEmbedded ? (e) => keepFocus(root, e.nativeEvent) : undefined}
       // `app-empty` is the onboarding showing rather than a graph. It is the
       // whole window, and the tabs that would open panels with nothing in them
@@ -3761,6 +3811,16 @@ export default function App({
           file={attributeFile.file}
           onAdd={handleAddAttributes}
           onClose={() => setAttributeFile(null)}
+        />
+      )}
+
+      {offer !== null && doc && (
+        <ReplaceQuestion
+          key={offer.request.turn}
+          doc={doc}
+          file={offer.file}
+          onReplace={handleReplace}
+          onKeep={() => setOffer((held) => (held === offer ? null : held))}
         />
       )}
 

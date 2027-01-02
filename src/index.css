@@ -1334,6 +1334,7 @@ select.drawer-select {
   border-radius: 6px;
   background: var(--panel);
   color: var(--ink-2);
+  overflow-wrap: break-word;
 }
 
 .dialog::backdrop {
@@ -1366,6 +1367,7 @@ select.drawer-select {
   white-space: normal;
 }
 
+.dialog-text,
 .join-count {
   margin: 0;
   font-size: 13px;
@@ -2154,7 +2156,8 @@ select.drawer-select {
 .toast mark,
 .crash-detail mark,
 .note mark,
-.warn mark {
+.warn mark,
+.dialog mark {
   background: var(--raised-2);
   border-radius: 3px;
   color: var(--accent);

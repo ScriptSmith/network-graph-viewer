@@ -28,7 +28,7 @@ Undo takes back edits to the table, filters and style changes. If you open anoth
 
 ## Opening a graph
 
-Choose a file, drop one on the page, or paste cells copied from a spreadsheet. Dropping or pasting replaces the graph that is open.
+Choose a file, drop one on the page, or paste cells copied from a spreadsheet. Dropping or pasting replaces the graph that is open. In a notebook and in an exported HTML page, which have no "Reopen", you are asked first.
 
 "File URL" opens a file by its link, if the server lets other sites read it. "GitHub gist" opens a gist by its address or id: the file that the address names, or else the first one with a graph in it. Once a graph is open, both are under "Open another" in the Data tab.
 

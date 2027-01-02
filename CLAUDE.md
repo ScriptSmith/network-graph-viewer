@@ -84,6 +84,8 @@ GraphDoc -> applyChain -> BaseGraph -> applyStyle -> Graph -> <GraphCanvas>
   narrower than the window. Ask `useRootNode()` for the document and `isNarrow(root)`
   for the width, and put what opens over the rest into `usePortalTarget()`. Both are
   one file as well, so an asset fetched by its address works on the site and not there.
+- Anything modal goes through `Dialog`, which is only there while the app is in view. A
+  modal that can't be seen stops all of Jupyter.
 - How cells and ids are read is written in TypeScript, in SQL (`cellSql.ts` and
   `csvSql.ts` in `lib/source/`) and in Python (`workspace.py`). Change each that has
   the rule. Python leaves out the ones on commas on purpose. `pnpm test:engine`

@@ -74,7 +74,7 @@ pnpm test
 pnpm format   # before each commit
 ```
 
-[CLAUDE.md](CLAUDE.md) has the other commands and how the code is organised, and [python/README.md](python/README.md#development) has how to build and test the notebook package.
+The [notebook package's page](python/README.md#development) has how to build and test that package.
 
 ## License
 

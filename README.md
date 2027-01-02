@@ -4,7 +4,7 @@
 
 Network Graph Viewer turns a table of connections, such as a spreadsheet or a CSV file, into an interactive network graph. It runs in the browser or in a Jupyter notebook.
 
-https://github.com/user-attachments/assets/8902bbbd-c339-40a7-b4ca-e60e1ea5e9a5
+https://github.com/user-attachments/assets/857ee514-f97e-42c7-aaf1-dfe6a173f1c4
 
 ## Use it in the browser
 

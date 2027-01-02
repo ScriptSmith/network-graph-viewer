@@ -210,6 +210,51 @@ test.each(["panels", "app"])(
   },
 );
 
+test("a kiosk has the button to select several nodes from the step that lets Shift do it", async () => {
+  const { matchMedia } = window;
+  window.matchMedia = (query) => ({
+    ...matchMedia(query),
+    matches: query === "(pointer: coarse)",
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  try {
+    const host = hostPage();
+    for (const step of ["display", "touch", "panels", "app"]) {
+      const el = await openAt(`/?kiosk=${step}`);
+      await host.post({ type: "load", workspace: fixture });
+      const names = [...el.querySelectorAll("button")].map((b) => b.textContent);
+      expect(names.includes("Select several"), step).toBe(step === "panels" || step === "app");
+      await act(async () => mounted?.unmount());
+    }
+  } finally {
+    window.matchMedia = matchMedia;
+  }
+});
+
+test.each([
+  ["panels", ["Legend", "Toolbar", "Timeline", "Details"]],
+  ["app", ["Legend", "Toolbar", "Timeline", "Settings", "Table", "Details"]],
+])("the View menu of a kiosk at %s has the panels of that step", async (step, offered) => {
+  const host = hostPage();
+  const el = await openAt(`/?kiosk=${step}`);
+  await host.post({ type: "load", workspace: fixture });
+  const view = [...el.querySelectorAll("button")].find((b) => b.textContent === "View");
+  await act(async () => view!.click());
+  const names = (of: string) => [...document.querySelectorAll(of)].map((e) => e.textContent);
+  expect(names(".view-menu .check-name")).toEqual(offered);
+  // The shortcuts are only listened for at the last step.
+  expect(names(".view-menu-key")).toEqual(step === "app" ? ["H", "P"] : []);
+  const find = el.querySelector(".node-search-input")?.getAttribute("placeholder");
+  expect(find).toBe(step === "app" ? "Find node (/)" : "Find node");
+
+  // With everything there is on the screen, the menu offers to put it away.
+  for (const box of document.querySelectorAll<HTMLInputElement>(".view-menu input")) {
+    if (!box.checked && !box.disabled) await act(async () => box.click());
+  }
+  expect(names(".view-menu-all span:first-child")).toEqual(["Hide interface", "Hide panels"]);
+});
+
 test("a graph the kiosk's own address cannot open is reported too", async () => {
   const host = hostPage();
   await openAt("/?kiosk=display#data=broken");
@@ -488,6 +533,60 @@ test("a kiosk has no use for the gist token that the page kept, and keeps none",
     await vi.waitFor(() => expect(asked).toEqual(["Bearer of the tab"]));
     expect(label(el, "Token")!.value).toBe("of the tab");
     expect(label(el, "Remember token on this device")!.checked).toBe(true);
+  } finally {
+    localStorage.clear();
+    sessionStorage.clear();
+  }
+});
+
+test("saving to a gist leaves a kiosk's address as it was, and the next save goes there too", async () => {
+  const other = "11223344556677889900aabbccddeeff";
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === undefined) return gistResponse();
+    asked.push(`${init.method} ${url}`);
+    return Response.json({ id: other, html_url: `https://gist.github.com/x/${other}`, files: {} });
+  });
+  const save = async (address: string) => {
+    const el = await openAt(address);
+    await vi.waitFor(() => expect(el.textContent).toContain("ana"));
+    const form = el.querySelector(".gist-save")!;
+    const type = (label: string, text: string) =>
+      act(async () => {
+        const input = [...form.querySelectorAll("label")]
+          .find((l) => l.textContent === label)!
+          .querySelector("input")!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          text,
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const press = async (name: string) => {
+      const before = asked.length;
+      const button = [...form.querySelectorAll("button")].find((b) => b.textContent === name);
+      await act(async () => button!.click());
+      await vi.waitFor(() => expect(asked).toHaveLength(before + 1));
+    };
+    await type("Token", "mine");
+    await type("Update existing gist", "");
+    await press("Create gist");
+    await vi.waitFor(() => expect(form.textContent).toContain("Saved"));
+    const said = form.querySelector("p:last-of-type")?.textContent;
+    await press("Update gist");
+    await act(async () => mounted?.unmount());
+    return said;
+  };
+  const both = ["POST https://api.github.com/gists", `PATCH https://api.github.com/gists/${other}`];
+  try {
+    const address = `?kiosk=app&gist=${GIST}`;
+    expect(await save(`/${address}`)).toBe("Saved. Open on GitHub or share this link.");
+    expect(asked.splice(0)).toEqual(both);
+    expect(window.location.search).toBe(address);
+
+    expect(await save(`/?gist=${GIST}`)).toContain("the address bar now points at it");
+    expect(asked).toEqual(both);
+    expect(window.location.search).toBe(`?gist=${other}`);
   } finally {
     localStorage.clear();
     sessionStorage.clear();

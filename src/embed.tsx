@@ -22,6 +22,7 @@ import { RootContext } from "./RootContext";
 import { parseWorkspace, type Position, type Workspace } from "./lib/io";
 import { isThemePreference, type ThemePreference } from "./lib/hostTheme";
 import { isRendererId, type RendererId } from "./render";
+import { NARROW } from "./narrow";
 import { PANELS, type Panel } from "./types";
 
 export interface EmbedOptions {
@@ -29,6 +30,11 @@ export interface EmbedOptions {
   workspace?: string;
   /** How tall to make the mount. Any CSS length; the default suits a cell. */
   height?: string;
+  /**
+   * Up to how wide a mount, in pixels, a panel fills all of it rather than standing
+   * beside the graph. As on a page by default.
+   */
+  narrow?: number;
   /**
    * Which panels start open. None of them by default: a cell is not a window,
    * and the graph is what the cell is for. The stage's edge tabs put any of
@@ -50,6 +56,11 @@ export interface EmbedOptions {
    * the app rather than at whatever page it was running in.
    */
   appUrl?: string;
+  /**
+   * Whether the page is there for this alone, as an exported one is. A notebook has the
+   * graph as well, and asks for itself when it is closed.
+   */
+  alone?: boolean;
   /** The node that is selected to begin with. */
   selected?: string;
   onSelect?: (node: string | null) => void;
@@ -65,6 +76,25 @@ export interface EmbedHandle {
 }
 
 const DEFAULT_HEIGHT = "700px";
+
+/**
+ * The stylesheet, going by the size of the mount wherever it asks for that of the
+ * window. A cell can be a narrow or a low one in a window that is neither. In a low
+ * one the table may take more of the height than in a low window, or a cell of 300
+ * pixels would show a single row of it.
+ */
+export function sizedByMount(styles: string, narrow = NARROW): string {
+  return styles
+    .replace(
+      /@media([^{]*\b(?:width|height)\b[^{]*)\{/g,
+      (_, size: string) =>
+        `@container app${size
+          .replace(`${NARROW}px`, `${narrow}px`)
+          .replace(`${NARROW + 1}px`, `${narrow + 1}px`)}{`,
+    )
+    .replace("40dvh", "60cqh")
+    .replace(/(\d)dvh\b/g, "$1cqh");
+}
 
 /**
  * A host's workspace text, or the reason it could not be read. Thrown out of
@@ -88,12 +118,22 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
   shadow.replaceChildren();
 
   const style = document.createElement("style");
-  style.textContent = css;
+  // Beside others, as in an HBox, a mount takes a share. It has no width of its own.
+  style.textContent = `:host { flex-grow: 1 }\n${sizedByMount(css, options.narrow)}`;
 
   const container = document.createElement("div");
   // The app sizes itself to the viewport as a page and to this as an embed.
-  container.style.height = options.height ?? DEFAULT_HEIGHT;
+  // What is no length at all, such as "300", is not taken, and leaves the default.
+  container.style.height = DEFAULT_HEIGHT;
+  if (options.height !== undefined) container.style.height = options.height;
   container.style.setProperty("--app-height", "100%");
+  // "auto", or a share of a height that the host doesn't have, is the default too. In
+  // a grid the app gets all of it, and no more where its panels are higher.
+  container.style.containIntrinsicHeight = DEFAULT_HEIGHT;
+  container.style.display = "grid";
+  container.style.grid = "minmax(0, 1fr) / minmax(0, 1fr)";
+  container.style.container = "app / size";
+  container.dataset.narrow = String(options.narrow ?? NARROW);
 
   shadow.append(style, container);
 
@@ -102,6 +142,7 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
     initial: opened.workspace,
     initialError: opened.error,
     appUrl: options.appUrl,
+    alone: options.alone,
     // Both come across a language boundary, so neither is trusted to be one of
     // the words it is supposed to be.
     panels: (options.panels ?? []).filter((p): p is Panel => PANELS.includes(p)),

@@ -159,7 +159,9 @@ import { usePanelSize, type PanelSizeOptions } from "./usePanelSize";
 import { isMotionPreference, useReducedMotion, type MotionPreference } from "./useReducedMotion";
 import { usePreference } from "./usePreference";
 import { useCornerDrag } from "./useCornerDrag";
-import { isNarrow } from "./narrow";
+import { fitsBothSides, isNarrow, useShare } from "./narrow";
+import { keepFocus } from "./keepFocus";
+import { useCoarsePointer } from "./useCoarsePointer";
 import { useDocHistory } from "./useDocHistory";
 import { GRAPH_CHANGED } from "./useRun";
 import { useSlow } from "./useAnswer";
@@ -171,9 +173,11 @@ import {
   type PathHighlight,
 } from "./components/GraphCanvas";
 import { Timeline, type TimeWindow } from "./components/Timeline";
+import { HoldHint } from "./components/HoldHint";
 import { NodeSearch } from "./components/NodeSearch";
 import { Message } from "./components/Message";
 import { PictureQuestion } from "./components/PictureQuestion";
+import { ReplaceQuestion } from "./components/ReplaceQuestion";
 import { ScriptQuestion } from "./components/ScriptQuestion";
 import { Sidebar } from "./components/Sidebar";
 import type { SidebarTab } from "./lib/sidebarTabs";
@@ -344,9 +348,12 @@ function lighterRenderer(marks: number, renderer: RendererId, webgl: boolean): R
   return null;
 }
 
+/** Those that take width off the graph. */
+const SIDE_PANELS: readonly Panel[] = ["sidebar", "stats"];
 const KIOSK_PANELS: ReadonlySet<Panel> = new Set(PANELS);
 /** The panels a kiosk at the "panels" step keeps shut: the ones that edit. */
 const KIOSK_EDIT_PANELS: readonly Panel[] = ["sidebar", "table"];
+const KIOSK_READ_PANELS = PANELS.filter((panel) => !KIOSK_EDIT_PANELS.includes(panel));
 const KIOSK_OVERLAYS: ReadonlySet<Overlay> = new Set(OVERLAYS);
 
 /**
@@ -356,9 +363,12 @@ const KIOSK_OVERLAYS: ReadonlySet<Overlay> = new Set(OVERLAYS);
  * panel instead of the thing the panel is about: the graph, or, with nothing
  * loaded yet, the onboarding. They are asked for at that width.
  */
-function defaultCollapsed(): Set<Panel> {
-  return isNarrow() ? new Set(PANELS) : new Set<Panel>();
+function defaultCollapsed(root: Document | ShadowRoot): Set<Panel> {
+  return isNarrow(root) ? new Set(PANELS) : new Set<Panel>();
 }
+
+/** What a file or a paste turned out to hold: tables, or a graph. */
+type ReadGraph = Awaited<ReturnType<typeof parseText>> | { dataset: Dataset };
 
 /** One part of the setup as a state of its own, to set the way React's are. */
 /** Whether an element takes typed text, and has the browser's undo for it. */
@@ -405,6 +415,8 @@ export interface EmbedProps {
    * own edge tabs put any of them back.
    */
   panels?: Panel[];
+  /** Whether nothing else has the graph, so that leaving the page would lose what was done in it. */
+  alone?: boolean;
   /** "auto" follows the host's own colour scheme and keeps following it. */
   theme?: ThemePreference;
   /**
@@ -540,6 +552,10 @@ export default function App({
   // Several nodes at once, which are no selection of the other kind: what is
   // asked about one node or edge has no answer for these.
   const [group, setGroup] = useState<readonly string[]>([]);
+  // A finger has no Shift to hold, so there a button does what it does. Kept as
+  // the graph it was pressed for, so that the next one opens without it.
+  const isTouch = useCoarsePointer();
+  const [severalIn, setSeveralIn] = useState<number | null>(null);
   // Path tracing: armed with an origin, resolved by the next node picked.
   // The result is kept as a fact beside the paint, so the info panel can say
   // what the route is and the reader can walk it.
@@ -649,8 +665,9 @@ export default function App({
   // Panels are only ever hidden with CSS, never unmounted, so a collapse does
   // not throw away a half-written script, an unsaved gist token, or the search
   // and grouping set up over the table.
+  const root = useRootNode();
   const [collapsedState, setCollapsed] = useState<ReadonlySet<Panel>>(() => {
-    if (!embed) return defaultCollapsed();
+    if (!embed) return defaultCollapsed(root);
     const open = new Set(embed.panels ?? []);
     return new Set(PANELS.filter((p) => !open.has(p)));
   });
@@ -674,7 +691,27 @@ export default function App({
   const stats = usePanelSize({ ...STATS_SIZE, remember });
   const resizing = sidebar.resizing || drawer.resizing || stats.resizing;
   const toolbarDrag = useCornerDrag(toolbarCorner, setToolbarCorner);
+  // Without the width for it, it takes more than one row, and what goes under it has to know.
+  const { ref: toolbarRef } = toolbarDrag;
+  const placeToolbar = useCallback(
+    (toolbar: HTMLDivElement) => {
+      toolbarRef.current = toolbar;
+      const stage = toolbar.parentElement!;
+      const observer = new ResizeObserver(() => {
+        stage.style.setProperty("--toolbar-height", `${toolbar.offsetHeight}px`);
+      });
+      observer.observe(toolbar);
+      return () => {
+        observer.disconnect();
+        stage.style.removeProperty("--toolbar-height");
+        toolbarRef.current = null;
+      };
+    },
+    [toolbarRef],
+  );
 
+  const isEmbedded = embed !== undefined;
+  const appRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<GraphCanvasHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Positions handed to the canvas on its next rebuild: the layout an imported
@@ -693,7 +730,8 @@ export default function App({
     const { now, saved } = workRef.current;
     return docRef.current !== null && (saved === null || now.some((part, i) => part !== saved[i]));
   }, []);
-  // A host that opens another graph in a kiosk or a notebook means to.
+  // A host that opens another graph in a kiosk or a notebook means to. What is
+  // pasted or dropped in a notebook is asked about first (`putOnOrAsk`).
   const canReopen = kiosk === null && embed === undefined;
   /** The graph that made way for this one with work in it, which can be had back. */
   const [closed, setClosed] = useState<{
@@ -708,6 +746,13 @@ export default function App({
   const [arrivals, setArrivals] = useState(0);
   /** The same, for work that began under one document and ends under another. */
   const arrivalsRef = useRef(0);
+  // Off while the toolbar is put away, as the button that says it is on is in there.
+  const offersSeveral = isTouch && kioskAllows(kiosk, "panels") && !hiddenOverlays.has("toolbar");
+  const selectSeveral = offersSeveral && severalIn === arrivals;
+  /** And whether the next node joins the others, rather than being where a path goes to. */
+  const joinsSelection = selectSeveral && pathFrom === null;
+  /** Whether the shortcuts are worth naming: the step has them, and there are keys to press. */
+  const hasKeys = kioskAllows(kiosk, "app") && !isTouch;
 
   // The timeline's window state lives up here because the chain the canvas
   // sees depends on it. A dim can only veil marks that exist, so while a
@@ -805,7 +850,6 @@ export default function App({
   /** Point the address bar somewhere without reloading, and remember where. */
   // Served as a page this is the document; embedded it is the shadow root the
   // host handed over, so keys pressed in a notebook cell are not ours.
-  const root = useRootNode();
   const embedded = embed !== undefined;
 
   /**
@@ -994,8 +1038,8 @@ export default function App({
    * closing under them is not an answer to anything they asked.
    */
   const revealGraph = useCallback(() => {
-    if (isNarrow()) setCollapsed(new Set(PANELS));
-  }, []);
+    if (isNarrow(root)) setCollapsed(new Set(PANELS));
+  }, [root]);
 
   /** Exports waiting for a ranking, each with the way to tell it to go or not. */
   const heldExportsRef = useRef<((go: boolean) => void)[]>([]);
@@ -1133,6 +1177,8 @@ export default function App({
     const mine = ++requests.made;
     const overtaken = () => requests.through > mine;
     return {
+      /** Its place in the order they were made. */
+      turn: mine,
       overtaken,
       /** Asked once there is something to show; false when it is not wanted now. */
       comesThrough: () => {
@@ -1300,27 +1346,67 @@ export default function App({
     });
   }, []);
 
-  /** Read a file whole and put its graph on stage. */
-  const openWhole = useCallback(
-    async (file: File, request: ReturnType<typeof makeRequest>) => {
-      const lowered = file.name.toLowerCase();
-      if (TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))) {
-        const imported = await parseText(await readText(file), file.name);
-        if (!request.comesThrough()) return;
-        // Only once the file has actually read: a link is worth keeping
-        // until something has arrived to replace what it points at.
-        forgetUrlSource();
-        if (imported.dataset) adoptDataset(imported.dataset);
-        else adoptImported(imported);
-        return;
-      }
-
-      const parsed = await parseFile(file);
+  /** Put on stage what a file or a paste was read as. */
+  const putOn = useCallback(
+    (read: ReadGraph, request: ReturnType<typeof makeRequest>) => {
       if (!request.comesThrough()) return;
+      // Only once the file has actually read: a link is worth keeping
+      // until something has arrived to replace what it points at.
       forgetUrlSource();
-      adoptDataset(parsed);
+      if (read.dataset) adoptDataset(read.dataset);
+      else if ("doc" in read) adoptImported(read);
     },
     [adoptDataset, adoptImported, forgetUrlSource],
+  );
+
+  /** What was pasted or dropped, until the user says whether it may replace the graph. */
+  const [offer, setOffer] = useState<{
+    /** The name of the file, or null for what was pasted. */
+    file: string | null;
+    read: ReadGraph;
+    request: ReturnType<typeof makeRequest>;
+  } | null>(null);
+  /**
+   * The same for a paste or a drop, which can be a slip. So where the graph that
+   * is open can't be had back, the user is asked first. Nothing counts as having
+   * come through until they say yes, or a no would call off what else is on its way.
+   */
+  const putOnOrAsk = useCallback(
+    (read: ReadGraph, request: ReturnType<typeof makeRequest>, file: string | null) => {
+      if (canReopen || docRef.current === null) return putOn(read, request);
+      if (request.overtaken()) return;
+      setOffer((held) =>
+        held !== null && held.request.turn > request.turn ? held : { file, read, request },
+      );
+    },
+    [canReopen, putOn],
+  );
+  const handleReplace = useCallback(() => {
+    if (offer === null) return;
+    setOffer(null);
+    putOn(offer.read, offer.request);
+  }, [offer, putOn]);
+  /** Say why something couldn't be read. It came last, so a question about what came before it goes. */
+  const reportUnread = useCallback(
+    (e: unknown, request: ReturnType<typeof makeRequest>, otherwise: string) => {
+      if (request.overtaken()) return;
+      setOffer((held) => (held !== null && held.request.turn < request.turn ? null : held));
+      setError(e instanceof Error ? e.message : otherwise);
+    },
+    [],
+  );
+
+  /** Read a file whole and put its graph on stage. */
+  const openWhole = useCallback(
+    async (file: File, request: ReturnType<typeof makeRequest>, dropped = false) => {
+      const lowered = file.name.toLowerCase();
+      const read: ReadGraph = TEXT_EXTENSIONS.some((ext) => lowered.endsWith(ext))
+        ? await parseText(await readText(file), file.name)
+        : { dataset: await parseFile(file) };
+      if (dropped) putOnOrAsk(read, request, file.name);
+      else putOn(read, request);
+    },
+    [putOn, putOnOrAsk],
   );
 
   /** Put on stage what a file or link turned out to be: a graph, or a card to pick one from. */
@@ -1328,8 +1414,9 @@ export default function App({
     async (
       opened: Awaited<ReturnType<typeof openSourceUrl>>,
       request: ReturnType<typeof makeRequest>,
+      dropped = false,
     ) => {
-      if (opened instanceof File) return openWhole(opened, request);
+      if (opened instanceof File) return openWhole(opened, request, dropped);
       if (opened === null || !request.comesThrough()) return;
       forgetUrlSource();
       if (docRef.current !== null) revealSidebar();
@@ -1337,8 +1424,9 @@ export default function App({
     [openWhole, forgetUrlSource, revealSidebar],
   );
 
+  /** Open a file that was chosen or, if `dropped`, that was dropped or pasted. */
   const handleFile = useCallback(
-    async (file: File) => {
+    async (file: File, dropped = false) => {
       const request = makeRequest();
       try {
         const lowered = file.name.toLowerCase();
@@ -1350,13 +1438,12 @@ export default function App({
         // ordinary file never pays for any of it.
         const isTable = SOURCE_EXTENSIONS.some((ext) => lowered.endsWith(ext));
         const opened = isTable ? await openSourceFile(file, () => !request.overtaken()) : file;
-        await receive(opened, request);
+        await receive(opened, request, dropped);
       } catch (e) {
-        if (request.overtaken()) return;
-        setError(e instanceof Error ? e.message : "Could not read that file.");
+        reportUnread(e, request, "Could not read that file.");
       }
     },
-    [makeRequest, openSourceFile, receive],
+    [makeRequest, openSourceFile, receive, reportUnread],
   );
 
   /** Put the chosen slice of the source on stage, through the import door. */
@@ -1880,28 +1967,25 @@ export default function App({
         void (async () => {
           const request = makeRequest();
           try {
-            const imported = await parseText(text, "Pasted data");
-            if (!request.comesThrough()) return;
-            forgetUrlSource();
-            if (imported.dataset) adoptDataset(imported.dataset);
-            else adoptImported(imported);
+            putOnOrAsk(await parseText(text, "Pasted data"), request, null);
           } catch (err) {
-            if (request.overtaken()) return;
-            setError(err instanceof Error ? err.message : "Could not read the pasted cells.");
+            reportUnread(err, request, "Could not read the pasted cells.");
           }
         })();
         return;
       }
       const file = Array.from(e.clipboardData?.files ?? []).find((f) =>
-        ACCEPTED_EXTENSIONS.some((ext) => f.name.toLowerCase().endsWith(ext)),
+        [...ACCEPTED_EXTENSIONS, ...TEXT_EXTENSIONS].some((ext) =>
+          f.name.toLowerCase().endsWith(ext),
+        ),
       );
       if (file) {
         e.preventDefault();
-        void handleFile(file);
+        void handleFile(file, true);
       }
     };
     return listen(root, "paste", onPaste);
-  }, [makeRequest, adoptDataset, adoptImported, handleFile, forgetUrlSource, root, kiosk]);
+  }, [makeRequest, putOnOrAsk, reportUnread, handleFile, root, kiosk]);
 
   const setOverlayVisible = useCallback((key: Overlay, visible: boolean) => {
     if (key === "timeline") setTimelineWanted(visible);
@@ -1916,7 +2000,9 @@ export default function App({
   /**
    * One switch for the whole window: the overlays go out and the panels fold
    * away, leaving the graph alone on the screen. Nothing underneath changes,
-   * so showing everything again brings it all back as it was.
+   * so showing everything again brings it all back as it was. Without room for
+   * all the panels they are not brought along: each would be on top of the last,
+   * and all of them on top of the graph.
    */
   const hideEverything = useCallback(() => {
     setHiddenOverlays(new Set(OVERLAYS));
@@ -1925,8 +2011,8 @@ export default function App({
 
   const showEverything = useCallback(() => {
     setHiddenOverlays((current) => (current.size === 0 ? current : new Set()));
-    setCollapsed((current) => (current.size === 0 ? current : new Set()));
-  }, []);
+    if (fitsBothSides(root)) setCollapsed((current) => (current.size === 0 ? current : new Set()));
+  }, [root]);
 
   /** The same switch for the panels alone, leaving the overlays where they are. */
   const hidePanels = useCallback(() => setCollapsed(new Set(PANELS)), []);
@@ -1935,26 +2021,42 @@ export default function App({
     setCollapsed((current) => (current.size === 0 ? current : new Set()));
   }, []);
 
-  const setPanelOpen = useCallback((key: Panel, open: boolean) => {
-    setCollapsed((current) => {
-      // Handing back the same set is what says nothing changed: a new one with
-      // the same panels in it would refit the view.
-      if (current.has(key) !== open) return current;
-      const next = new Set(current);
-      if (open) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }, []);
+  const setPanelOpen = useCallback(
+    (key: Panel, open: boolean) => {
+      setCollapsed((current) => {
+        // Handing back the same set is what says nothing changed: a new one with
+        // the same panels in it would refit the view.
+        if (current.has(key) !== open) return current;
+        const next = new Set(current);
+        if (open) next.delete(key);
+        else next.add(key);
+        if (open && SIDE_PANELS.includes(key) && !fitsBothSides(root))
+          for (const side of SIDE_PANELS) if (side !== key) next.add(side);
+        return next;
+      });
+    },
+    [root],
+  );
 
-  const togglePanel = useCallback((key: Panel) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
+  const togglePanel = useCallback(
+    (key: Panel) => setPanelOpen(key, collapsed.has(key)),
+    [collapsed, setPanelOpen],
+  );
+
+  // A notebook's cell can be told to open both without the room for them, or
+  // lose it while they are open. Then Details closes, as the second of them.
+  useEffect(() => {
+    const app = appRef.current;
+    if (!isEmbedded || app === null) return;
+    const observer = new ResizeObserver(() => {
+      if (fitsBothSides(root)) return;
+      setCollapsed((current) =>
+        SIDE_PANELS.some((side) => current.has(side)) ? current : new Set([...current, "stats"]),
+      );
     });
-  }, []);
+    observer.observe(app);
+    return () => observer.disconnect();
+  }, [isEmbedded, root]);
 
   /** Whether a path is traced along the arrows, which takes a graph that has some. */
   const pathDirected = followArrows && !doc?.undirected;
@@ -2036,9 +2138,12 @@ export default function App({
       setPathResult(null);
       setSelection(alone);
       setGroup(alone === null ? ids : []);
-      if (ids.length > 0) openInfoFor(nodeSelection(ids[ids.length - 1]));
+      // Narrow, the panel would be over the nodes that are still to be tapped.
+      if (selectSeveral && isNarrow(root)) {
+        setLiveMessage(`${counted(ids.length, "node")} selected.`);
+      } else if (ids.length > 0) openInfoFor(nodeSelection(ids[ids.length - 1]));
     },
-    [openInfoFor],
+    [openInfoFor, selectSeveral, root],
   );
 
   /**
@@ -2170,11 +2275,12 @@ export default function App({
   const handlePathFrom = useCallback(
     (id: string) => {
       setPathFrom(id);
-      setLiveMessage(
-        `Select the destination node for a path from ${labelFor(id)}. Escape cancels.`,
-      );
+      // The node to select is behind the panel.
+      if (isNarrow(root)) setPanelOpen("stats", false);
+      const ask = `Select the destination node for a path from ${labelFor(id)}.`;
+      setLiveMessage(hasKeys ? `${ask} Escape cancels.` : ask);
     },
-    [labelFor],
+    [labelFor, setPanelOpen, root, hasKeys],
   );
 
   const cancelPath = useCallback(() => {
@@ -2198,10 +2304,10 @@ export default function App({
     (id: string) => {
       // Rendered first: the panel it opens takes room from the graph, and the
       // node belongs in the middle of what is left.
-      flushSync(() => handleSelect(nodeSelection(id)));
+      flushSync(() => (joinsSelection ? handleSelectArea([id]) : handleSelect(nodeSelection(id))));
       canvasRef.current?.center(id);
     },
-    [handleSelect],
+    [handleSelect, handleSelectArea, joinsSelection],
   );
 
   const handleTogglePin = useCallback(
@@ -2216,7 +2322,6 @@ export default function App({
     [setPinned],
   );
 
-  const anythingHidden = hiddenOverlays.size > 0 || collapsed.size > 0;
   const panelsHidden = collapsed.size === PANELS.length;
 
   // Whenever a panel changes how much room the graph has, the view is fitted
@@ -2229,9 +2334,15 @@ export default function App({
     if (resizing) return;
     const selected = openedForRef.current;
     openedForRef.current = null;
-    if (selected === null) canvasRef.current?.fit();
-    else if (selected.kind === "node") canvasRef.current?.reveal(selected.id);
-  }, [collapsed, resizing, sidebar.size, tabSize, drawer.size, stats.size]);
+    if (selected?.kind === "node") canvasRef.current?.reveal(selected.id);
+    // Lying over the graph, a panel takes no room from it.
+    else if (selected === null && !isNarrow(root)) canvasRef.current?.fit();
+  }, [collapsed, resizing, sidebar.size, tabSize, drawer.size, stats.size, root]);
+
+  // And so is one on a phone that is turned, or in a window that gets too narrow
+  // for the panels to stand beside the graph, or wide enough again.
+  const share = useShare(root);
+  useEffect(() => canvasRef.current?.fit(), [share]);
 
   // H clears the window or puts it back and P does the same for the panels
   // alone; Escape only ever puts things back, so the way out is never hidden
@@ -2245,6 +2356,8 @@ export default function App({
   useEffect(() => {
     if (!kioskAllows(kiosk, "app")) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // A dialog hides what the key would change, and has an Escape of its own.
+      if (e.target instanceof Element && e.target.closest("dialog") !== null) return;
       const inField =
         e.target instanceof Element &&
         e.target.closest("input, textarea, select, [contenteditable], [data-nodes]") !== null;
@@ -2266,11 +2379,12 @@ export default function App({
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (inField) return;
       if (e.key === "h" || e.key === "H") {
-        if (anythingHidden) showEverything();
+        if (hiddenOverlays.size > 0 || (collapsed.size > 0 && fitsBothSides(root)))
+          showEverything();
         else hideEverything();
       } else if (e.key === "p" || e.key === "P") {
-        if (panelsHidden) showPanels();
-        else hidePanels();
+        if (!panelsHidden) hidePanels();
+        else if (fitsBothSides(root)) showPanels();
       } else if (e.key === "/") {
         // Focus the find box rather than typing a slash into the page.
         if (searchRef.current) {
@@ -2292,7 +2406,7 @@ export default function App({
     kiosk,
     root,
     hiddenOverlays,
-    anythingHidden,
+    collapsed,
     panelsHidden,
     hideEverything,
     showEverything,
@@ -2630,10 +2744,10 @@ export default function App({
     changeSetup(({ paramsByLayout }) => ({ ...EMPTY_SETUP, paramsByLayout }));
     setSelection(null);
     setGroup([]);
-    setCollapsed(defaultCollapsed());
+    setCollapsed(defaultCollapsed(root));
     setHiddenOverlays(new Set());
     setError(null);
-  }, [makeRequest, beginLoad, resetDoc, changeSetup, forgetUrlSource, releaseSource]);
+  }, [makeRequest, beginLoad, resetDoc, changeSetup, forgetUrlSource, releaseSource, root]);
 
   /** Rebuild the document from a different pair of imported tables. */
   const handleTableChange = useCallback(
@@ -3326,14 +3440,15 @@ export default function App({
   const markSaved = useCallback(() => {
     workRef.current.saved = workRef.current.now;
   }, []);
+  const asksToLeave = canReopen || embed?.alone === true;
   useEffect(() => {
-    if (!canReopen) return;
+    if (!asksToLeave) return;
     const ask = (e: BeforeUnloadEvent) => {
       if (hasWork()) e.preventDefault();
     };
     window.addEventListener("beforeunload", ask);
     return () => window.removeEventListener("beforeunload", ask);
-  }, [canReopen, hasWork]);
+  }, [asksToLeave, hasWork]);
   useEffect(() => {
     if (!onChange) return;
     const timer = setTimeout(() => {
@@ -3372,16 +3487,17 @@ export default function App({
   /**
    * A gist just written is now where this graph lives; say so in the address
    * bar. Unless it is another graph by now, whose next save would go over it.
+   * A kiosk's address keeps the graph that it was set up with, for a reload.
    */
   const handleGistSaved = useCallback(
     (id: string) => {
       if (arrivalsRef.current !== arrivals) return false;
       setGistId(id);
-      rewriteUrl(gistLink(id));
+      if (kiosk === null) rewriteUrl(gistLink(id));
       markSaved();
       return true;
     },
-    [arrivals, rewriteUrl, markSaved],
+    [arrivals, kiosk, rewriteUrl, markSaved],
   );
 
   const handleExportData = useCallback(
@@ -3459,15 +3575,24 @@ export default function App({
     [doc, onceRanked],
   );
 
+  const takeFocus = useCallback(() => {
+    // Scrolled to, an app that is partly in view would move from under the press.
+    if (appRef.current && !appRef.current.contains(activeWithin(root)))
+      appRef.current.focus({ preventScroll: true });
+  }, [root]);
+
   const handleDrop = useCallback(
     (e: DragEvent) => {
       e.preventDefault();
       setDragOver(false);
       if (kiosk) return;
       const file = e.dataTransfer.files?.[0];
-      if (file) void handleFile(file);
+      if (!file) return;
+      // Whatever has the focus by the time the question is asked gets it back.
+      takeFocus();
+      void handleFile(file, true);
     },
-    [handleFile, kiosk],
+    [handleFile, takeFocus, kiosk],
   );
 
   // What one mark's tooltip lists. Functions rather than lists, because a
@@ -3572,7 +3697,6 @@ export default function App({
 
   // The sidebar owns the one file input; the empty state's dropzone borrows it.
   // Scoped to our own tree, or embedded it would find the host page's inputs.
-  const appRef = useRef<HTMLDivElement>(null);
   const pickAnyFile = () => {
     appRef.current?.querySelector<HTMLInputElement>("input[type=file]")?.click();
   };
@@ -3590,9 +3714,8 @@ export default function App({
       // Embedded, a click on the graph is the only thing that tells the host
       // the keys are ours now.
       tabIndex={-1}
-      onPointerDown={() => {
-        if (appRef.current && !appRef.current.contains(activeWithin(root))) appRef.current.focus();
-      }}
+      onPointerDown={takeFocus}
+      onClick={isEmbedded ? (e) => keepFocus(root, e.nativeEvent) : undefined}
       // `app-empty` is the onboarding showing rather than a graph. It is the
       // whole window, and the tabs that would open panels with nothing in them
       // yet go away with it.
@@ -3614,7 +3737,8 @@ export default function App({
         setDragOver(true);
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragOver(false);
+        // Into another part of the app isn't away from it.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
       }}
       onDrop={handleDrop}
     >
@@ -3693,6 +3817,16 @@ export default function App({
           file={attributeFile.file}
           onAdd={handleAddAttributes}
           onClose={() => setAttributeFile(null)}
+        />
+      )}
+
+      {offer !== null && doc && (
+        <ReplaceQuestion
+          key={offer.request.turn}
+          doc={doc}
+          file={offer.file}
+          onReplace={handleReplace}
+          onKeep={() => setOffer((held) => (held === offer ? null : held))}
         />
       )}
 
@@ -3826,7 +3960,10 @@ export default function App({
                 group={shownGroup}
                 onSelect={handleSelect}
                 onSelectArea={kioskAllows(kiosk, "panels") ? handleSelectArea : undefined}
-                onExpandFrom={kiosk && !kiosk.expand ? undefined : handleExpandFrom}
+                selectSeveral={joinsSelection}
+                onExpandFrom={
+                  selectSeveral || (kiosk && !kiosk.expand) ? undefined : handleExpandFrom
+                }
                 highlightPath={pathHighlight}
                 dimmed={timelineDim}
                 seedPositions={seedPositionsRef}
@@ -3843,14 +3980,14 @@ export default function App({
                   type="button"
                   className={`tool-btn chrome-restore at-${toolbarCorner}`}
                   onClick={showEverything}
-                  title="Show interface (H)"
+                  title={hasKeys ? "Show interface (H)" : undefined}
                 >
                   Show interface
                 </button>
               )}
               {!hiddenOverlays.has("toolbar") && (
                 <div
-                  ref={toolbarDrag.ref}
+                  ref={placeToolbar}
                   className={`toolbar at-${toolbarCorner}${
                     toolbarDrag.dragging ? " dragging" : ""
                   }`}
@@ -3862,6 +3999,7 @@ export default function App({
                     graph={graph}
                     style={style}
                     corner={toolbarCorner}
+                    hasKeys={hasKeys}
                     onPick={handleSearchPick}
                     inputRef={searchRef}
                   />
@@ -3882,6 +4020,16 @@ export default function App({
                   >
                     Re-run layout
                   </button>
+                  {offersSeveral && (
+                    <button
+                      type="button"
+                      className="tool-btn"
+                      onClick={() => setSeveralIn(selectSeveral ? null : arrivals)}
+                      aria-pressed={selectSeveral}
+                    >
+                      Select several
+                    </button>
+                  )}
                   <span className="tool-sep" aria-hidden="true" />
                   {kioskAllows(kiosk, "app") && (
                     <>
@@ -3891,6 +4039,9 @@ export default function App({
                     </>
                   )}
                   <ViewMenu
+                    panels={kioskAllows(kiosk, "app") ? PANELS : KIOSK_READ_PANELS}
+                    hasKeys={hasKeys}
+                    dragging={toolbarDrag.dragging}
                     hidden={hiddenOverlays}
                     collapsed={collapsed}
                     legendAvailable={showLegend}
@@ -3903,7 +4054,6 @@ export default function App({
                     renderer={renderer}
                     onRendererChange={handleRendererChange}
                     webglAvailable={webglAvailable}
-                    corner={toolbarCorner}
                     onSetOverlayVisible={setOverlayVisible}
                     onSetPanelOpen={setPanelOpen}
                     onHideAll={hideEverything}
@@ -3933,7 +4083,7 @@ export default function App({
                   edgeColors={edgeColors}
                   chain={chain}
                   corner={legendCorner}
-                  stacked={legendCorner === toolbarCorner && !hiddenOverlays.has("toolbar")}
+                  toolbarCorner={hiddenOverlays.has("toolbar") ? null : toolbarCorner}
                   onCornerChange={setLegendCorner}
                   onToggleValueFilter={handleToggleValueFilter}
                   onHide={() => setOverlayVisible("legend", false)}
@@ -4109,6 +4259,7 @@ export default function App({
             askingForImages ||
             isOpeningBehind ||
             closed !== null ||
+            (pathFrom !== null && statsCollapsed) ||
             (rendererPrompt !== null && !rendererGate)) && (
             <div className="toast-stack">
               {/* Between the drop and the card there is a file to fetch and an
@@ -4141,6 +4292,15 @@ export default function App({
                     aria-label="Keep the current renderer"
                   >
                     ×
+                  </button>
+                </div>
+              )}
+              {/* The panel says it, where that is open. */}
+              {pathFrom !== null && statsCollapsed && (
+                <div className="toast">
+                  <span>Select the destination node.</span>
+                  <button type="button" className="toast-action" onClick={cancelPath}>
+                    Cancel path
                   </button>
                 </div>
               )}
@@ -4330,6 +4490,7 @@ export default function App({
           />
         </>
       )}
+      <HoldHint />
     </div>
   );
 }

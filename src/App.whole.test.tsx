@@ -75,6 +75,9 @@ vi.mock("@cosmos.gl/graph", () => ({
   },
 }));
 
+/** Whether the window is a phone's: narrow, and pointed at with a finger. */
+let phone = false;
+
 beforeAll(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   globalThis.ResizeObserver ??= class {
@@ -85,7 +88,8 @@ beforeAll(() => {
   // Asking for less movement has a layout run out at once.
   window.matchMedia = ((query: string) =>
     ({
-      matches: query.includes("reduced-motion"),
+      matches:
+        query.includes("reduced-motion") || (phone && /max-width|pointer: coarse/.test(query)),
       media: query,
       addEventListener() {},
       removeEventListener() {},
@@ -491,7 +495,7 @@ test("a window in time and a layout's weight still name their column once it is 
   expect(strip()).toBeNull();
   await press("View");
   await act(async () =>
-    only(host.querySelectorAll<HTMLElement>(".view-menu label"), "Timeline").click(),
+    only(document.querySelectorAll<HTMLElement>(".view-menu label"), "Timeline").click(),
   );
   await press("View");
   const time = () => [
@@ -774,7 +778,7 @@ test.each(["SVG", "Canvas", "WebGL"])(
     await open(csv([...ROWS, "ana,cat,5,home"]));
     const stood = placesOf(marks());
     await press("View");
-    await press(renderer, host.querySelector("[aria-label=Renderer]")!);
+    await press(renderer, document.querySelector("[aria-label=Renderer]")!);
     await wait(20);
 
     const image = () => host.querySelector("dialog")!;
@@ -1249,23 +1253,28 @@ test("a large file opens a piece at a time, and an edit holds while more is read
   expect(centres()).toEqual(["p70 ×"]);
 });
 
-describe("several nodes", () => {
-  const mark = (name: string) => marks()[drawn().indexOf(name)];
-  const send = (to: EventTarget, type: string, init: MouseEventInit) => {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
-    // The drag listens on it, and the constructor here takes no window.
-    Object.defineProperty(event, "view", { value: window });
-    to.dispatchEvent(event);
-  };
-  const click = (name: string, init: MouseEventInit = {}) =>
-    act(async () => {
-      // A press and its release, which the drag that pins a node hears too.
-      send(mark(name), "mousedown", init);
-      send(window, "mouseup", init);
-      send(mark(name), "click", init);
-    });
-  const panel = () => host.querySelector("[aria-label='Selected nodes']");
+const mark = (name: string) => marks()[drawn().indexOf(name)];
+const send = (to: EventTarget, type: string, init: MouseEventInit) => {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
+  // The drag listens on it, and the constructor here takes no window.
+  Object.defineProperty(event, "view", { value: window });
+  to.dispatchEvent(event);
+};
+const click = (name: string, init: MouseEventInit = {}) =>
+  act(async () => {
+    const view = host.querySelector(".graph-svg g")!.getAttribute("transform")!;
+    const [x, y, scale] = view.match(/-?[\d.]+/g)!.map(Number);
+    const [cx, cy] = ["cx", "cy"].map((axis) => Number(mark(name).getAttribute(axis)));
+    // A press and its release, which the drag that pins a node hears too. Where the
+    // press is says whether it is on the node, or begins a rectangle beside it.
+    const there = { clientX: x + scale * cx, clientY: y + scale * cy, ...init };
+    send(mark(name), "mousedown", there);
+    send(window, "mouseup", init);
+    send(mark(name), "click", init);
+  });
+const panel = () => host.querySelector("[aria-label='Selected nodes']");
 
+describe("several nodes", () => {
   test("are selected with Shift, which pins none of them, and shown alone or hidden", async () => {
     await open(csv());
     await click("ana");
@@ -1476,6 +1485,189 @@ describe("node attributes from a second file", () => {
     await open(csv(["x,y,1,work"], "other.csv"));
     expect(dialog()).toBeNull();
   });
+});
+
+describe("on a phone", () => {
+  beforeEach(async () => {
+    await closeWindow();
+    phone = true;
+    await openWindow();
+  });
+  afterEach(() => {
+    phone = false;
+  });
+
+  /** The panels that are open, by the buttons that close them. */
+  const sheets = () => [...host.querySelectorAll(".panel-toggle[aria-expanded=true]")].map(nameOf);
+
+  test("the interface is put away and brought back without opening a panel", async () => {
+    await open(csv());
+    expect(sheets()).toEqual([]);
+    await press("View");
+    const offered = [...document.querySelectorAll(".view-menu-all span:first-child")].map(words);
+    expect(offered).toEqual(["Hide interface"]);
+    expect(document.querySelector(".view-menu-key")).toBeNull();
+    await act(async () => document.querySelector<HTMLElement>(".view-menu-all")!.click());
+    expect(host.querySelector(".toolbar")).toBeNull();
+    await press("Show interface");
+    expect(host.querySelector(".toolbar")).not.toBeNull();
+    expect(sheets()).toEqual([]);
+    await press("View");
+    await act(async () =>
+      only(document.querySelectorAll<HTMLElement>(".view-menu label"), "Table").click(),
+    );
+    // The menu would lie on top of the panel, which fills the window.
+    expect(sheets()).toEqual(["Hide the table"]);
+    expect(document.querySelector(".view-menu")).toBeNull();
+    await press("Hide the table");
+
+    const key = (name: string) =>
+      act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+      });
+    await key("h");
+    expect(host.querySelector(".toolbar")).toBeNull();
+    await key("h");
+    expect(host.querySelector(".toolbar")).not.toBeNull();
+    await key("p");
+    expect(sheets()).toEqual([]);
+  });
+
+  test("a path is traced to a node that the panel was in front of", async () => {
+    await open(csv());
+    await click("ana");
+    expect(sheets()).toEqual(["Hide details"]);
+    await press("Find path…");
+    expect(sheets()).toEqual([]);
+    const toast = () => words(host.querySelector(".toast"));
+    expect(toast()).toContain("Select the destination node.");
+    await act(async () => host.querySelector<HTMLElement>(".toast-action")!.click());
+    expect(toast()).toBe("");
+
+    await press("Show details");
+    await press("Find path…");
+    // There is no Escape to press.
+    expect(words(host.querySelector("main > [role=status]"))).toBe(
+      "Select the destination node for a path from ana.",
+    );
+    await click("dan");
+    expect(sheets()).toEqual(["Hide details"]);
+    expect(toast()).toBe("");
+    expect(words(host.querySelector(".info-zone"))).toContain("Path");
+  });
+
+  test("what replacing a file discards is on the page, and not only in a title", async () => {
+    await open(csv());
+    const note = button("Replace file").closest(".btn-row")?.nextElementSibling;
+    expect(note?.className).toContain("touch-only");
+    expect(words(note)).toContain("Replace file discards them.");
+  });
+
+  /** The nodes with the ring that says they were picked. */
+  const ringed = () => drawn().filter((name) => mark(name).getAttribute("stroke-width") === "2.5");
+  const several = () => button("Select several").getAttribute("aria-pressed");
+  const enter = (on: Element) =>
+    act(async () => {
+      on.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+  const find = async (name: string) => {
+    await type(host.querySelector(".node-search-input"), name);
+    await enter(host.querySelector(".node-search-input")!);
+  };
+
+  test("a button selects several nodes, a tap each", async () => {
+    await open(csv());
+    expect(several()).toBe("false");
+    await press("Select several");
+    expect(several()).toBe("true");
+    await click("ana");
+    // With one of them picked, the others are still there to be seen and tapped.
+    expect(mark("cat").getAttribute("opacity")).toBe("1");
+    await click("ben");
+    await click("cat");
+    expect(ringed()).toEqual(["ana", "ben", "cat"]);
+    // Nor is the card of the last one in the way, which a tap opens by focusing it.
+    await act(async () => void mark("cat").dispatchEvent(new FocusEvent("focus")));
+    expect(host.querySelector<HTMLElement>(".graph-tooltip")?.style.display).not.toBe("block");
+    await click("ben");
+    expect(ringed()).toEqual(["ana", "cat"]);
+    // A panel would be on top of the nodes that are still to come.
+    expect(sheets()).toEqual([]);
+
+    // A finger that misses is no reason to let go of them all, nor is a second tap to expand.
+    const canvas = host.querySelector(".graph-canvas svg")!;
+    await act(async () => send(canvas, "click", {}));
+    await act(async () => send(mark("ana"), "dblclick", {}));
+    expect(ringed()).toEqual(["ana", "cat"]);
+    expect(filters()).toEqual([]);
+
+    await find("dan");
+    expect(ringed()).toEqual(["ana", "cat", "dan"]);
+
+    await press("Show details");
+    expect(words(panel())).toContain("3 nodes selected");
+    await press("Select several");
+    await click("ben");
+    expect(ringed()).toEqual(["ben"]);
+  });
+
+  test("the button lights the rest of the graph, and Enter adds a node as a tap does", async () => {
+    await open(csv());
+    await click("ana");
+    expect(mark("cat").getAttribute("opacity")).not.toBe("1");
+    await press("Select several");
+    expect(mark("cat").getAttribute("opacity")).toBe("1");
+    await act(async () => mark("dan").focus());
+    await enter(mark("dan"));
+    expect(ringed()).toEqual(["ana", "dan"]);
+  });
+
+  test("a path goes to the node that is found, also with the button on", async () => {
+    await open(csv());
+    await click("ana");
+    await press("Find path…");
+    await press("Select several");
+    await find("dan");
+    expect(words(host.querySelector(".info-zone"))).toContain("Path");
+    expect(panel()).toBeNull();
+    expect(several()).toBe("true");
+  });
+
+  test("a finger held on a button is told what it does", async () => {
+    await open(csv());
+    const fit = button("Fit");
+    const touch = (name: string) =>
+      act(async () => {
+        const init = { bubbles: true, cancelable: true, isPrimary: true, pointerType: "touch" };
+        fit.dispatchEvent(new PointerEvent(name, init));
+      });
+    await touch("pointerdown");
+    await touch("contextmenu");
+    expect(words(document.querySelector(".hold-hint"))).toBe(fit.title);
+  });
+
+  test("another graph opens with the button off, and so does one with the toolbar away", async () => {
+    await open(csv());
+    await press("Select several");
+    await press("Hide the toolbar");
+    await click("ana");
+    await click("ben");
+    expect(ringed()).toEqual(["ben"]);
+    await press("Show interface");
+    expect(several()).toBe("true");
+    await open(csv(ROWS, "others.csv"));
+    expect(several()).toBe("false");
+  });
+});
+
+test("a window with a mouse has no button for what Shift does, and names Escape", async () => {
+  await open(csv());
+  const names = [...host.querySelectorAll(".toolbar button")].map(nameOf);
+  expect(names).toContain("Re-run layout");
+  expect(names).not.toContain("Select several");
+  await click("ana");
+  await press("Find path…");
+  expect(words(host.querySelector("main > [role=status]"))).toContain("Escape cancels.");
 });
 
 test("the landing page opens its example with one press", async () => {

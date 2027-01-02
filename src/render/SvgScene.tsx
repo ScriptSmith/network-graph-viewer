@@ -196,7 +196,10 @@ export function SvgScene({ shared, theme, arrowColors, imagePatterns, ref }: Svg
       })
       // Focus does what hover does, so the graph reads the same whether it is
       // being pointed at or tabbed through.
-      .on("focus", (_event: FocusEvent, d) => shared.callbacks.onNodeFocus(d))
+      .on("focus", (event: FocusEvent, d) => {
+        const pressed = !(event.currentTarget as Element).matches(":focus-visible");
+        shared.callbacks.onNodeFocus(d, pressed);
+      })
       .on("blur", () => shared.callbacks.onNodeBlur())
       .on("keydown", (event: KeyboardEvent, d) => shared.callbacks.onNodeKeyDown(event, d));
 

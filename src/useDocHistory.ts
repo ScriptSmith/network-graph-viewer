@@ -237,9 +237,9 @@ export interface EditOptions {
   setup?: (setup: Setup) => Setup;
   /** The column the step renames, which its result alone doesn't say. */
   renamed?: ColumnRename;
-  /** Whether the step writes what a script made. */
+  /** Whether the step writes what a script made, which ends the yes to web pictures. */
   scripted?: boolean;
-  /** Whether it writes what is in another file. */
+  /** Whether it writes what is in another file, which ends it too. */
   brought?: boolean;
 }
 

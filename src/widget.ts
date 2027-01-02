@@ -34,7 +34,11 @@ interface RenderContext {
   el: HTMLElement;
 }
 
-/** What a view reports. `_reported` says which workspace all of it is about. */
+/**
+ * What a view reports. `_reported` says which workspace all of it is about. In
+ * widget.py, `_replace` lets go of each of these when another workspace is set and
+ * `set_state` drops those about an earlier one, so a new one goes in there too.
+ */
 const REPORTS = ["doc", "positions", "selected_node", "_work", "_view"];
 
 function str(value: unknown): string | undefined {
@@ -73,6 +77,66 @@ function lastSeen(sent: string | undefined, reports: Reports): string | undefine
  */
 const TOUCHES = ["pointerdown", "pointerup", "keydown", "click", "input", "drop"];
 
+/**
+ * Jupyter's own shortcuts are caught on their way down the page, before anything
+ * in here hears of the key, and all that Jupyter sees of the field it was typed in
+ * is the element around the app. So without this, D typed twice in the search field
+ * deletes the cell.
+ */
+const NO_SHORTCUTS = "data-lm-suppress-shortcuts";
+
+/** The one shortcut that is still the notebook's, or the browser would save the page. */
+const isSave = (e: KeyboardEvent) =>
+  (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s";
+
+/**
+ * Less than on a page. Cells are often narrower than a window is, and a click on a
+ * node brings out the details, which should not cover the graph while there is room
+ * for both.
+ */
+const NARROW = 640;
+
+/** How long the wheel rests, in milliseconds, before it can mean something else. */
+const WHEEL_REST = 400;
+
+/**
+ * Let whoever scrolls the notebook go on past the graph, which takes the wheel to
+ * zoom. What a turn of the wheel began on has all of it until it rests. One that
+ * began in the widget is the notebook's after all if the notebook scrolls and the
+ * graph didn't take it: a panel was at its end, or the notebook had scrolled the
+ * widget under the pointer before the first of it was heard of here. That first one
+ * can't be cancelled. With Ctrl it is always the graph's, or the browser would zoom
+ * the whole page.
+ */
+function letScrollPass(el: HTMLElement): () => void {
+  const page = el.ownerDocument;
+  let first: WheelEvent | null = null;
+  let last = -Infinity;
+  let isOurs = true;
+  const onWheel = (e: WheelEvent) => {
+    if (e.timeStamp - last > WHEEL_REST) {
+      first = e;
+      isOurs = e.composedPath().includes(el);
+    }
+    last = e.timeStamp;
+  };
+  const onScroll = (e: Event) => {
+    if (!first?.defaultPrevented && (e.target as Node).contains(el)) isOurs = false;
+  };
+  const onMount = (e: WheelEvent) => {
+    if (e.ctrlKey || (isOurs && (e !== first || e.cancelable))) return;
+    e.stopPropagation();
+  };
+  page.addEventListener("wheel", onWheel, { capture: true, passive: true });
+  page.addEventListener("scroll", onScroll, true);
+  el.addEventListener("wheel", onMount, { capture: true, passive: true });
+  return () => {
+    page.removeEventListener("wheel", onWheel, true);
+    page.removeEventListener("scroll", onScroll, true);
+    el.removeEventListener("wheel", onMount, true);
+  };
+}
+
 export default {
   render({ model, el }: RenderContext) {
     let handle: EmbedHandle | null = null;
@@ -85,6 +149,14 @@ export default {
       catchUp?.();
     };
     for (const event of TOUCHES) el.addEventListener(event, touch, true);
+
+    const passSave = (e: KeyboardEvent) => {
+      if (isSave(e) && el.parentElement?.dispatchEvent(new KeyboardEvent(e.type, e)) === false)
+        e.preventDefault();
+    };
+    el.setAttribute(NO_SHORTCUTS, "true");
+    el.addEventListener("keydown", passSave, true);
+    const stopLettingPass = letScrollPass(el);
 
     const open = () => {
       handle?.destroy();
@@ -127,6 +199,7 @@ export default {
         workspace: lastSeen(str(model.get("workspace")), own),
         selected: str(own.selected_node),
         height: str(model.get("height")),
+        narrow: NARROW,
         panels: list(model.get("panels")),
         theme: str(model.get("theme")) as never,
         renderer: str(model.get("renderer")) as never,
@@ -160,6 +233,9 @@ export default {
     return () => {
       for (const key of watched) model.off(`change:${key}`, open);
       for (const event of TOUCHES) el.removeEventListener(event, touch, true);
+      el.removeEventListener("keydown", passSave, true);
+      el.removeAttribute(NO_SHORTCUTS);
+      stopLettingPass();
       handle?.destroy();
     };
   },

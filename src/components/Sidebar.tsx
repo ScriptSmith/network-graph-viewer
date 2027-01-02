@@ -396,6 +396,10 @@ export function Sidebar({
                         Close
                       </button>
                     </div>
+                    <p className="note touch-only">
+                      Update data keeps filters, style, layout and edits. Replace file discards
+                      them.
+                    </p>
                     {attributesButton}
                     {/* The ways in that are not a file, folded away once something
                     is open: they replace what is on screen, so they should be
@@ -811,6 +815,7 @@ export function Sidebar({
                   onSaved={onGistSaved}
                   remember={remember}
                   appUrl={appUrl}
+                  inAddress={!embedded}
                 />
               </div>
             </section>

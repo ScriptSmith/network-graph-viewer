@@ -262,6 +262,44 @@ test("a change to the network itself does rebuild, so the split is a real one", 
   expect(datumOf(second[0])).not.toBe(boundBefore);
 });
 
+test("a graph that changes takes the pointer's tooltip away, and leaves a focused node its own", () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  const whole = () => renderStyled(el, root, DEFAULT_STYLE, buildBaseGraph(styleDoc));
+  const without = () => {
+    const nodes = { ...styleDoc.nodes, rows: styleDoc.nodes.rows.slice(0, 2) };
+    const edges = { ...styleDoc.edges, rows: [{ From: "a", To: "b" }] };
+    renderStyled(el, root, DEFAULT_STYLE, buildBaseGraph({ ...styleDoc, nodes, edges }));
+  };
+  const mark = (id: string) => el.querySelector<SVGCircleElement>(`[data-id="${id}"]`)!;
+  const tip = el.getElementsByClassName("graph-tooltip") as HTMLCollectionOf<HTMLElement>;
+  const isShown = () => tip[0].style.display === "block";
+
+  without();
+  for (const on of [mark("a"), el.querySelector("[data-hits] path")!]) {
+    act(() => void on.dispatchEvent(new MouseEvent("mousemove")));
+    expect(isShown()).toBe(true);
+    whole();
+    expect(isShown()).toBe(false);
+    without();
+  }
+
+  whole();
+  act(() => mark("a").focus());
+  without();
+  expect(isShown()).toBe(true);
+  // A click can focus it too, and then the pointer is there to leave it.
+  act(() => void mark("a").dispatchEvent(new MouseEvent("mouseleave")));
+  expect(isShown()).toBe(false);
+
+  whole();
+  while (focusedId() !== "c") press("ArrowRight");
+  expect(isShown()).toBe(true);
+  without();
+  expect(isShown()).toBe(false);
+});
+
 /**
  * Reaching the graph without a mouse. The canvas is the app's whole point and
  * selecting a node is the widget's entire Python surface, so a mouse-only
@@ -391,6 +429,21 @@ test("focus says where it is, for whoever is listening rather than looking", () 
   expect(live?.textContent).toMatch(/^a, /);
   press("ArrowRight");
   expect(live?.textContent).not.toMatch(/^a, /);
+});
+
+test("the tooltip stays on a canvas that has no room for it on either side", () => {
+  const box = { left: 0, top: 0, right: 360, bottom: 300, width: 360, height: 300 };
+  const spies = [
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(280),
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200),
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(box as DOMRect),
+  ];
+  const { el } = renderKeyboard();
+  const at = { bubbles: true, clientX: 180, clientY: 150 };
+  act(() => void circles(el)[0].dispatchEvent(new MouseEvent("mousemove", at)));
+  const tip = el.querySelector<HTMLElement>(".graph-tooltip");
+  spies.forEach((spy) => spy.mockRestore());
+  expect(tip?.style.transform).toBe("translate(8px, 8px)");
 });
 
 /**

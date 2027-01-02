@@ -20,6 +20,8 @@ interface NodeSearchProps {
   style: GraphStyle;
   /** Where the toolbar is parked, so the matches open into the stage. */
   corner: Corner;
+  /** Whether "/" comes here, which is then said in the box. */
+  hasKeys: boolean;
   onPick: (id: string) => void;
   /** Handed in so the app's "/" shortcut can put focus here. */
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -53,7 +55,15 @@ const MAX_RECENT = 5;
  * which nodes someone looked for is data about the data, and this app writes
  * nothing about anyone's data anywhere.
  */
-export function NodeSearch({ doc, graph, style, corner, onPick, inputRef }: NodeSearchProps) {
+export function NodeSearch({
+  doc,
+  graph,
+  style,
+  corner,
+  hasKeys,
+  onPick,
+  inputRef,
+}: NodeSearchProps) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -169,7 +179,7 @@ export function NodeSearch({ doc, graph, style, corner, onPick, inputRef }: Node
         ref={input}
         className="node-search-input"
         type="text"
-        placeholder="Find node (/)"
+        placeholder={hasKeys ? "Find node (/)" : "Find node"}
         aria-label="Find a node"
         role="combobox"
         aria-expanded={showing}

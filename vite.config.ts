@@ -1,13 +1,17 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { notices } from "./vite.notices.ts";
 
 const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const licenses = notices("site");
 
 // https://vite.dev/config/
 export default defineConfig({
+  // The name of the repository, since GitHub Pages serves it under that.
   base: "/network-graph-viewer/",
-  plugins: [react()],
+  plugins: [react(), licenses.page],
+  worker: { plugins: () => [licenses.worker] },
   resolve: {
     alias: {
       // The page build fetches the compute worker as its own chunk. The embed

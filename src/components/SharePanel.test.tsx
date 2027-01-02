@@ -34,6 +34,7 @@ async function save(gist: string) {
     root.render(
       <SharePanel
         ready
+        inAddress
         remember={false}
         buildLink={async () => null}
         buildFiles={async () => [{ name: "a.csv", content: "a,b\n1,2", mime: "text/csv" }]}

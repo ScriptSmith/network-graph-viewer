@@ -114,6 +114,12 @@ textarea {
   outline-offset: 2px;
 }
 
+/* No control, and only the place that Tab goes on from (`keepFocus.ts`). */
+.app:focus,
+[data-holds-focus] {
+  outline: none;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -849,11 +855,15 @@ select.drawer-select {
 
 /* One surface holding the buttons, so the × in its corner reads as the whole
    strip's rather than the last button's. */
+/* Beside an open panel there may be too little of the graph left for one row. The app
+   writes down how high the rows are, for what stands clear of them. */
 .toolbar {
   position: absolute;
+  max-width: calc(100% - 28px);
   cursor: grab;
   touch-action: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 2px;
   padding: 3px;
@@ -1065,41 +1075,20 @@ select.drawer-select {
 }
 
 .view-menu-wrap {
-  position: relative;
   display: flex;
 }
 
-/* Opens back into the stage rather than off it, whichever corner the controls
-   have been dragged to. */
+/* Placed against the window, as the table's menus are. The stage is often too
+   low for it, in a cell or over an open table, and would cut it off. */
 .view-menu {
-  position: absolute;
-  z-index: 4;
-  min-width: 254px;
+  position: fixed;
+  z-index: 40;
+  overflow-y: auto;
   padding: 6px;
   background: var(--raised);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius);
   box-shadow: 0 12px 30px var(--shadow);
-}
-
-.view-menu.from-top-left,
-.view-menu.from-top-right {
-  top: calc(100% + 9px);
-}
-
-.view-menu.from-bottom-left,
-.view-menu.from-bottom-right {
-  bottom: calc(100% + 9px);
-}
-
-.view-menu.from-top-left,
-.view-menu.from-bottom-left {
-  left: 0;
-}
-
-.view-menu.from-top-right,
-.view-menu.from-bottom-right {
-  right: 0;
 }
 
 .view-menu-title {
@@ -1242,7 +1231,8 @@ select.drawer-select {
   align-items: flex-start;
   gap: 1px;
   max-width: min(50%, 260px);
-  max-height: 60%;
+  /* In a low stage, as over an open table, it ends before it reaches the toolbar. */
+  max-height: min(60%, 100% - var(--toolbar-height, 0px) - 54px);
   overflow: hidden auto;
   background: var(--scrim);
   border: 1px solid var(--hairline);
@@ -1281,12 +1271,12 @@ select.drawer-select {
 /* Sharing a corner with the controls, the legend is the one that steps aside. */
 .legend.stacked.at-top-left,
 .legend.stacked.at-top-right {
-  top: 62px;
+  top: calc(var(--toolbar-height, 39px) + 23px);
 }
 
 .legend.stacked.at-bottom-left,
 .legend.stacked.at-bottom-right {
-  bottom: 80px;
+  bottom: calc(var(--toolbar-height, 39px) + 41px);
 }
 
 .legend.dragging {
@@ -1344,6 +1334,7 @@ select.drawer-select {
   border-radius: 6px;
   background: var(--panel);
   color: var(--ink-2);
+  overflow-wrap: break-word;
 }
 
 .dialog::backdrop {
@@ -1376,6 +1367,7 @@ select.drawer-select {
   white-space: normal;
 }
 
+.dialog-text,
 .join-count {
   margin: 0;
   font-size: 13px;
@@ -2081,7 +2073,7 @@ select.drawer-select {
 /* Under the toolbar where that is up there, so neither covers the other. It can
    be dragged between the corners and put away entirely. */
 .stage:has(.toolbar.at-top-left, .toolbar.at-top-right) .toast-stack {
-  top: 64px;
+  top: calc(var(--toolbar-height, 39px) + 25px);
 }
 
 /* The one question that has something to read before it is answered. */
@@ -2164,7 +2156,8 @@ select.drawer-select {
 .toast mark,
 .crash-detail mark,
 .note mark,
-.warn mark {
+.warn mark,
+.dialog mark {
   background: var(--raised-2);
   border-radius: 3px;
   color: var(--accent);
@@ -2374,10 +2367,30 @@ select.drawer-select {
     display: grid;
   }
 
+  /* The dates of the window get a line of their own, where they fit. */
+  .timeline .timeline-head {
+    flex-wrap: wrap;
+  }
+
+  .timeline .timeline-column {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .timeline .timeline-readout {
+    order: 1;
+    flex-basis: 100%;
+  }
+
   /* Which leaves the statistics panel's own cross with nothing to do: two of
-     them in the same corner is one too many. */
+     them in the same corner is one too many. The one in the corner hangs lower,
+     so the head is made as tall, or it would lie on the next line's buttons. */
   .app:not(.app-stats-collapsed) .stats-panel .panel-head .insp-close {
     display: none;
+  }
+
+  .app:not(.app-stats-collapsed) .stats-panel .panel-head {
+    min-height: 40px;
   }
 
   /* The data pane's bar is its header now, so it keeps the corner clear the
@@ -2446,33 +2459,6 @@ select.drawer-select {
   .node-search-input {
     width: 100%;
   }
-
-  /* And with the strip that wide, a menu hanging off one of its buttons has
-     nowhere to go sideways: it opens against the strip instead of the button,
-     and scrolls rather than running off the bottom. */
-  .view-menu-wrap {
-    position: static;
-  }
-
-  .view-menu.from-top-left,
-  .view-menu.from-top-right,
-  .view-menu.from-bottom-left,
-  .view-menu.from-bottom-right {
-    left: 0;
-    right: 0;
-    min-width: 0;
-    max-height: 62dvh;
-    overflow-y: auto;
-  }
-
-  /* Wide enough now to reach the edge tabs, so it has to come over them. It
-     cannot be lifted on its own: the strip blurs what is behind it, which
-     makes it a stacking context, and nothing inside one gets out of it. So the
-     strip rises instead, and only while the menu is open and the graph is what
-     is on screen, or it would ride over a sheet that has taken the window. */
-  .app.app-sidebar-collapsed.app-stats-collapsed .toolbar:has(.view-menu) {
-    z-index: 7;
-  }
 }
 
 /* A window pulled down to a strip. The data pane was sized against a screen
@@ -2509,19 +2495,65 @@ select.drawer-select {
   }
 }
 
-/* Without a cursor there is no hovering to find a small control with, and a
-   field under 16px is one iOS zooms the whole page into the moment it takes
-   focus. Written through the app's own root because every control here carries
-   a class, and a rule naming only the element loses to all of them. */
+/* A warning to read before a press, which a mouse gets from the `title` by
+   being where the press would be. */
+.touch-only {
+  display: none;
+}
+
+/* What a `title` says, for a finger held on it (`HoldHint.tsx`). */
+.hold-hint {
+  position: fixed;
+  z-index: 50;
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 8px 10px;
+  background: var(--overlay);
+  color: var(--ink);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 4px;
+  box-shadow: 0 6px 24px var(--shadow);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* Without a cursor there is no hovering to find a small control with. */
 @media (pointer: coarse) {
+  .touch-only {
+    display: block;
+  }
+
+  /* Held, they explain themselves, and selecting their text would be in the way. */
+  [title] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
   .tool-btn {
     padding: 9px 12px;
   }
 
-  .app input,
-  .app select,
-  .app textarea {
-    font-size: max(16px, 1em);
+  .chrome-restore {
+    opacity: 0.7;
+  }
+
+  .toolbar .tool-sep {
+    display: none;
+  }
+
+  .toolbar .node-search {
+    flex: 1 1 110px;
+  }
+
+  .toolbar .node-search-input {
+    width: 100%;
+  }
+
+  .toolbar .tool-btn[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
   }
 }
 
@@ -4687,4 +4719,145 @@ input.swatch::-moz-color-swatch {
 
 .kiosk-card-list {
   opacity: 0.75;
+}
+
+/* ---- Touch ---- */
+
+/* Last, so that on equal specificity it wins over the components' own rules. */
+@media (pointer: coarse) {
+  /* Under 16px, a phone zooms the page to a field that gets focus. What
+     the table opens is hung outside the app. */
+  :is(.app, .dt-col-pop, .dt-filter-pop, .drawer-menu) :is(input, select, textarea) {
+    font-size: max(16px, 1em);
+  }
+
+  /* A finger needs about 40px. */
+  .btn,
+  .drawer-btn,
+  .drawer-tab,
+  .drawer-menu-item,
+  .drawer-menu-form button,
+  .choice-btn,
+  .view-menu-all,
+  .check-item,
+  .radio-item,
+  .sample-link,
+  .script-mode,
+  .chain-kind,
+  .insp-pin,
+  .cm-list button,
+  .cm-check,
+  .cm-apply {
+    min-height: 40px;
+  }
+
+  .insp-close,
+  .cm-back,
+  .chain-remove,
+  .chain-actions button,
+  .hop-stepper button,
+  .drawer-search-clear {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .app summary {
+    padding-block: 11px;
+  }
+
+  .filter-links button {
+    padding: 10px 4px;
+  }
+
+  .range {
+    height: 32px;
+  }
+
+  :is(.app, .dt-col-pop, .dt-filter-pop, .drawer-menu, .view-menu)
+    input:is([type="checkbox"], [type="radio"]) {
+    width: 18px;
+    height: 18px;
+  }
+
+  .dialog .check-item {
+    align-items: center;
+  }
+
+  .app .chain-head input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+  }
+
+  /* On the corner of what it closes, where a larger one would be in the way. */
+  .overlay-x {
+    width: 24px;
+    height: 24px;
+    opacity: 1;
+  }
+
+  .overlay-x::after {
+    content: "";
+    position: absolute;
+    inset: -12px -12px -4px -4px;
+  }
+
+  /* The toolbar's would lie on its last button. "View" puts the toolbar away too. */
+  .toolbar .overlay-x {
+    display: none;
+  }
+
+  /* The names in Details that go to a node. */
+  .stats-panel :is(.edge-other, .insp-end, .path-stop),
+  .group-list button {
+    min-height: 40px;
+  }
+
+  /* A double tap opens a cell, where Safari would otherwise zoom in on it. */
+  .dt-table {
+    touch-action: manipulation;
+  }
+
+  /* As high as the row, which has a fixed height, and as wide as the gutter
+     lets the two of them be. Without hovering they are always shown. */
+  .dt-gutter .dt-pick,
+  .dt-gutter .dt-delete {
+    width: 22px;
+    padding: 6px 0;
+    opacity: 0.6;
+  }
+
+  .dt-pick-cell {
+    padding: 4px 8px;
+    margin-block: -4px;
+  }
+
+  .dt-funnel,
+  .dt-more {
+    padding: 8px 9px;
+    opacity: 0.7;
+  }
+
+  /* A tap leaves the last thing tapped hovered, and so lit. */
+  .panel-toggle:hover:not(:active) {
+    background: var(--raised);
+    border-color: var(--hairline-strong);
+    color: var(--ink);
+  }
+
+  .panel-toggle:hover:not(:active) .panel-toggle-label {
+    color: var(--ink-3);
+  }
+
+  /* At that size two dates don't fit beside each other. */
+  .filter-range:has(input[type="date"]) {
+    flex-wrap: wrap;
+  }
+
+  .filter-range input[type="date"] {
+    flex: 1;
+  }
+
+  .filter-range input[type="date"]:first-child {
+    flex-basis: 100%;
+  }
 }

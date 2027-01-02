@@ -699,6 +699,130 @@ test("finding a node puts it in the middle of what the panel leaves", async () =
   }
 });
 
+test("a panel over the graph leaves the view as it is, and turning the phone fits it", async () => {
+  const phone = { narrow: true, upright: true };
+  const told = new Map<(event: object) => void, string>();
+  const before = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    ...before(query),
+    get matches() {
+      if (query.includes("max-width")) return phone.narrow;
+      return query.includes("portrait") ? phone.upright : before(query).matches;
+    },
+    addEventListener: (_: string, tell: () => void) => told.set(tell, query),
+    removeEventListener: (_: string, tell: () => void) => told.delete(tell),
+  })) as unknown as typeof window.matchMedia;
+  onTestFinished(() => void (window.matchMedia = before));
+  const change = (to: Partial<typeof phone>) =>
+    go(() => {
+      Object.assign(phone, to);
+      for (const [tell, query] of told) tell({ matches: window.matchMedia(query).matches });
+    });
+  const size = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
+  size.mockImplementation(() => (phone.narrow ? 400 : 1000));
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+  onTestFinished(() => {
+    size.mockRestore();
+    height.mockRestore();
+  });
+  const toggle = (panel: string) =>
+    go(() => host.querySelector<HTMLElement>(`.${panel}-toggle`)!.click());
+
+  await start(true);
+  await openArranged();
+  await find("cat");
+  await toggle("stats");
+  const view = camera();
+  expect(onStage("cat").x).toBeCloseTo(200);
+  for (const panel of ["stats", "drawer", "sidebar"]) {
+    for (const _ of ["open", "close"]) {
+      await toggle(panel);
+      expect(camera(), panel).toBe(view);
+    }
+  }
+  // A node that is picked in the table is still brought into view.
+  const { k } = onStage("cat");
+  const away = NAMES.find((id) => id in places() && (onStage(id).x < 0 || onStage(id).x > 400))!;
+  await go(() => table().onSelect({ kind: "node", id: away }));
+  expect(onStage(away)).toMatchObject({ x: expect.closeTo(200), k: expect.closeTo(k) });
+
+  const moved = camera();
+  await change({ upright: false });
+  const fitted = camera();
+  expect(fitted).not.toBe(moved);
+  await find("cat");
+  await change({});
+  expect(camera()).not.toBe(fitted);
+  await change({ narrow: false });
+  expect(camera()).not.toBe(fitted);
+  for (const id of Object.keys(places())) {
+    expect([onStage(id).x > 0, onStage(id).x < 1000], id).toEqual([true, true]);
+  }
+});
+
+test("a graph that arrives out of sight is fitted once it is seen", async () => {
+  const Observer = globalThis.ResizeObserver;
+  const told = new Set<ResizeObserverCallback>();
+  globalThis.ResizeObserver = class extends Observer {
+    constructor(callback: ResizeObserverCallback) {
+      super(callback);
+      told.add(callback);
+    }
+  };
+  let shown = false;
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get");
+  width.mockImplementation(() => (shown ? 1000 : 0));
+  height.mockImplementation(() => (shown ? 500 : 0));
+  onTestFinished(() => {
+    globalThis.ResizeObserver = Observer;
+    width.mockRestore();
+    height.mockRestore();
+  });
+  const resized = () => go(() => told.forEach((tell) => tell([], {} as ResizeObserver)));
+
+  await start(true);
+  await openArranged();
+  await resized();
+  shown = true;
+  await resized();
+  const ids = ["ana", "ben", "cat", "dan", "fay"];
+  for (const id of ids) {
+    const { x, y } = onStage(id);
+    expect([x > 0 && x < 1000, y > 0 && y < 500], id).toEqual([true, true]);
+  }
+  expect(Math.abs(onStage("ana").x - onStage("fay").x)).toBeGreaterThan(200);
+
+  // And a view that the reader chose is left when it goes out of sight and comes back.
+  const fitted = camera();
+  await find("cat");
+  const view = camera();
+  expect(view).not.toBe(fitted);
+  shown = false;
+  await resized();
+  shown = true;
+  await resized();
+  expect(camera()).toBe(view);
+});
+
+test("a node at the edge comes into view for the keyboard, and not under a press", async () => {
+  measured();
+  await openArranged();
+  await find("dan");
+  const view = camera();
+  expect(onStage("ana").x).toBeLessThan(70);
+  // A browser lets a press give it the focus without a tabindex, which jsdom doesn't.
+  const mark = markOf("ana");
+  const focused = async (byKey: boolean) => {
+    vi.spyOn(mark, "matches").mockReturnValue(byKey);
+    await go(() => mark.dispatchEvent(new FocusEvent("focus")));
+  };
+  await focused(false);
+  expect(camera()).toBe(view);
+  await focused(true);
+  expect(onStage("ana").x).toBeCloseTo(300);
+});
+
 test("selecting leaves the view as it is, whether or not that opens the panel", async () => {
   measured();
   await openArranged();

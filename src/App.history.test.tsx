@@ -106,6 +106,11 @@ beforeAll(() => {
   // Most of what happens here waits for something, and React wants telling that
   // the updates which follow are a test's.
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
   window.matchMedia ??= ((query: string) =>
     ({
       matches: false,

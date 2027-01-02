@@ -1973,7 +1973,9 @@ export default function App({
         return;
       }
       const file = Array.from(e.clipboardData?.files ?? []).find((f) =>
-        ACCEPTED_EXTENSIONS.some((ext) => f.name.toLowerCase().endsWith(ext)),
+        [...ACCEPTED_EXTENSIONS, ...TEXT_EXTENSIONS].some((ext) =>
+          f.name.toLowerCase().endsWith(ext),
+        ),
       );
       if (file) {
         e.preventDefault();

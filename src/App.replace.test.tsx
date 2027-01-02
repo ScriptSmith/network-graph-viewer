@@ -305,6 +305,12 @@ describe.each(places)("$place", ({ open }) => {
     await it.shows("xia", "yan");
   });
 
+  test("a graph file on the clipboard opens as it does when it is dropped", async () => {
+    const it = work(await open("{"));
+    await it.paste(new File(["graph { xia -- yan }"], "New.DOT"));
+    await it.shows("xia", "yan");
+  });
+
   test("a click from before the question could be seen is no answer to it", async () => {
     const it = work(await open(fixture));
     await it.shows(...OLD);

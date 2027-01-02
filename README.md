@@ -2,9 +2,6 @@
 
 # Network Graph Viewer
 
-> [!NOTE]
-> This project is AI-generated: the code, sample data, and this README were written by [Claude Code](https://claude.com/claude-code).
-
 Network Graph Viewer turns a table of connections, such as a spreadsheet or a CSV file, into an interactive network graph. It runs in the browser or in a Jupyter notebook.
 
 https://github.com/user-attachments/assets/8902bbbd-c339-40a7-b4ca-e60e1ea5e9a5

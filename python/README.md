@@ -1,7 +1,7 @@
 # network-graph-viewer
 
 Interactive network graphs in a Jupyter notebook, from the
-[Network Graph Viewer](https://adamsm.com/network-graph-viewer/).
+[Network Graph Viewer](https://network-graph-viewer.adsm.dev).
 
 The whole app runs in the cell output: the sidebar, the filters, the measures,
 the data table. Nothing is sent anywhere. The graph goes out to the browser as

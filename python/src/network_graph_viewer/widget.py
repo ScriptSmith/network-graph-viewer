@@ -35,7 +35,7 @@ BUNDLE = pathlib.Path(__file__).parent / "static" / "widget.js"
 
 #: Where the app is published. Share links built inside a notebook point here,
 #: since the notebook's own address would take nobody anywhere.
-APP_URL = "https://adamsm.com/network-graph-viewer/"
+APP_URL = "https://network-graph-viewer.adsm.dev/"
 
 #: The side panels, by the names the app knows them by.
 PANELS = ["sidebar", "table", "stats"]

@@ -116,7 +116,7 @@ interface Engine {
 /** `begin` is handed the thread as soon as there is one, and throws if it is not wanted by then. */
 async function start(begin: (worker: Worker) => void): Promise<Engine> {
   const duckdb = await import("@duckdb/duckdb-wasm");
-  // The single-threaded build. Pages cannot set COOP/COEP, so threads are out.
+  // The single-threaded build. Threads need COOP/COEP, which the site doesn't send.
   const worker = new Worker(new URL("./engineWorker.ts", import.meta.url), {
     type: "module",
     name: new URL(engineScript, location.href).href,

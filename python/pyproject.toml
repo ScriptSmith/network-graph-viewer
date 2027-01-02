@@ -24,7 +24,7 @@ classifiers = [
 dependencies = ["anywidget>=0.9"]
 
 [project.urls]
-Homepage = "https://adamsm.com/network-graph-viewer/"
+Homepage = "https://network-graph-viewer.adsm.dev"
 Repository = "https://github.com/ScriptSmith/network-graph-viewer"
 Issues = "https://github.com/ScriptSmith/network-graph-viewer/issues"
 

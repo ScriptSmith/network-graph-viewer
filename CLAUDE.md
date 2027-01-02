@@ -12,7 +12,7 @@ the file. An explanation that concerns one file goes there and not here. For use
 ## Commands
 
 ```sh
-pnpm dev                                 # served at /network-graph-viewer/
+pnpm dev
 pnpm vitest run src/lib/filter.test.ts   # one test file
 pnpm test           # builds the two bundles that some tests read, then runs them all
 pnpm test:engine    # large files against real DuckDB, apart from pnpm test
@@ -33,9 +33,9 @@ uv run pytest --nbmake examples/demo.ipynb
 uv run ruff check && uv run ruff format
 ```
 
-CI runs the checks on a pull request. A push to `main` puts the app on GitHub Pages
-once they pass, and a `v*` tag publishes the package to PyPI, where a version can't
-be replaced.
+CI runs the checks on a pull request. A push to `main` puts the app on Cloudflare
+(`wrangler.jsonc`) once they pass, and a `v*` tag publishes the package to PyPI, where
+a version can't be replaced.
 
 ## How data flows
 

@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/857ee514-f97e-42c7-aaf1-dfe6a173f1c4
 
 ## Use it in the browser
 
-Go to **https://adamsm.com/network-graph-viewer/** and choose a file, drop one on the page, paste cells from a spreadsheet, or press "Open this example". Each row is one connection, and the Data tab says which two columns are its ends. The other tabs are Filters, Style, Layout, Measures and Export.
+Go to **https://network-graph-viewer.adsm.dev** and choose a file, drop one on the page, paste cells from a spreadsheet, or press "Open this example". Each row is one connection, and the Data tab says which two columns are its ends. The other tabs are Filters, Style, Layout, Measures and Export.
 
 Files are read in your browser and aren't uploaded. To keep your work, save it from the Export tab as a workspace, a file that you can open here again later.
 

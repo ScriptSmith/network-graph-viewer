@@ -1,6 +1,6 @@
 # Guide
 
-This is a reference for the app at https://adamsm.com/network-graph-viewer/. The notebook package has the same app in it, but is released separately and can be a version behind.
+This is a reference for the app at https://network-graph-viewer.adsm.dev. The notebook package has the same app in it, but is released separately and can be a version behind.
 
 - [The window](#the-window)
 - [Opening a graph](#opening-a-graph): [file formats](#file-formats), [ids and numbers in text files](#ids-and-numbers-in-text-files), [large files](#large-files), [node attributes](#node-attributes), [updating the data](#updating-the-data)

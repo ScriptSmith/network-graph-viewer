@@ -13,7 +13,7 @@ Kiosk mode shows a graph inside another web page, or on a screen that visitors u
 
 ## Steps
 
-Add `kiosk=<step>` to the app's address, as in `https://adamsm.com/network-graph-viewer/?kiosk=touch`. There are four steps, and each has all that the one before it has.
+Add `kiosk=<step>` to the app's address, as in `https://network-graph-viewer.adsm.dev/?kiosk=touch`. There are four steps, and each has all that the one before it has.
 
 | Step      | What is there                                                                                                                                                               |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,8 +46,8 @@ A kiosk saves nothing in the browser, so reloading it clears whatever the last v
 The address can hold the graph. `#data=…` is the end of a link made with "Copy link" in the app's Export tab, and `?gist=…` is the id of a GitHub gist:
 
 ```
-https://adamsm.com/network-graph-viewer/?kiosk=touch#data=…
-https://adamsm.com/network-graph-viewer/?kiosk=touch&gist=…
+https://network-graph-viewer.adsm.dev/?kiosk=touch#data=…
+https://network-graph-viewer.adsm.dev/?kiosk=touch&gist=…
 ```
 
 Your page can also send a graph, as described below.
@@ -62,13 +62,13 @@ Your page and the app talk with `postMessage`. Every message is an object with `
 <!doctype html>
 <iframe
   id="graph"
-  src="https://adamsm.com/network-graph-viewer/?kiosk=touch"
+  src="https://network-graph-viewer.adsm.dev/?kiosk=touch"
   width="800"
   height="600"
 ></iframe>
 
 <script>
-  const app = "https://adamsm.com";
+  const app = "https://network-graph-viewer.adsm.dev";
   const frame = document.getElementById("graph");
   const send = (message) => frame.contentWindow.postMessage({ ngv: 1, ...message }, app);
 

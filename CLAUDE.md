@@ -135,5 +135,6 @@ that a stranger wrote.
 - `xlsx` comes from SheetJS's own CDN, since the version on npm is old and vulnerable.
   Adding or updating any package drops its hash from `pnpm-lock.yaml`, and
   `lockfile.test.ts` says how to put it back.
-- `public/licenses/` has the license texts of the fonts and DuckDB. A new font or
-  engine needs its text added, since `sites.test.ts` knows only these.
+- `vite.notices.ts` puts the licenses of the packages into every build. Those of the
+  fonts and DuckDB are in `public/licenses/`, and a new font or engine needs its text
+  added there, since `sites.test.ts` knows only these.

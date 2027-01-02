@@ -1,8 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { notices } from "./vite.notices.ts";
 
 const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const licenses = notices("file");
 
 /**
  * The notebook widget: the whole app as one ES module.
@@ -19,7 +21,8 @@ const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
  * shadow root.
  */
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), licenses.page],
+  worker: { plugins: () => [licenses.worker] },
   // `public/` holds the page build's extra assets (the standalone bundle and the
   // license texts); without this the lib build would copy them in beside widget.js.
   publicDir: false,

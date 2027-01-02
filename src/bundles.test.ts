@@ -30,3 +30,16 @@ test.each(BUNDLES)("the %s bundle does not carry the query engine", (_name, bund
   const mentions = bundle.match(/[\w.@/-]{0,40}duckdb[\w.@/-]{0,40}/gi) ?? [];
   expect(new Set(mentions)).toEqual(new Set(["src/lib/source/duckdb.absent.ts", "duckdbSource"]));
 });
+
+test.each(BUNDLES)("the %s bundle ends with the licenses of what is in it", (_name, bundle) => {
+  const notices = bundle.slice(bundle.lastIndexOf("/*!"));
+  expect(notices).toMatch(/\*\/\n$/);
+  // One from the page, and one that only the worker has.
+  for (const [name, holder] of [
+    ["react-dom", "Meta Platforms"],
+    ["quickjs-emscripten-core", "Fabrice Bellard"],
+  ]) {
+    expect(notices).toMatch(new RegExp(`^${name} [\\d.]+$`, "m"));
+    expect(notices).toContain(holder);
+  }
+});

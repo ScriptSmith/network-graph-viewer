@@ -1,8 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { notices } from "./vite.notices.ts";
 
 const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const licenses = notices("file");
 
 /**
  * The bundle the HTML export inlines: the embed entry, self-contained the way
@@ -14,7 +16,8 @@ const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
  * exporter can fetch it at export time. Generated, not committed.
  */
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), licenses.page],
+  worker: { plugins: () => [licenses.worker] },
   // The output directory is also the default public directory; copying it
   // into itself is not a build step anybody meant.
   publicDir: false,

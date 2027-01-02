@@ -1,8 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { notices } from "./vite.notices.ts";
 
 const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const licenses = notices("site");
 
 /**
  * The page build for a host that embeds it as a kiosk (`?kiosk=…`): relative
@@ -12,7 +14,8 @@ const src = (path: string) => fileURLToPath(new URL(path, import.meta.url));
  */
 export default defineConfig({
   base: "./",
-  plugins: [react()],
+  plugins: [react(), licenses.page],
+  worker: { plugins: () => [licenses.worker] },
   resolve: {
     alias: {
       "#worker": src("./src/workers/spawn.ts"),

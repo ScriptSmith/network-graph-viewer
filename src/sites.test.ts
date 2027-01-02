@@ -41,6 +41,14 @@ describe.each([
     expect(await readFile(join(texts, "duckdb.txt"), "utf8")).toContain("DuckDB Foundation");
   });
 
+  test("has the licenses of the packages in it, those of the worker as well", async () => {
+    const text = await readFile(join(outDir, "licenses/packages.txt"), "utf8");
+    for (const name of ["react-dom", "quickjs-emscripten-core", "xlsx"])
+      expect(text).toMatch(new RegExp(`^${name} [\\d.]+$`, "m"));
+    expect(/^apache-arrow /m.test(text)).toBe(engine);
+    expect(text.includes("The Apache Software Foundation")).toBe(engine);
+  });
+
   test(`${engine ? "has" : "does not have"} the query engine`, () => {
     // The stub that stands in for it has a chunk of its own, named after it.
     const parts = assets.filter((name) => /duckdb/i.test(name) && !/^duckdb\.absent-/.test(name));

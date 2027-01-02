@@ -415,6 +415,8 @@ export interface EmbedProps {
    * own edge tabs put any of them back.
    */
   panels?: Panel[];
+  /** Whether nothing else has the graph, so that leaving the page would lose what was done in it. */
+  alone?: boolean;
   /** "auto" follows the host's own colour scheme and keeps following it. */
   theme?: ThemePreference;
   /**
@@ -3438,14 +3440,15 @@ export default function App({
   const markSaved = useCallback(() => {
     workRef.current.saved = workRef.current.now;
   }, []);
+  const asksToLeave = canReopen || embed?.alone === true;
   useEffect(() => {
-    if (!canReopen) return;
+    if (!asksToLeave) return;
     const ask = (e: BeforeUnloadEvent) => {
       if (hasWork()) e.preventDefault();
     };
     window.addEventListener("beforeunload", ask);
     return () => window.removeEventListener("beforeunload", ask);
-  }, [canReopen, hasWork]);
+  }, [asksToLeave, hasWork]);
   useEffect(() => {
     if (!onChange) return;
     const timer = setTimeout(() => {

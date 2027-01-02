@@ -26,5 +26,6 @@ if (el) {
     workspace: document.getElementById(WORKSPACE_SCRIPT_ID)?.textContent ?? undefined,
     height: "100%",
     appUrl,
+    alone: true,
   });
 }

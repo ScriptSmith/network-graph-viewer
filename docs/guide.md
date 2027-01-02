@@ -24,7 +24,7 @@ The toolbar on the graph has a box to find a node, "Fit", "Re-run layout", undo 
 
 Point at a control to read more about it, or hold a finger on it if you have a touch screen.
 
-Undo takes back edits to the table, filters and style changes. If you open another graph while this one has unsaved work, "Reopen" brings it back.
+Undo takes back edits to the table, filters and style changes. If you open another graph while this one has unsaved work, "Reopen" brings it back. The browser asks before you close or reload a page that has unsaved work in it, and does the same for an exported HTML page.
 
 ## Opening a graph
 

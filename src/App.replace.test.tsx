@@ -462,6 +462,26 @@ describe.each(places)("$place", ({ open }) => {
   });
 });
 
+test.each([
+  { place: "an exported page", open: exportedPage, asks: true },
+  { place: "a widget", open: places[0].open, asks: false },
+])("$place asks before it is left with changes in it: $asks", async ({ open, asks }) => {
+  const listens = vi.spyOn(window, "addEventListener");
+  onTestFinished(() => listens.mockRestore());
+  const it = work(await open(fixture));
+  const leaving = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    // Only what this one listens with, since a page is never taken down.
+    for (const [type, listener] of listens.mock.calls)
+      if (type === "beforeunload") (listener as EventListener)(event);
+    return event.defaultPrevented;
+  };
+  await it.shows(...OLD);
+  expect(leaving()).toBe(false);
+  await it.addFilter();
+  expect(leaving()).toBe(asks);
+});
+
 test("a notebook keeps the graph it has until the user says yes", async () => {
   const { open, state } = notebook(fixture);
   const it = work(await open());

@@ -56,6 +56,11 @@ export interface EmbedOptions {
    * the app rather than at whatever page it was running in.
    */
   appUrl?: string;
+  /**
+   * Whether the page is there for this alone, as an exported one is. A notebook has the
+   * graph as well, and asks for itself when it is closed.
+   */
+  alone?: boolean;
   /** The node that is selected to begin with. */
   selected?: string;
   onSelect?: (node: string | null) => void;
@@ -137,6 +142,7 @@ export function mount(el: HTMLElement, options: EmbedOptions = {}): EmbedHandle 
     initial: opened.workspace,
     initialError: opened.error,
     appUrl: options.appUrl,
+    alone: options.alone,
     // Both come across a language boundary, so neither is trusted to be one of
     // the words it is supposed to be.
     panels: (options.panels ?? []).filter((p): p is Panel => PANELS.includes(p)),

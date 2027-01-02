@@ -3732,7 +3732,8 @@ export default function App({
         setDragOver(true);
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragOver(false);
+        // Into another part of the app isn't away from it.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
       }}
       onDrop={handleDrop}
     >

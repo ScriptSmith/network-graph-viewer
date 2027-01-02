@@ -156,6 +156,9 @@ function work(root: Document | ShadowRoot) {
             : { getData: () => "", files: [what] },
       }),
     drop: (file: File) => give("drop", app(), { dataTransfer: { files: [file] } }),
+    dragOver: (on: Element) => give("dragover", on, {}),
+    /** From one element to another, or out of the window. */
+    dragAway: (from: Element, to: Element | null) => give("dragleave", from, { relatedTarget: to }),
     question: () => dialog()?.querySelector("p")?.textContent ?? null,
     /** Wait for a question, and for the frame and the timer after which it can be answered. */
     asks: async (question: string) => {
@@ -368,6 +371,23 @@ describe.each(places)("$place", ({ open }) => {
     await it.answer(KEEP);
     await it.settles();
     expect(it.nodes()).toEqual(OLD);
+  });
+
+  test("a file that is dragged over the app and away again leaves no sign", async () => {
+    const it = work(await open(fixture));
+    await it.shows(...OLD);
+    const stage = it.app().querySelector(".stage")!;
+    const veil = () => it.app().querySelector(".drop-veil");
+    await it.dragOver(stage);
+    expect(veil()).not.toBeNull();
+    await it.dragAway(stage, it.app().querySelector(".sidebar"));
+    expect(veil()).not.toBeNull();
+    await it.dragAway(stage, document.body);
+    expect(veil()).toBeNull();
+
+    await it.dragOver(stage);
+    await it.dragAway(stage, null);
+    expect(veil()).toBeNull();
   });
 
   test("with no graph open there is nothing to ask about", async () => {
